@@ -1,0 +1,24 @@
+name: rigour-mall
+services:
+  api:
+    image: ${MALL_API_IMAGE:?Set the released image digest}
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      MALL_BOOTSTRAP_USERNAME: ${MALL_BOOTSTRAP_USERNAME:-}
+      MALL_BOOTSTRAP_PASSWORD: ${MALL_BOOTSTRAP_PASSWORD:-}
+      MALL_RUN_MIGRATIONS: "false"
+      MALL_DB_URL: ${MALL_DB_URL:?Set the shared MySQL JDBC URL}
+      MALL_DB_USER: ${MALL_DB_USER:?Set the MySQL username}
+      MALL_DB_PASSWORD: ${MALL_DB_PASSWORD:?Set the MySQL password}
+      MALL_REDIS_HOST: ${MALL_REDIS_HOST:?Set the shared Redis host}
+      MALL_REDIS_PORT: ${MALL_REDIS_PORT:-6379}
+      SPRING_DATA_REDIS_USERNAME: ${MALL_REDIS_USER:-}
+      SPRING_DATA_REDIS_PASSWORD: ${MALL_REDIS_PASSWORD:-}
+      SPRING_DATA_REDIS_SSL_ENABLED: ${MALL_REDIS_TLS:-true}
+      SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: native
+      SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES: ${MALL_TRUSTED_PROXY_CIDRS:-127.0.0.1/32}
+      SERVER_TOMCAT_REMOTEIP_REMOTEIPHEADER: X-Forwarded-For
+      SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"
+    ports:
+      - "${MALL_NODE_IP:?Set the private IP of this host}:8080:8080"

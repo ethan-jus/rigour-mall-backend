@@ -1,0 +1,16 @@
+name: rigour-mall-local
+include:
+  - ./compose.yaml
+services:
+  web:
+    build: ../rigour-mall-admin-web
+    ports:
+      - "127.0.0.1:${MALL_WEB_PORT:-8180}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

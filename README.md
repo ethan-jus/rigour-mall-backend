@@ -2,31 +2,147 @@
 
 负责商城后台及小程序所需的服务端能力，采用模块化单体、多实例部署。模块最终构建为一个可执行 JAR 与应用镜像，模块之间使用 Java API。
 
-本仓库已初始化协作规范与基础 CI，尚未创建应用工程或业务实现。
+本仓库是可直接用 IntelliJ IDEA 打开的 Maven 多模块工程。唯一启动类是 [MallApplication](mall-application/src/main/java/com/rigour/mall/MallApplication.java)。
+
+团队评审使用[四页开发架构图](docs/architecture/商城开发架构.pdf)，包含系统分层、双主机部署、模块协作及订单履约。需要调整模块边界时可编辑 [draw.io 图源](docs/architecture/商城开发架构.drawio)。
 
 关联仓库：[rigour-mall-admin-web](https://github.com/ethan-jus/rigour-mall-admin-web)。
 
+## 本地启动
+
+在后端仓库根目录执行以下命令。Docker 负责数据库、缓存和应用。开发凭据只在本机生成，重复初始化会保留现有值。
+
+```sh
+./scripts/init-local.sh
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8080/actuator/health
+```
+
+两个仓库位于同一父目录时，可在这里执行 `docker compose -f compose.full.yaml up -d --build --wait`，同时启动[管理 Web](http://127.0.0.1:8180)。本地员工账号可通过本目录 `.env` 的 `MALL_DEV_USERNAME` 指定，默认使用 `developer`。初始密码取自同一文件的 `MALL_DEV_PASSWORD`。首次使用空的本地库时引导创建该账号。修改密码后使用员工的新密码登录。
+
+**IDEA 开发。** 打开根 [pom.xml](pom.xml)，选择下表中的 Temurin 25 作为项目 SDK。在刚使用完整容器环境后，先执行 `docker compose -f compose.full.yaml down` 释放端口。以下命令只启动数据服务，随后用同一套配置启动 JAR；IDEA 的 MallApplication 运行配置也可设置相同的环境变量。
+
+```sh
+./scripts/init-local.sh
+docker compose up -d --wait mysql redis
+set -a
+. ./.env
+set +a
+./mvnw -pl mall-application -am package -DskipTests
+SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.jar
+```
+
+默认仅监听本机，后端 8080、MySQL 33306、Redis 36379。数据库迁移位于 [db/migration](mall-application/src/main/resources/db/migration)，本地启动自动执行。测试使用独立临时容器。Docker 运行时启动后，执行 `./mvnw verify` 即可编译、验证架构约束并跑完整 HTTP 集成测试。在使用 OrbStack 且 Testcontainers 未自动找到套接字的 Mac 上，可为此命令设置 `DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"` 与 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`。
+
+## 模块与首条可运行链路
+
+| 模块 | 开发责任 |
+|---|---|
+| mall-application | HTTP 入口、安全、用例编排、迁移脚本、集成和架构测试，打可执行 JAR |
+| mall-foundation | 模块共享的技术类型 |
+| mall-identity / mall-customer | 员工与会员身份、数据范围 / 俱乐部、成员与负责人授权 |
+| mall-catalog / mall-trade | 商品、SKU、价格规则 / 下单、报价快照、签收与订单状态 |
+| mall-credit / mall-contract | 额度、预占与账期 / 合同版本、签署与生效 |
+| mall-supply | 采购、验收、库存、调拨、出库、发货批次 |
+| mall-finance / mall-aftersale | 支付、核销、发票、应收应付 / 退换申请与结果 |
+| mall-support | 客服工单与知识库，包含可运行的 FAQ 实现 |
+| mall-operations / mall-hawk | 首页内容、运营查询 / 设备、续租和报修 |
+
+跨模块用例由 mall-application 调用各模块的 `api` 包。模块私有的 Mapper 和数据库实现放在本模块 `internal` 包中。业务域之间没有直接 Maven 依赖。员工认证、系统管理、菜单和授权由 mall-identity 实现。账号、角色、授权单元及审计保存在 MySQL。客服 FAQ 已接入本期员工认证，采购、库存、交易和财务等业务域保留独立 Maven 模块。
+
+| 路径 | 行为 |
+|---|---|
+| `GET /api/admin/v1/session/csrf` | 返回请求头名和令牌。客户端在登录及每次写入前获取当前会话的令牌 |
+| `POST /api/admin/v1/session/login`、`POST /api/admin/v1/session/logout` | 表单登录与退出，后台会话保存在 MySQL |
+| `GET /api/admin/v1/session/me` | 当前员工、角色、菜单路径、视图标识及操作数据范围 |
+| `/api/admin/v1/system/{accounts,roles,menus,logs}` | 账号管理、角色授权、菜单维护、审计与受控导出 |
+| `GET /api/admin/v1/support/faqs`、`POST /api/admin/v1/support/faqs` | 有客服管理权限的员工查询、新增普通 FAQ |
+| `PUT /api/admin/v1/support/faqs/{id}/visibility` | 提交 `version` 和 `enabled`，旧版本返回 409 |
+| `GET /api/mini/v1/support/faqs` | 公开的已启用 FAQ，只返回分类、问题和回答 |
+
+可从 [FAQ 公开接口](mall-support/src/main/java/com/rigour/mall/support/api/FaqDirectory.java)、[HTTP 控制器](mall-application/src/main/java/com/rigour/mall/web/admin/AdminFaqController.java)和[集成测试](mall-application/src/test/java/com/rigour/mall/FaqWorkflowTest.java)跟读一遍请求走向。员工账号、角色、菜单、审计和数据权限的接口与表结构见[后台菜单与权限](docs/architecture/后台菜单与权限.md)。
+
+## 共享开发环境部署
+
+[compose.dev.yaml](compose.dev.yaml) 运行管理 Web 和后端。后端使用开发机共享网络中的 MySQL、Redis，连接商城专用库和 Redis ACL 账号。Web 默认监听开发机回环地址 `127.0.0.1:18180`，可通过 SSH 转发访问。接入 HTTPS 网关时设置 `MALL_COOKIE_SECURE=true`。
+
+将两个仓库对应提交构建好的 Linux 镜像填入 `MALL_API_IMAGE`、`MALL_WEB_IMAGE`。数据库、Redis 和现有网络的变量名见 Compose 文件。配置保存在服务器的 `config/dev.env` 中，文件权限设为 `0600`。首次在空库中创建员工时临时设置 `MALL_BOOTSTRAP_USERNAME` 和 `MALL_BOOTSTRAP_PASSWORD`，成功登录后移除并重新创建 API 容器。
+
+在发布目录使用开发库迁移账号执行下面的第一条命令，再使用商城运行账号启动服务。两步可以分别指定受限的环境文件。
+
+```sh
+docker compose --env-file ../../config/migrate.env -f compose.dev.yaml run --rm --no-deps mall-api migrate
+docker compose --env-file ../../config/dev.env -f compose.dev.yaml up -d --wait
+```
+
+## 双实例部署
+
+[compose.host.yaml](compose.host.yaml) 用于一台应用主机。A、B 各运行一份，相同 `MALL_API_IMAGE` 指向同一发布镜像摘要，两台连接同一私网 MySQL 和 Redis。各节点的 `MALL_NODE_IP` 指向本机私网地址。凭据由目标环境注入，Redis 默认 TLS。把实际网关来源的 IP/CIDR 注入 `MALL_TRUSTED_PROXY_CIDRS`，审计使用受信代理传递的客户端地址。缺省仅信任 IPv4 回环地址。网关转发配置在管理 Web 仓库的 `deploy/nginx.production.conf.example`。
+
+1. 在测试环境验证镜像与迁移。以迁移账号在发布环境运行一次 `docker compose -f compose.host.yaml run --rm --no-deps api migrate`。
+2. 从上游摘除 A，使用运行账号执行 `docker compose -f compose.host.yaml up -d --wait api`，验证 `/actuator/health/readiness` 和一个关键接口后恢复流量。
+3. 对 B 重复同一步骤。业务会话由 MySQL 共享，副本间可以接续请求。回退时逐台切回上一个兼容的镜像摘要；数据库变更须支持新旧版本短暂共存。
+
+首次向空库部署时，在一个应用节点注入 `MALL_BOOTSTRAP_USERNAME` 和高强度的 `MALL_BOOTSTRAP_PASSWORD`。引导账号只在空员工表上创建一次。完成首次登录和员工授权后，移除引导变量。应用节点使用同一套员工表与会话表。生产环境的域名、证书、代理来源、数据库连接和外部渠道仍需在目标环境验收。
+
+部署图中的 A、B 对应同一环境的两台主机。只有一台生产机时，多个进程可以支持逐个替换；整机容错需要第二台生产主机。开发环境拥有独立的数据库和凭据。
+
 ## 已确定技术基线
 
-- Java：Eclipse Temurin 25.0.5.1+2 LTS。
-- Spring Boot：4.1.3。
-- MySQL Server：8.4.13.1 LTS。
-- MyBatis-Plus：3.5.18.1，使用 Boot 4 专用 starter。
-- Maven：3.9.16。
-- Docker Engine：29.10.1；Compose：5.7.2。
+**2026-12-01** 生效，应用工程初始化采用以下版本。
 
-以上为 2026-11-26 架构方案基线，当前仓库尚未包含或运行这些应用依赖。首次工程初始化必须锁定依赖并完成 Java 25 / MySQL 的实际集成验证。
+## 后端依赖
+
+全体业务模块共用一个 Maven 根 POM，构建一个可执行 JAR。本地开发和 CI 使用同一 JDK，通过 Maven Wrapper 执行 `./mvnw verify`。
+
+| 直接选型 | 固定版本 | 工程约定 |
+|---|---|---|
+| Eclipse Temurin JDK | **25.0.5.1+2 LTS** | 编译目标 Java 25，构建与运行使用同一更新号 |
+| Spring Boot | **4.2.0** | 使用 `spring-boot-starter-parent`，统一管理 Starter 和打包插件 |
+| MyBatis-Plus | **3.5.19** | 使用 `mybatis-plus-spring-boot4-starter`，分页插件 `mybatis-plus-jsqlparser` 同版 |
+| springdoc-openapi | **3.2.1** | 使用 `springdoc-openapi-starter-webmvc-ui` 生成 OpenAPI 文档 |
+| Maven / Maven Wrapper | **3.9.16 / 3.3.4** | Wrapper 固定 Maven 分发版本 |
+| ArchUnit Core | **1.5.1** | 检查模块依赖与公开接口边界 |
+
+下表列出框架实际带入的核心依赖。由 Spring Boot BOM（依赖版本清单）管理的组件在业务 POM 中只声明依赖。MyBatis 系列跟随 MyBatis-Plus Starter 升级。[Boot 4.2.0 BOM](https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-dependencies/4.2.0/spring-boot-dependencies-4.2.0.pom) · [MyBatis-Plus Starter POM](https://repo.maven.apache.org/maven2/com/baomidou/mybatis-plus-spring-boot4-starter/3.5.19/mybatis-plus-spring-boot4-starter-3.5.19.pom)
+
+| 用途 | 解析版本 | 版本来源 |
+|---|---|---|
+| HTTP、鉴权、参数校验 | Spring Framework **7.1.0**、Spring Security **7.2.0**、内嵌 Tomcat **11.0.27**、Hibernate Validator **9.1.6.Final** | Boot BOM |
+| 持久层与 SQL 分页 | MyBatis **3.5.19**、MyBatis-Spring **4.1.0**、JSqlParser **5.4** | MyBatis-Plus |
+| JDBC 与连接池 | MySQL Connector/J **26.10.0**、HikariCP **7.1.0** | Boot BOM |
+| 数据库迁移 | Flyway Core 和 `flyway-mysql` 均为 **12.11.0** | Boot BOM |
+| 多实例会话 | Spring Session JDBC **4.2.0**，会话存于 MySQL | Boot BOM |
+| 商品缓存 | Spring Data Redis **4.2.0**、Lettuce **7.8.0.RELEASE** | Boot BOM |
+| JSON、日志、监控 | Jackson Core / Databind **3.1.8**、Logback **1.6.6**、Micrometer **1.18.0** | Boot BOM |
+| 单元与集成测试 | JUnit Jupiter **6.1.3**、Testcontainers MySQL **2.0.5** | Boot BOM |
+
+## 数据服务、部署与 CI
+
+| 组件 | 版本 | 用途 |
+|---|---|---|
+| MySQL Community Server | **8.4.13.1 LTS** | InnoDB 交易库，容器标签 `mysql:8.4.13.1` |
+| Redis Open Source | **8.2.11** | 多实例共享商品目录缓存，容器标签 `redis:8.2.11` |
+| Nginx Open Source | **1.30.8 Stable** | 管理 Web 静态文件、HTTPS 和后端负载均衡 |
+| Docker Engine / CLI / Compose 插件 | **29.10.1 / 29.10.1 / 5.8.1** | 两台主机分别用 Compose 运行同一版本的后端镜像 |
+| 应用主机 | **Ubuntu Server 24.04 LTS** | 部署时记录系统镜像及应用镜像摘要 |
+| GitHub Actions | **ubuntu-24.04**、`actions/checkout` **v7.0.1** | 现有仓库规范检查，Action 按提交 SHA 固定 |
+| 后端构建 CI | `actions/setup-java` **v6.3.0** | 编译、架构检查与集成测试 |
+
+## 集成验证范围
+
+独立验证工程已通过 Java 25 打包启动、Flyway 迁移、MyBatis-Plus 分页与事务回滚、Redis 读写和 OpenAPI 文档生成。同一会话先访问 A 实例再访问 B 实例，B 能读到 A 写入的状态。真实支付回调、生产网关和滚动发布留待业务环境验收。
+
+支付、对象存储、电子签约与物流的 SDK 版本在渠道接入时锁定。
 
 ## 开发协作
 
 先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)。使用功能分支提交 PR；远端只允许 Squash 合并，合并后自动删除源分支。
 
-当前检查为 `repository-policy`，仅检查仓库规范，不代表应用已编译或业务测试已通过。
-
-**分支保护尚未启用：GitHub 返回套餐限制，需要账号升级 GitHub Pro。** 目标保护配置已保存，启用方法见 CONTRIBUTING.md。不要把当前协作约定当成已经生效的服务端保护。
+GitHub 的 `main` 已启用分支保护。PR 需要另一位有写权限的同事批准，并通过 `repository-policy` 和 `backend-verify` 两项检查后才能合并。管理员同样受约束。详细规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 成员邀请
 
-所有者可以在[成员管理入口](https://github.com/ethan-jus/rigour-mall-backend/settings/access)选择 Add people，按 GitHub 用户名或邮箱定向邀请；对方接受后获得访问权限。该入口不是免邀请加入链接。
+所有者可以在[成员管理入口](https://github.com/ethan-jus/rigour-mall-backend/settings/access)选择 Add people，按 GitHub 用户名或邮箱定向邀请；对方接受后获得协作写入权限。公开代码无需邀请即可阅读，该入口不是免邀请获得写权限的链接。
 
-仓库为私有。未发布开源许可证，不代表授予公开使用或再分发权利。
+仓库为公开，代码、提交历史及 Actions 日志可被查看。未发布开源许可证，不代表授予任意使用或再分发权利。

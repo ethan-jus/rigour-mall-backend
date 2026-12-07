@@ -1,0 +1,42 @@
+name: rigour-mall-dev
+services:
+  mall-api:
+    image: ${MALL_API_IMAGE:?Set the backend release image}
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=60
+      MALL_DB_URL: ${MALL_DB_URL:?Set the development database URL}
+      MALL_DB_USER: ${MALL_DB_USER:?Set the development database user}
+      MALL_DB_PASSWORD: ${MALL_DB_PASSWORD:?Set the development database password}
+      MALL_REDIS_HOST: ${MALL_REDIS_HOST:?Set the development Redis host}
+      MALL_REDIS_PORT: ${MALL_REDIS_PORT:-6379}
+      SPRING_DATA_REDIS_USERNAME: ${MALL_REDIS_USER:?Set the Redis ACL user}
+      SPRING_DATA_REDIS_PASSWORD: ${MALL_REDIS_PASSWORD:?Set the Redis ACL password}
+      MALL_BOOTSTRAP_USERNAME: ${MALL_BOOTSTRAP_USERNAME:-}
+      MALL_BOOTSTRAP_PASSWORD: ${MALL_BOOTSTRAP_PASSWORD:-}
+      SERVER_SERVLET_SESSION_COOKIE_SECURE: ${MALL_COOKIE_SECURE:-false}
+    networks:
+      mall:
+        aliases: [api]
+      data: {}
+  mall-web:
+    image: ${MALL_WEB_IMAGE:?Set the Web release image}
+    restart: unless-stopped
+    depends_on:
+      mall-api:
+        condition: service_healthy
+    ports:
+      - "${MALL_WEB_BIND:-127.0.0.1}:${MALL_WEB_PORT:-18180}:80"
+    networks: [mall]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+networks:
+  mall: {}
+  data:
+    external: true
+    name: ${MALL_DEV_DATA_NETWORK:?Set the existing database network}
