@@ -62,6 +62,19 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 可从 [FAQ 公开接口](mall-support/src/main/java/com/rigour/mall/support/api/FaqDirectory.java)、[HTTP 控制器](mall-application/src/main/java/com/rigour/mall/web/admin/AdminFaqController.java)和[集成测试](mall-application/src/test/java/com/rigour/mall/FaqWorkflowTest.java)跟读一遍请求走向。员工账号、角色、菜单、审计和数据权限的接口与表结构见[后台菜单与权限](docs/architecture/后台菜单与权限.md)。
 
+## 共享开发环境部署
+
+[compose.dev.yaml](compose.dev.yaml) 运行管理 Web 和后端。后端使用开发机共享网络中的 MySQL、Redis，连接商城专用库和 Redis ACL 账号。Web 默认监听开发机回环地址 `127.0.0.1:18180`，可通过 SSH 转发访问。接入 HTTPS 网关时设置 `MALL_COOKIE_SECURE=true`。
+
+将两个仓库对应提交构建好的 Linux 镜像填入 `MALL_API_IMAGE`、`MALL_WEB_IMAGE`。数据库、Redis 和现有网络的变量名见 Compose 文件。配置保存在服务器的 `config/dev.env` 中，文件权限设为 `0600`。首次在空库中创建员工时临时设置 `MALL_BOOTSTRAP_USERNAME` 和 `MALL_BOOTSTRAP_PASSWORD`，成功登录后移除并重新创建 API 容器。
+
+在发布目录使用开发库迁移账号执行下面的第一条命令，再使用商城运行账号启动服务。两步可以分别指定受限的环境文件。
+
+```sh
+docker compose --env-file ../../config/migrate.env -f compose.dev.yaml run --rm --no-deps mall-api migrate
+docker compose --env-file ../../config/dev.env -f compose.dev.yaml up -d --wait
+```
+
 ## 双实例部署
 
 [compose.host.yaml](compose.host.yaml) 用于一台应用主机。A、B 各运行一份，相同 `MALL_API_IMAGE` 指向同一发布镜像摘要，两台连接同一私网 MySQL 和 Redis。各节点的 `MALL_NODE_IP` 指向本机私网地址。凭据由目标环境注入，Redis 默认 TLS。把实际网关来源的 IP/CIDR 注入 `MALL_TRUSTED_PROXY_CIDRS`，审计使用受信代理传递的客户端地址。缺省仅信任 IPv4 回环地址。网关转发配置在管理 Web 仓库的 `deploy/nginx.production.conf.example`。

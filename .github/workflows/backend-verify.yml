@@ -26,4 +26,6 @@ jobs:
           java-version: '25.0.5.1+2'
           cache: maven
       - name: Compile, test module boundaries and verify MySQL workflow
+        env:
+          MVNW_VERBOSE: 'true'
         run: ./mvnw -B -ntp verify
