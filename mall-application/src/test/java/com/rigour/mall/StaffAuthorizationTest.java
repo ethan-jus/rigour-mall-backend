@@ -53,6 +53,7 @@ class StaffAuthorizationTest {
         p.add("spring.datasource.password", mysql::getPassword);
         p.add("spring.data.redis.host", redis::getHost);
         p.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        p.add("mall.dev.username", () -> "developer");
         p.add("mall.dev.password", () -> BOOTSTRAP);
     }
 

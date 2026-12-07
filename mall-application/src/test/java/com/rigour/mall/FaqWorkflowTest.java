@@ -42,6 +42,7 @@ class FaqWorkflowTest {
         properties.add("spring.datasource.password", mysql::getPassword);
         properties.add("spring.data.redis.host", redis::getHost);
         properties.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        properties.add("mall.dev.username", () -> "test");
         properties.add("mall.dev.password", () -> PASSWORD);
     }
 
@@ -55,12 +56,12 @@ class FaqWorkflowTest {
     void staffPublishesAndWithdrawsFaqWithVersionAndSessionChecks() throws Exception {
         assertThat(get(FAQS).statusCode()).isEqualTo(401);
         assertThat(json.readTree(get("/actuator/health").body()).get("status").asString()).isEqualTo("UP");
-        String credentials = "username=developer&password=" + PASSWORD;
+        String credentials = "username=test&password=" + PASSWORD;
         assertThat(send(SESSION + "/login", "POST", "application/x-www-form-urlencoded", credentials, null)
                 .statusCode()).isEqualTo(403);
         assertThat(send(SESSION + "/login", "POST", "application/x-www-form-urlencoded", credentials, csrf())
                 .statusCode()).isEqualTo(204);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = 'developer'",
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = 'test'",
                 Integer.class)).isEqualTo(1);
 
         JsonNode token = csrf();

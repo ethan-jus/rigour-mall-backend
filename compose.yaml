@@ -32,6 +32,7 @@ services:
       MALL_DB_URL: jdbc:mysql://mysql:3306/rigour_mall
       MALL_DB_USER: mall
       MALL_DB_PASSWORD: ${MALL_DB_PASSWORD:?Run scripts/init-local.sh first}
+      MALL_DEV_USERNAME: ${MALL_DEV_USERNAME:-developer}
       MALL_DEV_PASSWORD: ${MALL_DEV_PASSWORD:?Run scripts/init-local.sh first}
       MALL_REDIS_HOST: redis
       MALL_REDIS_PORT: 6379

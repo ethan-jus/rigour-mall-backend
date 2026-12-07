@@ -18,7 +18,7 @@ docker compose up -d --build --wait
 curl -fsS http://127.0.0.1:8080/actuator/health
 ```
 
-两个仓库位于同一父目录时，可在这里执行 `docker compose -f compose.full.yaml up -d --build --wait`，同时启动[管理 Web](http://127.0.0.1:8180)。本地员工账号是 `developer`，密码取自本目录 `.env` 的 `MALL_DEV_PASSWORD`。首次使用空的本地库时引导创建该账号。修改密码后使用员工的新密码登录。
+两个仓库位于同一父目录时，可在这里执行 `docker compose -f compose.full.yaml up -d --build --wait`，同时启动[管理 Web](http://127.0.0.1:8180)。本地员工账号可通过本目录 `.env` 的 `MALL_DEV_USERNAME` 指定，默认使用 `developer`。初始密码取自同一文件的 `MALL_DEV_PASSWORD`。首次使用空的本地库时引导创建该账号。修改密码后使用员工的新密码登录。
 
 **IDEA 开发。** 打开根 [pom.xml](pom.xml)，选择下表中的 Temurin 25 作为项目 SDK。在刚使用完整容器环境后，先执行 `docker compose -f compose.full.yaml down` 释放端口。以下命令只启动数据服务，随后用同一套配置启动 JAR；IDEA 的 MallApplication 运行配置也可设置相同的环境变量。
 

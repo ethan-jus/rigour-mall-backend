@@ -39,7 +39,9 @@ class SecurityConfiguration {
     ApplicationRunner bootstrapStaff(Environment env, StaffPlatform staff) {
         return args -> {
             if (env.matchesProfiles("local"))
-                staff.bootstrap("developer", env.getRequiredProperty("mall.dev.password"));
+                staff.bootstrap(
+                        env.getProperty("mall.dev.username", "developer"),
+                        env.getRequiredProperty("mall.dev.password"));
             else if (env.containsProperty("MALL_BOOTSTRAP_USERNAME")
                     && !env.getProperty("MALL_BOOTSTRAP_USERNAME", "").isBlank())
                 staff.bootstrap(
