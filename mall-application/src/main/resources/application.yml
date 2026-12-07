@@ -2,6 +2,8 @@ spring:
   application:
     name: rigour-mall
   datasource:
+    hikari:
+      connection-init-sql: "SET time_zone = '+00:00'"
     url: ${MALL_DB_URL:jdbc:mysql://127.0.0.1:33306/rigour_mall}
     username: ${MALL_DB_USER:mall}
     password: ${MALL_DB_PASSWORD}

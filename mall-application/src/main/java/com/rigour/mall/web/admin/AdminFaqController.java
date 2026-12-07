@@ -1,12 +1,16 @@
 package com.rigour.mall.web.admin;
 
 import com.rigour.mall.support.api.FaqDirectory;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import org.springframework.transaction.annotation.Transactional;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -20,30 +24,41 @@ class AdminFaqController {
 
     private final FaqDirectory directory;
 
-    AdminFaqController(FaqDirectory directory) {
+    private final StaffPlatform staff;
+
+    AdminFaqController(FaqDirectory directory, StaffPlatform staff) {
+        this.staff = staff;
         this.directory = directory;
     }
 
     @GetMapping
+    @PreAuthorize("hasAuthority('customerService')")
     List<FaqDirectory.Faq> list() {
         return directory.forStaff();
     }
 
     @PostMapping
+    @PreAuthorize("hasAuthority('customerService.create')")
     @ResponseStatus(HttpStatus.CREATED)
-    FaqDirectory.Faq create(@Valid @RequestBody NewFaq request) {
+    @Transactional
+    FaqDirectory.Faq create(@RequestAttribute Actor actor, @Valid @RequestBody NewFaq request) {
         try {
-            return directory.create(request.question(), request.answer(), request.category());
+            var faq = directory.create(request.question(), request.answer(), request.category());
+            staff.record(actor,"客户服务","新增常见问题",faq.question(),true);
+            return faq;
         } catch (IllegalArgumentException badCategory) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, badCategory.getMessage(), badCategory);
         }
     }
 
     @PutMapping("/{id}/visibility")
+    @PreAuthorize("hasAuthority('customerService.visibility')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void setVisibility(@PathVariable String id, @Valid @RequestBody Visibility request) {
+    @Transactional
+    void setVisibility(@RequestAttribute Actor actor, @PathVariable String id, @Valid @RequestBody Visibility request) {
         if (!directory.setEnabled(id, request.version(), request.enabled())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "问题已更新或移除，请刷新后再操作");
         }
+        staff.record(actor,"客户服务",request.enabled()?"启用常见问题":"停用常见问题",id,true);
     }
 }
