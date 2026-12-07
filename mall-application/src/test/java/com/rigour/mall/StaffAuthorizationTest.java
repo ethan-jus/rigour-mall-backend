@@ -25,6 +25,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -155,6 +157,70 @@ class StaffAuthorizationTest {
                 List.of(code),
                 "units",
                 List.of(unit));
+    }
+
+    @Test
+    void prototypeBusinessPagesHaveDedicatedRoutesAndFollowRoleGrants() throws Exception {
+        var admin = new Browser();
+        admin.login("developer", BOOTSTRAP, 204);
+        var links = new HashMap<String, JsonNode>();
+        for (var menu : admin.read("session/me").get("menus")) {
+            if (!menu.get("permissionCode").isNull()) {
+                links.put(menu.get("permissionCode").asString(), menu);
+            }
+        }
+        for (String code :
+                List.of(
+                        "mallDataCenter",
+                        "users",
+                        "clubs",
+                        "suppliers",
+                        "categories",
+                        "products",
+                        "stockPlans",
+                        "arrivals",
+                        "onSale",
+                        "orders",
+                        "receivables",
+                        "payables",
+                        "invoicePending",
+                        "invoiceDone",
+                        "hawkUsers",
+                        "hawkClubs",
+                        "banners")) {
+            assertThat(links).containsKey(code);
+            assertThat(links.get(code).get("path").asString()).isEqualTo("/modules/" + code);
+            assertThat(links.get(code).get("viewKey").asString())
+                    .isEqualTo(Character.toUpperCase(code.charAt(0)) + code.substring(1));
+        }
+
+        var id =
+                admin.write(
+                                "POST",
+                                "system/accounts",
+                                account("menu-finance", "HQ", "FINANCE"),
+                                201)
+                        .get("id")
+                        .asString();
+        try {
+            var finance = new Browser();
+            finance.login("menu-finance", EMPLOYEE_PASSWORD, 204);
+            var session = finance.read("session/me");
+            var paths = new ArrayList<String>();
+            for (var menu : session.get("menus")) {
+                if (!menu.get("path").isNull()) paths.add(menu.get("path").asString());
+            }
+            assertThat(paths)
+                    .contains(
+                            "/modules/receivables",
+                            "/modules/payables",
+                            "/modules/invoicePending",
+                            "/modules/invoiceDone")
+                    .doesNotContain("/modules/orders", "/system/accounts");
+            assertThat(session.get("permissions").has("orders")).isFalse();
+        } finally {
+            admin.write("DELETE", "system/accounts/" + id + "?version=1", null, 204);
+        }
     }
 
     @Test
