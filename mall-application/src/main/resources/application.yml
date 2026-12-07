@@ -1,0 +1,34 @@
+spring:
+  application:
+    name: rigour-mall
+  datasource:
+    url: ${MALL_DB_URL:jdbc:mysql://127.0.0.1:33306/rigour_mall}
+    username: ${MALL_DB_USER:mall}
+    password: ${MALL_DB_PASSWORD}
+  data:
+    redis:
+      host: ${MALL_REDIS_HOST:127.0.0.1}
+      port: ${MALL_REDIS_PORT:36379}
+  session:
+    jdbc:
+      initialize-schema: never
+  flyway:
+    enabled: ${MALL_RUN_MIGRATIONS:false}
+server:
+  address: ${MALL_BIND_ADDRESS:127.0.0.1}
+  port: ${MALL_API_PORT:8080}
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+  endpoints:
+    web:
+      exposure:
+        include: health
+mybatis-plus:
+  global-config:
+    banner: false

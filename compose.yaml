@@ -1,0 +1,46 @@
+name: rigour-mall-local
+services:
+  mysql:
+    image: mysql:8.4.13.1
+    environment:
+      MYSQL_DATABASE: rigour_mall
+      MYSQL_USER: mall
+      MYSQL_PASSWORD: ${MALL_DB_PASSWORD:?Run scripts/init-local.sh first}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports:
+      - "127.0.0.1:${MALL_DB_PORT:-33306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u $$MYSQL_USER $$MYSQL_DATABASE -Nse 'SELECT 1'"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+  redis:
+    image: redis:8.2.11
+    ports:
+      - "127.0.0.1:${MALL_CACHE_PORT:-36379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  api:
+    build: .
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      MALL_DB_URL: jdbc:mysql://mysql:3306/rigour_mall
+      MALL_DB_USER: mall
+      MALL_DB_PASSWORD: ${MALL_DB_PASSWORD:?Run scripts/init-local.sh first}
+      MALL_DEV_PASSWORD: ${MALL_DEV_PASSWORD:?Run scripts/init-local.sh first}
+      MALL_REDIS_HOST: redis
+      MALL_REDIS_PORT: 6379
+    ports:
+      - "127.0.0.1:${MALL_API_PORT:-8080}:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+volumes:
+  mysql-data:

@@ -2,9 +2,75 @@
 
 负责商城后台及小程序所需的服务端能力，采用模块化单体、多实例部署。模块最终构建为一个可执行 JAR 与应用镜像，模块之间使用 Java API。
 
-本仓库已初始化协作规范与基础 CI，尚未创建应用工程或业务实现。
+本仓库是可直接用 IntelliJ IDEA 打开的 Maven 多模块工程。唯一启动类是 [MallApplication](mall-application/src/main/java/com/rigour/mall/MallApplication.java)。
+
+团队评审使用[四页开发架构图](docs/architecture/商城开发架构.pdf)，包含系统分层、双主机部署、模块协作及订单履约。需要调整模块边界时可编辑 [draw.io 图源](docs/architecture/商城开发架构.drawio)。
 
 关联仓库：[rigour-mall-admin-web](https://github.com/ethan-jus/rigour-mall-admin-web)。
+
+## 本地启动
+
+在后端仓库根目录执行以下命令。Docker 负责数据库、缓存和应用。开发凭据只在本机生成，重复初始化会保留现有值。
+
+```sh
+./scripts/init-local.sh
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8080/actuator/health
+```
+
+两个仓库位于同一父目录时，可在这里执行 `docker compose -f compose.full.yaml up -d --build --wait`，同时启动[管理 Web](http://127.0.0.1:8180)。本地员工账号是 `developer`，密码取自本目录 `.env` 的 `MALL_DEV_PASSWORD`。此账号只在 Spring 的 `local` 环境启用。
+
+**IDEA 开发。** 打开根 [pom.xml](pom.xml)，选择下表中的 Temurin 25 作为项目 SDK。在刚使用完整容器环境后，先执行 `docker compose -f compose.full.yaml down` 释放端口。以下命令只启动数据服务，随后用同一套配置启动 JAR；IDEA 的 MallApplication 运行配置也可设置相同的环境变量。
+
+```sh
+./scripts/init-local.sh
+docker compose up -d --wait mysql redis
+set -a
+. ./.env
+set +a
+./mvnw -pl mall-application -am package -DskipTests
+SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.jar
+```
+
+默认仅监听本机，后端 8080、MySQL 33306、Redis 36379。数据库迁移位于 [db/migration](mall-application/src/main/resources/db/migration)，本地启动自动执行。测试使用独立临时容器。Docker 运行时启动后，执行 `./mvnw verify` 即可编译、验证架构约束并跑完整 HTTP 集成测试。在使用 OrbStack 且 Testcontainers 未自动找到套接字的 Mac 上，可为此命令设置 `DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"` 与 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`。
+
+## 模块与首条可运行链路
+
+| 模块 | 开发责任 |
+|---|---|
+| mall-application | HTTP 入口、安全、用例编排、迁移脚本、集成和架构测试，打可执行 JAR |
+| mall-foundation | 模块共享的技术类型 |
+| mall-identity / mall-customer | 员工与会员身份、数据范围 / 俱乐部、成员与负责人授权 |
+| mall-catalog / mall-trade | 商品、SKU、价格规则 / 下单、报价快照、签收与订单状态 |
+| mall-credit / mall-contract | 额度、预占与账期 / 合同版本、签署与生效 |
+| mall-supply | 采购、验收、库存、调拨、出库、发货批次 |
+| mall-finance / mall-aftersale | 支付、核销、发票、应收应付 / 退换申请与结果 |
+| mall-support | 客服工单与知识库，包含可运行的 FAQ 实现 |
+| mall-operations / mall-hawk | 首页内容、运营查询 / 设备、续租和报修 |
+
+跨模块用例由 mall-application 调用各模块的 `api` 包。模块私有的 Mapper 和数据库实现放在本模块 `internal` 包中。业务域之间没有直接 Maven 依赖。本期 FAQ 是供业务开发参照的一条实际链路，其他业务域已建立独立 Maven 模块及其入口包。
+
+| 路径 | 行为 |
+|---|---|
+| `GET /api/admin/v1/session/csrf` | 返回请求头名和令牌。客户端在登录及每次写入前获取当前会话的令牌 |
+| `POST /api/admin/v1/session/login`、`POST /api/admin/v1/session/logout` | 表单登录与退出，后台会话保存在 MySQL |
+| `GET /api/admin/v1/support/faqs`、`POST /api/admin/v1/support/faqs` | 有客服管理权限的员工查询、新增普通 FAQ |
+| `PUT /api/admin/v1/support/faqs/{id}/visibility` | 提交 `version` 和 `enabled`，旧版本返回 409 |
+| `GET /api/mini/v1/support/faqs` | 公开的已启用 FAQ，只返回分类、问题和回答 |
+
+可从 [FAQ 公开接口](mall-support/src/main/java/com/rigour/mall/support/api/FaqDirectory.java)、[HTTP 控制器](mall-application/src/main/java/com/rigour/mall/web/admin/AdminFaqController.java)和[集成测试](mall-application/src/test/java/com/rigour/mall/FaqWorkflowTest.java)跟读一遍请求走向。员工身份系统和真实支付渠道在后续接入。
+
+## 双实例部署
+
+[compose.host.yaml](compose.host.yaml) 用于一台应用主机。A、B 各运行一份，相同 `MALL_API_IMAGE` 指向同一发布镜像摘要，两台连接同一私网 MySQL 和 Redis。各节点的 `MALL_NODE_IP` 指向本机私网地址。凭据由目标环境注入，Redis 默认 TLS。网关转发配置在管理 Web 仓库的 `deploy/nginx.production.conf.example`。
+
+1. 在测试环境验证镜像与迁移。以迁移账号在发布环境运行一次 `docker compose -f compose.host.yaml run --rm --no-deps api migrate`。
+2. 从上游摘除 A，使用运行账号执行 `docker compose -f compose.host.yaml up -d --wait api`，验证 `/actuator/health/readiness` 和一个关键接口后恢复流量。
+3. 对 B 重复同一步骤。业务会话由 MySQL 共享，副本间可以接续请求。回退时逐台切回上一个兼容的镜像摘要；数据库变更须支持新旧版本短暂共存。
+
+当前生产模板只提供运行及部署入口。员工登录、网关域名证书、MySQL/Redis 私网连接及外部渠道需要在目标环境验收。
+
+部署图中的 A、B 对应同一环境的两台主机。只有一台生产机时，多个进程可以支持逐个替换；整机容错需要第二台生产主机。开发环境拥有独立的数据库和凭据。
 
 ## 已确定技术基线
 
@@ -46,7 +112,7 @@
 | Docker Engine / CLI / Compose 插件 | **29.10.1 / 29.10.1 / 5.8.1** | 两台主机分别用 Compose 运行同一版本的后端镜像 |
 | 应用主机 | **Ubuntu Server 24.04 LTS** | 部署时记录系统镜像及应用镜像摘要 |
 | GitHub Actions | **ubuntu-24.04**、`actions/checkout` **v7.0.1** | 现有仓库规范检查，Action 按提交 SHA 固定 |
-| 后端构建 CI | `actions/setup-java` **v6.3.0** | 应用工程初始化时配置 Temurin 与 Maven 构建 |
+| 后端构建 CI | `actions/setup-java` **v6.3.0** | 编译、架构检查与集成测试 |
 
 ## 集成验证范围
 
@@ -58,7 +124,7 @@
 
 先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)。使用功能分支提交 PR；远端只允许 Squash 合并，合并后自动删除源分支。
 
-当前检查为 `repository-policy`，仅检查仓库规范，不代表应用已编译或业务测试已通过。
+本分支已增加 `backend-verify`。首次工程 PR 在 GitHub 运行通过后，维护者将其与现有 `repository-policy` 一起加入 main 必需检查。
 
 **仓库已公开，main 分支保护已启用。** 所有变更必须通过 PR，由另一位有写权限的同事批准，且 GitHub Actions 的 `repository-policy` 检查通过后才能合并；管理员同样受约束。详细规则见 CONTRIBUTING.md。
 
