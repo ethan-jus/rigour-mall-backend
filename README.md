@@ -6,6 +6,10 @@
 
 关联仓库：[rigour-mall-admin-web](https://github.com/ethan-jus/rigour-mall-admin-web)。
 
+## 一期评审资料
+
+[一期商城评审合辑（2026-12-04）](docs/architecture/一期商城评审合辑.html) 收录业务流程图、状态流转图和数据库 ER 图，并列出已确认规则和实施前待核实事项。下载 HTML 后用浏览器打开，即可在合辑内切换查看。
+
 ## 已确定技术基线
 
 - Java：Eclipse Temurin 25.0.5.1+2 LTS。
