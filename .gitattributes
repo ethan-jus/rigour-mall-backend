@@ -6,3 +6,4 @@
 *.jpeg binary
 *.pdf binary
 *.docx binary
+docs/architecture/一期商城评审合辑.html -text whitespace=trailing-space,space-before-tab,cr-at-eol
