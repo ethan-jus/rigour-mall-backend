@@ -43,10 +43,8 @@ class SystemController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void password(
             @RequestAttribute Actor actor,
-            @RequestBody PasswordRequest body,
-            HttpServletRequest request) {
+            @RequestBody PasswordRequest body) {
         staff.password(actor, body.oldPassword(), body.newPassword());
-        request.getSession().invalidate();
     }
 
     @GetMapping("/system/accounts")
@@ -69,7 +67,6 @@ class SystemController {
 
     @GetMapping("/system/accounts/export")
     @PreAuthorize("hasAuthority('accounts.export')")
-    @Transactional
     void exportAccounts(
             @RequestAttribute Actor actor,
             @RequestParam(defaultValue = "") String keyword,

@@ -1,0 +1,167 @@
+package com.rigour.mall.config;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.identity.api.StaffPlatform;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolationException;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * 全应用统一异常处理，所有控制器错误统一返回 RFC 9457 ProblemDetail（application/problem+json）。
+ */
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    public record FieldViolation(String field, String code, String message) {}
+
+    private final StaffPlatform staff;
+
+    public GlobalExceptionHandler(StaffPlatform staff) {
+        this.staff = staff;
+    }
+
+    @ExceptionHandler(BizException.class)
+    public ResponseEntity<ProblemDetail> handleBiz(BizException ex, HttpServletRequest req) {
+        recordAuditIfStaff(req, ex.getMessage());
+        return problem(ex.httpStatus(), ex.errorCode().name(), ex.getMessage(), null);
+    }
+
+    @ExceptionHandler(StaffPlatform.Problem.class)
+    public ResponseEntity<ProblemDetail> handleStaffProblem(
+            StaffPlatform.Problem ex, HttpServletRequest req) {
+        recordAuditIfStaff(req, ex.getMessage());
+        String code = mapStatusToCode(ex.status());
+        return problem(ex.status(), code, ex.getMessage(), null);
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException ex) {
+        List<FieldViolation> errors = ex.getBindingResult().getFieldErrors().stream()
+                .map(this::toViolation)
+                .toList();
+        return problem(
+                HttpStatus.BAD_REQUEST.value(),
+                ErrorCode.VALIDATION_FAILED.name(),
+                "请求参数校验未通过",
+                errors);
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ProblemDetail> handleConstraint(ConstraintViolationException ex) {
+        List<FieldViolation> errors = ex.getConstraintViolations().stream()
+                .map(v -> new FieldViolation(
+                        v.getPropertyPath().toString(),
+                        ErrorCode.VALIDATION_FAILED.name(),
+                        v.getMessage()))
+                .toList();
+        return problem(
+                HttpStatus.BAD_REQUEST.value(),
+                ErrorCode.VALIDATION_FAILED.name(),
+                "请求参数校验未通过",
+                errors);
+    }
+
+    @ExceptionHandler({
+            HttpMessageNotReadableException.class,
+            MissingServletRequestParameterException.class,
+            MethodArgumentTypeMismatchException.class,
+            IllegalArgumentException.class
+    })
+    public ResponseEntity<ProblemDetail> handleBadRequest(Exception ex) {
+        return problem(
+                HttpStatus.BAD_REQUEST.value(),
+                ErrorCode.INVALID_PARAMETER.name(),
+                "请求参数格式错误或缺少必填项",
+                null);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ProblemDetail> handleDataIntegrity(HttpServletRequest req) {
+        String msg = "名称、编码或路径重复，或记录仍被其他数据使用";
+        recordAuditIfStaff(req, msg);
+        return problem(HttpStatus.CONFLICT.value(), ErrorCode.DUPLICATE_RESOURCE.name(), msg, null);
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ProblemDetail> handleAccessDenied(HttpServletRequest req) {
+        recordAuditIfStaff(req, "权限不足");
+        return problem(HttpStatus.FORBIDDEN.value(), ErrorCode.FORBIDDEN.name(), "无权执行此操作", null);
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ProblemDetail> handleResponseStatus(ResponseStatusException ex) {
+        int status = ex.getStatusCode().value();
+        String detail = ex.getReason() != null ? ex.getReason() : HttpStatus.valueOf(status).getReasonPhrase();
+        return problem(status, mapStatusToCode(status), detail, null);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex, HttpServletRequest req) {
+        log.error("Unhandled exception on {} {}", req.getMethod(), req.getRequestURI(), ex);
+        return problem(
+                HttpStatus.INTERNAL_SERVER_ERROR.value(),
+                ErrorCode.INTERNAL_ERROR.name(),
+                "服务暂时不可用，请稍后重试",
+                null);
+    }
+
+    private FieldViolation toViolation(FieldError err) {
+        String code = err.getCode() != null ? err.getCode().toUpperCase() : "INVALID";
+        String msg = err.getDefaultMessage() != null ? err.getDefaultMessage() : "字段不合法";
+        return new FieldViolation(err.getField(), code, msg);
+    }
+
+    private ResponseEntity<ProblemDetail> problem(
+            int status, String code, String detail, List<FieldViolation> errors) {
+        ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(status), detail);
+        body.setProperty("code", code);
+        if (errors != null && !errors.isEmpty()) {
+            body.setProperty("errors", errors);
+        }
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(body);
+    }
+
+    private void recordAuditIfStaff(HttpServletRequest req, String message) {
+        if (req.getAttribute("actor") instanceof StaffPlatform.Actor actor) {
+            staff.record(
+                    actor,
+                    "系统请求",
+                    "操作失败",
+                    req.getMethod() + " " + req.getRequestURI() + " · " + message,
+                    false);
+        }
+    }
+
+    private String mapStatusToCode(int status) {
+        return switch (status) {
+            case 400 -> ErrorCode.INVALID_PARAMETER.name();
+            case 401 -> ErrorCode.UNAUTHENTICATED.name();
+            case 403 -> ErrorCode.FORBIDDEN.name();
+            case 404 -> ErrorCode.NOT_FOUND.name();
+            case 409 -> ErrorCode.STATE_CONFLICT.name();
+            case 429 -> ErrorCode.RATE_LIMITED.name();
+            default -> ErrorCode.INTERNAL_ERROR.name();
+        };
+    }
+}

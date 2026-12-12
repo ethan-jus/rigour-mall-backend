@@ -11,11 +11,14 @@ spring:
     redis:
       host: ${MALL_REDIS_HOST:127.0.0.1}
       port: ${MALL_REDIS_PORT:36379}
-  session:
-    jdbc:
-      initialize-schema: never
   flyway:
     enabled: ${MALL_RUN_MIGRATIONS:false}
+mall:
+  id:
+    node-id: ${MALL_ID_NODE_ID:-1}
+  auth:
+    admin-token-ttl-hours: ${MALL_ADMIN_TOKEN_TTL_HOURS:12}
+    mini-token-ttl-days: ${MALL_MINI_TOKEN_TTL_DAYS:7}
 server:
   address: ${MALL_BIND_ADDRESS:127.0.0.1}
   port: ${MALL_API_PORT:8080}

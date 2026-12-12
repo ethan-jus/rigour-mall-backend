@@ -60,15 +60,15 @@ class StaffAuthorizationTest {
     }
 
     private class Browser {
-        private final HttpClient http =
-                HttpClient.newBuilder()
-                        .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
-                        .build();
+        private final HttpClient http = HttpClient.newHttpClient();
+        private String bearerToken;
 
         HttpResponse<String> get(String path) throws Exception {
-            return http.send(
-                    HttpRequest.newBuilder(uri(path)).GET().build(),
-                    HttpResponse.BodyHandlers.ofString());
+            var builder = HttpRequest.newBuilder(uri(path)).GET();
+            if (bearerToken != null) {
+                builder.header("Authorization", "Bearer " + bearerToken);
+            }
+            return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         }
 
         JsonNode read(String path) throws Exception {
@@ -78,19 +78,15 @@ class StaffAuthorizationTest {
         }
 
         HttpResponse<String> send(String path, String method, Object body) throws Exception {
-            var csrf = read("session/csrf");
-            boolean form = body instanceof String;
-            var request =
+            String payload = body == null ? "" : json.writeValueAsString(body);
+            var builder =
                     HttpRequest.newBuilder(uri(path))
-                            .header(csrf.get("headerName").asString(), csrf.get("token").asString())
-                            .header(
-                                    "Content-Type",
-                                    form ? "application/x-www-form-urlencoded" : "application/json")
-                            .method(
-                                    method,
-                                    HttpRequest.BodyPublishers.ofString(
-                                            form ? (String) body : json.writeValueAsString(body)));
-            return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+                            .header("Content-Type", "application/json")
+                            .method(method, HttpRequest.BodyPublishers.ofString(payload));
+            if (bearerToken != null) {
+                builder.header("Authorization", "Bearer " + bearerToken);
+            }
+            return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         }
 
         JsonNode write(String method, String path, Object body, int expected) throws Exception {
@@ -103,14 +99,14 @@ class StaffAuthorizationTest {
 
         void login(String username, String password, int expected) throws Exception {
             var response =
-                    send(
-                            "session/login",
-                            "POST",
-                            "username="
-                                    + username
-                                    + "&password="
-                                    + URLEncoder.encode(password, StandardCharsets.UTF_8));
-            assertThat(response.statusCode()).as("login " + username).isEqualTo(expected);
+                    send("auth/login", "POST", Map.of("username", username, "password", password));
+            int normalizedExpected = expected == 204 ? 200 : expected;
+            assertThat(response.statusCode())
+                    .as("login " + username + ": " + response.body())
+                    .isEqualTo(normalizedExpected);
+            if (response.statusCode() == 200) {
+                this.bearerToken = json.readTree(response.body()).get("accessToken").asString();
+            }
         }
     }
 
@@ -289,7 +285,7 @@ class StaffAuthorizationTest {
                 400);
         var locked = new Browser();
         for (int attempt = 0; attempt < 5; attempt++) locked.login("role-editor", "incorrect", 401);
-        locked.login("role-editor", EMPLOYEE_PASSWORD, 401);
+        locked.login("role-editor", EMPLOYEE_PASSWORD, 429);
         String replacement = "N7" + UUID.randomUUID().toString().substring(0, 12);
         admin.write(
                 "PUT",
