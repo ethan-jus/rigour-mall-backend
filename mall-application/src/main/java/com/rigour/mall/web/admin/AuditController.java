@@ -6,7 +6,6 @@ import com.rigour.mall.identity.api.StaffPlatform.*;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
@@ -43,7 +42,6 @@ class AuditController {
 
     @GetMapping("/export")
     @PreAuthorize("hasAuthority('logs.export')")
-    @Transactional
     void export(
             @RequestAttribute Actor actor,
             @RequestParam(defaultValue = "") String keyword,

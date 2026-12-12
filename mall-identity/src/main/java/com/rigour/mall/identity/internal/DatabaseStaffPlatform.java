@@ -1,5 +1,6 @@
 package com.rigour.mall.identity.internal;
 
+import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.identity.api.StaffPlatform;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -18,13 +19,19 @@ class DatabaseStaffPlatform implements StaffPlatform {
     private final NavigationMapper nav;
     private final AuditMapper audit;
     private final PasswordEncoder encoder;
+    private final IdGenerator idGenerator;
 
     DatabaseStaffPlatform(
-            IdentityMapper db, NavigationMapper nav, AuditMapper audit, PasswordEncoder encoder) {
+            IdentityMapper db,
+            NavigationMapper nav,
+            AuditMapper audit,
+            PasswordEncoder encoder,
+            IdGenerator idGenerator) {
         this.db = db;
         this.nav = nav;
         this.audit = audit;
         this.encoder = encoder;
+        this.idGenerator = idGenerator;
     }
 
     private NavigationTree tree() {
@@ -45,6 +52,11 @@ class DatabaseStaffPlatform implements StaffPlatform {
 
     private static void changed(int count) {
         if (count != 1) throw new Problem(409, "记录已被其他同事修改，请刷新后重试");
+    }
+
+    private static String statusOf(Boolean enabled) {
+        if (enabled == null) return null;
+        return enabled ? "ENABLED" : "DISABLED";
     }
 
     private String hash(String value) {
@@ -95,10 +107,13 @@ class DatabaseStaffPlatform implements StaffPlatform {
     public void bootstrap(String login, String password) {
         db.lockAdministration();
         if (db.countAllAccounts() != 0) return;
-        String id = UUID.randomUUID().toString();
-        db.insertAccount(id, loginName(login), "系统管理员", "", hash(password));
+        long id = idGenerator.nextId();
+        db.insertAccount(id, loginName(login), "系统管理员", null, hash(password));
         db.bindRole(id, ROOT);
-        db.bindUnit(id, "HQ");
+        Long hqId = db.unitIdByCode("HQ");
+        if (hqId != null) {
+            db.bindUnit(id, hqId);
+        }
     }
 
     @Override
@@ -111,6 +126,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
         var login = db.credentials(username);
         if (login == null || !login.enabled()) return null;
         var row = db.account(login.id());
+        if (row == null) return null;
         var roles = db.activeRoles(row.id());
         boolean root = roles.stream().anyMatch(r -> ROOT.equals(r.code()));
         var permissions =
@@ -146,15 +162,17 @@ class DatabaseStaffPlatform implements StaffPlatform {
         if (success) db.loginSuccess(username);
         else db.loginFailure(username);
         var login = db.credentials(username);
-        String id = login == null ? null : login.id();
+        Long actorId = login == null ? null : login.id();
         String roleNames =
-                id == null
+                actorId == null
                         ? ""
-                        : db.activeRoles(id).stream()
+                        : db.activeRoles(actorId).stream()
                                 .map(RoleRef::name)
                                 .collect(Collectors.joining("、"));
+        long auditId = idGenerator.nextId();
         audit.insert(
-                id,
+                auditId,
+                actorId,
                 username,
                 roleNames,
                 "登录安全",
@@ -163,7 +181,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
                 success ? "SUCCESS" : "FAILURE",
                 ip,
                 null);
-        if (id != null) audit.snapshotUnits(id);
+        if (actorId != null) audit.snapshotUnits(auditId, actorId);
     }
 
     @Override
@@ -179,7 +197,9 @@ class DatabaseStaffPlatform implements StaffPlatform {
             boolean success,
             String details) {
         var a = actor.access();
+        long auditId = idGenerator.nextId();
         audit.insert(
+                auditId,
                 a.id(),
                 a.name(),
                 a.roles().stream().map(RoleRef::name).collect(Collectors.joining("、")),
@@ -189,7 +209,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
                 success ? "SUCCESS" : "FAILURE",
                 actor.ip(),
                 details);
-        audit.snapshotUnits(a.id());
+        audit.snapshotUnits(auditId, a.id());
     }
 
     @Override
@@ -205,9 +225,9 @@ class DatabaseStaffPlatform implements StaffPlatform {
     }
 
     private static boolean inScope(
-            Access access, Scope scope, String owner, Collection<String> units) {
+            Access access, Scope scope, long owner, Collection<Long> units) {
         return scope == Scope.ALL
-                || access.id().equals(owner)
+                || access.id() == owner
                 || (scope == Scope.UNIT && !Collections.disjoint(access.units(), units));
     }
 
@@ -228,7 +248,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
                                 Collectors.groupingBy(
                                         IdentityMapper.MemberUnit::accountId,
                                         Collectors.mapping(
-                                                u -> new Unit(u.id(), u.name(), u.kind()),
+                                                u -> new Unit(u.id(), u.code(), u.name(), u.kind()),
                                                 Collectors.toList())));
         var policy =
                 access.root()
@@ -267,12 +287,13 @@ class DatabaseStaffPlatform implements StaffPlatform {
             int size) {
         pageBounds(page, size);
         String scope = access.scope(permission).name();
+        String status = statusOf(enabled);
         var rows =
                 db.accounts(
-                        access.id(), scope, keyword, role, enabled, size, (long) (page - 1) * size);
+                        access.id(), scope, keyword, role, status, size, (long) (page - 1) * size);
         return new Page<>(
                 enrich(access, rows),
-                db.countAccounts(access.id(), scope, keyword, role, enabled),
+                db.countAccounts(access.id(), scope, keyword, role, status),
                 page,
                 size);
     }
@@ -281,7 +302,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
     public AccountSummary accountSummary(Access a) {
         String scope = a.scope("accounts").name();
         long total = db.countAccounts(a.id(), scope, "", "", null);
-        long enabled = db.countAccounts(a.id(), scope, "", "", true);
+        long enabled = db.countAccounts(a.id(), scope, "", "", "ENABLED");
         return new AccountSummary(
                 total,
                 enabled,
@@ -295,7 +316,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
                 a.id(), a.scope("logs").name(), new AuditQuery("", "", "", null, 1, 20));
     }
 
-    private Account target(Access a, String permission, String id) {
+    private Account target(Access a, String permission, long id) {
         Scope scope = a.scope(permission);
         var row = db.account(id);
         if (row == null || !inScope(a, scope, id, db.unitIds(id)))
@@ -304,7 +325,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
     }
 
     @Override
-    public Account account(Access a, String id) {
+    public Account account(Access a, long id) {
         return target(a, "accounts", id);
     }
 
@@ -341,7 +362,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
                                                 >= g.scope().ordinal());
     }
 
-    private void checkAssignments(Access a, AccountInput p, String permission, String targetId) {
+    private void checkAssignments(Access a, AccountInput p, String permission, long targetId) {
         if (p.roles() == null || p.roles().isEmpty() || p.units() == null)
             throw new Problem(400, "请指定角色及所属范围");
         var roles = allRoles().stream().collect(Collectors.toMap(Role::code, Function.identity()));
@@ -365,7 +386,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
             require(a.units().containsAll(p.units()), "不能向其他组织转授权");
     }
 
-    private void bind(String id, AccountInput p) {
+    private void bind(long id, AccountInput p) {
         db.clearRoles(id);
         db.clearUnits(id);
         p.roles().forEach(r -> db.bindRole(id, r));
@@ -373,15 +394,15 @@ class DatabaseStaffPlatform implements StaffPlatform {
     }
 
     private static String phone(String phone) {
-        if (phone == null || phone.isBlank()) return "";
+        if (phone == null || phone.isBlank()) return null;
         if (!phone.matches("[+0-9 ()-]{5,24}")) throw new Problem(400, "联系电话格式不正确");
         return phone.strip();
     }
 
     @Override
-    public String createAccount(Actor actor, AccountInput p) {
+    public long createAccount(Actor actor, AccountInput p) {
         actor = writer(actor, "accounts.create");
-        String id = UUID.randomUUID().toString();
+        long id = idGenerator.nextId();
         checkAssignments(actor.access(), p, "accounts.create", id);
         db.insertAccount(
                 id,
@@ -395,8 +416,8 @@ class DatabaseStaffPlatform implements StaffPlatform {
     }
 
     private Set<String> accountActions(
-            Access a, String id, List<RoleRef> roles, List<Unit> units, Map<String, Role> policy) {
-        if (a.id().equals(id)) return Set.of();
+            Access a, long id, List<RoleRef> roles, List<Unit> units, Map<String, Role> policy) {
+        if (a.id() == id) return Set.of();
         var outside = !a.units().containsAll(units.stream().map(Unit::id).toList());
         if (!a.root()) {
             var assigned = roles.stream().map(r -> policy.get(r.code())).toList();
@@ -418,14 +439,14 @@ class DatabaseStaffPlatform implements StaffPlatform {
         return Set.copyOf(result);
     }
 
-    private Account manageable(Access a, String permission, String id) {
+    private Account manageable(Access a, String permission, long id) {
         Account target = target(a, permission, id);
         require(target.actions().contains(permission), "不能管理本人、授权更高或含其他组织的账号");
         return target;
     }
 
     @Override
-    public void editAccount(Actor actor, String id, AccountInput p) {
+    public void editAccount(Actor actor, long id, AccountInput p) {
         actor = writer(actor, "accounts.edit");
         var target = manageable(actor.access(), "accounts.edit", id);
         checkAssignments(actor.access(), p, "accounts.edit", id);
@@ -456,15 +477,15 @@ class DatabaseStaffPlatform implements StaffPlatform {
     }
 
     @Override
-    public void accountStatus(Actor actor, String id, long version, boolean enabled) {
+    public void accountStatus(Actor actor, long id, long version, boolean enabled) {
         actor = writer(actor, "accounts.status");
         var target = manageable(actor.access(), "accounts.status", id);
-        changed(db.status(id, version, enabled));
+        changed(db.status(id, version, enabled ? "ENABLED" : "DISABLED"));
         record(actor, "账号管理", enabled ? "启用账号" : "停用账号", target.username(), true);
     }
 
     @Override
-    public void resetPassword(Actor actor, String id, long version, String password) {
+    public void resetPassword(Actor actor, long id, long version, String password) {
         actor = writer(actor, "accounts.reset");
         var target = manageable(actor.access(), "accounts.reset", id);
         changed(db.password(id, version, staffPassword(password)));
@@ -472,7 +493,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
     }
 
     @Override
-    public void deleteAccount(Actor actor, String id, long version) {
+    public void deleteAccount(Actor actor, long id, long version) {
         actor = writer(actor, "accounts.delete");
         var target = manageable(actor.access(), "accounts.delete", id);
         changed(db.deleteAccount(id, version));
@@ -506,7 +527,8 @@ class DatabaseStaffPlatform implements StaffPlatform {
         global(actor.access(), "accounts.units");
         if (!Set.of("DEPARTMENT", "WAREHOUSE").contains(kind == null ? "" : kind))
             throw new Problem(400, "无效的组织类型");
-        var unit = new Unit(UUID.randomUUID().toString(), text(name, 80, "组织名称"), kind);
+        long id = idGenerator.nextId();
+        var unit = new Unit(id, "UNIT_" + id, text(name, 80, "组织名称"), kind);
         db.insertUnit(unit);
         record(actor, "账号管理", "新增授权组织", unit.name(), true);
         return unit;
@@ -524,9 +546,9 @@ class DatabaseStaffPlatform implements StaffPlatform {
     }
 
     @Override
-    public Unit warehouse(Access a, String id) {
+    public Unit warehouse(Access a, long id) {
         return warehouses(a, "warehouseDetail").stream()
-                .filter(u -> u.id().equals(id))
+                .filter(u -> u.id() == id)
                 .findFirst()
                 .orElseThrow(() -> new Problem(404, "仓库不存在或不在授权范围内"));
     }
@@ -582,14 +604,15 @@ class DatabaseStaffPlatform implements StaffPlatform {
         }
         require(delegable(a, newRole), "不能授予超过自身权限或数据范围的授权");
         String previous = "无";
-        if (code == null) db.insertRole(key, name, input.enabled());
-        else {
+        if (code == null) {
+            db.insertRole(idGenerator.nextId(), key, name, input.enabled());
+        } else {
             Role old = checkRoleTarget(a, key);
             previous = describe(old);
             if (old.builtin() && (!old.name().equals(name) || !input.enabled()))
                 throw new Problem(400, "内置角色名称和启用状态固定");
             if (!a.root())
-                for (String id : db.members(key))
+                for (Long id : db.members(key))
                     require(
                             a.units().containsAll(db.unitIds(id))
                                     || grants.stream()
@@ -651,12 +674,12 @@ class DatabaseStaffPlatform implements StaffPlatform {
     }
 
     @Override
-    public String saveMenu(Actor actor, String id, MenuInput p) {
+    public long saveMenu(Actor actor, Long id, MenuInput p) {
         String op = id == null ? "menus.create" : "menus.edit";
         actor = writer(actor, op);
         global(actor.access(), op);
         var before = nav.menus();
-        var key = id == null ? UUID.randomUUID().toString() : id;
+        long key = id == null ? idGenerator.nextId() : id;
         String source = p.sourceType() == null ? "STATIC" : p.sourceType();
         if (!Set.of("STATIC", "WAREHOUSES").contains(source)) throw new Problem(400, "无效菜单来源");
         String icon = p.icon() == null ? "" : p.icon();
@@ -685,7 +708,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
                 true,
                 "变更前 "
                         + before.stream()
-                                .filter(m -> m.id().equals(key))
+                                .filter(m -> m.id() == key)
                                 .findFirst()
                                 .map(Object::toString)
                                 .orElse("无")
@@ -701,14 +724,14 @@ class DatabaseStaffPlatform implements StaffPlatform {
     }
 
     @Override
-    public void deleteMenu(Actor actor, String id, long version) {
+    public void deleteMenu(Actor actor, long id, long version) {
         actor = writer(actor, "menus.delete");
         global(actor.access(), "menus.delete");
-        if (nav.menus().stream().anyMatch(m -> id.equals(m.parentId())))
+        if (nav.menus().stream().anyMatch(m -> Long.valueOf(id).equals(m.parentId())))
             throw new Problem(409, "请先移走下级菜单");
         changed(nav.delete(id, version));
         checkRecovery();
-        record(actor, "菜单管理", "删除菜单", id, true);
+        record(actor, "菜单管理", "删除菜单", Long.toString(id), true);
     }
 
     @Override

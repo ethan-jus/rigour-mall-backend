@@ -55,20 +55,21 @@ class StaffAuthorizationTest {
         p.add("spring.datasource.password", mysql::getPassword);
         p.add("spring.data.redis.host", redis::getHost);
         p.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        p.add("spring.flyway.enabled", () -> "true");
         p.add("mall.dev.username", () -> "developer");
         p.add("mall.dev.password", () -> BOOTSTRAP);
     }
 
     private class Browser {
-        private final HttpClient http =
-                HttpClient.newBuilder()
-                        .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
-                        .build();
+        private final HttpClient http = HttpClient.newHttpClient();
+        private String bearerToken;
 
         HttpResponse<String> get(String path) throws Exception {
-            return http.send(
-                    HttpRequest.newBuilder(uri(path)).GET().build(),
-                    HttpResponse.BodyHandlers.ofString());
+            var builder = HttpRequest.newBuilder(uri(path)).GET();
+            if (bearerToken != null) {
+                builder.header("Authorization", "Bearer " + bearerToken);
+            }
+            return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         }
 
         JsonNode read(String path) throws Exception {
@@ -78,19 +79,15 @@ class StaffAuthorizationTest {
         }
 
         HttpResponse<String> send(String path, String method, Object body) throws Exception {
-            var csrf = read("session/csrf");
-            boolean form = body instanceof String;
-            var request =
+            String payload = body == null ? "" : json.writeValueAsString(body);
+            var builder =
                     HttpRequest.newBuilder(uri(path))
-                            .header(csrf.get("headerName").asString(), csrf.get("token").asString())
-                            .header(
-                                    "Content-Type",
-                                    form ? "application/x-www-form-urlencoded" : "application/json")
-                            .method(
-                                    method,
-                                    HttpRequest.BodyPublishers.ofString(
-                                            form ? (String) body : json.writeValueAsString(body)));
-            return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+                            .header("Content-Type", "application/json")
+                            .method(method, HttpRequest.BodyPublishers.ofString(payload));
+            if (bearerToken != null) {
+                builder.header("Authorization", "Bearer " + bearerToken);
+            }
+            return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         }
 
         JsonNode write(String method, String path, Object body, int expected) throws Exception {
@@ -103,14 +100,14 @@ class StaffAuthorizationTest {
 
         void login(String username, String password, int expected) throws Exception {
             var response =
-                    send(
-                            "session/login",
-                            "POST",
-                            "username="
-                                    + username
-                                    + "&password="
-                                    + URLEncoder.encode(password, StandardCharsets.UTF_8));
-            assertThat(response.statusCode()).as("login " + username).isEqualTo(expected);
+                    send("auth/login", "POST", Map.of("username", username, "password", password));
+            int normalizedExpected = expected == 204 ? 200 : expected;
+            assertThat(response.statusCode())
+                    .as("login " + username + ": " + response.body())
+                    .isEqualTo(normalizedExpected);
+            if (response.statusCode() == 200) {
+                this.bearerToken = json.readTree(response.body()).get("accessToken").asString();
+            }
         }
     }
 
@@ -145,7 +142,7 @@ class StaffAuthorizationTest {
                         grant("password.change", "SELF")));
     }
 
-    private Map<String, Object> account(String username, String unit, String code) {
+    private Map<String, Object> account(String username, long unit, String code) {
         return Map.of(
                 "username",
                 username,
@@ -198,7 +195,7 @@ class StaffAuthorizationTest {
                 admin.write(
                                 "POST",
                                 "system/accounts",
-                                account("menu-finance", "HQ", "FINANCE"),
+                                account("menu-finance", 1L, "FINANCE"),
                                 201)
                         .get("id")
                         .asString();
@@ -242,7 +239,7 @@ class StaffAuthorizationTest {
                 admin.write(
                                 "POST",
                                 "system/accounts",
-                                account("role-editor", "HQ", "ROLE_EDITOR"),
+                                account("role-editor", 1L, "ROLE_EDITOR"),
                                 201)
                         .get("id")
                         .asString();
@@ -289,7 +286,7 @@ class StaffAuthorizationTest {
                 400);
         var locked = new Browser();
         for (int attempt = 0; attempt < 5; attempt++) locked.login("role-editor", "incorrect", 401);
-        locked.login("role-editor", EMPLOYEE_PASSWORD, 401);
+        locked.login("role-editor", EMPLOYEE_PASSWORD, 429);
         String replacement = "N7" + UUID.randomUUID().toString().substring(0, 12);
         admin.write(
                 "PUT",
@@ -306,14 +303,16 @@ class StaffAuthorizationTest {
         var admin = new Browser();
         admin.login("developer", BOOTSTRAP, 204);
         assertThat(admin.read("system/roles").size()).isEqualTo(6);
-        var north =
+        var northStr =
                 admin.write("POST", "system/units", Map.of("kind", "WAREHOUSE", "name", "范围甲"), 201)
                         .get("id")
                         .asString();
-        var south =
+        long north = Long.parseLong(northStr);
+        var southStr =
                 admin.write("POST", "system/units", Map.of("kind", "WAREHOUSE", "name", "范围乙"), 201)
                         .get("id")
                         .asString();
+        long south = Long.parseLong(southStr);
         admin.write("POST", "system/roles", role("UNIT", 0), 201);
         var readerId =
                 admin.write(
@@ -341,8 +340,8 @@ class StaffAuthorizationTest {
         assertThat(me.get("permissions").has("accounts")).isTrue();
         assertThat(me.get("permissions").has("accounts.create")).isFalse();
         assertThat(me.get("menus").toString())
-                .contains(north)
-                .doesNotContain(south, "/system/menus");
+                .contains(northStr)
+                .doesNotContain(southStr, "/system/menus");
         assertThat(reader.read("system/accounts").get("total").asLong()).isEqualTo(2);
         var accountExport = reader.get("system/accounts/export");
         assertThat(accountExport.statusCode()).isEqualTo(200);
@@ -367,7 +366,7 @@ class StaffAuthorizationTest {
         var alias =
                 Map.of(
                         "parentId",
-                        "group-system",
+                        112L,
                         "title",
                         "员工名册",
                         "path",

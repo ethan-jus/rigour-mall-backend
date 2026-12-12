@@ -1,0 +1,780 @@
+// 瑞盖体育商城 · 全景数据库 ER 模型 (DBML)
+// 渲染方式：直接粘贴至 https://dbdiagram.io 或使用 VS Code DBML Preview 插件查看高清图并导出 PNG/PDF
+// 规范基准：docs/development/database.md（全库 BIGINT UNSIGNED 主键、DATETIME(6) UTC、严禁跨模块物理 FK）
+
+Project rigour_mall {
+  database_type: 'MySQL'
+  Note: '瑞盖体育商城一期核心库表全景（全库统一 BIGINT UNSIGNED 主键；跨模块 Ref 仅代表逻辑引用，物理建表不加跨模块 FK）'
+}
+
+// =========================================================
+// 1. 系统管理、权限与审计域 (mall-identity · iam_*)
+// =========================================================
+
+Table iam_account [headercolor: #7c3aed, note: '后台员工账号（mall-identity · 策略 A/B：停用保留历史）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  username varchar(80) [not null, unique, note: '登录账号']
+  display_name varchar(80) [not null, note: '员工姓名']
+  phone varchar(24) [unique, note: '手机号（可空，支持短信登录）']
+  password_hash varchar(255) [not null, note: 'BCrypt 密码摘要']
+  status varchar(32) [not null, default: 'ENABLED', note: 'ENABLED / DISABLED']
+  credential_version bigint [not null, default: 1, note: '凭据版本，变更触发 Redis Token 失效']
+  failed_attempts int [not null, default: 0, note: '连续失败次数']
+  locked_until datetime [note: '锁定截止时间(UTC)']
+  last_login_at datetime [note: '最后登录时间(UTC)']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记']
+  version bigint [not null, default: 1, note: '乐观锁版本']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (deleted, status, id) [name: 'idx_iam_account_status']
+  }
+}
+
+Table iam_unit [headercolor: #7c3aed, note: '组织与仓库授权单元（mall-identity · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  code varchar(64) [not null, unique, note: '稳定组织/仓库编码']
+  name varchar(80) [not null, unique, note: '组织或仓库名称']
+  kind varchar(32) [not null, note: 'DEPARTMENT / WAREHOUSE']
+  enabled tinyint [not null, default: 1, note: '启用标记（1启用/0停用）']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+}
+
+Table iam_role [headercolor: #7c3aed, note: '角色定义：6 内置 + 自定义（mall-identity · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  code varchar(64) [not null, unique, note: '内置或自定义角色编码']
+  name varchar(80) [not null, unique, note: '名称']
+  builtin tinyint [not null, default: 0, note: '是否内置（1内置/0自定义）']
+  enabled tinyint [not null, default: 1, note: '启用标记（1启用/0停用）']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  version bigint [not null, default: 1, note: '变更联动 Redis 权限缓存失效']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+}
+
+Table iam_permission [headercolor: #7c3aed, note: '页面与按钮权限目录（mall-identity · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  code varchar(80) [not null, unique, note: '权限标识如 accounts / accounts.export']
+  name varchar(80) [not null, note: '名称']
+  parent_id bigint [note: '按钮所属页面权限 ID']
+  view_key varchar(64) [note: '前端路由组件标识']
+  scope_kind varchar(32) [not null, default: 'GLOBAL', note: 'GLOBAL / PERSONAL / ORG / ASSIGNED']
+  sort_order int [not null, default: 0, note: '排序值（越小越靠前）']
+}
+
+Table iam_menu [headercolor: #7c3aed, note: '动态导航菜单（mall-identity · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  parent_id bigint [note: '上级目录菜单 ID']
+  title varchar(80) [not null, note: '标题']
+  icon varchar(32) [not null, default: '', note: '图标标识']
+  permission_id bigint [note: '关联入口权限 ID']
+  route_path varchar(160) [unique, note: '前端路由路径']
+  source_type varchar(32) [not null, default: 'STATIC', note: 'STATIC / WAREHOUSES']
+  sort_order int [not null, default: 0, note: '排序值（越小越靠前）']
+  enabled tinyint [not null, default: 1, note: '启用标记（1启用/0停用）']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+}
+
+Table iam_account_role [headercolor: #7c3aed, note: '员工-角色关联表（mall-identity · 策略 C）'] {
+  account_id bigint [pk, note: '员工账号 ID']
+  role_id bigint [pk, note: '角色 ID']
+}
+
+Table iam_account_unit [headercolor: #7c3aed, note: '员工-组织/仓库归属关联表（mall-identity · 策略 C）'] {
+  account_id bigint [pk, note: '员工账号 ID']
+  unit_id bigint [pk, note: '组织/仓库单元 ID']
+}
+
+Table iam_role_grant [headercolor: #7c3aed, note: '角色权限与数据范围授权表（mall-identity · 策略 C）'] {
+  role_id bigint [pk, note: '角色 ID']
+  permission_id bigint [pk, note: '权限项 ID']
+  data_scope varchar(32) [not null, note: 'SELF / UNIT / ALL']
+}
+
+Table iam_audit [headercolor: #7c3aed, note: '系统操作审计日志·只追加（mall-identity · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  actor_id bigint [note: '操作人员工 ID']
+  actor_name varchar(80) [not null, note: '操作人姓名快照']
+  roles_snapshot varchar(500) [not null, note: '操作时角色快照']
+  area varchar(48) [not null, note: '功能模块区域']
+  action_name varchar(80) [not null, note: '操作动作名称']
+  target varchar(180) [not null, note: '操作目标摘要']
+  result varchar(16) [not null, note: 'SUCCESS / FAILURE']
+  client_ip varchar(64) [not null, note: '客户端来源 IP']
+  details text [note: '变更前后详情(脱敏)']
+  occurred_at datetime [not null, note: '发生时间(UTC)']
+  indexes {
+    (occurred_at, id) [name: 'idx_iam_audit_time']
+    (actor_id, occurred_at, id) [name: 'idx_iam_audit_actor']
+  }
+}
+
+Table iam_audit_unit [headercolor: #7c3aed, note: '审计日志所属组织快照（mall-identity · 策略 A）'] {
+  audit_id bigint [pk, note: '审计日志 ID']
+  unit_id bigint [pk, note: '组织/仓库单元 ID']
+  indexes {
+    (unit_id, audit_id) [name: 'idx_iam_audit_unit_unit']
+  }
+}
+
+TableGroup mall_identity_iam [color: #7c3aed] {
+  iam_account
+  iam_unit
+  iam_role
+  iam_permission
+  iam_menu
+  iam_account_role
+  iam_account_unit
+  iam_role_grant
+  iam_audit
+  iam_audit_unit
+}
+
+// =========================================================
+// 2. 商城用户域 (mall-identity · identity_*)
+// =========================================================
+
+Table identity_user [headercolor: #2563eb, note: '商城用户主档（mall-identity · 策略 A：禁删仅冻结）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  user_no varchar(32) [not null, unique, note: '用户业务编号']
+  display_name varchar(128) [note: '显示名称/昵称']
+  avatar_key varchar(512) [note: '头像对象存储 Key']
+  verified_phone varchar(24) [unique, note: '已核验手机号']
+  status varchar(32) [not null, default: 'ACTIVE', note: 'ACTIVE / FROZEN']
+  last_login_at datetime [note: '最近登录时间(UTC)']
+  remark varchar(500) [note: '备注说明']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (status, created_at, id) [name: 'idx_identity_user_status']
+  }
+}
+
+Table identity_wechat_binding [headercolor: #2563eb, note: '微信登录身份绑定（mall-identity · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  user_id bigint [not null, note: '商城用户 ID']
+  app_id varchar(64) [not null, note: '微信应用 AppID']
+  open_id varchar(128) [not null, note: '微信 OpenID']
+  union_id varchar(128) [note: '微信 UnionID']
+  bind_status varchar(32) [not null, default: 'BOUND', note: 'BOUND / UNBOUND']
+  bound_at datetime [not null, note: '绑定时间(UTC)']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (app_id, open_id) [unique, name: 'uk_wechat_app_openid']
+    (union_id) [name: 'idx_wechat_unionid']
+  }
+}
+
+TableGroup mall_identity_user [color: #2563eb] {
+  identity_user
+  identity_wechat_binding
+}
+
+// =========================================================
+// 3. 俱乐部与收货地址域 (mall-customer · customer_*)
+// =========================================================
+
+Table customer_user_address [headercolor: #0891b2, note: '个人收货地址簿（mall-customer · 策略 C）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  user_id bigint [not null, note: '逻辑引用 identity_user.id']
+  receiver_name varchar(80) [not null, note: '收货人姓名']
+  receiver_phone varchar(24) [not null, note: '收货人手机号']
+  province_code varchar(12) [not null, note: '省级区划码']
+  city_code varchar(12) [not null, note: '市级区划码']
+  district_code varchar(12) [not null, note: '区县区划码']
+  detail_address varchar(255) [not null, note: '详细地址']
+  is_default tinyint [not null, default: 0, note: '是否默认（1是/0否）']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (user_id, is_default, id) [name: 'idx_user_addr_user']
+  }
+}
+
+Table customer_club [headercolor: #0891b2, note: '俱乐部档案主表（mall-customer · 策略 A：禁删仅停用）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  club_code varchar(64) [not null, unique, note: '俱乐部业务编号']
+  name varchar(128) [not null, note: '名称']
+  status varchar(32) [not null, default: 'ENABLED', note: 'ENABLED / DISABLED']
+  level_code varchar(32) [not null, default: 'NORMAL', note: '等级编码（NORMAL/C/B/A）']
+  total_completed_amount decimal(18,2) [not null, default: 0, note: '累计已完成商品净成交额']
+  province_code varchar(12) [note: '省级区划码']
+  city_code varchar(12) [note: '市级区划码']
+  district_code varchar(12) [note: '区县区划码']
+  detail_address varchar(255) [note: '详细地址']
+  invoice_title varchar(128) [note: '默认开票抬头']
+  tax_no varchar(64) [note: '默认纳税人识别号']
+  owner_sales_id bigint [note: '逻辑引用 iam_account.id']
+  remark varchar(500) [note: '备注说明']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (owner_sales_id, status, id) [name: 'idx_customer_club_sales']
+    (province_code, city_code, id) [name: 'idx_customer_club_region']
+  }
+}
+
+Table customer_club_purchase_role [headercolor: #0891b2, note: '俱乐部采购角色：负责人/店长（mall-customer · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  club_id bigint [not null, note: '俱乐部 ID']
+  user_id bigint [note: '逻辑引用 identity_user.id']
+  role_type varchar(32) [not null, note: 'OWNER / MANAGER']
+  member_name varchar(80) [not null, note: '成员姓名']
+  member_phone varchar(24) [not null, note: '成员登记手机号']
+  status varchar(32) [not null, default: 'ACTIVE', note: 'ACTIVE / REVOKED']
+  effective_at datetime [not null, note: '生效时间(UTC)']
+  revoked_at datetime [note: '撤权时间(UTC)']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (club_id, status, role_type) [name: 'idx_club_role_club']
+    (member_phone, status) [name: 'idx_club_role_phone']
+    (user_id, status) [name: 'idx_club_role_user']
+  }
+}
+
+Table customer_club_address [headercolor: #0891b2, note: '俱乐部常用收货地址（mall-customer · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  club_id bigint [not null, note: '俱乐部 ID']
+  receiver_name varchar(80) [not null, note: '收货人姓名']
+  receiver_phone varchar(24) [not null, note: '收货人手机号']
+  province_code varchar(12) [not null, note: '省级区划码']
+  city_code varchar(12) [not null, note: '市级区划码']
+  district_code varchar(12) [not null, note: '区县区划码']
+  detail_address varchar(255) [not null, note: '详细地址']
+  is_default tinyint [not null, default: 0, note: '是否默认（1是/0否）']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+}
+
+Table customer_club_attachment [headercolor: #0891b2, note: '俱乐部资质附件（mall-customer · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  club_id bigint [not null, note: '俱乐部 ID']
+  category varchar(32) [not null, note: 'LICENSE / CONTRACT / OTHER']
+  file_name varchar(200) [not null, note: '原始文件名']
+  file_key varchar(512) [not null, note: '受控对象存储 Key']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  created_by bigint [note: '创建人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+}
+
+Table customer_club_level_rule [headercolor: #0891b2, note: '俱乐部等级规则版本（mall-customer · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  rule_version varchar(32) [not null, note: '规则版本号']
+  level_code varchar(32) [not null, note: '等级编码（NORMAL/C/B/A）']
+  level_name varchar(64) [not null, note: '等级名称']
+  min_completed_amount decimal(18,2) [not null, note: '升级最低累计消费额']
+  discount_rate decimal(10,4) [not null, note: '等级折扣率（如 0.8000）']
+  status varchar(32) [not null, note: 'DRAFT / ACTIVE / RETIRED']
+  effective_at datetime [not null, note: '生效时间(UTC)']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (rule_version, level_code) [unique, name: 'uk_club_level_rule']
+  }
+}
+
+Table customer_club_level_change [headercolor: #0891b2, note: '俱乐部等级变更轨迹·只追加（mall-customer · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  club_id bigint [not null, note: '俱乐部 ID']
+  from_level_code varchar(32) [not null, note: '变更前等级']
+  to_level_code varchar(32) [not null, note: '变更后等级']
+  rule_id bigint [note: '依据的等级规则 ID']
+  change_reason varchar(255) [not null, note: '等级变更原因']
+  snapshot_amount decimal(18,2) [not null, note: '变更时累计消费快照']
+  occurred_at datetime [not null, note: '发生时间(UTC)']
+  created_by bigint [note: '创建人员工 ID']
+}
+
+Table customer_club_order_access_grant [headercolor: #0891b2, note: '俱乐部历史订单专项授权（mall-customer · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  club_id bigint [not null, note: '俱乐部 ID']
+  grantee_user_id bigint [not null, note: '逻辑引用 identity_user.id']
+  grant_scope varchar(32) [not null, note: 'VIEW_HISTORY / AFTERSALE_PROXY']
+  status varchar(32) [not null, default: 'ACTIVE', note: 'ACTIVE / REVOKED']
+  effective_at datetime [not null, note: '生效时间(UTC)']
+  revoked_at datetime [note: '撤权时间(UTC)']
+  reason varchar(255) [note: '授权或操作原因']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (grantee_user_id, club_id, status) [name: 'idx_club_grant_user']
+  }
+}
+
+TableGroup mall_customer [color: #0891b2] {
+  customer_user_address
+  customer_club
+  customer_club_purchase_role
+  customer_club_address
+  customer_club_attachment
+  customer_club_level_rule
+  customer_club_level_change
+  customer_club_order_access_grant
+}
+
+// =========================================================
+// 4. 客户服务域 (mall-support · support_*)
+// =========================================================
+
+Table support_faq [headercolor: #059669, note: '客服常见问题知识库 FAQ（mall-support · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  faq_type varchar(32) [not null, default: 'NORMAL', note: 'NORMAL / QUICK']
+  category varchar(40) [not null, note: '业务分类']
+  question varchar(200) [not null, note: '常见问题标题']
+  answer text [not null, note: '常见问题回答正文']
+  sort_order int [not null, default: 0, note: '排序值（越小越靠前）']
+  enabled tinyint [not null, default: 1, note: '启用标记（1启用/0停用）']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (deleted, enabled, faq_type, sort_order, id) [name: 'idx_support_faq_published']
+  }
+}
+
+Table support_ticket [headercolor: #059669, note: '客服工单主表（mall-support · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  ticket_no varchar(32) [not null, unique, note: '客服工单编号']
+  user_id bigint [not null, note: '逻辑引用 identity_user.id']
+  club_id bigint [note: '逻辑引用 customer_club.id']
+  order_id bigint [note: '逻辑引用 trade_order.id']
+  category varchar(40) [not null, note: '业务分类']
+  priority varchar(16) [not null, default: 'NORMAL', note: 'LOW / NORMAL / HIGH / URGENT']
+  subject varchar(200) [not null, note: '工单标题']
+  status varchar(32) [not null, default: 'OPEN', note: 'OPEN / IN_PROGRESS / PENDING_CONFIRM / RESOLVED / CLOSED']
+  assignee_id bigint [note: '逻辑引用 iam_account.id']
+  resolution_summary text [note: '客服处理结果摘要']
+  resolved_at datetime [note: '解决时间(UTC)']
+  closed_at datetime [note: '关闭时间(UTC)']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (user_id, status, id) [name: 'idx_support_ticket_user']
+    (assignee_id, status, id) [name: 'idx_support_ticket_assignee']
+    (status, priority, updated_at, id) [name: 'idx_support_ticket_status']
+  }
+}
+
+Table support_ticket_message [headercolor: #059669, note: '客服工单消息与内部备注·只追加（mall-support · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  ticket_id bigint [not null, note: '工单 ID']
+  sender_type varchar(16) [not null, note: 'CUSTOMER / STAFF / SYSTEM']
+  sender_id bigint [not null, note: '发送人 ID']
+  sender_name varchar(80) [not null, note: '发送人姓名']
+  visibility varchar(16) [not null, default: 'PUBLIC', note: 'PUBLIC / INTERNAL']
+  content text [not null, note: '消息或备注正文']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  indexes {
+    (ticket_id, visibility, id) [name: 'idx_ticket_msg_ticket']
+  }
+}
+
+Table support_ticket_attachment [headercolor: #059669, note: '客服工单消息附件（mall-support · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  ticket_id bigint [not null, note: '工单 ID']
+  message_id bigint [not null, note: '所属工单消息 ID']
+  file_name varchar(200) [not null, note: '原始文件名']
+  file_key varchar(512) [not null, note: '受控对象存储 Key']
+  mime_type varchar(100) [not null, note: '文件 MIME 类型']
+  file_size bigint [not null, note: '文件字节大小']
+  created_at datetime [not null, note: '创建时间(UTC)']
+}
+
+Table support_setting [headercolor: #059669, note: '客服接待与服务配置（mall-support · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  service_hours varchar(120) [not null, note: '客服服务时段']
+  hotline_phone varchar(32) [note: '客服热线电话']
+  wechat_contact varchar(64) [note: '客服微信联系']
+  welcome_message varchar(500) [note: '默认欢迎语']
+  quick_faq_limit int [not null, default: 3, note: '快捷 FAQ 上限（默认3）']
+  auto_close_hours int [not null, default: 72, note: '待确认自动关闭小时数']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  updated_by bigint [note: '最后修改人员工 ID']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+}
+
+TableGroup mall_support [color: #059669] {
+  support_faq
+  support_ticket
+  support_ticket_message
+  support_ticket_attachment
+  support_setting
+}
+
+// =========================================================
+// 5. 供应商档案域 (mall-supply · supply_supplier*)
+// =========================================================
+
+Table supply_supplier [headercolor: #d97706, note: '供应商主档（mall-supply · 策略 B：无引用可逻辑删）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  supplier_code varchar(64) [not null, unique, note: '供应商编号']
+  name varchar(128) [not null, note: '名称']
+  cooperation_status varchar(32) [not null, default: 'COOPERATING', note: 'COOPERATING / PAUSED / TERMINATED']
+  enabled tinyint [not null, default: 1, note: '启用标记（1启用/0停用）']
+  credit_code varchar(64) [note: '统一社会信用代码']
+  province_code varchar(12) [note: '省级区划码']
+  city_code varchar(12) [note: '市级区划码']
+  detail_address varchar(255) [note: '详细地址']
+  remark varchar(500) [note: '备注说明']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (deleted, enabled, cooperation_status, id) [name: 'idx_supplier_status']
+  }
+}
+
+Table supply_supplier_contact [headercolor: #d97706, note: '供应商联系人（mall-supply · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  supplier_id bigint [not null, note: '供应商 ID']
+  contact_name varchar(80) [not null, note: '联系人姓名']
+  phone varchar(24) [not null, note: '联系电话']
+  email varchar(128) [note: '电子邮箱']
+  position varchar(64) [note: '职位']
+  is_default tinyint [not null, default: 0, note: '是否默认（1是/0否）']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+}
+
+Table supply_supplier_bank_account [headercolor: #d97706, note: '供应商对公银行账户（mall-supply · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  supplier_id bigint [not null, note: '供应商 ID']
+  account_name varchar(128) [not null, note: '开户名称']
+  bank_name varchar(128) [not null, note: '开户银行']
+  account_no varchar(64) [not null, note: '银行账号']
+  branch_name varchar(128) [note: '开户支行']
+  is_default tinyint [not null, default: 0, note: '是否默认（1是/0否）']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+}
+
+Table supply_supplier_certificate [headercolor: #d97706, note: '供应商资质证照（mall-supply · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  supplier_id bigint [not null, note: '供应商 ID']
+  cert_type varchar(32) [not null, note: '证照类型']
+  cert_no varchar(64) [note: '证照编号']
+  file_key varchar(512) [not null, note: '受控对象存储 Key']
+  expires_on date [note: '证照到期日期']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+}
+
+Table supply_supplier_offer [headercolor: #d97706, note: '供应商可供商品报价行（mall-supply · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  supplier_id bigint [not null, note: '供应商 ID']
+  spu_id bigint [not null, note: '逻辑引用 catalog_spu.id']
+  sku_id bigint [note: '逻辑引用 catalog_sku.id']
+  supply_price decimal(18,2) [not null, note: '供货参考价']
+  quote_unit varchar(32) [not null, note: '报价计价单位']
+  min_order_qty int [not null, default: 1, note: '最小起订量']
+  valid_from date [note: '报价生效日期']
+  valid_to date [note: '报价失效日期']
+  enabled tinyint [not null, default: 1, note: '启用标记（1启用/0停用）']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (spu_id, deleted, enabled) [name: 'idx_supplier_offer_spu']
+  }
+}
+
+TableGroup mall_supply_supplier [color: #d97706] {
+  supply_supplier
+  supply_supplier_contact
+  supply_supplier_bank_account
+  supply_supplier_certificate
+  supply_supplier_offer
+}
+
+// =========================================================
+// 6. 品类与商品主档域 (mall-catalog · catalog_*)
+// =========================================================
+
+Table catalog_category [headercolor: #ea580c, note: '商品品类（mall-catalog · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  code varchar(64) [not null, unique, note: '业务唯一编码']
+  name varchar(80) [not null, note: '名称']
+  parent_id bigint [note: '上级节点 ID']
+  level tinyint [not null, default: 1, note: '分类层级（1/2/3）']
+  sort_order int [not null, default: 0, note: '排序值（越小越靠前）']
+  default_credit_term_code varchar(32) [note: '品类默认账期档位编码']
+  enabled tinyint [not null, default: 1, note: '启用标记（1启用/0停用）']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (deleted, parent_id, sort_order, id) [name: 'idx_category_parent']
+  }
+}
+
+Table catalog_spu [headercolor: #ea580c, note: '商品主档 SPU（mall-catalog · 策略 B）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  code varchar(64) [not null, unique, note: '业务唯一编码']
+  name varchar(160) [not null, note: '名称']
+  category_id bigint [not null, note: '所属品类 ID']
+  supplier_id bigint [note: '逻辑引用 supply_supplier.id']
+  brand_name varchar(80) [note: '品牌名称']
+  unit_name varchar(32) [not null, note: '基本计量单位（如件）']
+  master_status varchar(32) [not null, default: 'DRAFT', note: 'DRAFT / ACTIVE / DISCONTINUED']
+  enabled tinyint [not null, default: 1, note: '启用标记（1启用/0停用）']
+  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (deleted, category_id, id) [name: 'idx_spu_category']
+    (deleted, supplier_id, id) [name: 'idx_spu_supplier']
+    (deleted, master_status, enabled, id) [name: 'idx_spu_status']
+  }
+}
+
+Table catalog_product_attribute [headercolor: #ea580c, note: '商品规格与参数属性（mall-catalog · 策略 C）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  spu_id bigint [not null, note: '商品主档 SPU ID']
+  attr_name varchar(64) [not null, note: '属性名称']
+  attr_value varchar(255) [not null, note: '属性值']
+  sort_order int [not null, default: 0, note: '排序值（越小越靠前）']
+}
+
+Table catalog_sku [headercolor: #ea580c, note: '商品销售规格 SKU（mall-catalog · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  spu_id bigint [not null, note: '商品主档 SPU ID']
+  sku_code varchar(64) [not null, unique, note: 'SKU 唯一编码']
+  spec_summary varchar(255) [not null, note: '规格摘要展示']
+  spec_json json [note: '结构化规格 JSON']
+  base_price decimal(18,2) [not null, note: '基准售价']
+  pieces_per_box int [not null, default: 1, note: '箱规换算件数']
+  barcode varchar(64) [note: '商品条形码']
+  status varchar(32) [not null, default: 'ENABLED', note: 'ENABLED / DISABLED']
+  version bigint [not null, default: 1, note: '乐观锁版本号']
+  created_by bigint [note: '创建人员工 ID']
+  updated_by bigint [note: '最后修改人员工 ID']
+  created_at datetime [not null, note: '创建时间(UTC)']
+  updated_at datetime [not null, note: '更新时间(UTC)']
+  indexes {
+    (spu_id, status, id) [name: 'idx_sku_spu']
+  }
+}
+
+TableGroup mall_catalog_master [color: #ea580c] {
+  catalog_category
+  catalog_spu
+  catalog_product_attribute
+  catalog_sku
+}
+
+// =========================================================
+// 7. 运营看板与实时数据中心读模型 (mall-operations)
+// =========================================================
+
+Table operations_user_browse_event [headercolor: #dc2626, note: '商城用户浏览记录·只追加（mall-operations · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  user_id bigint [not null, note: '逻辑引用 identity_user.id']
+  club_id bigint [note: '逻辑引用 customer_club.id']
+  listing_id bigint [note: '逻辑引用 catalog_listing.id']
+  spu_id bigint [not null, note: '逻辑引用 catalog_spu.id']
+  source_page varchar(32) [note: '来源入口页面']
+  browsed_at datetime [not null, note: '浏览时间(UTC)']
+  indexes {
+    (user_id, browsed_at, id) [name: 'idx_browse_user_time']
+    (spu_id, browsed_at) [name: 'idx_browse_spu_time']
+  }
+}
+
+Table operations_daily_sales_summary [headercolor: #dc2626, note: '商城日度经营汇总读模型（mall-operations · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  stat_date date [not null, note: '统计日期(北京时间)']
+  category_id bigint [not null, default: 0, note: '0 表示全品类汇总']
+  order_count int [not null, default: 0, note: '有效订单数']
+  paid_order_count int [not null, default: 0, note: '已支付/放行订单数']
+  order_amount decimal(18,2) [not null, default: 0, note: '下单总额']
+  paid_amount decimal(18,2) [not null, default: 0, note: '实收总额']
+  refund_amount decimal(18,2) [not null, default: 0, note: '退款/调减总额']
+  active_club_count int [not null, default: 0, note: '活跃下单俱乐部数']
+  refreshed_at datetime [not null, note: '最近聚合刷新时间(UTC)']
+  indexes {
+    (stat_date, category_id) [unique, name: 'uk_ops_daily_date_cat']
+  }
+}
+
+Table operations_region_sales_summary [headercolor: #dc2626, note: '地区与俱乐部实时数据中心读模型（mall-operations · 策略 A）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  stat_date date [not null, note: '统计日期(北京时间)']
+  province_code varchar(12) [not null, note: '省级区划码']
+  city_code varchar(12) [not null, note: '市级区划码']
+  warehouse_id bigint [not null, default: 0, note: '履约仓库 ID（0未分配）']
+  club_id bigint [not null, default: 0, note: '俱乐部 ID']
+  order_count int [not null, default: 0, note: '有效订单数']
+  net_sales_amount decimal(18,2) [not null, default: 0, note: '净成交额']
+  receivable_amount decimal(18,2) [not null, default: 0, note: '应收挂账额']
+  received_amount decimal(18,2) [not null, default: 0, note: '已回款额']
+  refreshed_at datetime [not null, note: '最近聚合刷新时间(UTC)']
+  indexes {
+    (stat_date, province_code, city_code, warehouse_id, club_id) [unique, name: 'uk_ops_region_dim']
+    (province_code, stat_date) [name: 'idx_ops_region_prov']
+    (club_id, stat_date) [name: 'idx_ops_region_club']
+  }
+}
+
+TableGroup mall_operations_dashboard [color: #dc2626] {
+  operations_user_browse_event
+  operations_daily_sales_summary
+  operations_region_sales_summary
+}
+
+// =========================================================
+// 8. 其他业务域核心主档锚点（用于跨模块全景逻辑连线）
+// =========================================================
+
+Table supply_warehouse [headercolor: #64748b, note: '仓库主档锚点（mall-supply 仓储侧）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  warehouse_code varchar(64) [not null, unique, note: '仓库编码']
+  name varchar(80) [not null, note: '名称']
+  iam_unit_id bigint [not null, unique, note: '逻辑引用 iam_unit.id']
+  status varchar(32) [not null, note: '状态枚举']
+}
+
+Table catalog_listing [headercolor: #64748b, note: '小程序在售发布锚点（mall-catalog 在售侧）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  sku_id bigint [not null, unique, note: '同模块关联 catalog_sku.id']
+  status varchar(32) [not null, note: '状态枚举']
+}
+
+Table trade_order [headercolor: #64748b, note: '销售订单锚点（mall-trade）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  order_no varchar(64) [not null, unique, note: '订单编号']
+  user_id bigint [not null, note: '逻辑引用 identity_user.id']
+  club_id bigint [note: '逻辑引用 customer_club.id']
+  status varchar(32) [not null, note: '状态枚举']
+}
+
+Table hawk_club_mapping [headercolor: #64748b, note: '鹰眼俱乐部外部映射锚点（mall-hawk）'] {
+  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
+  club_id bigint [not null, unique, note: '逻辑引用 customer_club.id']
+  hawk_external_club_id varchar(64) [not null, unique, note: '鹰眼平台外部俱乐部 ID']
+  verified tinyint [not null, default: 0, note: '映射是否核验（1是/0否）']
+}
+
+TableGroup other_domain_anchors [color: #64748b] {
+  supply_warehouse
+  catalog_listing
+  trade_order
+  hawk_club_mapping
+}
+
+// =========================================================
+// 逻辑关系定义（模块内可建物理 FK；跨模块仅逻辑引用）
+// =========================================================
+
+// IAM 模块内
+Ref: iam_account_role.account_id > iam_account.id
+Ref: iam_account_role.role_id > iam_role.id
+Ref: iam_account_unit.account_id > iam_account.id
+Ref: iam_account_unit.unit_id > iam_unit.id
+Ref: iam_role_grant.role_id > iam_role.id
+Ref: iam_role_grant.permission_id > iam_permission.id
+Ref: iam_permission.parent_id > iam_permission.id
+Ref: iam_menu.parent_id > iam_menu.id
+Ref: iam_menu.permission_id > iam_permission.id
+Ref: iam_audit.actor_id > iam_account.id
+Ref: iam_audit_unit.audit_id > iam_audit.id
+Ref: iam_audit_unit.unit_id > iam_unit.id
+
+// 用户与俱乐部模块内 + 跨模块逻辑引用
+Ref: identity_wechat_binding.user_id > identity_user.id
+Ref: customer_user_address.user_id > identity_user.id
+Ref: customer_club.owner_sales_id > iam_account.id
+Ref: customer_club_purchase_role.club_id > customer_club.id
+Ref: customer_club_purchase_role.user_id > identity_user.id
+Ref: customer_club_address.club_id > customer_club.id
+Ref: customer_club_attachment.club_id > customer_club.id
+Ref: customer_club_level_change.club_id > customer_club.id
+Ref: customer_club_level_change.rule_id > customer_club_level_rule.id
+Ref: customer_club_order_access_grant.club_id > customer_club.id
+Ref: customer_club_order_access_grant.grantee_user_id > identity_user.id
+
+// 客服模块内 + 跨模块逻辑引用
+Ref: support_ticket.user_id > identity_user.id
+Ref: support_ticket.club_id > customer_club.id
+Ref: support_ticket.order_id > trade_order.id
+Ref: support_ticket.assignee_id > iam_account.id
+Ref: support_ticket_message.ticket_id > support_ticket.id
+Ref: support_ticket_attachment.ticket_id > support_ticket.id
+Ref: support_ticket_attachment.message_id > support_ticket_message.id
+
+// 供应商与品类商品模块内 + 跨模块逻辑引用
+Ref: supply_supplier_contact.supplier_id > supply_supplier.id
+Ref: supply_supplier_bank_account.supplier_id > supply_supplier.id
+Ref: supply_supplier_certificate.supplier_id > supply_supplier.id
+Ref: supply_supplier_offer.supplier_id > supply_supplier.id
+Ref: supply_supplier_offer.spu_id > catalog_spu.id
+Ref: catalog_category.parent_id > catalog_category.id
+Ref: catalog_spu.category_id > catalog_category.id
+Ref: catalog_spu.supplier_id > supply_supplier.id
+Ref: catalog_product_attribute.spu_id > catalog_spu.id
+Ref: catalog_sku.spu_id > catalog_spu.id
+Ref: catalog_listing.sku_id - catalog_sku.id
+
+// 运营看板与外部锚点逻辑引用
+Ref: operations_user_browse_event.user_id > identity_user.id
+Ref: operations_user_browse_event.club_id > customer_club.id
+Ref: operations_user_browse_event.spu_id > catalog_spu.id
+Ref: supply_warehouse.iam_unit_id - iam_unit.id
+Ref: trade_order.user_id > identity_user.id
+Ref: trade_order.club_id > customer_club.id
+Ref: hawk_club_mapping.club_id - customer_club.id

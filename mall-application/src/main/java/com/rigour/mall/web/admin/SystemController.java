@@ -3,12 +3,13 @@ package com.rigour.mall.web.admin;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.*;
 
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
@@ -19,13 +20,13 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping("/api/admin/v1")
 class SystemController {
-    record PasswordRequest(String oldPassword, String newPassword) {}
+    record PasswordRequest(@NotBlank String oldPassword, @NotBlank String newPassword) {}
 
-    record ResetRequest(long version, String password) {}
+    record ResetRequest(@Min(1) long version, @NotBlank String password) {}
 
-    record StatusRequest(long version, boolean enabled) {}
+    record StatusRequest(@Min(1) long version, boolean enabled) {}
 
-    record UnitRequest(String name, String kind) {}
+    record UnitRequest(@NotBlank String name, @NotBlank String kind) {}
 
     private final StaffPlatform staff;
 
@@ -43,10 +44,8 @@ class SystemController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void password(
             @RequestAttribute Actor actor,
-            @RequestBody PasswordRequest body,
-            HttpServletRequest request) {
+            @Valid @RequestBody PasswordRequest body) {
         staff.password(actor, body.oldPassword(), body.newPassword());
-        request.getSession().invalidate();
     }
 
     @GetMapping("/system/accounts")
@@ -69,7 +68,6 @@ class SystemController {
 
     @GetMapping("/system/accounts/export")
     @PreAuthorize("hasAuthority('accounts.export')")
-    @Transactional
     void exportAccounts(
             @RequestAttribute Actor actor,
             @RequestParam(defaultValue = "") String keyword,
@@ -114,7 +112,7 @@ class SystemController {
 
     @GetMapping("/system/accounts/{id}")
     @PreAuthorize("hasAuthority('accounts')")
-    Account account(@RequestAttribute Actor actor, @PathVariable String id) {
+    Account account(@RequestAttribute Actor actor, @PathVariable long id) {
         return staff.account(actor.access(), id);
     }
 
@@ -127,7 +125,7 @@ class SystemController {
     @PostMapping("/system/accounts")
     @PreAuthorize("hasAuthority('accounts.create')")
     @ResponseStatus(HttpStatus.CREATED)
-    Map<String, String> create(@RequestAttribute Actor actor, @RequestBody AccountInput input) {
+    Map<String, Long> create(@RequestAttribute Actor actor, @RequestBody AccountInput input) {
         return Map.of("id", staff.createAccount(actor, input));
     }
 
@@ -136,7 +134,7 @@ class SystemController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void account(
             @RequestAttribute Actor actor,
-            @PathVariable String id,
+            @PathVariable long id,
             @RequestBody AccountInput input) {
         staff.editAccount(actor, id, input);
     }
@@ -146,8 +144,8 @@ class SystemController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void status(
             @RequestAttribute Actor actor,
-            @PathVariable String id,
-            @RequestBody StatusRequest input) {
+            @PathVariable long id,
+            @Valid @RequestBody StatusRequest input) {
         staff.accountStatus(actor, id, input.version(), input.enabled());
     }
 
@@ -156,8 +154,8 @@ class SystemController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void reset(
             @RequestAttribute Actor actor,
-            @PathVariable String id,
-            @RequestBody ResetRequest input) {
+            @PathVariable long id,
+            @Valid @RequestBody ResetRequest input) {
         staff.resetPassword(actor, id, input.version(), input.password());
     }
 
@@ -165,14 +163,14 @@ class SystemController {
     @PreAuthorize("hasAuthority('accounts.delete')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void removeAccount(
-            @RequestAttribute Actor actor, @PathVariable String id, @RequestParam long version) {
+            @RequestAttribute Actor actor, @PathVariable long id, @RequestParam long version) {
         staff.deleteAccount(actor, id, version);
     }
 
     @PostMapping("/system/units")
     @PreAuthorize("hasAuthority('accounts.units')")
     @ResponseStatus(HttpStatus.CREATED)
-    Unit unit(@RequestAttribute Actor actor, @RequestBody UnitRequest input) {
+    Unit unit(@RequestAttribute Actor actor, @Valid @RequestBody UnitRequest input) {
         return staff.createUnit(actor, input.name(), input.kind());
     }
 
@@ -184,7 +182,7 @@ class SystemController {
 
     @GetMapping("/system/warehouses/{id}")
     @PreAuthorize("hasAuthority('warehouseDetail')")
-    Unit warehouse(@RequestAttribute Actor actor, @PathVariable String id) {
+    Unit warehouse(@RequestAttribute Actor actor, @PathVariable long id) {
         return staff.warehouse(actor.access(), id);
     }
 
@@ -228,7 +226,7 @@ class SystemController {
     @PostMapping("/system/menus")
     @PreAuthorize("hasAuthority('menus.create')")
     @ResponseStatus(HttpStatus.CREATED)
-    Map<String, String> menu(@RequestAttribute Actor actor, @RequestBody MenuInput input) {
+    Map<String, Long> menu(@RequestAttribute Actor actor, @RequestBody MenuInput input) {
         return Map.of("id", staff.saveMenu(actor, null, input));
     }
 
@@ -236,7 +234,7 @@ class SystemController {
     @PreAuthorize("hasAuthority('menus.edit')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void menu(
-            @RequestAttribute Actor actor, @PathVariable String id, @RequestBody MenuInput input) {
+            @RequestAttribute Actor actor, @PathVariable long id, @RequestBody MenuInput input) {
         staff.saveMenu(actor, id, input);
     }
 
@@ -244,7 +242,7 @@ class SystemController {
     @PreAuthorize("hasAuthority('menus.delete')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void removeMenu(
-            @RequestAttribute Actor actor, @PathVariable String id, @RequestParam long version) {
+            @RequestAttribute Actor actor, @PathVariable long id, @RequestParam long version) {
         staff.deleteMenu(actor, id, version);
     }
 }

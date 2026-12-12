@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.identity.internal.NavigationMapper">
+
+    <select id="capabilities" resultType="com.rigour.mall.identity.api.StaffPlatform$Capability">
+        SELECT p.code,
+               p.name,
+               parent.code AS pageCode,
+               p.view_key AS viewKey,
+               p.sort_order AS sortOrder,
+               p.scope_kind AS scopeKind
+        FROM iam_permission p
+        LEFT JOIN iam_permission parent ON parent.id = p.parent_id
+        ORDER BY p.sort_order, p.code
+    </select>
+
+    <select id="menus" resultType="com.rigour.mall.identity.api.StaffPlatform$Menu">
+        SELECT m.id,
+               m.parent_id AS parentId,
+               m.title,
+               m.icon,
+               p.code AS permissionCode,
+               m.route_path AS routePath,
+               m.sort_order AS sortOrder,
+               m.enabled,
+               m.source_type AS sourceType,
+               m.version
+        FROM iam_menu m
+        LEFT JOIN iam_permission p ON p.id = m.permission_id
+        WHERE m.deleted = 0
+        ORDER BY m.sort_order, m.id
+    </select>
+
+    <insert id="insert">
+        INSERT INTO iam_menu (id, parent_id, title, icon, permission_id, route_path, sort_order, enabled, source_type)
+        VALUES (
+            #{id},
+            #{parentId},
+            #{title},
+            #{icon},
+            <choose>
+                <when test="permissionCode != null">(SELECT id FROM iam_permission WHERE code = #{permissionCode})</when>
+                <otherwise>NULL</otherwise>
+            </choose>,
+            #{routePath},
+            #{sortOrder},
+            #{enabled},
+            #{sourceType}
+        )
+    </insert>
+
+    <update id="edit">
+        UPDATE iam_menu
+        SET parent_id = #{parentId},
+            title = #{title},
+            icon = #{icon},
+            permission_id =
+            <choose>
+                <when test="permissionCode != null">(SELECT id FROM iam_permission WHERE code = #{permissionCode})</when>
+                <otherwise>NULL</otherwise>
+            </choose>,
+            route_path = #{routePath},
+            sort_order = #{sortOrder},
+            enabled = #{enabled},
+            source_type = #{sourceType},
+            version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
+
+    <update id="delete">
+        UPDATE iam_menu
+        SET deleted = 1,
+            enabled = 0,
+            version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
+
+    <select id="effectiveGrants" resultType="com.rigour.mall.identity.api.StaffPlatform$Grant">
+        SELECT p.code AS code, g.data_scope AS scope
+        FROM iam_role_grant g
+        JOIN iam_role r ON r.id = g.role_id AND r.deleted = 0 AND r.enabled = 1
+        JOIN iam_account_role ar ON ar.role_id = g.role_id
+        JOIN iam_permission p ON p.id = g.permission_id
+        LEFT JOIN iam_role_grant pg ON pg.role_id = g.role_id AND pg.permission_id = p.parent_id
+        WHERE ar.account_id = #{accountId}
+          AND (p.parent_id IS NULL OR pg.permission_id IS NOT NULL)
+    </select>
+
+</mapper>

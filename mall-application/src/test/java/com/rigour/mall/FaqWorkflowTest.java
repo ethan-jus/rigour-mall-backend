@@ -1,17 +1,17 @@
 package com.rigour.mall;
 
-import java.net.CookieManager;
-import java.net.CookiePolicy;
+import static org.assertj.core.api.Assertions.assertThat;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -22,16 +22,19 @@ import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 @Testcontainers
 @ActiveProfiles("local")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class FaqWorkflowTest {
-    @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
-    @Container static final GenericContainer<?> redis = new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
+    @Container
+    static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
+
+    @Container
+    static final GenericContainer<?> redis =
+            new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
+
     private static final String PASSWORD = UUID.randomUUID().toString();
-    private static final String SESSION = "/api/admin/v1/session";
+    private static final String AUTH = "/api/admin/v1/auth";
     private static final String FAQS = "/api/admin/v1/support/faqs";
     private static final String PUBLISHED = "/api/mini/v1/support/faqs";
 
@@ -42,70 +45,84 @@ class FaqWorkflowTest {
         properties.add("spring.datasource.password", mysql::getPassword);
         properties.add("spring.data.redis.host", redis::getHost);
         properties.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        properties.add("spring.flyway.enabled", () -> "true");
         properties.add("mall.dev.username", () -> "test");
         properties.add("mall.dev.password", () -> PASSWORD);
     }
 
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
-    @Autowired JdbcTemplate jdbc;
-    private final HttpClient client = HttpClient.newBuilder()
-            .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL)).build();
+    private final HttpClient client = HttpClient.newHttpClient();
 
     @Test
-    void staffPublishesAndWithdrawsFaqWithVersionAndSessionChecks() throws Exception {
-        assertThat(get(FAQS).statusCode()).isEqualTo(401);
-        assertThat(json.readTree(get("/actuator/health").body()).get("status").asString()).isEqualTo("UP");
-        String credentials = "username=test&password=" + PASSWORD;
-        assertThat(send(SESSION + "/login", "POST", "application/x-www-form-urlencoded", credentials, null)
-                .statusCode()).isEqualTo(403);
-        assertThat(send(SESSION + "/login", "POST", "application/x-www-form-urlencoded", credentials, csrf())
-                .statusCode()).isEqualTo(204);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = 'test'",
-                Integer.class)).isEqualTo(1);
+    void staffPublishesAndWithdrawsFaqWithBearerTokenAndVersionChecks() throws Exception {
+        var unauth = get(FAQS, null);
+        assertThat(unauth.statusCode()).isEqualTo(401);
+        assertThat(json.readTree(unauth.body()).get("code").asString()).isEqualTo("UNAUTHENTICATED");
+        assertThat(json.readTree(get("/actuator/health", null).body()).get("status").asString())
+                .isEqualTo("UP");
 
-        JsonNode token = csrf();
+        var loginResp = send(
+                AUTH + "/login",
+                "POST",
+                json.writeValueAsString(Map.of("username", "test", "password", PASSWORD)),
+                null);
+        assertThat(loginResp.statusCode()).as(loginResp.body()).isEqualTo(200);
+        JsonNode loginBody = json.readTree(loginResp.body());
+        assertThat(loginBody.get("tokenType").asString()).isEqualTo("Bearer");
+        String token = loginBody.get("accessToken").asString();
+        assertThat(token).isNotBlank();
+
         String draft = """
                 {"question":"什么时候发货？","answer":"请在订单详情查看物流进度。","category":"物流与发货"}
                 """;
-        assertThat(send(FAQS, "POST", "application/json", draft, null).statusCode()).isEqualTo(403);
-        assertThat(send(FAQS, "POST", "application/json", draft.replace("物流与发货", "无效分类"), token)
-                .statusCode()).isEqualTo(400);
-        var created = send(FAQS, "POST", "application/json", draft, token);
+        assertThat(send(FAQS, "POST", draft, null).statusCode()).isEqualTo(401);
+        var badCat = send(FAQS, "POST", draft.replace("物流与发货", "无效分类"), token);
+        assertThat(badCat.statusCode()).isEqualTo(400);
+        assertThat(json.readTree(badCat.body()).get("code").asString()).isEqualTo("INVALID_PARAMETER");
+
+        var created = send(FAQS, "POST", draft, token);
         assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
         JsonNode entry = json.readTree(created.body());
         assertThat(entry.get("version").asLong()).isEqualTo(1L);
-        assertThat(json.readTree(get(FAQS).body()).size()).isEqualTo(1);
-        JsonNode publicFaq = json.readTree(get(PUBLISHED).body()).get(0);
+        assertThat(json.readTree(get(FAQS, token).body()).size()).isEqualTo(1);
+
+        JsonNode publicFaq = json.readTree(get(PUBLISHED, null).body()).get(0);
         assertThat(publicFaq.get("question").asString()).isEqualTo("什么时候发货？");
         assertThat(publicFaq.propertyNames()).containsExactlyInAnyOrder("question", "answer", "category");
 
         String visibility = FAQS + "/" + entry.get("id").asString() + "/visibility";
         String disable = "{\"version\":1,\"enabled\":false}";
-        assertThat(send(visibility, "PUT", "application/json", disable, token).statusCode()).isEqualTo(204);
-        assertThat(send(visibility, "PUT", "application/json", disable, token).statusCode()).isEqualTo(409);
-        assertThat(json.readTree(get(PUBLISHED).body()).size()).isZero();
-        assertThat(send(SESSION + "/logout", "POST", "text/plain", "", token).statusCode()).isEqualTo(204);
-        assertThat(get(FAQS).statusCode()).isEqualTo(401);
-        assertThat(get(PUBLISHED).statusCode()).isEqualTo(200);
+        assertThat(send(visibility, "PUT", disable, token).statusCode()).isEqualTo(204);
+        var conflict = send(visibility, "PUT", disable, token);
+        assertThat(conflict.statusCode()).isEqualTo(409);
+        assertThat(json.readTree(conflict.body()).get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(json.readTree(get(PUBLISHED, null).body()).size()).isZero();
+
+        assertThat(send(AUTH + "/logout", "POST", "", token).statusCode()).isEqualTo(204);
+        var expired = get(FAQS, token);
+        assertThat(expired.statusCode()).isEqualTo(401);
+        assertThat(json.readTree(expired.body()).get("code").asString()).isEqualTo("TOKEN_EXPIRED");
+        assertThat(get(PUBLISHED, null).statusCode()).isEqualTo(200);
     }
 
-    private JsonNode csrf() throws Exception {
-        return json.readTree(get(SESSION + "/csrf").body());
-    }
-
-    private HttpResponse<String> get(String path) throws Exception {
-        return client.send(HttpRequest.newBuilder(uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private HttpResponse<String> send(String path, String method, String contentType, String body, JsonNode csrf)
-            throws Exception {
-        var request = HttpRequest.newBuilder(uri(path)).header("Content-Type", contentType)
-                .method(method, HttpRequest.BodyPublishers.ofString(body));
-        if (csrf != null) {
-            request.header(csrf.get("headerName").asString(), csrf.get("token").asString());
+    private HttpResponse<String> get(String path, String bearerToken) throws Exception {
+        var builder = HttpRequest.newBuilder(uri(path)).GET();
+        if (bearerToken != null) {
+            builder.header("Authorization", "Bearer " + bearerToken);
         }
-        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> send(String path, String method, String body, String bearerToken)
+            throws Exception {
+        var builder = HttpRequest.newBuilder(uri(path))
+                .header("Content-Type", "application/json")
+                .method(method, HttpRequest.BodyPublishers.ofString(body));
+        if (bearerToken != null) {
+            builder.header("Authorization", "Bearer " + bearerToken);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private URI uri(String path) {

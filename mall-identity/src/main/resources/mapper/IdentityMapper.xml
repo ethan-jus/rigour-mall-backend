@@ -1,0 +1,291 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.identity.internal.IdentityMapper">
+
+    <select id="credentials" resultType="com.rigour.mall.identity.api.StaffPlatform$Credentials">
+        SELECT id,
+               username,
+               password_hash AS passwordHash,
+               credential_version AS epoch,
+               CASE WHEN status = 'ENABLED' THEN 1 ELSE 0 END AS enabled,
+               COALESCE(locked_until &gt; CURRENT_TIMESTAMP(6), 0) AS locked
+        FROM iam_account
+        WHERE username = #{username} AND deleted = 0
+    </select>
+
+    <select id="account" resultType="com.rigour.mall.identity.internal.IdentityMapper$AccountRow">
+        SELECT id,
+               username,
+               display_name AS name,
+               COALESCE(phone, '') AS phone,
+               CASE WHEN status = 'ENABLED' THEN 1 ELSE 0 END AS enabled,
+               version,
+               last_login_at AS lastLogin,
+               created_at AS createdAt
+        FROM iam_account
+        WHERE id = #{id} AND deleted = 0
+    </select>
+
+    <select id="lockAdministration" resultType="java.lang.String">
+        SELECT code
+        FROM iam_role
+        WHERE code = 'SUPER_ADMIN' AND deleted = 0
+        FOR UPDATE
+    </select>
+
+    <select id="countAllAccounts" resultType="int">
+        SELECT COUNT(*) FROM iam_account
+    </select>
+
+    <select id="unitIdByCode" resultType="java.lang.Long">
+        SELECT id FROM iam_unit WHERE code = #{code}
+    </select>
+
+    <insert id="insertAccount">
+        INSERT INTO iam_account (id, username, display_name, phone, password_hash, status)
+        VALUES (#{id}, #{username}, #{name}, #{phone}, #{hash}, 'ENABLED')
+    </insert>
+
+    <update id="editAccount">
+        UPDATE iam_account
+        SET display_name = #{name},
+            phone = #{phone},
+            version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
+
+    <update id="status">
+        UPDATE iam_account
+        SET status = #{status},
+            credential_version = credential_version + 1,
+            version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
+
+    <update id="deleteAccount">
+        UPDATE iam_account
+        SET deleted = 1,
+            status = 'DISABLED',
+            credential_version = credential_version + 1,
+            version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
+
+    <update id="password">
+        UPDATE iam_account
+        SET password_hash = #{hash},
+            credential_version = credential_version + 1,
+            failed_attempts = 0,
+            locked_until = NULL,
+            version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
+
+    <update id="loginSuccess">
+        UPDATE iam_account
+        SET failed_attempts = 0,
+            locked_until = NULL,
+            last_login_at = CURRENT_TIMESTAMP(6)
+        WHERE username = #{username} AND status = 'ENABLED' AND deleted = 0
+    </update>
+
+    <update id="loginFailure">
+        UPDATE iam_account
+        SET failed_attempts = IF(locked_until IS NOT NULL, 1, failed_attempts + 1),
+            locked_until = IF(failed_attempts &gt;= 5, DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 30 MINUTE), NULL)
+        WHERE username = #{username}
+          AND status = 'ENABLED'
+          AND deleted = 0
+          AND (locked_until IS NULL OR locked_until &lt;= CURRENT_TIMESTAMP(6))
+    </update>
+
+    <insert id="bindRole">
+        INSERT INTO iam_account_role (account_id, role_id)
+        SELECT #{accountId}, id
+        FROM iam_role
+        WHERE code = #{roleCode} AND deleted = 0
+    </insert>
+
+    <insert id="bindUnit">
+        INSERT INTO iam_account_unit (account_id, unit_id)
+        VALUES (#{accountId}, #{unitId})
+    </insert>
+
+    <delete id="clearRoles">
+        DELETE FROM iam_account_role WHERE account_id = #{accountId}
+    </delete>
+
+    <delete id="clearUnits">
+        DELETE FROM iam_account_unit WHERE account_id = #{accountId}
+    </delete>
+
+    <select id="memberRoles" resultType="com.rigour.mall.identity.internal.IdentityMapper$MemberRole">
+        SELECT ar.account_id AS accountId, r.code, r.name
+        FROM iam_account_role ar
+        JOIN iam_role r ON r.id = ar.role_id AND r.deleted = 0
+        WHERE ar.account_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY r.name
+    </select>
+
+    <select id="memberUnits" resultType="com.rigour.mall.identity.internal.IdentityMapper$MemberUnit">
+        SELECT au.account_id AS accountId, u.id, u.code, u.name, u.kind
+        FROM iam_account_unit au
+        JOIN iam_unit u ON u.id = au.unit_id
+        WHERE au.account_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY u.name
+    </select>
+
+    <select id="activeRoles" resultType="com.rigour.mall.identity.api.StaffPlatform$RoleRef">
+        SELECT r.code, r.name
+        FROM iam_role r
+        JOIN iam_account_role ar ON r.id = ar.role_id
+        WHERE ar.account_id = #{accountId} AND r.deleted = 0 AND r.enabled = 1
+        ORDER BY r.code
+    </select>
+
+    <select id="unitIds" resultType="java.lang.Long">
+        SELECT unit_id FROM iam_account_unit WHERE account_id = #{accountId}
+    </select>
+
+    <sql id="accountFilter">
+        FROM iam_account a
+        WHERE a.deleted = 0
+          AND (
+              #{scope} = 'ALL'
+              OR a.id = #{actor}
+              OR (#{scope} = 'UNIT' AND EXISTS (
+                  SELECT 1
+                  FROM iam_account_unit x
+                  JOIN iam_account_unit y ON y.unit_id = x.unit_id
+                  WHERE x.account_id = a.id AND y.account_id = #{actor}
+              ))
+          )
+        <if test="keyword != null and keyword != ''">
+          AND (a.display_name LIKE CONCAT('%', #{keyword}, '%') OR a.username LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="role != null and role != ''">
+          AND EXISTS (
+              SELECT 1
+              FROM iam_account_role ar
+              JOIN iam_role r ON r.id = ar.role_id AND r.deleted = 0
+              WHERE ar.account_id = a.id AND r.code = #{role}
+          )
+        </if>
+        <if test="status != null and status != ''">
+          AND a.status = #{status}
+        </if>
+    </sql>
+
+    <select id="accounts" resultType="com.rigour.mall.identity.internal.IdentityMapper$AccountRow">
+        SELECT a.id,
+               a.username,
+               a.display_name AS name,
+               COALESCE(a.phone, '') AS phone,
+               CASE WHEN a.status = 'ENABLED' THEN 1 ELSE 0 END AS enabled,
+               a.version,
+               a.last_login_at AS lastLogin,
+               a.created_at AS createdAt
+        <include refid="accountFilter"/>
+        ORDER BY a.created_at DESC, a.id
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countAccounts" resultType="long">
+        SELECT COUNT(*)
+        <include refid="accountFilter"/>
+    </select>
+
+    <select id="visibleRoles" resultType="com.rigour.mall.identity.api.StaffPlatform$RoleRef">
+        SELECT DISTINCT r.code, r.name
+        FROM iam_role r
+        JOIN iam_account_role ar ON ar.role_id = r.id
+        JOIN iam_account a ON a.id = ar.account_id
+        WHERE r.deleted = 0
+          AND a.deleted = 0
+          AND (
+              a.id = #{actor}
+              OR (#{scope} = 'UNIT' AND EXISTS (
+                  SELECT 1
+                  FROM iam_account_unit x
+                  JOIN iam_account_unit y ON y.unit_id = x.unit_id
+                  WHERE x.account_id = a.id AND y.account_id = #{actor}
+              ))
+          )
+        ORDER BY r.name
+    </select>
+
+    <select id="units" resultType="com.rigour.mall.identity.api.StaffPlatform$Unit">
+        SELECT id, code, name, kind
+        FROM iam_unit
+        WHERE enabled = 1
+        ORDER BY kind, name
+    </select>
+
+    <insert id="insertUnit">
+        INSERT INTO iam_unit (id, code, name, kind, enabled)
+        VALUES (#{id}, #{code}, #{name}, #{kind}, 1)
+    </insert>
+
+    <select id="roles" resultType="com.rigour.mall.identity.internal.IdentityMapper$RoleRow">
+        SELECT code, name, builtin, enabled, version
+        FROM iam_role
+        WHERE deleted = 0
+        ORDER BY builtin DESC, code
+    </select>
+
+    <select id="grants" resultType="com.rigour.mall.identity.internal.IdentityMapper$RoleGrant">
+        SELECT r.code AS roleCode, p.code AS code, g.data_scope AS scope
+        FROM iam_role_grant g
+        JOIN iam_role r ON r.id = g.role_id AND r.deleted = 0
+        JOIN iam_permission p ON p.id = g.permission_id
+        ORDER BY r.code, p.code
+    </select>
+
+    <select id="members" resultType="java.lang.Long">
+        SELECT DISTINCT ar.account_id
+        FROM iam_account_role ar
+        JOIN iam_role r ON r.id = ar.role_id AND r.deleted = 0
+        JOIN iam_account a ON a.id = ar.account_id
+        WHERE r.code = #{code} AND a.deleted = 0
+    </select>
+
+    <insert id="insertRole">
+        INSERT INTO iam_role (id, code, name, builtin, enabled)
+        VALUES (#{id}, #{code}, #{name}, 0, #{enabled})
+    </insert>
+
+    <update id="editRole">
+        UPDATE iam_role
+        SET name = #{name},
+            enabled = #{enabled},
+            version = version + 1
+        WHERE code = #{code} AND version = #{version} AND deleted = 0
+    </update>
+
+    <update id="deleteRole">
+        UPDATE iam_role
+        SET deleted = 1,
+            enabled = 0,
+            version = version + 1
+        WHERE code = #{code} AND builtin = 0 AND version = #{version} AND deleted = 0
+    </update>
+
+    <delete id="clearGrants">
+        DELETE g
+        FROM iam_role_grant g
+        JOIN iam_role r ON r.id = g.role_id
+        WHERE r.code = #{code} AND r.deleted = 0
+    </delete>
+
+    <insert id="grant">
+        INSERT INTO iam_role_grant (role_id, permission_id, data_scope)
+        SELECT r.id, p.id, #{scope}
+        FROM iam_role r
+        JOIN iam_permission p ON p.code = #{code}
+        WHERE r.code = #{role} AND r.deleted = 0
+    </insert>
+
+</mapper>

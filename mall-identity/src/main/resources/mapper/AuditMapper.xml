@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.identity.internal.AuditMapper">
+
+    <insert id="insert">
+        INSERT INTO iam_audit (id, actor_id, actor_name, roles_snapshot, area, action_name, target, result, client_ip, details)
+        VALUES (#{id}, #{actorId}, #{actorName}, #{roles}, #{area}, #{action}, #{target}, #{result}, #{ip}, #{details})
+    </insert>
+
+    <insert id="snapshotUnits">
+        INSERT INTO iam_audit_unit (audit_id, unit_id)
+        SELECT #{auditId}, unit_id
+        FROM iam_account_unit
+        WHERE account_id = #{actorId}
+    </insert>
+
+    <sql id="auditFilter">
+        FROM iam_audit a
+        WHERE (
+            #{scope} = 'ALL'
+            OR a.actor_id = #{actor}
+            OR (#{scope} = 'UNIT' AND EXISTS (
+                SELECT 1
+                FROM iam_audit_unit u
+                JOIN iam_account_unit v ON v.unit_id = u.unit_id
+                WHERE u.audit_id = a.id AND v.account_id = #{actor}
+            ))
+        )
+        <if test="q.keyword != null and q.keyword != ''">
+          AND (
+              a.actor_name LIKE CONCAT('%', #{q.keyword}, '%')
+              OR a.action_name LIKE CONCAT('%', #{q.keyword}, '%')
+              OR a.target LIKE CONCAT('%', #{q.keyword}, '%')
+          )
+        </if>
+        <if test="q.area != null and q.area != ''">
+          AND a.area = #{q.area}
+        </if>
+        <if test="q.result != null and q.result != ''">
+          AND a.result = #{q.result}
+        </if>
+        <if test="q.date != null">
+          AND a.occurred_at &gt;= DATE_SUB(CAST(#{q.date} AS DATETIME), INTERVAL 8 HOUR)
+          AND a.occurred_at &lt; DATE_ADD(CAST(#{q.date} AS DATETIME), INTERVAL 16 HOUR)
+        </if>
+    </sql>
+
+    <select id="list" resultType="com.rigour.mall.identity.api.StaffPlatform$Audit">
+        SELECT a.id,
+               a.actor_name AS actorName,
+               a.roles_snapshot AS roles,
+               a.area,
+               a.action_name AS actionName,
+               a.target,
+               a.result,
+               a.client_ip AS ip,
+               a.occurred_at AS occurredAt,
+               a.details
+        <include refid="auditFilter"/>
+        ORDER BY a.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="summary" resultType="com.rigour.mall.identity.api.StaffPlatform$AuditSummary">
+        SELECT COUNT(CASE WHEN a.occurred_at &gt;= DATE_SUB(DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR), INTERVAL 8 HOUR) THEN 1 END) AS today,
+               COUNT(CASE WHEN a.occurred_at &gt;= DATE_SUB(DATE_SUB(DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR), INTERVAL 8 HOUR), INTERVAL 6 DAY) THEN 1 END) AS week,
+               COUNT(CASE WHEN a.result = 'FAILURE' THEN 1 END) AS failures,
+               COUNT(DISTINCT a.actor_id) AS actors
+        <include refid="auditFilter"/>
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*)
+        <include refid="auditFilter"/>
+    </select>
+
+</mapper>

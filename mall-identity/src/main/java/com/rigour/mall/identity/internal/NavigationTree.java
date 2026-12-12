@@ -6,7 +6,7 @@ import java.util.*;
 
 final class NavigationTree {
     private final List<Menu> menus;
-    private final Map<String, Menu> byId = new HashMap<>();
+    private final Map<Long, Menu> byId = new HashMap<>();
     private final Map<String, Capability> capabilities = new LinkedHashMap<>();
 
     NavigationTree(List<Menu> menus, List<Capability> definitions) {
@@ -16,7 +16,7 @@ final class NavigationTree {
     }
 
     private boolean live(Menu menu) {
-        Set<String> visited = new HashSet<>();
+        Set<Long> visited = new HashSet<>();
         while (menu != null) {
             if (!menu.enabled() || !visited.add(menu.id())) return false;
             if (menu.parentId() == null) return true;
@@ -58,40 +58,45 @@ final class NavigationTree {
     }
 
     List<Link> links(Access access, List<Unit> warehouses) {
-        Set<String> groups = new HashSet<>();
-        Map<String, List<Link>> leaves = new HashMap<>();
+        Set<Long> groups = new HashSet<>();
+        Map<Long, List<Link>> leaves = new HashMap<>();
         for (Menu row : menus) {
             if (!access.permissions()
                             .containsKey(row.permissionCode() == null ? "" : row.permissionCode())
                     || !live(row)) continue;
             var feature = capabilities.get(row.permissionCode());
             List<Link> items = new ArrayList<>();
+            String rowIdStr = Long.toString(row.id());
+            String parentIdStr = row.parentId() == null ? null : Long.toString(row.parentId());
             if (row.sourceType().equals("WAREHOUSES")) {
-                for (Unit wh : warehouses)
+                for (Unit wh : warehouses) {
+                    String whIdStr = Long.toString(wh.id());
                     items.add(
                             new Link(
-                                    row.id() + "/" + wh.id(),
-                                    row.parentId(),
+                                    rowIdStr + "/" + whIdStr,
+                                    parentIdStr,
                                     wh.name(),
                                     row.icon(),
-                                    row.routePath().replace(":warehouseId", wh.id()),
+                                    row.routePath().replace(":warehouseId", whIdStr),
                                     feature.viewKey(),
                                     feature.code(),
-                                    wh.id()));
-            } else
+                                    whIdStr));
+                }
+            } else {
                 items.add(
                         new Link(
-                                row.id(),
-                                row.parentId(),
+                                rowIdStr,
+                                parentIdStr,
                                 row.title(),
                                 row.icon(),
                                 row.routePath(),
                                 feature.viewKey(),
                                 feature.code(),
                                 null));
+            }
             if (items.isEmpty()) continue;
             leaves.put(row.id(), items);
-            for (String parent = row.parentId();
+            for (Long parent = row.parentId();
                     parent != null && groups.add(parent);
                     parent = byId.get(parent).parentId()) {}
         }
@@ -100,8 +105,8 @@ final class NavigationTree {
             if (groups.contains(row.id()))
                 result.add(
                         new Link(
-                                row.id(),
-                                row.parentId(),
+                                Long.toString(row.id()),
+                                row.parentId() == null ? null : Long.toString(row.parentId()),
                                 row.title(),
                                 row.icon(),
                                 null,
@@ -118,7 +123,7 @@ final class NavigationTree {
             Menu parent = byId.get(row.parentId());
             if (parent == null || parent.permissionCode() != null)
                 throw new Problem(400, "上级必须是有效目录");
-            for (String id = parent.id(); id != null; id = byId.get(id).parentId())
+            for (Long id = parent.id(); id != null; id = byId.get(id).parentId())
                 if (id.equals(row.id())) throw new Problem(400, "菜单目录不能形成循环");
         }
         if (row.permissionCode() == null) {
@@ -126,7 +131,7 @@ final class NavigationTree {
                 throw new Problem(400, "目录无需页面路径");
             return;
         }
-        if (menus.stream().anyMatch(m -> row.id().equals(m.parentId())))
+        if (menus.stream().anyMatch(m -> Long.valueOf(row.id()).equals(m.parentId())))
             throw new Problem(409, "请先移走下级菜单");
         var feature = capabilities.get(row.permissionCode());
         if (feature == null || feature.pageCode() != null) throw new Problem(400, "请选择已登记的页面");
@@ -142,7 +147,7 @@ final class NavigationTree {
                 || warehouse != row.permissionCode().equals("warehouseDetail"))
             throw new Problem(400, "请填写有效且未占用的业务路径，仓库明细使用 /:warehouseId 结尾");
         for (Menu other : menus) {
-            if (other.id().equals(row.id()) || other.routePath() == null) continue;
+            if (other.id() == row.id() || other.routePath() == null) continue;
             if (matches(path, other.routePath()) || matches(other.routePath(), path))
                 throw new Problem(409, "路径已被其他菜单占用");
         }
