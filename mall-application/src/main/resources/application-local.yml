@@ -1,6 +1,6 @@
 spring:
   flyway:
-    enabled: true
+    enabled: ${MALL_RUN_MIGRATIONS:false}
 mall:
   dev:
     password: ${MALL_DEV_PASSWORD}

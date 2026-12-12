@@ -55,6 +55,7 @@ class StaffAuthorizationTest {
         p.add("spring.datasource.password", mysql::getPassword);
         p.add("spring.data.redis.host", redis::getHost);
         p.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        p.add("spring.flyway.enabled", () -> "true");
         p.add("mall.dev.username", () -> "developer");
         p.add("mall.dev.password", () -> BOOTSTRAP);
     }
@@ -141,7 +142,7 @@ class StaffAuthorizationTest {
                         grant("password.change", "SELF")));
     }
 
-    private Map<String, Object> account(String username, String unit, String code) {
+    private Map<String, Object> account(String username, long unit, String code) {
         return Map.of(
                 "username",
                 username,
@@ -194,7 +195,7 @@ class StaffAuthorizationTest {
                 admin.write(
                                 "POST",
                                 "system/accounts",
-                                account("menu-finance", "HQ", "FINANCE"),
+                                account("menu-finance", 1L, "FINANCE"),
                                 201)
                         .get("id")
                         .asString();
@@ -238,7 +239,7 @@ class StaffAuthorizationTest {
                 admin.write(
                                 "POST",
                                 "system/accounts",
-                                account("role-editor", "HQ", "ROLE_EDITOR"),
+                                account("role-editor", 1L, "ROLE_EDITOR"),
                                 201)
                         .get("id")
                         .asString();
@@ -302,14 +303,16 @@ class StaffAuthorizationTest {
         var admin = new Browser();
         admin.login("developer", BOOTSTRAP, 204);
         assertThat(admin.read("system/roles").size()).isEqualTo(6);
-        var north =
+        var northStr =
                 admin.write("POST", "system/units", Map.of("kind", "WAREHOUSE", "name", "范围甲"), 201)
                         .get("id")
                         .asString();
-        var south =
+        long north = Long.parseLong(northStr);
+        var southStr =
                 admin.write("POST", "system/units", Map.of("kind", "WAREHOUSE", "name", "范围乙"), 201)
                         .get("id")
                         .asString();
+        long south = Long.parseLong(southStr);
         admin.write("POST", "system/roles", role("UNIT", 0), 201);
         var readerId =
                 admin.write(
@@ -337,8 +340,8 @@ class StaffAuthorizationTest {
         assertThat(me.get("permissions").has("accounts")).isTrue();
         assertThat(me.get("permissions").has("accounts.create")).isFalse();
         assertThat(me.get("menus").toString())
-                .contains(north)
-                .doesNotContain(south, "/system/menus");
+                .contains(northStr)
+                .doesNotContain(southStr, "/system/menus");
         assertThat(reader.read("system/accounts").get("total").asLong()).isEqualTo(2);
         var accountExport = reader.get("system/accounts/export");
         assertThat(accountExport.statusCode()).isEqualTo(200);
@@ -363,7 +366,7 @@ class StaffAuthorizationTest {
         var alias =
                 Map.of(
                         "parentId",
-                        "group-system",
+                        112L,
                         "title",
                         "员工名册",
                         "path",

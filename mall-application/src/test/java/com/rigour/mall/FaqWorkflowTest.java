@@ -45,6 +45,7 @@ class FaqWorkflowTest {
         properties.add("spring.datasource.password", mysql::getPassword);
         properties.add("spring.data.redis.host", redis::getHost);
         properties.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        properties.add("spring.flyway.enabled", () -> "true");
         properties.add("mall.dev.username", () -> "test");
         properties.add("mall.dev.password", () -> PASSWORD);
     }

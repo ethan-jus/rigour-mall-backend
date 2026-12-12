@@ -15,7 +15,7 @@ public interface StaffPlatform {
 
     record RoleRef(String code, String name) {}
 
-    record Unit(String id, String name, String kind) {}
+    record Unit(long id, String code, String name, String kind) {}
 
     record Grant(String code, Scope scope) {}
 
@@ -28,8 +28,8 @@ public interface StaffPlatform {
             String scopeKind) {}
 
     record Menu(
-            String id,
-            String parentId,
+            long id,
+            Long parentId,
             String title,
             String icon,
             String permissionCode,
@@ -50,13 +50,13 @@ public interface StaffPlatform {
             String resourceId) {}
 
     record Access(
-            String id,
+            long id,
             String username,
             String name,
             long epoch,
             boolean root,
             List<RoleRef> roles,
-            Set<String> units,
+            Set<Long> units,
             Map<String, Scope> permissions) {
         public Scope scope(String code) {
             Scope scope = permissions.get(code);
@@ -75,7 +75,7 @@ public interface StaffPlatform {
             List<Link> menus) {}
 
     record Credentials(
-            String id,
+            long id,
             String username,
             String passwordHash,
             long epoch,
@@ -83,7 +83,7 @@ public interface StaffPlatform {
             boolean locked) {}
 
     record Account(
-            String id,
+            long id,
             String username,
             String name,
             String phone,
@@ -101,7 +101,7 @@ public interface StaffPlatform {
             String phone,
             String password,
             Set<String> roles,
-            Set<String> units,
+            Set<Long> units,
             Long version) {}
 
     record Role(
@@ -115,7 +115,7 @@ public interface StaffPlatform {
     record RoleInput(String code, String name, boolean enabled, Long version, List<Grant> grants) {}
 
     record MenuInput(
-            String parentId,
+            Long parentId,
             String title,
             String icon,
             String permissionCode,
@@ -190,17 +190,17 @@ public interface StaffPlatform {
 
     AuditSummary auditSummary(Access access);
 
-    Account account(Access access, String id);
+    Account account(Access access, long id);
 
-    String createAccount(Actor actor, AccountInput input);
+    long createAccount(Actor actor, AccountInput input);
 
-    void editAccount(Actor actor, String id, AccountInput input);
+    void editAccount(Actor actor, long id, AccountInput input);
 
-    void accountStatus(Actor actor, String id, long version, boolean enabled);
+    void accountStatus(Actor actor, long id, long version, boolean enabled);
 
-    void resetPassword(Actor actor, String id, long version, String password);
+    void resetPassword(Actor actor, long id, long version, String password);
 
-    void deleteAccount(Actor actor, String id, long version);
+    void deleteAccount(Actor actor, long id, long version);
 
     Options options(Access access);
 
@@ -208,7 +208,7 @@ public interface StaffPlatform {
 
     List<Unit> warehouses(Access access, String permission);
 
-    Unit warehouse(Access access, String id);
+    Unit warehouse(Access access, long id);
 
     List<Role> roles(Access access);
 
@@ -218,9 +218,9 @@ public interface StaffPlatform {
 
     MenuCatalog catalog(Access access);
 
-    String saveMenu(Actor actor, String id, MenuInput input);
+    long saveMenu(Actor actor, Long id, MenuInput input);
 
-    void deleteMenu(Actor actor, String id, long version);
+    void deleteMenu(Actor actor, long id, long version);
 
     Page<Audit> audits(Access access, String permission, AuditQuery query);
 }

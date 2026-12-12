@@ -55,10 +55,10 @@ class AdminFaqController {
     @PreAuthorize("hasAuthority('customerService.visibility')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
-    void setVisibility(@RequestAttribute Actor actor, @PathVariable String id, @Valid @RequestBody Visibility request) {
+    void setVisibility(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody Visibility request) {
         if (!directory.setEnabled(id, request.version(), request.enabled())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "问题已更新或移除，请刷新后再操作");
         }
-        staff.record(actor,"客户服务",request.enabled()?"启用常见问题":"停用常见问题",id,true);
+        staff.record(actor,"客户服务",request.enabled()?"启用常见问题":"停用常见问题",Long.toString(id),true);
     }
 }
