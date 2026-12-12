@@ -1,0 +1,986 @@
+{
+  "version": "4.0.0",
+  "darkMode": true,
+  "gridEnabling": false,
+  "currentViewName": null,
+  "defaultView": {
+    "detailLevel": "All",
+    "relationshipMode": "All",
+    "tablePositions": [
+      {
+        "name": "iam_account",
+        "schemaName": "public",
+        "x": 1501.88623046875,
+        "y": 12
+      },
+      {
+        "name": "iam_unit",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 73
+      },
+      {
+        "name": "iam_role",
+        "schemaName": "public",
+        "x": 1501.88623046875,
+        "y": 602
+      },
+      {
+        "name": "iam_permission",
+        "schemaName": "public",
+        "x": 1501.88623046875,
+        "y": 1052
+      },
+      {
+        "name": "iam_menu",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 491
+      },
+      {
+        "name": "iam_account_role",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 1049
+      },
+      {
+        "name": "iam_account_unit",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 53
+      },
+      {
+        "name": "iam_role_grant",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 1191
+      },
+      {
+        "name": "iam_audit",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 1365
+      },
+      {
+        "name": "iam_audit_unit",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 195
+      },
+      {
+        "name": "identity_user",
+        "schemaName": "public",
+        "x": 1501.88623046875,
+        "y": 1354
+      },
+      {
+        "name": "identity_wechat_binding",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 1838
+      },
+      {
+        "name": "customer_user_address",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 2204
+      },
+      {
+        "name": "customer_club",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 2666
+      },
+      {
+        "name": "customer_club_purchase_role",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 338
+      },
+      {
+        "name": "customer_club_address",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 865
+      },
+      {
+        "name": "customer_club_attachment",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 1423
+      },
+      {
+        "name": "customer_club_level_rule",
+        "schemaName": "public",
+        "x": 1501.88623046875,
+        "y": 1848
+      },
+      {
+        "name": "customer_club_level_change",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 1757
+      },
+      {
+        "name": "customer_club_order_access_grant",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 2123
+      },
+      {
+        "name": "support_faq",
+        "schemaName": "public",
+        "x": 365.54541015625,
+        "y": 12
+      },
+      {
+        "name": "support_ticket",
+        "schemaName": "public",
+        "x": 3563.7412109375,
+        "y": 12
+      },
+      {
+        "name": "support_ticket_message",
+        "schemaName": "public",
+        "x": 4052.9083984375,
+        "y": 53
+      },
+      {
+        "name": "support_ticket_attachment",
+        "schemaName": "public",
+        "x": 4561.6955078125,
+        "y": 12
+      },
+      {
+        "name": "support_setting",
+        "schemaName": "public",
+        "x": 12,
+        "y": 12
+      },
+      {
+        "name": "supply_supplier",
+        "schemaName": "public",
+        "x": 1501.88623046875,
+        "y": 2342
+      },
+      {
+        "name": "supply_supplier_contact",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 3352
+      },
+      {
+        "name": "supply_supplier_bank_account",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 3750
+      },
+      {
+        "name": "supply_supplier_certificate",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 4148
+      },
+      {
+        "name": "supply_supplier_offer",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 2617
+      },
+      {
+        "name": "catalog_category",
+        "schemaName": "public",
+        "x": 1501.88623046875,
+        "y": 2952
+      },
+      {
+        "name": "catalog_spu",
+        "schemaName": "public",
+        "x": 2226.671875,
+        "y": 4535
+      },
+      {
+        "name": "catalog_product_attribute",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 3207
+      },
+      {
+        "name": "catalog_sku",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 3445
+      },
+      {
+        "name": "operations_user_browse_event",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 3971
+      },
+      {
+        "name": "operations_daily_sales_summary",
+        "schemaName": "public",
+        "x": 690.94775390625,
+        "y": 12
+      },
+      {
+        "name": "operations_region_sales_summary",
+        "schemaName": "public",
+        "x": 1091.376953125,
+        "y": 12
+      },
+      {
+        "name": "supply_warehouse",
+        "schemaName": "public",
+        "x": 1501.88623046875,
+        "y": 3478
+      },
+      {
+        "name": "catalog_listing",
+        "schemaName": "public",
+        "x": 1501.88623046875,
+        "y": 3716
+      },
+      {
+        "name": "trade_order",
+        "schemaName": "public",
+        "x": 2951.83544921875,
+        "y": 4273
+      },
+      {
+        "name": "hawk_club_mapping",
+        "schemaName": "public",
+        "x": 1501.88623046875,
+        "y": 3890
+      }
+    ],
+    "tableGroupCollapseStates": [],
+    "stickyNoteLayouts": [],
+    "referencePaths": [
+      {
+        "firstFieldNames": [
+          "account_id"
+        ],
+        "firstTableName": "iam_account_role",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_account",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "role_id"
+        ],
+        "firstTableName": "iam_account_role",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_role",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "account_id"
+        ],
+        "firstTableName": "iam_account_unit",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_account",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "unit_id"
+        ],
+        "firstTableName": "iam_account_unit",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_unit",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "role_id"
+        ],
+        "firstTableName": "iam_role_grant",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_role",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "permission_id"
+        ],
+        "firstTableName": "iam_role_grant",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_permission",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "parent_id"
+        ],
+        "firstTableName": "iam_permission",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_permission",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "parent_id"
+        ],
+        "firstTableName": "iam_menu",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_menu",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "permission_id"
+        ],
+        "firstTableName": "iam_menu",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_permission",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "actor_id"
+        ],
+        "firstTableName": "iam_audit",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_account",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "audit_id"
+        ],
+        "firstTableName": "iam_audit_unit",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_audit",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "unit_id"
+        ],
+        "firstTableName": "iam_audit_unit",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_unit",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "user_id"
+        ],
+        "firstTableName": "identity_wechat_binding",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "identity_user",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "user_id"
+        ],
+        "firstTableName": "customer_user_address",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "identity_user",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "owner_sales_id"
+        ],
+        "firstTableName": "customer_club",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_account",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "club_id"
+        ],
+        "firstTableName": "customer_club_purchase_role",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "customer_club",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "user_id"
+        ],
+        "firstTableName": "customer_club_purchase_role",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "identity_user",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "club_id"
+        ],
+        "firstTableName": "customer_club_address",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "customer_club",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "club_id"
+        ],
+        "firstTableName": "customer_club_attachment",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "customer_club",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "club_id"
+        ],
+        "firstTableName": "customer_club_level_change",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "customer_club",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "rule_id"
+        ],
+        "firstTableName": "customer_club_level_change",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "customer_club_level_rule",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "club_id"
+        ],
+        "firstTableName": "customer_club_order_access_grant",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "customer_club",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "grantee_user_id"
+        ],
+        "firstTableName": "customer_club_order_access_grant",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "identity_user",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "user_id"
+        ],
+        "firstTableName": "support_ticket",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "identity_user",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "club_id"
+        ],
+        "firstTableName": "support_ticket",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "customer_club",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "order_id"
+        ],
+        "firstTableName": "support_ticket",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "trade_order",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "assignee_id"
+        ],
+        "firstTableName": "support_ticket",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_account",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "ticket_id"
+        ],
+        "firstTableName": "support_ticket_message",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "support_ticket",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "ticket_id"
+        ],
+        "firstTableName": "support_ticket_attachment",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "support_ticket",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "message_id"
+        ],
+        "firstTableName": "support_ticket_attachment",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "support_ticket_message",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "supplier_id"
+        ],
+        "firstTableName": "supply_supplier_contact",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "supply_supplier",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "supplier_id"
+        ],
+        "firstTableName": "supply_supplier_bank_account",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "supply_supplier",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "supplier_id"
+        ],
+        "firstTableName": "supply_supplier_certificate",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "supply_supplier",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "supplier_id"
+        ],
+        "firstTableName": "supply_supplier_offer",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "supply_supplier",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "spu_id"
+        ],
+        "firstTableName": "supply_supplier_offer",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "catalog_spu",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "parent_id"
+        ],
+        "firstTableName": "catalog_category",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "catalog_category",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "category_id"
+        ],
+        "firstTableName": "catalog_spu",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "catalog_category",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "supplier_id"
+        ],
+        "firstTableName": "catalog_spu",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "supply_supplier",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "spu_id"
+        ],
+        "firstTableName": "catalog_product_attribute",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "catalog_spu",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "spu_id"
+        ],
+        "firstTableName": "catalog_sku",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "catalog_spu",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "sku_id"
+        ],
+        "firstTableName": "catalog_listing",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "catalog_sku",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "user_id"
+        ],
+        "firstTableName": "operations_user_browse_event",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "identity_user",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "club_id"
+        ],
+        "firstTableName": "operations_user_browse_event",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "customer_club",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "spu_id"
+        ],
+        "firstTableName": "operations_user_browse_event",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "catalog_spu",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "iam_unit_id"
+        ],
+        "firstTableName": "supply_warehouse",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "iam_unit",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "user_id"
+        ],
+        "firstTableName": "trade_order",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "identity_user",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "club_id"
+        ],
+        "firstTableName": "trade_order",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "customer_club",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "club_id"
+        ],
+        "firstTableName": "hawk_club_mapping",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "customer_club",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      }
+    ],
+    "elementPositions": [],
+    "groupCollapseStates": [],
+    "linkPaths": []
+  },
+  "views": {}
+}
