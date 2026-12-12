@@ -13,8 +13,8 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class RedisTokenService {
-    private static final String ADMIN_KEY_PREFIX = "mall:auth:admin:token:";
-    private static final String MINI_KEY_PREFIX = "mall:auth:mini:token:";
+    private static final String ADMIN_KEY_PREFIX = "rigour:mall:auth:admin:token:";
+    private static final String MINI_KEY_PREFIX = "rigour:mall:auth:mini:token:";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public record AdminTokenSession(String username, long credentialVersion) {}
