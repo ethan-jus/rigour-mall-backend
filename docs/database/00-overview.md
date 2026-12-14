@@ -213,3 +213,15 @@ flowchart LR
 | 供应商供货行 | `supply_supplier_offer.spu_id` | `catalog_spu.id` | 维护供货行前调用 `mall-catalog` API 校验商品有效 |
 | 客服工单关联订单 | `support_ticket.order_id` | `trade_order.id` | 提交工单前调用 `mall-trade` API 核验订单属于当前用户/俱乐部 |
 | 看板读模型构建 | `operations_*_summary` | `trade_order` / `finance_receipt` / `customer_club` | 通过定时任务或领域事件异步聚合更新，查询看板绝不触发交易写入 |
+
+---
+
+## 5. 评审增量修订记录（Flyway 增量脚本演进）
+
+> 基线 `V202612121900`（122 张表）与 `V202612121901`（种子数据）已上线共享开发库并锁定，所有后续表结构演进均通过带时间戳的 Flyway 增量脚本推进，绝不修改历史基线脚本。
+
+| 版本 | 文件 | 核心变更 | 业务表总数 |
+|---|---|---|---:|
+| `202612141330` | `V202612141330__supply_warehouse_and_procurement_refinements.sql` | 线下采购放宽 `supply_purchase_delivery.supplier_id` / `supply_purchase_delivery_item.unit_cost` 为可空；补齐 `supply_warehouse` 档案字段（负责人展示名+可选员工 ID、联系电话、区县、面积、租期、满仓、覆盖模式、备注）；新增 **`supply_warehouse_coverage`**（覆盖省市明细）；备货计划补快照/箱规/分仓地址/修订号 `revision`；发货/验收/调拨补幂等 `request_key`、在途流水与调拨签收差异精细化字段 | **123** |
+| `202612141331` | `V202612141331__identity_customer_catalog_refinements.sql` | `identity_user` 补 `phone_verified_at`；`customer_club_order_access_grant` 补 `order_id`（按单授权）与 `expires_at`（限时授权）；`catalog_sku` 补 `sale_uom` 与 `min_sale_qty` | **123** |
+| `202612141332` | `V202612141332__seed_sys_region_china_provinces_cities.sql` | 初始化 `sys_region` 全国 34 个省级行政区与核心地级市 GB/T 2260 国标编码种子 | **123** |
