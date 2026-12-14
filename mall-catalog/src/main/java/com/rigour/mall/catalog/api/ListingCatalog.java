@@ -21,6 +21,7 @@ import com.rigour.mall.catalog.api.enums.ListingImportRowAction;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.foundation.PageResponse;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.Map;
 
 /** 读写小程序渠道在售货架，商品主档由商品库维护。 */
@@ -34,9 +35,20 @@ public interface ListingCatalog {
     /** 新增货架及有序图集，渠道内禁止重复绑定 SKU。 */
     Mutation<Saved> create(long staffId, Edit edit, String requestKey);
 
-    /** 编辑货架及可选目标状态，校验权限、原版本和状态前置条件，保持已绑定的 SKU。 */
+    /**
+     * 编辑货架及可选目标状态，校验权限、原版本和状态前置条件，保持已绑定的 SKU。
+     *
+     * @param staffId 当前操作人的员工 ID。
+     * @param saleProductNo 要修改的在售商品编号。
+     * @param version 请求所依据的货架版本。
+     * @param edit 货架本次提交的资料及有序图集。
+     * @param mayChangeStatus 当前操作人是否有状态变更权限。
+     * @param requestKey 对同一次编辑的重试保持不变的幂等键。
+     * @param verifyNewImageKey 校验未在本货架当前图集中出现的对象键，完成过的请求重放时不调用。
+     * @return 保存后的货架编号、版本及是否为重放。
+     */
     Mutation<Saved> update(long staffId, String saleProductNo, long version, Edit edit, boolean mayChangeStatus,
-                           String requestKey);
+                           String requestKey, Consumer<String> verifyNewImageKey);
 
     /** 发布、取消发布或停售，验证版本及当前有效主档。 */
     Mutation<StatusChange> changeStatus(

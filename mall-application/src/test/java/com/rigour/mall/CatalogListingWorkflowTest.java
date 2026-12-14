@@ -6,7 +6,10 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.integration.cos.CosObjectStorage;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -259,6 +262,34 @@ class CatalogListingWorkflowTest {
         response(409, send("PUT", redPath, editAndPublish, token, "illegal-edit-transition"));
         assertThat(response(200, send("GET", redPath, null, token, null)).get("description").asString())
                 .isEqualTo("已编辑并发布的红色规格");
+
+        var unavailable = new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "当前对象存储未配置或未启用");
+        doThrow(unavailable).when(storage).requirePublicImageReference(anyString());
+        var reorder = Map.of("saleUnitMode", "SINGLE", "boxQty", 1, "description", "保留既有图片",
+                "imageFileKeys", List.of("catalog/qa-side.png", "catalog/qa-blue.png"), "version", 3);
+        JsonNode reordered = response(200, send("PUT", redPath, reorder, token, "retain-old-images"));
+        assertThat(reordered.get("version").asLong()).isEqualTo(4);
+        assertThat(response(200, send("GET", redPath, null, token, null))
+                .get("coverImage").get("file_key").asString()).isEqualTo("catalog/qa-side.png");
+
+        var removeImage = new HashMap<>(reorder);
+        removeImage.put("imageFileKeys", List.of("catalog/qa-side.png"));
+        removeImage.put("version", 4);
+        assertThat(response(200, send("PUT", redPath, removeImage, token, "remove-old-image"))
+                .get("version").asLong()).isEqualTo(5);
+        assertThat(response(200, send("PUT", redPath, reorder, token, "retain-old-images"))).isEqualTo(reordered);
+
+        var addImage = new HashMap<>(removeImage);
+        addImage.put("imageFileKeys", List.of("catalog/qa-side.png", "catalog/qa-blue.png"));
+        addImage.put("description", "配置缺失时不要写入");
+        addImage.put("version", 5);
+        assertThat(response(503, send("PUT", redPath, addImage, token, "reject-new-image"))
+                .get("code").asString()).isEqualTo("OBJECT_STORAGE_UNAVAILABLE");
+        JsonNode retained = response(200, send("GET", redPath, null, token, null));
+        assertThat(retained.get("description").asString()).isEqualTo("保留既有图片");
+        assertThat(retained.get("images")).hasSize(1);
+        assertThat(retained.get("version").asLong()).isEqualTo(5);
+
         JsonNode openApi = response(200, send("GET", "/v3/api-docs", null, null, null));
         JsonNode statusOperation = openApi.get("paths").get(LISTINGS + "/{saleProductNo}/status").get("patch");
         assertThat(statusOperation.get("operationId").asString()).isEqualTo("catalogAdminChangeListingStatus");
