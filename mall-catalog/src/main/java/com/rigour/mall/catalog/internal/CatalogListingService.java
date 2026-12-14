@@ -49,6 +49,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -135,7 +136,7 @@ class CatalogListingService implements ListingCatalog {
     @Override
     @Transactional
     public Mutation<Saved> update(long staffId, String saleProductNo, long version, Edit input, boolean mayChangeStatus,
-                                  String requestKey) {
+                                  String requestKey, Consumer<String> verifyNewImageKey) {
         Edit edit = normalize(input);
         RequestRow request = reserveForNumber(staffId, "UPDATE", requestKey, saleProductNo,
                 number -> digest(body(edit, number, Long.toString(version), edit.productCode(),
@@ -151,6 +152,9 @@ class CatalogListingService implements ListingCatalog {
             }
             checkTransition(row, target, true);
         }
+        var currentImageKeys = mapper.images(List.of(row.saleProductNo())).stream()
+                .map(ImageRow::fileKey).collect(Collectors.toSet());
+        edit.imageFileKeys().stream().filter(key -> !currentImageKeys.contains(key)).forEach(verifyNewImageKey);
         row = updateListing(staffId, row, edit, target);
         complete(staffId, "UPDATE", requestKey, row);
         return new Mutation<>(new Saved(row.saleProductNo(), row.version()), false);

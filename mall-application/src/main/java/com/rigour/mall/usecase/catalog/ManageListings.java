@@ -60,9 +60,9 @@ public class ManageListings {
     public Saved update(Actor actor, String saleProductNo, long version, Edit edit, String requestKey) {
         requireAll(actor, PAGE);
         requireAll(actor, EDIT);
-        edit.imageFileKeys().forEach(storage::requirePublicImageReference);
         boolean mayChangeStatus = actor.access().permissions().get(STATUS) == Scope.ALL;
-        var result = catalog.update(actor.access().id(), saleProductNo, version, edit, mayChangeStatus, requestKey);
+        var result = catalog.update(actor.access().id(), saleProductNo, version, edit, mayChangeStatus, requestKey,
+                storage::requirePublicImageReference);
         if (!result.replayed()) {
             staff.record(actor, "在售商品", "编辑在售商品", result.result().saleProductNo(), true);
         }
