@@ -1,0 +1,434 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
+
+import com.rigour.mall.integration.cos.CosObjectStorage;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@Testcontainers
+@ExtendWith(OutputCaptureExtension.class)
+@ActiveProfiles("local")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class CatalogListingWorkflowTest {
+    @Container
+    static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
+
+    @Container
+    static final GenericContainer<?> redis =
+            new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
+
+    private static final String PASSWORD = UUID.randomUUID().toString();
+    private static final String ADMIN = "/api/admin/v1/catalog";
+    private static final String MINI = "/api/mini/v1/catalog";
+    private static final String LISTINGS = ADMIN + "/listings";
+
+    @DynamicPropertySource
+    static void configure(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", mysql::getJdbcUrl);
+        properties.add("spring.datasource.username", mysql::getUsername);
+        properties.add("spring.datasource.password", mysql::getPassword);
+        properties.add("spring.data.redis.host", redis::getHost);
+        properties.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        properties.add("spring.flyway.enabled", () -> "true");
+        properties.add("mall.dev.username", () -> "catalog-tester");
+        properties.add("mall.dev.password", () -> PASSWORD);
+    }
+
+    @LocalServerPort int port;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+    @MockitoSpyBean CosObjectStorage storage;
+    private final HttpClient client = HttpClient.newHttpClient();
+
+    @Test
+    void listingPublishesFromActiveSkuAndHidesAfterMasterDisableOrWithdrawal(CapturedOutput output)
+            throws Exception {
+        seedCatalog();
+        var unauthorized = send("GET", LISTINGS, null, null, null);
+        assertThat(unauthorized.statusCode()).isEqualTo(401);
+        String unauthorizedTrace = unauthorized.headers().firstValue("X-Trace-Id").orElseThrow();
+
+        JsonNode login = response(200, send("POST", "/api/admin/v1/auth/login",
+                Map.of("username", "catalog-tester", "password", PASSWORD), null, null));
+        String token = login.get("accessToken").asString();
+
+        JsonNode options = response(200, send("GET", ADMIN + "/products/options", null, token, null));
+        assertThat(options.get("items")).hasSize(2);
+        assertThat(options.get("items").get(0).get("skuCode").asString()).isEqualTo("QA-SKU-BLUE");
+        assertThat(response(200, send("GET", ADMIN + "/categories/options?enabledOnly=true", null, token, null))
+                .get("items")).hasSize(1);
+
+        var draft = Map.of(
+                "productCode", "QA-PRODUCT", "skuCode", "QA-SKU-BLUE", "saleUnitMode", "CASE",
+                "boxQty", 6, "description", "测试在售商品",
+                "imageFileKeys", List.of("catalog/qa-blue.png", "catalog/qa-side.png"));
+        JsonNode created = response(201, send("POST", LISTINGS, draft, token, "create-draft"));
+        assertThat(created.get("version").asLong()).isEqualTo(1);
+        String number = created.get("saleProductNo").asString();
+        String detailPath = LISTINGS + "/" + number;
+        String miniDetailPath = MINI + "/products/" + number;
+        String legacyNumber = "SAL-125866570681401344";
+        jdbc.update("UPDATE catalog_listing SET legacy_sale_product_no = ? WHERE sale_product_no = ?", legacyNumber, number);
+        String legacyDetailPath = LISTINGS + "/" + legacyNumber;
+        assertThat(number).matches("SAL-[0-9]{13}-1");
+        assertThat(response(201, send("POST", LISTINGS, draft, token, "create-draft"))).isEqualTo(created);
+        assertThat(response(409, send("POST", LISTINGS, draft, token, "duplicate-sku"))
+                .get("code").asString()).isEqualTo("DUPLICATE_RESOURCE");
+        var invalidCasePack = new HashMap<>(draft);
+        invalidCasePack.put("casePackQty", 7);
+        response(400, send("POST", LISTINGS, invalidCasePack, token, "invalid-case-pack"));
+
+
+        var changedDraft = new HashMap<>(draft);
+        changedDraft.put("description", "不同内容");
+        var mismatch = send("POST", LISTINGS, changedDraft, token, "create-draft");
+        assertThat(response(409, mismatch).get("traceId").asString())
+                .isEqualTo(mismatch.headers().firstValue("X-Trace-Id").orElseThrow());
+
+        String coverUrl = "https://qa-catalog.example.test/catalog/qa-blue.png";
+        doReturn(Optional.of(coverUrl)).when(storage).publicImageUrl("catalog/qa-blue.png");
+        JsonNode detail = response(200, send("GET", detailPath, null, token, null));
+        assertThat(detail.get("status").asString()).isEqualTo("PENDING");
+        assertThat(detail.get("publishingStatus").asString()).isEqualTo("UNPUBLISHED");
+        assertThat(detail.get("productStatus").asString()).isEqualTo("PENDING");
+        assertThat(detail.get("defaultPackQty").asInt()).isEqualTo(6);
+        assertThat(detail.get("casePackQty").asInt()).isEqualTo(6);
+
+        assertThat(detail.get("images")).hasSize(2);
+        assertThat(response(200, send("GET", legacyDetailPath, null, token, null))).isEqualTo(detail);
+        assertThat(detail.get("coverImage").get("file_key").asString()).isEqualTo("catalog/qa-blue.png");
+        assertThat(detail.get("coverImage").get("url").asString()).isEqualTo(coverUrl);
+        seedOperations(number);
+        JsonNode supplierOptions = response(200, send("GET", LISTINGS + "/supplier-options", null, token, null));
+        assertThat(supplierOptions.get("items").get(0).get("supplierCode").asString()).isEqualTo("QA-SUPPLY-01");
+        JsonNode matched = response(200, send("GET", LISTINGS + "?supplierCode=QA-SUPPLY-01", null, token, null));
+        JsonNode row = matched.get("items").get(0);
+        assertThat(matched.get("total").asLong()).isEqualTo(1);
+        assertThat(new BigDecimal(row.get("costPrice").asString())).isEqualByComparingTo("6.35");
+        assertThat(row.get("supplierName").asString()).isEqualTo("联调台球器材供应商");
+        assertThat(row.get("stockQuantity").asLong()).isEqualTo(4);
+        assertThat(row.get("stockWarning").asBoolean()).isTrue();
+        assertThat(row.get("totalSalesQuantity").asLong()).isEqualTo(27);
+        assertThat(row.get("coverImage").get("url").asString()).isEqualTo(coverUrl);
+        JsonNode editOptions = response(200, send("GET", ADMIN + "/products/options?saleProductNo=" + number
+                + "&keyword=QA-SKU-BLUE", null, token, null));
+        assertThat(editOptions.get("items").get(0).get("supplierName").asString())
+                .isEqualTo("联调台球器材供应商");
+        assertThat(response(200, send("GET", LISTINGS + "?supplierCode=QA-NOT-FOUND", null, token, null))
+                .get("total").asLong()).isZero();
+        assertThat(response(200, send("GET", LISTINGS + "?status=PENDING&categoryCode=QA-CATEGORY", null, token, null))
+                .get("stats").get("pendingCount").asInt()).isEqualTo(1);
+        assertThat(send("GET", miniDetailPath, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(response(200, send("GET", MINI + "/categories", null, null, null))).isEmpty();
+
+        String statusPath = detailPath + "/status";
+        var publish = Map.of("status", "ON_SALE", "version", 1);
+        JsonNode published = response(200, send("PATCH", statusPath, publish, token, "publish"));
+        assertThat(published.get("version").asLong()).isEqualTo(2);
+        assertThat(response(200, send("GET", detailPath, null, token, null)).get("publishingStatus").asString())
+                .isEqualTo("PUBLISHED");
+        assertThat(response(200, send("PATCH", statusPath, publish, token, "publish"))).isEqualTo(published);
+        assertThat(response(200, send("PATCH", legacyDetailPath + "/status", publish, token, "publish")))
+                .isEqualTo(published);
+        assertThat(response(409, send("PATCH", statusPath, publish, token, "stale"))
+                .get("code").asString()).isEqualTo("VERSION_CONFLICT");
+
+        JsonNode publicCategories = response(200, send("GET", MINI + "/categories", null, null, null));
+        assertThat(publicCategories.get(0).get("categoryCode").asString()).isEqualTo("QA-CATEGORY");
+        JsonNode publicList = response(200, send("GET", MINI + "/products?sort=PRICE_ASC", null, null, null));
+        assertThat(publicList.get("items")).hasSize(1);
+        assertThat(publicList.get("items").get(0).get("coverImage").get("url").asString()).isEqualTo(coverUrl);
+        JsonNode publicOffer = publicList.get("items").get(0).get("defaultOffer");
+        assertThat(new BigDecimal(publicOffer.get("listPrice").asString())).isEqualByComparingTo("61.50");
+        assertThat(publicOffer.get("packQty").asInt()).isEqualTo(6);
+        assertThat(publicOffer.get("minSaleQty").asInt()).isEqualTo(2);
+        var publicDetail = response(200, send("GET", miniDetailPath, null, null, null));
+        assertThat(publicDetail.get("buyable").asBoolean()).isTrue();
+        assertThat(publicDetail.get("images").get(0).get("url").asString()).isEqualTo(coverUrl);
+        assertThat(response(200, send("GET", MINI + "/products/" + legacyNumber, null, null, null)))
+                .isEqualTo(publicDetail);
+
+        // 禁用主档后，即使货架还是在售也不能从公开目录读取。
+        jdbc.update("UPDATE catalog_sku SET status = 'DISABLED' WHERE sku_code = 'QA-SKU-BLUE'");
+        assertThat(send("GET", miniDetailPath, null, null, null).statusCode()).isEqualTo(404);
+        jdbc.update("UPDATE catalog_sku SET status = 'ENABLED' WHERE sku_code = 'QA-SKU-BLUE'");
+
+        var edit = Map.of("saleUnitMode", "SINGLE", "boxQty", 1, "casePackQty", 12, "description", "编辑后商品",
+                "imageFileKeys", List.of("catalog/qa-new.png"), "version", 2);
+        String lowercaseDetailPath = LISTINGS + "/" + number.toLowerCase(Locale.ROOT);
+        JsonNode updated = response(200, send("PUT", lowercaseDetailPath, edit, token, "edit"));
+        assertThat(updated.get("version").asLong()).isEqualTo(3);
+        assertThat(updated.get("saleProductNo").asString()).isEqualTo(number);
+        assertThat(response(200, send("PUT", lowercaseDetailPath, edit, token, "edit"))).isEqualTo(updated);
+        var changedPack = new HashMap<>(edit);
+        changedPack.put("casePackQty", 13);
+        assertThat(response(409, send("PUT", lowercaseDetailPath, changedPack, token, "edit"))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
+        var edited = response(200, send("GET", detailPath, null, token, null));
+        assertThat(edited.get("casePackQty").asInt()).isEqualTo(12);
+        assertThat(edited.get("boxQty").asInt()).isEqualTo(1);
+        assertThat(edited.get("defaultPackQty").asInt()).isEqualTo(6);
+        var editedPublic = response(200, send("GET", miniDetailPath, null, null, null));
+        assertThat(editedPublic.get("images").get(0).get("file_key").asString()).isEqualTo("catalog/qa-new.png");
+        assertThat(editedPublic.get("offers").get(0).get("packQty").asInt()).isEqualTo(1);
+        assertThat(new BigDecimal(editedPublic.get("offers").get(0).get("listPrice").asString()))
+                .isEqualByComparingTo("10.25");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM catalog_listing_image WHERE sale_product_no = ? AND deleted = 1",
+                Long.class, number)).isEqualTo(2);
+
+        var withdraw = Map.of("status", "OFF_SHELF", "version", 3);
+        assertThat(response(200, send("PATCH", statusPath, withdraw, token, "withdraw"))
+                .get("status").asString()).isEqualTo("OFF_SHELF");
+        assertThat(send("GET", miniDetailPath, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(response(200, send("GET", MINI + "/products", null, null, null)).get("items")).isEmpty();
+        assertThat(response(200, send("PATCH", statusPath, publish, token, "publish"))).isEqualTo(published);
+
+        var redDraft = new HashMap<>(draft);
+        redDraft.put("skuCode", "QA-SKU-RED");
+        redDraft.put("saleUnitMode", "SINGLE");
+        redDraft.put("boxQty", 1);
+        redDraft.put("casePackQty", 9);
+
+        HttpRequest repeated = request("POST", LISTINGS, redDraft, token, "parallel-create");
+        var first = client.sendAsync(repeated, HttpResponse.BodyHandlers.ofString());
+        var second = client.sendAsync(repeated, HttpResponse.BodyHandlers.ofString());
+        JsonNode red = response(201, first.join());
+        assertThat(red).isEqualTo(response(201, second.join()));
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM catalog_listing WHERE sku_code = 'QA-SKU-RED'",
+                Long.class)).isEqualTo(1);
+        String redPath = LISTINGS + "/" + red.get("saleProductNo").asString();
+        assertThat(response(200, send("GET", redPath, null, token, null)).get("casePackQty").asInt()).isEqualTo(9);
+        var editAndPublish = new HashMap<>(redDraft);
+        editAndPublish.put("description", "已编辑并发布的红色规格");
+        editAndPublish.put("status", "ON_SALE");
+        editAndPublish.put("casePackQty", 18);
+        editAndPublish.put("version", 1);
+        JsonNode changedRed = response(200, send("PUT", redPath, editAndPublish, token, "edit-and-publish"));
+        assertThat(changedRed.get("version").asLong()).isEqualTo(2);
+        assertThat(response(200, send("PUT", redPath, editAndPublish, token, "edit-and-publish"))).isEqualTo(changedRed);
+        JsonNode redDetail = response(200, send("GET", redPath, null, token, null));
+        assertThat(redDetail.get("status").asString()).isEqualTo("ON_SALE");
+        assertThat(redDetail.get("description").asString()).isEqualTo("已编辑并发布的红色规格");
+        editAndPublish.put("status", "OFF_SHELF");
+        editAndPublish.remove("casePackQty");
+        editAndPublish.put("version", 2);
+        response(200, send("PUT", redPath, editAndPublish, token, "edit-and-stop"));
+        assertThat(response(200, send("GET", redPath, null, token, null)).get("casePackQty").asInt()).isEqualTo(18);
+
+        editAndPublish.put("status", "PENDING");
+        editAndPublish.put("description", "不应写入的描述");
+        editAndPublish.put("version", 3);
+        response(409, send("PUT", redPath, editAndPublish, token, "illegal-edit-transition"));
+        assertThat(response(200, send("GET", redPath, null, token, null)).get("description").asString())
+                .isEqualTo("已编辑并发布的红色规格");
+        JsonNode openApi = response(200, send("GET", "/v3/api-docs", null, null, null));
+        JsonNode statusOperation = openApi.get("paths").get(LISTINGS + "/{saleProductNo}/status").get("patch");
+        assertThat(statusOperation.get("operationId").asString()).isEqualTo("catalogAdminChangeListingStatus");
+        assertThat(statusOperation.get("requestBody").get("content").get("application/json")
+                .get("schema").get("$ref").asString()).isEqualTo("#/components/schemas/CatalogListingStatusRequest");
+        assertThat(openApi.get("components").get("schemas").get("CatalogListingStatusRequest")
+                .get("properties").propertyNames()).containsExactlyInAnyOrder("status", "version");
+
+        response(200, send("GET", LISTINGS + "?categoryCode=BAD%3Ccategory%3E&productName=PrivateSearch",
+                null, token, null));
+        assertThat(output.getOut())
+                .contains("商品接口请求 traceId=" + unauthorizedTrace, "operation=货架状态变更", "status=OFF_SHELF",
+                        "client=后台", "operation=公开商品详情", "httpStatus=401", "imageCount=", "casePackQty=12",
+                        "input={saleProductNo=" + number, "result={saleProductNo=" + number,
+                        "productCode=QA-PRODUCT", "skuCode=QA-SKU-BLUE", "categoryCode=QA-CATEGORY",
+                        "categoryCodePresent=true", "productNamePresent=true")
+                .doesNotContain(token, "catalog/qa-blue.png", "catalog/qa-new.png", "create-draft", "测试在售商品",
+                        "BAD<category>", "PrivateSearch");
+    }
+
+    @Test
+    void uploadsOnlyVerifiedImagesAndReturnsStablePublicUrls(CapturedOutput output) throws Exception {
+        String token = response(200, send("POST", "/api/admin/v1/auth/login",
+                Map.of("username", "catalog-tester", "password", PASSWORD), null, null))
+                .get("accessToken").asString();
+        byte[] png = Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9YgdVd0AAAAASUVORK5CYII=");
+        byte[] webp = Base64.getDecoder().decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vuU");
+        byte[] hiddenText = "not-an-image".getBytes(StandardCharsets.UTF_8);
+
+        assertThat(response(400, multipart(token, List.of("wrong.png"), List.of("image/png"),
+                List.of(hiddenText))).get("code").asString()).isEqualTo("INVALID_IMAGE");
+        assertThat(response(400, multipart(token, List.of("wrong.webp"), List.of("image/webp"),
+                List.of(png))).get("code").asString()).isEqualTo("INVALID_IMAGE");
+        assertThat(response(413, multipart(token, List.of("large.png"), List.of("image/png"),
+                List.of(new byte[8 * 1024 * 1024 + 1]))).get("code").asString()).isEqualTo("PAYLOAD_TOO_LARGE");
+        String pngName = "mock-local-filename.png";
+        String webpName = "mock-local-filename.webp";
+        assertThat(response(503, multipart(token, List.of(pngName), List.of("image/png"), List.of(png)))
+                .get("code").asString()).isEqualTo("OBJECT_STORAGE_UNAVAILABLE");
+
+        String pngKey = "catalog/listings/mock-photo.png";
+        String webpKey = "catalog/listings/mock-photo.webp";
+        String publicBase = "https://preview.example.test/";
+        doReturn(pngKey).when(storage).newPublicImageKey("png");
+        doReturn(webpKey).when(storage).newPublicImageKey("webp");
+        doReturn(Optional.of(publicBase + pngKey)).when(storage).publicImageUrl(pngKey);
+        doReturn(Optional.of(publicBase + webpKey)).when(storage).publicImageUrl(webpKey);
+        doNothing().when(storage).putPublicImage(anyString(), anyString(), anyLong(), any());
+
+        JsonNode uploaded = response(200, multipart(token, List.of(pngName, webpName),
+                List.of("image/png", "image/webp"), List.of(png, webp)));
+        assertThat(uploaded).hasSize(2);
+        assertThat(uploaded.get(0).get("fileName").asString()).isEqualTo(pngName);
+        assertThat(uploaded.get(0).get("file_key").asString()).isEqualTo(pngKey);
+        assertThat(uploaded.get(0).get("url").asString()).isEqualTo(publicBase + pngKey);
+        assertThat(uploaded.get(1).get("contentType").asString()).isEqualTo("image/webp");
+        assertThat(uploaded.get(1).get("sizeBytes").asLong()).isEqualTo(webp.length);
+
+        JsonNode openApi = response(200, send("GET", "/v3/api-docs", null, null, null));
+        JsonNode upload = openApi.get("paths").get(ADMIN + "/listing-images").get("post");
+        assertThat(upload.get("operationId").asString()).isEqualTo("catalogAdminUploadImages");
+        assertThat(upload.get("requestBody").get("content").get("multipart/form-data")
+                .get("schema").get("properties").get("files").get("type").asString()).isEqualTo("array");
+        assertThat(output.getOut()).contains("operation=上传商品效果图", "fileCount=2")
+                .doesNotContain(pngName, webpName, pngKey, webpKey, publicBase, "not-an-image");
+    }
+
+    private HttpResponse<String> multipart(
+            String token, List<String> names, List<String> types, List<byte[]> contents) throws Exception {
+        String boundary = "MallCatalogTestBoundary";
+        var parts = new ArrayList<byte[]>();
+        for (int index = 0; index < names.size(); index++) {
+            String header = "--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"files\"; filename=\"" + names.get(index) + "\"\r\n"
+                    + "Content-Type: " + types.get(index) + "\r\n\r\n";
+            parts.add(header.getBytes(StandardCharsets.UTF_8));
+            parts.add(contents.get(index));
+            parts.add("\r\n".getBytes(StandardCharsets.UTF_8));
+        }
+        parts.add(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + ADMIN + "/listing-images"))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArrays(parts))
+                .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void seedCatalog() {
+        jdbc.update("""
+                INSERT INTO catalog_category (id, code, name, enabled) VALUES
+                    (901, 'QA-CATEGORY', '测试品类', 1), (902, 'QA-DISABLED', '停用品类', 0)
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_spu (id, code, name, category_id, master_status) VALUES
+                    (911, 'QA-PRODUCT', '测试蓝球', 901, 'ACTIVE'),
+                    (912, 'QA-PRODUCT-HIDDEN', '不可售商品', 902, 'ACTIVE')
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_sku
+                    (id, spu_id, sku_code, spec_summary, base_price, pieces_per_box, sale_uom, min_sale_qty)
+                VALUES
+                    (921, 911, 'QA-SKU-BLUE', '蓝色', 10.25, 6, 'BOX', 2),
+                    (922, 911, 'QA-SKU-RED', '红色', 12.50, 6, 'BOX', 1),
+                    (923, 912, 'QA-SKU-HIDDEN', '黑色', 18.50, 1, 'PIECE', 1)
+                """);
+    }
+
+    private void seedOperations(String saleProductNo) {
+        jdbc.update("""
+                INSERT INTO supply_supplier (id, supplier_code, name)
+                VALUES (931, 'QA-SUPPLY-01', '联调台球器材供应商')
+                """);
+        jdbc.update("UPDATE catalog_spu SET supplier_id = 931 WHERE id = 911");
+        jdbc.update("""
+                INSERT INTO supply_supplier_offer (id, supplier_id, spu_id, sku_id, supply_price, quote_unit, valid_to)
+                VALUES (932, 931, 911, NULL, 7.50, '件', NULL), (933, 931, 911, 921, 6.35, '件', NULL),
+                       (934, 931, 911, 921, 5.00, '件', '2000-01-01')
+                """);
+        jdbc.update("""
+                INSERT INTO supply_warehouse (id, warehouse_code, name, iam_unit_id, status)
+                VALUES (935, 'QA-WH-01', '联调仓一', 935, 'ENABLED'),
+                       (936, 'QA-WH-02', '联调仓二', 936, 'DISABLED')
+                """);
+        jdbc.update("""
+                INSERT INTO supply_warehouse_inventory
+                    (id, warehouse_id, sku_id, available_qty, safety_stock_qty)
+                VALUES (937, 935, 921, 4, 5), (938, 936, 921, 100, 20)
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order
+                    (id, order_no, order_type, pay_mode, user_id, goods_amount, payable_amount, status)
+                VALUES (939, 'QA-ORD-DONE', 'PERSONAL', 'CASH', 1, 276.75, 276.75, 'COMPLETED'),
+                       (940, 'QA-ORD-WAIT', 'PERSONAL', 'CASH', 1, 92.25, 92.25, 'PENDING_PAY')
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_item (id, order_id, listing_id, spu_id, sku_id, spu_name_snapshot,
+                    sku_spec_snapshot, ordered_qty, unit_price, line_payable_amount)
+                SELECT 941, 939, id, spu_id, sku_id, '测试蓝球', '蓝色', 27, 10.25, 276.75
+                FROM catalog_listing WHERE sale_product_no = ?
+                UNION ALL
+                SELECT 942, 940, id, spu_id, sku_id, '测试蓝球', '蓝色', 9, 10.25, 92.25
+                FROM catalog_listing WHERE sale_product_no = ?
+                """, saleProductNo, saleProductNo);
+    }
+
+    private JsonNode response(int status, HttpResponse<String> response) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+        return json.readTree(response.body());
+    }
+
+    private HttpResponse<String> send(
+            String method, String path, Object body, String token, String key) throws Exception {
+        return client.send(request(method, path, body, token, key), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest request(String method, String path, Object body, String token, String key) {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        if (body != null) {
+            request.header("Content-Type", "application/json");
+        }
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        if (key != null) {
+            request.header("Idempotency-Key", key);
+        }
+        return request.build();
+    }
+}

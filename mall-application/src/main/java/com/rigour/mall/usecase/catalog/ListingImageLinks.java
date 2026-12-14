@@ -1,0 +1,62 @@
+package com.rigour.mall.usecase.catalog;
+
+import com.rigour.mall.catalog.api.dto.Image;
+import com.rigour.mall.catalog.api.dto.Listing;
+import com.rigour.mall.catalog.api.dto.ListingPage;
+import com.rigour.mall.catalog.api.dto.Product;
+import com.rigour.mall.catalog.api.dto.ProductDetail;
+import com.rigour.mall.foundation.PageResponse;
+import com.rigour.mall.integration.cos.CosObjectStorage;
+import org.springframework.stereotype.Service;
+
+/** 在应用层补齐公开图片链接，业务库继续以对象键为唯一引用。 */
+@Service
+public final class ListingImageLinks {
+    private final CosObjectStorage storage;
+
+    public ListingImageLinks(CosObjectStorage storage) {
+        this.storage = storage;
+    }
+
+    public ListingPage attach(ListingPage result) {
+        return new ListingPage(result.items().stream().map(this::attach).toList(), result.total(),
+                result.page(), result.size(), result.stats());
+    }
+
+    public Listing attach(Listing listing) {
+        return new Listing(
+                listing.saleProductNo(), listing.productCode(), listing.skuCode(), listing.productName(),
+                listing.categoryCode(), listing.categoryName(), listing.spec(), listing.baseUnit(),
+                listing.baseSalePrice(), listing.saleUnitMode(), listing.boxQty(), listing.casePackQty(), listing.defaultPackQty(),
+                listing.minSaleQty(),
+                listing.status(), listing.description(), attach(listing.coverImage()),
+                listing.images().stream().map(this::attach).toList(), listing.version(),
+                listing.firstPublishedAt(), listing.publishedAt(), listing.offShelfAt(), listing.allowedActions());
+    }
+
+    public PageResponse<Product> attach(PageResponse<Product> result) {
+        return PageResponse.of(result.items().stream().map(this::attach).toList(), result.total(),
+                result.page(), result.size());
+    }
+
+    public ProductDetail attach(ProductDetail product) {
+        return new ProductDetail(
+                product.saleProductNo(), product.productCode(), product.name(), product.categoryCode(),
+                product.categoryName(), product.priceFrom(), product.description(),
+                product.images().stream().map(this::attach).toList(), product.offers(), product.buyable());
+    }
+
+    private Product attach(Product product) {
+        return new Product(product.saleProductNo(), product.productCode(), product.name(),
+                product.categoryCode(), product.categoryName(), product.priceFrom(), attach(product.coverImage()),
+                product.buyable(), product.defaultOffer());
+    }
+
+    private Image attach(Image image) {
+        if (image == null) {
+            return null;
+        }
+        String url = storage.publicImageUrl(image.file_key()).orElse(null);
+        return new Image(image.file_key(), url, image.sortOrder());
+    }
+}

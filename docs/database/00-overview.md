@@ -22,7 +22,7 @@
 | [07-trade-aftersale.md](07-trade-aftersale.md) | 购物车、订单、报价改价、签收（10 张）+ 商品售后（5 张） |
 | [08-credit-contract.md](08-credit-contract.md) | 账期档位、风控、额度账户/流水、催款提醒（6 张，补齐授信与提醒）+ 电子合同（2 张） |
 | [09-finance.md](09-finance.md) | 支付、客户应收核销、**供应商应付/付款/进项票（补齐 4 张）**与销项开票（共 16 张） |
-| [10-operations-home-hawk-infra.md](10-operations-home-hawk-infra.md) | 在售货架与促销（4 张）+ 首页结构化表与待办（5 张）+ 鹰眼设备（4 张）+ 公共文件/Inbox/Outbox（3 张） |
+| [10-operations-home-hawk-infra.md](10-operations-home-hawk-infra.md) | 在售货架与促销（8 张）+ 首页结构化表与待办（5 张）+ 鹰眼设备（4 张）+ 公共文件/Inbox/Outbox（3 张） |
 
 ---
 
@@ -163,9 +163,9 @@ flowchart LR
 | `supply_supplier_certificate` | 供应商资质证照 | B | 营业执照/授权书等文件 Key 与有效期 |
 | `supply_supplier_offer` | 供应商可供商品行 | B | 关联 `catalog_spu`（逻辑引用）、供货价、起订量、有效期与启停 |
 
-### 3.6 品类与商品域 · `mall-catalog`（`catalog_*`，8 张）—— 前 4 张本期优先精修
+### 3.6 品类与商品域 · `mall-catalog`（`catalog_*`，12 张）—— 前 4 张本期优先精修
 
-> 共用 `mall-catalog` 模块分工：前 4 张（品类与商品库主档）由主档负责人写入；后 4 张（在售货架与促销规则）由在售运营同事写入。
+> 共用 `mall-catalog` 模块分工：前 4 张（品类与商品库主档）由主档负责人写入；后 8 张（在售货架与促销规则）由在售运营同事写入。
 
 | 表名 | 中文名 | 删除策略 | 归属切分 |
 |---|---|---|---|
@@ -175,8 +175,12 @@ flowchart LR
 | `catalog_sku` | 商品销售规格 SKU | A | **主档负责人**：SKU 编码、规格组合、基准价、箱规换算件数、状态 |
 | `catalog_listing` | 小程序在售发布 | A | 在售负责人：每个 SKU 最多一条有效发布记录 |
 | `catalog_listing_image` | 在售商品效果图 | C | 在售负责人：多图顺序与受控文件 Key |
+| `catalog_listing_request` | 在售写入幂等记录 | A | 在售负责人：按员工、动作与请求键去重和重放 |
 | `catalog_cash_discount_rule` | 现金折扣规则版本 | A | 在售负责人：地区、周期、门槛与折扣率 |
-| `catalog_promo_gift_rule` | 赠品活动规则版本 | A | 在售负责人：满赠门槛与赠品 SKU 规则 |
+| `catalog_promo_gift_rule` | 买赠规则 | A | 在售负责人：普通买赠与每渠道唯一默认满额赠。只有从未生效且无历史引用的普通规则可逻辑删除 |
+| `catalog_promo_gift_rule_item` | 买赠门槛与赠品规格 | B | 在售负责人：按规则编号和规格编码逻辑关联，保留角色、数量、单位与箱规快照 |
+| `catalog_promo_gift_request` | 买赠写入幂等记录 | A | 在售负责人：按员工、动作与请求键保存请求摘要和响应 |
+| `catalog_business_sequence` | 商品管理编号流水 | A | 在售负责人：按业务类型领取在售商品及普通买赠流水 |
 
 ### 3.7 运营看板与首页运营域 · `mall-operations`（`operations_*`，5 张）—— 前 3 张本期优先精修
 
@@ -225,3 +229,6 @@ flowchart LR
 | `202612141330` | `V202612141330__supply_warehouse_and_procurement_refinements.sql` | 线下采购放宽 `supply_purchase_delivery.supplier_id` / `supply_purchase_delivery_item.unit_cost` 为可空；补齐 `supply_warehouse` 档案字段（负责人展示名+可选员工 ID、联系电话、区县、面积、租期、满仓、覆盖模式、备注）；新增 **`supply_warehouse_coverage`**（覆盖省市明细）；备货计划补快照/箱规/分仓地址/修订号 `revision`；发货/验收/调拨补幂等 `request_key`、在途流水与调拨签收差异精细化字段 | **123** |
 | `202612141331` | `V202612141331__identity_customer_catalog_refinements.sql` | `identity_user` 补 `phone_verified_at`；`customer_club_order_access_grant` 补 `order_id`（按单授权）与 `expires_at`（限时授权）；`catalog_sku` 补 `sale_uom` 与 `min_sale_qty` | **123** |
 | `202612141332` | `V202612141332__seed_sys_region_china_provinces_cities.sql` | 初始化 `sys_region` 全国 34 个省级行政区与核心地级市 GB/T 2260 国标编码种子 | **123** |
+| `202612141537` | `V202612141537__catalog_listing_channel_and_requests.sql` | 在售货架、效果图切换业务编码关联，新增 `catalog_listing_request` | **124** |
+| `202612141646` | `V202612141646__catalog_promotion_rules.sql` | 复用买赠规则表和历史 ID，新增按角色关联的 `catalog_promo_gift_rule_item` 和幂等表 `catalog_promo_gift_request` | **126** |
+| `202612141725` | `V202612141725__catalog_prototype_business_numbers.sql` | 迁移货架及买赠业务编号，保留旧号别名，新增编号流水控制表 | **127** |

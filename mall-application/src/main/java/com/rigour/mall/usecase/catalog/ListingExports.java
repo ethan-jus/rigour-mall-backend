@@ -1,0 +1,156 @@
+package com.rigour.mall.usecase.catalog;
+
+import com.rigour.mall.catalog.api.ListingCatalog;
+import com.rigour.mall.catalog.api.dto.Actions;
+import com.rigour.mall.catalog.api.dto.Filters;
+import com.rigour.mall.catalog.api.dto.Listing;
+import com.rigour.mall.catalog.api.dto.ListingPage;
+import com.rigour.mall.catalog.api.enums.ListingStatus;
+import com.rigour.mall.foundation.BizException;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.apache.poi.ss.SpreadsheetVersion;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+import org.springframework.stereotype.Service;
+
+/** 按在售清单口径分批读取商品及运营字段，并生成 Excel 工作簿。 */
+@Service
+public class ListingExports {
+    private static final int PAGE_SIZE = 100;
+    private static final int DATA_ROWS_PER_SHEET = SpreadsheetVersion.EXCEL2007.getMaxRows() - 1;
+    private static final int EXCEL_SIGNIFICANT_DIGITS = 15;
+    private static final String SHEET_NAME = "在售商品";
+    private static final List<String> HEADERS = List.of(
+            "商品名称", "品类", "售卖价格", "成本价", "单位", "供应商名称", "库存", "累计销量", "商品状态", "发布状态");
+
+    private final ListingCatalog catalog;
+    private final ListingOperations operations;
+
+    ListingExports(ListingCatalog catalog, ListingOperations operations) {
+        this.catalog = catalog;
+        this.operations = operations;
+    }
+
+    /** 读取当前渠道全量清单。每页独立查询，导出期间不持有跨页事务。 */
+    public ListingExportFile prepare(Actions actions) throws IOException {
+        var workbook = new SXSSFWorkbook(PAGE_SIZE);
+        try {
+            workbook.setCompressTempFiles(true);
+            var headerStyle = headerStyle(workbook);
+            var moneyStyle = workbook.createCellStyle();
+            moneyStyle.setDataFormat(workbook.createDataFormat().getFormat("0.00"));
+            Sheet sheet = sheet(workbook, headerStyle, 1);
+            int nextRow = 1;
+            int sheetNumber = 1;
+            Set<String> exported = new HashSet<>();
+            var first = page(1, actions);
+            long firstTotal = first.total();
+            int lastPage = Math.toIntExact(Math.max(1, Math.ceilDiv(firstTotal, PAGE_SIZE)));
+
+            for (int page = 1; page <= lastPage; page++) {
+                var batch = page == 1 ? first : page(page, actions);
+                if (batch.total() != firstTotal) {
+                    throw listChanged();
+                }
+                Map<String, ListingOperationalData> metrics = operations.metrics(batch.items());
+                for (var listing : batch.items()) {
+                    if (!exported.add(listing.saleProductNo())) {
+                        throw listChanged();
+                    }
+                    if (nextRow > DATA_ROWS_PER_SHEET) {
+                        sheet = sheet(workbook, headerStyle, ++sheetNumber);
+                        nextRow = 1;
+                    }
+                    writeRow(sheet.createRow(nextRow++), listing, metrics.get(listing.skuCode()), moneyStyle);
+                }
+            }
+            if (exported.size() != firstTotal) {
+                throw listChanged();
+            }
+            return new ListingExportFile(workbook, firstTotal);
+        } catch (RuntimeException | Error failure) {
+            try (workbook) {
+                throw failure;
+            }
+        }
+    }
+
+    private ListingPage page(int page, Actions actions) {
+        return catalog.list(new Filters(null, null, null, null, page, PAGE_SIZE), actions);
+    }
+
+    private static BizException listChanged() {
+        return BizException.stateConflict("导出期间商品清单发生变化，请重新导出。");
+    }
+
+    private static CellStyle headerStyle(SXSSFWorkbook workbook) {
+        var style = workbook.createCellStyle();
+        var font = workbook.createFont();
+        font.setBold(true);
+        style.setFont(font);
+        style.setFillForegroundColor(IndexedColors.LAVENDER.getIndex());
+        style.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        return style;
+    }
+
+    private static Sheet sheet(SXSSFWorkbook workbook, CellStyle style, int number) {
+        var sheet = workbook.createSheet(number == 1 ? SHEET_NAME : SHEET_NAME + number);
+        var header = sheet.createRow(0);
+        header.setHeightInPoints(24);
+        for (int column = 0; column < HEADERS.size(); column++) {
+            text(header, column, HEADERS.get(column));
+            header.getCell(column).setCellStyle(style);
+            sheet.setColumnWidth(column, 256 * (column == 0 || column == 5 ? 34 : 15));
+        }
+        sheet.createFreezePane(0, 1);
+        return sheet;
+    }
+
+    private static void writeRow(Row row, Listing listing, ListingOperationalData metrics, CellStyle money) {
+        text(row, 0, listing.productName());
+        text(row, 1, listing.categoryName());
+        numeric(row, 2, listing.baseSalePrice());
+        row.getCell(2).setCellStyle(money);
+        numeric(row, 3, metrics == null ? null : metrics.costPrice());
+        row.getCell(3).setCellStyle(money);
+        text(row, 4, listing.baseUnit());
+        text(row, 5, metrics == null ? null : metrics.supplierName());
+        numeric(row, 6, metrics == null || metrics.stockQuantity() == null
+                ? null : BigDecimal.valueOf(metrics.stockQuantity()));
+        numeric(row, 7, BigDecimal.valueOf(metrics == null ? 0 : metrics.totalSalesQuantity()));
+        text(row, 8, switch (listing.status()) {
+            case PENDING -> "待发布";
+            case ON_SALE -> "在售";
+            case OFF_SHELF -> "停售";
+        });
+        text(row, 9, listing.status() == ListingStatus.ON_SALE ? "是" : "否");
+    }
+
+    private static void text(Row row, int index, String value) {
+        var cell = row.createCell(index, value == null ? CellType.BLANK : CellType.STRING);
+        if (value != null) {
+            cell.setCellValue(value);
+        }
+    }
+
+    private static void numeric(Row row, int index, BigDecimal value) {
+        if (value == null) {
+            row.createCell(index, CellType.BLANK);
+        } else if (value.stripTrailingZeros().precision() > EXCEL_SIGNIFICANT_DIGITS) {
+            // Excel 数字只能保留 15 位有效数字，超出时用文本保全原值。
+            text(row, index, value.toPlainString());
+        } else {
+            row.createCell(index, CellType.NUMERIC).setCellValue(value.doubleValue());
+        }
+    }
+}

@@ -1,0 +1,84 @@
+package com.rigour.mall.catalog.api;
+
+import com.rigour.mall.catalog.api.dto.Actions;
+import com.rigour.mall.catalog.api.dto.Category;
+import com.rigour.mall.catalog.api.dto.Edit;
+import com.rigour.mall.catalog.api.dto.Filters;
+import com.rigour.mall.catalog.api.dto.Listing;
+import com.rigour.mall.catalog.api.dto.ListingImportDraft;
+import com.rigour.mall.catalog.api.dto.ListingImportSkuResolution;
+import com.rigour.mall.catalog.api.dto.ListingPage;
+import com.rigour.mall.catalog.api.dto.Mutation;
+import com.rigour.mall.catalog.api.dto.Product;
+import com.rigour.mall.catalog.api.dto.ProductDetail;
+import com.rigour.mall.catalog.api.dto.ProductSearch;
+import com.rigour.mall.catalog.api.dto.Saved;
+import com.rigour.mall.catalog.api.dto.SkuOption;
+import com.rigour.mall.catalog.api.dto.StatusChange;
+import com.rigour.mall.catalog.api.enums.ListingDuplicateStrategy;
+import com.rigour.mall.catalog.api.enums.ListingImportMode;
+import com.rigour.mall.catalog.api.enums.ListingImportRowAction;
+import com.rigour.mall.catalog.api.enums.ListingStatus;
+import com.rigour.mall.foundation.PageResponse;
+import java.util.List;
+import java.util.Map;
+
+/** 读写小程序渠道在售货架，商品主档由商品库维护。 */
+public interface ListingCatalog {
+    /** 取后台在售分页和全渠道统计。 */
+    ListingPage list(Filters filters, Actions actions);
+
+    /** 取后台在售详情，记录不存在时返回业务 404。 */
+    Listing detail(String saleProductNo, Actions actions);
+
+    /** 新增货架及有序图集，渠道内禁止重复绑定 SKU。 */
+    Mutation<Saved> create(long staffId, Edit edit, String requestKey);
+
+    /** 编辑货架及可选目标状态，校验权限、原版本和状态前置条件，保持已绑定的 SKU。 */
+    Mutation<Saved> update(long staffId, String saleProductNo, long version, Edit edit, boolean mayChangeStatus,
+                           String requestKey);
+
+    /** 发布、取消发布或停售，验证版本及当前有效主档。 */
+    Mutation<StatusChange> changeStatus(
+            long staffId, String saleProductNo, long version, ListingStatus target, Actions actions,
+            String requestKey);
+
+    /** 以版本条件删除未发布草稿和图集，并保存幂等结果。 */
+    Mutation<Saved> delete(long staffId, String saleProductNo, long version, String requestKey);
+
+    /** 在批量导入事务中占位请求键，已执行的相同请求返回首次结果。 */
+    String reserveImport(long staffId, String requestKey, String requestHash);
+
+    /** 批量导入事务结束前保存可重放的结果。 */
+    void completeImport(long staffId, String requestKey, String resultJson);
+
+    /** 一次领取当前导入所需的连续货架流水，返回号段起点。 */
+    long reserveImportNumbers(long staffId, int count);
+
+    /** 在行级保存点处理一行。新货架使用预领流水，业务失败时仅回滚该行。 */
+    ListingImportRowAction importRow(long staffId, ListingImportDraft draft, ListingImportMode mode,
+                                     ListingDuplicateStrategy duplicateStrategy, boolean publishAllowed,
+                                     long listingNumber);
+
+    /** 批量解析准确 SKU 编码或商品主档名称，无有效候选的输入不返回。 */
+    Map<String, ListingImportSkuResolution> resolveImportSkus(List<String> productReferences);
+
+    /** 使用十列表格登记无图文的待发布草稿，已有货架直接跳过。 */
+    ListingImportRowAction importPrototypeRow(long staffId, String skuCode, long listingNumber);
+
+    /** 从有效商品、品类及 SKU 查找货架或促销候选。促销场景允许选择已经绑定货架的 SKU。 */
+    PageResponse<SkuOption> skuOptions(
+            String keyword, String saleProductNo, boolean includeBoundSkus, int page, int size);
+
+    /** 返回可用于后台列表筛选的品类。 */
+    List<Category> categoryOptions(boolean enabledOnly);
+
+    /** 返回至少有一个当前有效在售 SKU 的启用品类。 */
+    List<Category> publishedCategories();
+
+    /** 只对外提供当前有效且在售的 SKU。 */
+    PageResponse<Product> publishedProducts(ProductSearch search);
+
+    /** 只对外提供当前有效且在售的货架详情。 */
+    ProductDetail publishedProduct(String saleProductNo);
+}

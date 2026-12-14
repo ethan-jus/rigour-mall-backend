@@ -1,0 +1,323 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.catalog.internal.CatalogListingMapper">
+    <sql id="listingColumns">
+        l.id, l.sale_product_no, p.code AS product_code, s.sku_code, p.name AS product_name,
+        c.code AS category_code, c.name AS category_name, s.spec_summary AS spec,
+        p.unit_name AS base_unit, s.base_price AS base_sale_price,
+        l.sale_unit_mode, l.box_qty,
+        CASE WHEN l.sale_unit_mode = 'CASE' THEN l.box_qty
+             ELSE COALESCE(l.case_pack_qty, GREATEST(s.pieces_per_box, 1), 1)
+        END AS case_pack_qty,
+        s.pieces_per_box AS default_pack_qty, s.min_sale_qty,
+        l.status, l.description, l.revision AS version,
+        s.version AS sku_version, p.version AS spu_version, c.version AS category_version,
+        l.first_published_at, l.published_at, l.off_shelf_at, l.updated_time AS updated_at
+    </sql>
+    <sql id="listingTables">
+        FROM catalog_listing l
+        JOIN catalog_sku s ON s.sku_code = l.sku_code
+        JOIN catalog_spu p ON p.code = l.product_code AND p.id = s.spu_id
+        JOIN catalog_category c ON c.id = p.category_id
+    </sql>
+    <sql id="liveChannel">
+        l.channel_code = 'MINI_PROGRAM' AND l.deleted = 0
+    </sql>
+    <sql id="validCatalogSku">
+        c.enabled = 1 AND c.deleted = 0
+        AND p.enabled = 1 AND p.deleted = 0 AND p.master_status = 'ACTIVE'
+        AND s.status = 'ENABLED'
+    </sql>
+    <sql id="adminFilters">
+        WHERE <include refid="liveChannel"/>
+        <if test="filters.categoryCode != null">
+            AND c.code = #{filters.categoryCode}
+        </if>
+        <if test="filters.productName != null">
+            AND INSTR(p.name, #{filters.productName}) &gt; 0
+        </if>
+        <if test="filters.status != null">
+            AND l.status = #{filters.status}
+        </if>
+        <if test="filters.supplierId != null">
+            AND p.supplier_id = #{filters.supplierId}
+        </if>
+    </sql>
+    <sql id="publicListing">
+        <include refid="liveChannel"/> AND l.status = 'ON_SALE' AND <include refid="validCatalogSku"/>
+    </sql>
+    <sql id="publicSearchFilters">
+        WHERE <include refid="publicListing"/>
+        <if test="search.categoryCode != null">
+            AND c.code = #{search.categoryCode}
+        </if>
+        <if test="search.keyword != null">
+            AND (
+                INSTR(p.name, #{search.keyword}) &gt; 0 OR INSTR(c.name, #{search.keyword}) &gt; 0
+                OR p.code = #{search.keyword} OR s.sku_code = #{search.keyword}
+            )
+        </if>
+    </sql>
+    <sql id="skuColumns">
+        s.id AS sku_id, p.id AS spu_id, p.code AS product_code, p.name AS product_name,
+        s.sku_code, s.spec_summary AS spec, c.code AS category_code, c.name AS category_name,
+        p.unit_name AS base_unit, s.base_price AS base_sale_price,
+        s.pieces_per_box AS default_pack_qty, s.min_sale_qty
+    </sql>
+    <sql id="skuTables">
+        FROM catalog_sku s
+        JOIN catalog_spu p ON p.id = s.spu_id
+        JOIN catalog_category c ON c.id = p.category_id
+    </sql>
+    <sql id="skuOptionsFilters">
+        WHERE <include refid="validCatalogSku"/>
+        <if test="!includeBoundSkus">
+              AND NOT EXISTS (
+                SELECT 1 FROM catalog_listing l
+                WHERE l.sku_code = s.sku_code AND <include refid="liveChannel"/>
+                <if test="saleProductNo != null">
+                  AND l.sale_product_no != #{saleProductNo}
+                  AND (l.legacy_sale_product_no IS NULL OR l.legacy_sale_product_no != #{saleProductNo})
+                </if>
+              )
+        </if>
+        <if test="keyword != null">
+          AND (INSTR(p.name, #{keyword}) &gt; 0 OR p.code = #{keyword} OR s.sku_code = #{keyword})
+        </if>
+    </sql>
+
+    <select id="list" resultType="com.rigour.mall.catalog.internal.model.ListingRow">
+        SELECT <include refid="listingColumns"/>
+        <include refid="listingTables"/>
+        <include refid="adminFilters"/>
+        ORDER BY l.updated_time DESC, l.id DESC
+        LIMIT #{filters.size} OFFSET #{offset}
+    </select>
+    <select id="count" resultType="long">
+        SELECT COUNT(*)
+        <include refid="listingTables"/>
+        <include refid="adminFilters"/>
+    </select>
+    <select id="stats" resultType="com.rigour.mall.catalog.api.dto.Stats">
+        SELECT COUNT(DISTINCT CASE WHEN l.status = 'ON_SALE' AND <include refid="validCatalogSku"/>
+                                  THEN c.id ELSE NULL END) AS published_category_count,
+               COUNT(*) AS total_count,
+               COUNT(CASE WHEN l.status = 'ON_SALE' THEN 1 END) AS on_sale_count,
+               COUNT(CASE WHEN l.status = 'OFF_SHELF' THEN 1 END) AS off_shelf_count,
+               COUNT(CASE WHEN l.status = 'PENDING' THEN 1 END) AS pending_count
+        <include refid="listingTables"/>
+        WHERE <include refid="liveChannel"/>
+    </select>
+    <sql id="listingNumber">
+        (l.sale_product_no = #{saleProductNo} OR l.legacy_sale_product_no = #{saleProductNo})
+    </sql>
+    <select id="alternateNumber" resultType="string">
+        SELECT IF(l.sale_product_no = #{saleProductNo}, l.legacy_sale_product_no, l.sale_product_no)
+        FROM catalog_listing l
+        WHERE l.channel_code = 'MINI_PROGRAM' AND <include refid="listingNumber"/>
+    </select>
+    <select id="detail" resultType="com.rigour.mall.catalog.internal.model.ListingRow">
+        SELECT <include refid="listingColumns"/>
+        <include refid="listingTables"/>
+        WHERE <include refid="listingNumber"/> AND <include refid="liveChannel"/>
+    </select>
+    <select id="lockListing" resultType="com.rigour.mall.catalog.internal.model.ListingRow">
+        SELECT <include refid="listingColumns"/>
+        <include refid="listingTables"/>
+        WHERE <include refid="listingNumber"/> AND <include refid="liveChannel"/>
+        FOR UPDATE
+    </select>
+    <select id="listingBySku" resultType="com.rigour.mall.catalog.internal.model.ListingRow">
+        SELECT <include refid="listingColumns"/>
+        <include refid="listingTables"/>
+        WHERE l.sku_code = #{skuCode} AND l.channel_code = 'MINI_PROGRAM' AND l.active_flag = 1
+    </select>
+    <update id="deleteDraft">
+        UPDATE catalog_listing
+        SET deleted = 1, revision = revision + 1, updated_by = #{staffId}
+        WHERE id = #{id} AND revision = #{version} AND deleted = 0
+          AND status = 'PENDING' AND first_published_at IS NULL
+    </update>
+    <select id="importSkuCodes" resultType="com.rigour.mall.catalog.internal.model.ListingImportSkuRow">
+        WITH input_refs AS (
+            SELECT j.input_ordinal,
+                   CONVERT(j.product_reference USING utf8mb4) COLLATE utf8mb4_0900_ai_ci AS product_reference
+            FROM JSON_TABLE(
+                JSON_ARRAY(
+                    <foreach collection="productReferences" item="productReference" separator=",">
+                        #{productReference}
+                    </foreach>
+                ), '$[*]' COLUMNS (
+                    input_ordinal FOR ORDINALITY,
+                    product_reference VARCHAR(160) PATH '$'
+                )
+            ) j
+        ), eligible_skus AS (
+            SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 1 AS exact_sku_code
+            FROM input_refs i
+            JOIN catalog_sku s ON s.sku_code = i.product_reference
+            JOIN catalog_spu p ON p.id = s.spu_id
+            JOIN catalog_category c ON c.id = p.category_id
+            WHERE <include refid="validCatalogSku"/>
+            UNION ALL
+            SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 0 AS exact_sku_code
+            FROM input_refs i
+            JOIN catalog_spu p ON p.name = i.product_reference
+            JOIN catalog_sku s ON s.spu_id = p.id
+            JOIN catalog_category c ON c.id = p.category_id
+            WHERE <include refid="validCatalogSku"/> AND s.sku_code &lt;&gt; i.product_reference
+        ), ranked AS (
+            SELECT input_ordinal, sku_code, exact_sku_code,
+                   COUNT(*) OVER (PARTITION BY input_ordinal) AS candidate_count,
+                   ROW_NUMBER() OVER (PARTITION BY input_ordinal ORDER BY exact_sku_code DESC, sku_id) AS match_rank
+            FROM eligible_skus
+        )
+        SELECT input_ordinal, sku_code, exact_sku_code, candidate_count
+        FROM ranked
+        WHERE match_rank = 1
+    </select>
+
+    <select id="lockAvailableSku" resultType="com.rigour.mall.catalog.internal.model.SkuRow">
+        SELECT <include refid="skuColumns"/>
+        <include refid="skuTables"/>
+        WHERE s.sku_code = #{skuCode} AND <include refid="validCatalogSku"/>
+        <if test="productCode != null">
+            AND p.code = #{productCode}
+        </if>
+        FOR SHARE
+    </select>
+    <update id="updateContent">
+        UPDATE catalog_listing
+        SET sale_unit_mode = #{saleUnit}, box_qty = #{boxQty}, case_pack_qty = #{casePackQty},
+            description = #{description},
+            <if test="status != null"><include refid="listingStateChanges"/></if>
+            revision = revision + 1, updated_by = #{staffId}
+        WHERE id = #{id} AND revision = #{version} AND deleted = 0
+    </update>
+    <sql id="listingStateChanges">
+        status = #{status},
+        first_published_at = CASE WHEN #{status} = 'ON_SALE'
+                                      THEN COALESCE(first_published_at, CURRENT_TIMESTAMP(6))
+                                      ELSE first_published_at END,
+        published_at = CASE WHEN #{status} = 'ON_SALE' THEN CURRENT_TIMESTAMP(6) ELSE published_at END,
+        off_shelf_at = CASE WHEN #{status} = 'OFF_SHELF' THEN CURRENT_TIMESTAMP(6) ELSE off_shelf_at END,
+    </sql>
+    <update id="updateStatus">
+        UPDATE catalog_listing
+        SET <include refid="listingStateChanges"/>
+            revision = revision + 1, updated_by = #{staffId}
+        WHERE id = #{id} AND revision = #{version} AND deleted = 0
+    </update>
+    <update id="retireImages">
+        UPDATE catalog_listing_image
+        SET deleted = 1, revision = revision + 1, updated_by = #{staffId}
+        WHERE sale_product_no = #{saleProductNo} AND deleted = 0
+    </update>
+    <insert id="insertImages">
+        INSERT INTO catalog_listing_image (
+            id, listing_id, sale_product_no, file_key, sort_order, is_cover, created_by, updated_by
+        )
+        VALUES
+        <foreach collection="images" item="image" separator=",">
+            (#{image.id}, #{image.listingId}, #{image.saleProductNo}, #{image.fileKey},
+             #{image.sortOrder}, #{image.cover}, #{image.staffId}, #{image.staffId})
+        </foreach>
+    </insert>
+    <select id="images" resultType="com.rigour.mall.catalog.internal.model.ImageRow">
+        SELECT id, listing_id, sale_product_no, file_key, sort_order, is_cover AS cover, created_by AS staff_id
+        FROM catalog_listing_image
+        WHERE deleted = 0 AND sale_product_no IN
+        <foreach collection="listingNumbers" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY sale_product_no, sort_order, id
+    </select>
+    <select id="skuOptions" resultType="com.rigour.mall.catalog.internal.model.SkuRow">
+        SELECT <include refid="skuColumns"/>
+        <include refid="skuTables"/>
+        <include refid="skuOptionsFilters"/>
+        ORDER BY s.id
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+    <select id="countSkuOptions" resultType="long">
+        SELECT COUNT(*)
+        <include refid="skuTables"/>
+        <include refid="skuOptionsFilters"/>
+    </select>
+    <select id="categoryOptions" resultType="com.rigour.mall.catalog.api.dto.Category">
+        SELECT code AS category_code, name AS category_name, sort_order
+        FROM catalog_category
+        WHERE deleted = 0
+        <if test="enabledOnly">
+            AND enabled = 1
+        </if>
+        ORDER BY sort_order, id
+    </select>
+    <select id="publishedCategories" resultType="com.rigour.mall.catalog.api.dto.Category">
+        SELECT c.code AS category_code, c.name AS category_name, c.sort_order
+        FROM catalog_category c
+        WHERE c.deleted = 0 AND c.enabled = 1 AND EXISTS (
+            SELECT 1
+            FROM catalog_spu p
+            JOIN catalog_sku s ON s.spu_id = p.id
+            JOIN catalog_listing l ON l.sku_code = s.sku_code AND l.product_code = p.code
+            WHERE p.category_id = c.id AND <include refid="publicListing"/>
+        )
+        ORDER BY c.sort_order, c.id
+    </select>
+    <select id="publishedProducts" resultType="com.rigour.mall.catalog.internal.model.ListingRow">
+        SELECT <include refid="listingColumns"/>
+        <include refid="listingTables"/>
+        <include refid="publicSearchFilters"/>
+        ORDER BY
+        <if test="search.sort != null and search.sort.name() == 'PRICE_ASC'">
+            s.base_price * CASE WHEN l.sale_unit_mode = 'CASE' THEN l.box_qty ELSE 1 END,
+        </if>
+        l.sort_order, l.id DESC
+        LIMIT #{search.size} OFFSET #{offset}
+    </select>
+    <select id="countPublishedProducts" resultType="long">
+        SELECT COUNT(*)
+        <include refid="listingTables"/>
+        <include refid="publicSearchFilters"/>
+    </select>
+    <select id="publishedProduct" resultType="com.rigour.mall.catalog.internal.model.ListingRow">
+        SELECT <include refid="listingColumns"/>
+        <include refid="listingTables"/>
+        WHERE <include refid="listingNumber"/> AND <include refid="publicListing"/>
+    </select>
+    <insert id="claimRequest">
+        INSERT INTO catalog_listing_request (id, actor_id, action, request_key, request_hash, created_by)
+        VALUES (#{id}, #{actorId}, #{action}, #{requestKey}, #{requestHash}, #{actorId})
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+    <select id="readRequest" resultType="com.rigour.mall.catalog.internal.model.RequestRow">
+        SELECT request_hash,
+               JSON_UNQUOTE(JSON_EXTRACT(result_json, '$.saleProductNo')) AS sale_product_no,
+               CAST(JSON_UNQUOTE(JSON_EXTRACT(result_json, '$.version')) AS UNSIGNED) AS result_version,
+               JSON_UNQUOTE(JSON_EXTRACT(result_json, '$.status')) AS result_status,
+               CAST(JSON_UNQUOTE(JSON_EXTRACT(result_json, '$.changedAt')) AS DATETIME(6)) AS changed_at
+        FROM catalog_listing_request
+        WHERE actor_id = #{actorId} AND action = #{action} AND request_key = #{requestKey} AND deleted = 0
+        FOR UPDATE
+    </select>
+    <select id="readImportRequest" resultType="com.rigour.mall.catalog.internal.model.ImportRequestRow">
+        SELECT request_hash, CAST(result_json AS CHAR) AS result_json
+        FROM catalog_listing_request
+        WHERE actor_id = #{actorId} AND action = 'IMPORT' AND request_key = #{requestKey} AND deleted = 0
+        FOR UPDATE
+    </select>
+    <update id="completeImportRequest">
+        UPDATE catalog_listing_request
+        SET result_json = CAST(#{resultJson} AS JSON), revision = revision + 1, updated_by = #{actorId}
+        WHERE actor_id = #{actorId} AND action = 'IMPORT' AND request_key = #{requestKey} AND deleted = 0
+          AND result_json IS NULL
+    </update>
+    <update id="completeRequest">
+        UPDATE catalog_listing_request
+        SET result_json = JSON_OBJECT('saleProductNo', #{saleProductNo}, 'version', #{resultVersion},
+            'status', #{resultStatus}, 'changedAt', CAST(#{changedAt} AS CHAR)),
+            revision = revision + 1, updated_by = #{actorId}
+        WHERE actor_id = #{actorId} AND action = #{action} AND request_key = #{requestKey} AND deleted = 0
+    </update>
+</mapper>
