@@ -78,6 +78,7 @@
                 <if test="saleProductNo != null">
                   AND l.sale_product_no != #{saleProductNo}
                   AND (l.legacy_sale_product_no IS NULL OR l.legacy_sale_product_no != #{saleProductNo})
+                  AND (l.previous_sale_product_no IS NULL OR l.previous_sale_product_no != #{saleProductNo})
                 </if>
               )
         </if>
@@ -109,10 +110,11 @@
         WHERE <include refid="liveChannel"/>
     </select>
     <sql id="listingNumber">
-        (l.sale_product_no = #{saleProductNo} OR l.legacy_sale_product_no = #{saleProductNo})
+        (l.sale_product_no = #{saleProductNo} OR l.legacy_sale_product_no = #{saleProductNo}
+         OR l.previous_sale_product_no = #{saleProductNo})
     </sql>
-    <select id="alternateNumber" resultType="string">
-        SELECT IF(l.sale_product_no = #{saleProductNo}, l.legacy_sale_product_no, l.sale_product_no)
+    <select id="numberAliases" resultType="com.rigour.mall.catalog.internal.model.ListingNumberAliases">
+        SELECT l.sale_product_no, l.legacy_sale_product_no, l.previous_sale_product_no
         FROM catalog_listing l
         WHERE l.channel_code = 'MINI_PROGRAM' AND <include refid="listingNumber"/>
     </select>

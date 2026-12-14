@@ -10,6 +10,7 @@ import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.catalog.internal.model.ImageRow;
 import com.rigour.mall.catalog.internal.model.ImportRequestRow;
 import com.rigour.mall.catalog.internal.model.ListingInsert;
+import com.rigour.mall.catalog.internal.model.ListingNumberAliases;
 import com.rigour.mall.catalog.internal.model.ListingImportSkuRow;
 import com.rigour.mall.catalog.internal.model.ListingRow;
 import com.rigour.mall.catalog.internal.model.RequestRow;
@@ -31,7 +32,7 @@ interface CatalogListingMapper extends BaseMapper<ListingInsert> {
 
     ListingRow lockListing(@Param("saleProductNo") String saleProductNo);
 
-    String alternateNumber(@Param("saleProductNo") String saleProductNo);
+    ListingNumberAliases numberAliases(@Param("saleProductNo") String saleProductNo);
 
     ListingRow listingBySku(@Param("skuCode") String skuCode);
 

@@ -51,9 +51,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -118,7 +119,7 @@ class CatalogListingService implements ListingCatalog {
     private ListingRow createListing(long staffId, Edit edit, SkuRow sku, ListingStatus target, long listingNumber) {
         long id = idGenerator.nextId();
         Instant createdAt = Instant.now();
-        String saleProductNo = CatalogBusinessCode.listing(listingNumber, createdAt);
+        String saleProductNo = CatalogBusinessCode.listing(listingNumber);
         LocalDateTime publishedAt = target == ListingStatus.ON_SALE
                 ? LocalDateTime.ofInstant(createdAt, ZoneOffset.UTC) : null;
         try {
@@ -544,24 +545,26 @@ class CatalogListingService implements ListingCatalog {
 
     private RequestRow reserveForNumber(long actorId, String action, String requestKey, String saleProductNo,
                                         Function<String, String> digestForNumber) {
-        return reserve(actorId, action, requestKey, digestForNumber.apply(saleProductNo), () -> {
-            String alternate = mapper.alternateNumber(saleProductNo);
-            return alternate == null ? null : digestForNumber.apply(alternate);
+        return reserve(actorId, action, requestKey, digestForNumber.apply(saleProductNo), previousHash -> {
+            var numbers = mapper.numberAliases(saleProductNo);
+            return numbers != null && Stream.of(
+                            numbers.saleProductNo(), numbers.previousSaleProductNo(), numbers.legacySaleProductNo())
+                    .filter(Objects::nonNull).map(digestForNumber).anyMatch(previousHash::equals);
         });
     }
 
     private RequestRow reserve(long actorId, String action, String requestKey, String requestHash) {
-        return reserve(actorId, action, requestKey, requestHash, () -> null);
+        return reserve(actorId, action, requestKey, requestHash, ignored -> false);
     }
 
     private RequestRow reserve(long actorId, String action, String requestKey, String requestHash,
-                               Supplier<String> alternateHash) {
+                               Predicate<String> matchesAlternateHash) {
         validateRequestKey(requestKey);
         // 唯一约束串行化并发重试。占位与业务写入同事务，失败会一并回滚。
         mapper.claimRequest(idGenerator.nextId(), actorId, action, requestKey, requestHash);
         RequestRow existing = mapper.readRequest(actorId, action, requestKey);
         if (existing == null || (!requestHash.equals(existing.requestHash())
-                && !existing.requestHash().equals(alternateHash.get()))) {
+                && !matchesAlternateHash.test(existing.requestHash()))) {
             throw BizException.stateConflict("该 Idempotency-Key 已用于其他请求");
         }
         return existing;

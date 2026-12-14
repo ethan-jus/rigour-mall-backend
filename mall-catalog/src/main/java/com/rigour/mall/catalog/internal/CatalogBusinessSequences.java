@@ -1,5 +1,6 @@
 package com.rigour.mall.catalog.internal;
 
+import java.util.function.LongSupplier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,11 +26,11 @@ class CatalogBusinessSequences {
      *
      * @param actorId 领取号段的员工 ID。
      * @param count 号段包含的编号数。
-     * @return 该号段的首个可用流水。
+     * @return 号段首个 13 位毫秒编号。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public long reserveListings(long actorId, int count) {
-        return reserve(LISTING, actorId, count);
+        return reserve(LISTING, actorId, count, System::currentTimeMillis);
     }
 
     /**
@@ -40,18 +41,23 @@ class CatalogBusinessSequences {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public long nextPromotion(long actorId) {
-        return reserve(PRODUCT_GIFT, actorId, 1);
+        return reserve(PRODUCT_GIFT, actorId, 1, () -> 1L);
     }
 
-    private long reserve(String sequenceCode, long actorId, int count) {
+    private long reserve(String sequenceCode, long actorId, int count, LongSupplier minimum) {
         if (count < 1) {
             throw new IllegalArgumentException("业务编号领取数量须大于 0");
         }
         long previous = mapper.lockLastAllocated(sequenceCode);
-        long last = Math.addExact(previous, count);
+        long first = Math.max(minimum.getAsLong(), Math.incrementExact(previous));
+        long last = Math.addExact(first, count - 1L);
+        if (LISTING.equals(sequenceCode)) {
+            CatalogBusinessCode.validateListingNumber(first);
+            CatalogBusinessCode.validateListingNumber(last);
+        }
         if (mapper.updateLastAllocated(sequenceCode, last, actorId) != 1) {
             throw new IllegalStateException("商品业务流水未更新");
         }
-        return previous + 1;
+        return first;
     }
 }
