@@ -1,0 +1,192 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@Testcontainers
+@ActiveProfiles("local")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class CatalogPromotionWorkflowTest {
+    @Container
+    static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
+
+    @Container
+    static final GenericContainer<?> redis = new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
+
+    private static final String PASSWORD = UUID.randomUUID().toString();
+    private static final String PROMOTIONS = "/api/admin/v1/promotions";
+    private static final String RULES = PROMOTIONS + "/rules";
+    private static final String DEFAULT = PROMOTIONS + "/default";
+    private static final Map<String, Object> CONDITION =
+            Map.of("skuCode", "PROMO-SKU-CONDITION", "quantity", 2, "unitMode", "CASE");
+    private static final Map<String, Object> GIFT =
+            Map.of("skuCode", "PROMO-SKU-GIFT", "quantity", 3, "unitMode", "SINGLE");
+
+    @DynamicPropertySource
+    static void configure(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", mysql::getJdbcUrl);
+        properties.add("spring.datasource.username", mysql::getUsername);
+        properties.add("spring.datasource.password", mysql::getPassword);
+        properties.add("spring.data.redis.host", redis::getHost);
+        properties.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        properties.add("spring.flyway.enabled", () -> "true");
+        properties.add("mall.dev.username", () -> "promotion-tester");
+        properties.add("mall.dev.password", () -> PASSWORD);
+    }
+
+    @LocalServerPort int port;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+
+    private final HttpClient client = HttpClient.newHttpClient();
+
+    @Test
+    void promotionLifecyclePreservesVersionsHistoryAndDefaultConfiguration() throws Exception {
+        seedCatalog();
+        send(401, "GET", RULES, null, null, null);
+        String token = send(200, "POST", "/api/admin/v1/auth/login",
+                Map.of("username", "promotion-tester", "password", PASSWORD), null, null)
+                .get("accessToken").asString();
+
+        var empty = send(200, "GET", RULES, null, token, null);
+        assertThat(empty.get("defaultPromotion").isNull()).isTrue();
+        assertThat(empty.get("items").size()).isZero();
+
+        var create = Map.of("name", "球拍组合赠品", "condition", CONDITION, "gift", GIFT, "minOrderAmount", 100);
+        var saved = send(201, "POST", RULES, create, token, "create-rule");
+        assertThat(saved.get("version").asLong()).isEqualTo(1);
+        assertThat(send(201, "POST", RULES, create, token, "create-rule")).isEqualTo(saved);
+        String ruleNo = saved.get("ruleNo").asString();
+        assertThat(ruleNo).isEqualTo("PR-001");
+        String rulePath = RULES + "/" + ruleNo;
+        String legacyNumber = "PRM-125866570681401344";
+        jdbc.update("UPDATE catalog_promo_gift_rule SET legacy_rule_no = ? WHERE rule_no = ?", legacyNumber, ruleNo);
+        String legacyRulePath = RULES + "/" + legacyNumber;
+        assertThat(send(200, "GET", legacyRulePath, null, token, null).get("ruleNo").asString()).isEqualTo(ruleNo);
+        assertThat(send(200, "GET", rulePath, null, token, null).at("/condition/packQty").asInt()).isEqualTo(6);
+
+        var edit = new LinkedHashMap<String, Object>(create);
+        edit.put("name", "球拍赠品更新");
+        edit.put("version", 1);
+        assertThat(send(409, "POST", RULES, edit, token, "create-rule").get("code").asString())
+                .isEqualTo("STATE_CONFLICT");
+        var updated = send(200, "PUT", rulePath, edit, token, "edit-rule");
+        assertThat(updated.get("version").asLong()).isEqualTo(2);
+        assertThat(send(200, "PUT", legacyRulePath, edit, token, "edit-rule")).isEqualTo(updated);
+        assertThat(send(409, "PUT", rulePath, edit, token, "stale-rule").get("code").asString())
+                .isEqualTo("VERSION_CONFLICT");
+
+        var active = send(200, "PATCH", rulePath + "/status", Map.of("active", true, "version", 2), token, "activate-rule");
+        assertThat(active.get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(active.get("activatedAt").isString()).isTrue();
+        assertThat(send(200, "PATCH", rulePath + "/status", Map.of("active", true, "version", 2), token, "activate-rule"))
+                .isEqualTo(active);
+        var filtered = send(200, "GET", RULES + "?keyword=" + ruleNo + "&status=ACTIVE&page=1&size=1", null, token, null);
+        assertThat(filtered.get("total").asLong()).isEqualTo(1);
+        assertThat(filtered.get("activeCount").asLong()).isEqualTo(1);
+        assertThat(filtered.get("items").get(0).get("ruleNo").asString()).isEqualTo(ruleNo);
+
+        var paused = send(200, "PATCH", rulePath + "/status", Map.of("active", false, "version", 3), token, "pause-rule");
+        assertThat(paused.get("status").asString()).isEqualTo("DRAFT");
+        assertThat(paused.get("activatedAt").asString()).isEqualTo(active.get("activatedAt").asString());
+        assertThat(send(409, "DELETE", rulePath + "?version=4", null, token, "delete-history").get("code").asString())
+                .isEqualTo("STATE_CONFLICT");
+
+        String draftNo = send(201, "POST", RULES, create, token, "second-rule").get("ruleNo").asString();
+        assertThat(draftNo).isEqualTo("PR-002");
+        String draftPath = RULES + "/" + draftNo;
+        send(204, "DELETE", draftPath + "?version=1", null, token, "delete-draft");
+        send(204, "DELETE", draftPath + "?version=1", null, token, "delete-draft");
+        send(404, "GET", draftPath, null, token, null);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM catalog_promo_gift_rule_item WHERE deleted = 1 AND rule_no = ?", Integer.class, draftNo))
+                .isEqualTo(2);
+        assertThat(send(201, "POST", RULES, create, token, "after-draft-deletion").get("ruleNo").asString())
+                .isEqualTo("PR-003");
+
+        var absent = Map.of("enabled", false, "version", 0);
+        send(204, "PUT", DEFAULT, absent, token, "close-before-config");
+        send(204, "PUT", DEFAULT, absent, token, "close-before-config");
+        var defaultInput = Map.of("enabled", true, "minOrderAmount", new BigDecimal("300.5000"),
+                "gift", GIFT, "version", 0);
+        String defaultNo = send(200, "PUT", DEFAULT, defaultInput, token, "set-default").get("ruleNo").asString();
+        assertThat(defaultNo).isEqualTo("PR-DEFAULT-MINI_PROGRAM");
+        String defaultPath = RULES + "/" + defaultNo;
+        var defaultConfig = send(200, "GET", RULES, null, token, null).get("defaultPromotion");
+        assertThat(defaultConfig.get("condition").isNull()).isTrue();
+        assertThat(defaultConfig.get("ruleType").asString()).isEqualTo("DEFAULT_GIFT");
+        assertThat(defaultConfig.get("status").asString()).isEqualTo("DRAFT");
+        assertThat(defaultConfig.get("enabled").asBoolean()).isTrue();
+        send(409, "PUT", DEFAULT, defaultInput, token, "duplicate-default");
+
+        send(200, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 1), token, "activate-default");
+        var closed = send(200, "PUT", DEFAULT, Map.of("enabled", false, "version", 2), token, "close-default");
+        assertThat(closed.get("ruleNo").asString()).isEqualTo(defaultNo);
+        var closedConfig = send(200, "GET", defaultPath, null, token, null);
+        assertThat(closedConfig.get("status").asString()).isEqualTo("DISABLED");
+        assertThat(closedConfig.get("enabled").asBoolean()).isFalse();
+        assertThat(closedConfig.get("minOrderAmount").decimalValue()).isEqualByComparingTo("300.5000");
+        assertThat(closedConfig.at("/gift/skuCode").asString()).isEqualTo("PROMO-SKU-GIFT");
+        send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 3), token, "while-closed");
+        send(200, "PUT", DEFAULT, Map.of("enabled", true, "version", 3), token, "reopen-default");
+        assertThat(send(200, "GET", defaultPath, null, token, null).get("status").asString()).isEqualTo("DRAFT");
+
+        jdbc.update("UPDATE catalog_sku SET status = 'DISABLED' WHERE sku_code = 'PROMO-SKU-GIFT'");
+        assertThat(send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 4), token, "invalid-gift")
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
+    }
+
+    private void seedCatalog() {
+        jdbc.update("INSERT INTO catalog_category (id, code, name, enabled) VALUES (931, 'PROMO-CAT', '买赠品类', 1)");
+        jdbc.update("""
+                INSERT INTO catalog_spu (id, code, name, category_id, master_status) VALUES
+                    (941, 'PROMO-MASTER-CONDITION', '条件商品', 931, 'ACTIVE'),
+                    (942, 'PROMO-MASTER-GIFT', '赠品', 931, 'ACTIVE')
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_sku (id, spu_id, sku_code, spec_summary, base_price, pieces_per_box, sale_uom, min_sale_qty)
+                VALUES (951, 941, 'PROMO-SKU-CONDITION', '条件商品规格', 12.50, 6, 'BOX', 1),
+                       (952, 942, 'PROMO-SKU-GIFT', '赠品规格', 4.25, 8, 'PIECE', 1)
+                """);
+    }
+
+    private JsonNode send(int status, String method, String path, Object body, String token, String key) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        if (body != null) {
+            request.header("Content-Type", "application/json");
+        }
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        if (key != null) {
+            request.header("Idempotency-Key", key);
+        }
+        var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+        return response.body().isEmpty() ? null : json.readTree(response.body());
+    }
+}

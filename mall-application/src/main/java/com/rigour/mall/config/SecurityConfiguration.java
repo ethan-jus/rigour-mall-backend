@@ -104,7 +104,10 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(
                         auth -> auth.requestMatchers(
                                         HttpMethod.GET,
-                                        "/api/mini/v1/support/faqs")
+                                        "/api/mini/v1/support/faqs",
+                                        "/api/mini/v1/catalog/categories",
+                                        "/api/mini/v1/catalog/products",
+                                        "/api/mini/v1/catalog/products/{saleProductNo}")
                                 .permitAll()
                                 .anyRequest()
                                 .authenticated())

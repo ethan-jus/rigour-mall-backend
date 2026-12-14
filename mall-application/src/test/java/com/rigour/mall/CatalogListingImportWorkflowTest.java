@@ -1,0 +1,343 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@Testcontainers
+@ActiveProfiles("local")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class CatalogListingImportWorkflowTest {
+    @Container
+    static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
+
+    @Container
+    static final GenericContainer<?> redis =
+            new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
+
+    private static final String PASSWORD = UUID.randomUUID().toString();
+    private static final String CATALOG = "/api/admin/v1/catalog";
+    private static final String LISTINGS = CATALOG + "/listings";
+    private static final String XLS = "application/vnd.ms-excel";
+    private static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    @DynamicPropertySource
+    static void configure(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", mysql::getJdbcUrl);
+        properties.add("spring.datasource.username", mysql::getUsername);
+        properties.add("spring.datasource.password", mysql::getPassword);
+        properties.add("spring.data.redis.host", redis::getHost);
+        properties.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        properties.add("spring.flyway.enabled", () -> "true");
+        properties.add("mall.dev.username", () -> "import-tester");
+        properties.add("mall.dev.password", () -> PASSWORD);
+    }
+
+    @LocalServerPort int port;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+    private final HttpClient client = HttpClient.newHttpClient();
+
+    @Test
+    void importsWithDurableReplayAndDeletesOnlyNeverPublishedDrafts() throws Exception {
+        seedCatalog();
+        String token = response(200, send("POST", "/api/admin/v1/auth/login",
+                Map.of("username", "import-tester", "password", PASSWORD), null, null)).get("accessToken").asString();
+
+        var template = client.send(request(LISTINGS + "/import-template", token).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(template.statusCode()).isEqualTo(200);
+        assertThat(template.headers().firstValue("Content-Type")).contains(XLS);
+        assertThat(template.headers().firstValue("Content-Disposition")).hasValueSatisfying(value ->
+                assertThat(value).contains("attachment", "-%E5%AF%BC%E5%85%A5%E6%A8%A1%E6%9D%BF.xls"));
+        byte[] legacy = legacyTemplate();
+        byte[] initial = fill(legacy, List.of(
+                List.of("IMPORT-SKU-A", "SINGLE", "1", "原始描述", "catalog/test-a.png", "", ""),
+                List.of("IMPORT-SKU-A", "SINGLE", "1", "重复描述", "catalog/test-a.png", "", ""),
+                List.of("MISSING-SKU", "SINGLE", "1", "不存在", "catalog/test-missing.png", "", ""),
+                List.of("IMPORT-SKU-C", "CASE", "6", "待删除", "catalog/test-c.png", "", "")));
+        JsonNode imported = response(200, upload(token, initial, "CREATE_ONLY", "SKIP", "batch-initial"));
+        assertThat(imported.get("createdCount").asInt()).isEqualTo(2);
+        assertThat(imported.get("updatedCount").asInt()).isZero();
+        assertThat(imported.get("skippedCount").asInt()).isEqualTo(1);
+        assertThat(imported.get("failedCount").asInt()).isEqualTo(1);
+        assertThat(imported.get("errors").get(0).get("rowNumber").asInt()).isEqualTo(4);
+        assertThat(response(200, upload(token, initial, "CREATE_ONLY", "SKIP", "batch-initial"))).isEqualTo(imported);
+        assertThat(response(409, upload(token, initial, "CREATE_ONLY", "OVERWRITE", "batch-initial"))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
+
+        String listed = number("IMPORT-SKU-A");
+        String draft = number("IMPORT-SKU-C");
+        assertThat(listed).matches("SAL-[0-9]{13}-1");
+        assertThat(draft).matches("SAL-[0-9]{13}-2");
+        assertThat(jdbc.queryForObject("SELECT description FROM catalog_listing WHERE sale_product_no = ?",
+                String.class, listed)).isEqualTo("原始描述");
+        JsonNode candidates = response(200, send("GET", CATALOG + "/products/options?scene=PROMOTION",
+                null, token, null));
+        assertThat(candidates.get("items")).hasSize(3);
+        assertThat(response(200, send("GET", CATALOG + "/products/options?scene=LISTING", null, token, null))
+                .get("items")).hasSize(1);
+
+        byte[] stale = fill(legacy, List.of(
+                List.of("IMPORT-SKU-A", "CASE", "12", "版本错误", "catalog/test-a.png", "", "99"),
+                List.of("IMPORT-SKU-B", "SINGLE", "1", "稳定新增", "catalog/test-b.png", "", "")));
+        JsonNode partial = response(200, upload(token, stale, "CREATE_OR_UPDATE", "OVERWRITE", "batch-stale"));
+        assertThat(partial.get("createdCount").asInt()).isEqualTo(1);
+        assertThat(partial.get("failedCount").asInt()).isEqualTo(1);
+        assertThat(partial.get("errors").get(0).get("rowNumber").asInt()).isEqualTo(2);
+
+        byte[] updated = fill(legacy, List.of(
+                List.of("IMPORT-SKU-A", "CASE", "12", "更新后", "catalog/test-a-v2.png", "", "1")));
+        JsonNode overwritten = response(200, upload(token, updated, "CREATE_OR_UPDATE", "OVERWRITE", "batch-update"));
+        assertThat(overwritten.get("updatedCount").asInt()).isEqualTo(1);
+        assertThat(response(200, upload(token, updated, "CREATE_OR_UPDATE", "OVERWRITE", "batch-update")))
+                .isEqualTo(overwritten);
+        JsonNode after = response(200, send("GET", LISTINGS + "/" + listed, null, token, null));
+        assertThat(after.get("version").asLong()).isEqualTo(2);
+        assertThat(after.get("description").asString()).isEqualTo("更新后");
+        assertThat(after.get("allowedActions").toString()).contains("DELETE");
+
+        String statusPath = LISTINGS + "/" + listed + "/status";
+        response(200, send("PATCH", statusPath, Map.of("status", "ON_SALE", "version", 2),
+                token, "batch-publish"));
+        response(200, send("PATCH", statusPath, Map.of("status", "PENDING", "version", 3),
+                token, "batch-unpublish"));
+        assertThat(response(409, send("DELETE", LISTINGS + "/" + listed + "?version=4", null, token, "delete-history"))
+                .get("code").asString()).isEqualTo("LISTING_NOT_DELETABLE");
+
+        String deletePath = LISTINGS + "/" + draft + "?version=1";
+        assertThat(send("DELETE", deletePath, null, token, "delete-draft").statusCode()).isEqualTo(204);
+        assertThat(send("DELETE", deletePath, null, token, "delete-draft").statusCode()).isEqualTo(204);
+        assertThat(send("GET", LISTINGS + "/" + draft, null, token, null).statusCode()).isEqualTo(404);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM catalog_listing_image WHERE sale_product_no = ? AND deleted = 1",
+                Long.class, draft)).isEqualTo(1);
+        byte[] recreate = fill(legacy, List.of(
+                List.of("IMPORT-SKU-C", "CASE", "6", "重新上架", "catalog/test-c.png", "", "")));
+        assertThat(response(200, upload(token, recreate, "CREATE_ONLY", "SKIP", "batch-recreate"))
+                .get("createdCount").asInt()).isEqualTo(1);
+        assertThat(number("IMPORT-SKU-C")).isNotEqualTo(draft);
+
+        assertThat(send("DELETE", deletePath, null, token, null).statusCode()).isEqualTo(400);
+        JsonNode openApi = response(200, send("GET", "/v3/api-docs", null, null, null));
+        var paths = openApi.get("paths");
+        assertThat(paths.get(LISTINGS + "/{saleProductNo}").get("delete").get("responses").propertyNames())
+                .contains("204");
+        assertThat(paths.get(LISTINGS + "/imports").get("post").get("operationId").asString())
+                .isEqualTo("catalogAdminSubmitListingImport");
+        assertPrototypeTemplateAndImport(token, template.body());
+    }
+
+    private void assertPrototypeTemplateAndImport(String token, byte[] template) throws Exception {
+        jdbc.update("""
+                INSERT INTO catalog_spu (id, code, name, category_id, unit_name, master_status)
+                VALUES (812, 'PROTOTYPE-SPU-A', '唯一导入名称', 801, '卷', 'ACTIVE'),
+                       (813, 'PROTOTYPE-SPU-B', '另一个唯一名称', 801, '卷', 'ACTIVE'),
+                       (814, 'PROTOTYPE-SPU-C', 'prototype-sku-b', 801, '卷', 'ACTIVE')
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_sku (id, spu_id, sku_code, spec_summary, base_price, pieces_per_box)
+                VALUES (824, 812, 'PROTOTYPE-SKU-A', '规格 A', 75.25, 8),
+                       (825, 813, 'PROTOTYPE-SKU-B', '规格 B', 88.00, 12),
+                       (826, 814, 'PROTOTYPE-SKU-C', '名称等于另一个 SKU', 90.00, 9)
+                """);
+        byte[] ready;
+        try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(template));
+                var output = new ByteArrayOutputStream()) {
+            assertThat(workbook).isInstanceOf(HSSFWorkbook.class);
+            assertThat(workbook.getNumberOfSheets()).isEqualTo(1);
+            var sheet = workbook.getSheet("在售商品-导入模板");
+            var header = sheet.getRow(0);
+            assertThat(java.util.stream.IntStream.range(0, header.getLastCellNum())
+                    .mapToObj(index -> header.getCell(index).getStringCellValue()).toList()).containsExactly(
+                    "商品名称", "品类", "售卖价格", "成本价", "单位", "供应商名称", "库存", "累计销量", "商品状态", "发布状态");
+            var example = sheet.getRow(1);
+            assertThat(example.getCell(0).getStringCellValue()).isEqualTo("（示例行，导入前请删除）");
+            assertThat(example.getCell(1).getStringCellValue()).isEqualTo("台呢 / 台布");
+            assertThat(example.getCell(2).getNumericCellValue()).isEqualTo(1280);
+            assertThat(example.getCell(3).getNumericCellValue()).isEqualTo(680);
+            assertThat(example.getCell(4).getStringCellValue()).isEqualTo("卷");
+            assertThat(example.getCell(5).getStringCellValue()).isEqualTo("瑞森纺织");
+            assertThat(example.getCell(6).getNumericCellValue()).isEqualTo(4);
+            assertThat(example.getCell(7).getNumericCellValue()).isEqualTo(307);
+            assertThat(example.getCell(8).getStringCellValue()).isEqualTo("在售");
+            assertThat(example.getCell(9).getCellType()).isEqualTo(CellType.BOOLEAN);
+            assertThat(example.getCell(9).getBooleanCellValue()).isTrue();
+
+            var byName = sheet.createRow(2);
+            byName.createCell(0).setCellValue("唯一导入名称");
+            byName.createCell(1).setCellValue("不覆盖真实品类");
+            byName.createCell(2).setCellValue(999);
+            byName.createCell(5).setCellValue("不覆盖供应商");
+            byName.createCell(6).setCellValue(999);
+            byName.createCell(8).setCellValue("待发布");
+            byName.createCell(9).setCellValue(false);
+            sheet.createRow(3).createCell(0).setCellValue("导入商品");
+            sheet.createRow(4).createCell(0).setCellValue("IMPORT-SKU-A");
+            var publishing = sheet.createRow(5);
+            publishing.createCell(0).setCellValue("PROTOTYPE-SKU-B");
+            publishing.createCell(8).setCellValue("在售");
+            publishing.createCell(9).setCellValue(true);
+            sheet.createRow(6).createCell(0).setCellValue("prototype-sku-b");
+            sheet.createRow(7).createCell(0).setCellValue("不存在的商品");
+            workbook.write(output);
+            ready = output.toByteArray();
+        }
+        var response = response(200, upload(token, ready, "CREATE_OR_UPDATE", "OVERWRITE", "prototype-ten", "test.xls", XLS));
+        assertThat(response.get("createdCount").asInt()).isEqualTo(2);
+        assertThat(response.get("updatedCount").asInt()).isZero();
+        assertThat(response.get("skippedCount").asInt()).isEqualTo(1);
+        assertThat(response.get("failedCount").asInt()).isEqualTo(3);
+        assertThat(response.get("errors").get(0).get("rowNumber").asInt()).isEqualTo(4);
+        assertThat(response.get("errors").get(0).get("message").asString()).contains("多个启用规格");
+        assertThat(response.get("errors").get(1).get("rowNumber").asInt()).isEqualTo(6);
+        assertThat(response.get("errors").get(1).get("message").asString()).contains("补齐图片和描述");
+        assertThat(response.get("errors").get(2).get("rowNumber").asInt()).isEqualTo(8);
+        assertThat(response.get("errors").get(2).get("message").asString()).contains("未匹配到启用");
+        assertThat(number("PROTOTYPE-SKU-B")).isNotBlank();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM catalog_listing WHERE sku_code = 'PROTOTYPE-SKU-C'",
+                Integer.class)).isZero();
+        assertThat(response(200, upload(token, ready, "CREATE_OR_UPDATE", "OVERWRITE", "prototype-ten", "test.xls", XLS)))
+                .isEqualTo(response);
+
+        String listing = number("PROTOTYPE-SKU-A");
+        var draft = response(200, send("GET", LISTINGS + "/" + listing, null, token, null));
+        assertThat(draft.get("status").asString()).isEqualTo("PENDING");
+        assertThat(draft.get("categoryName").asString()).isEqualTo("导入品类");
+        assertThat(draft.get("baseSalePrice").decimalValue()).isEqualByComparingTo("75.25");
+        assertThat(draft.get("casePackQty").asInt()).isEqualTo(8);
+        assertThat(draft.get("description").asString()).isEmpty();
+        assertThat(draft.get("images").size()).isZero();
+        assertThat(draft.get("supplierName").isNull()).isTrue();
+        assertThat(draft.get("stockQuantity").isNull()).isTrue();
+        var rejectedPublish = response(409, send("PATCH", LISTINGS + "/" + listing + "/status",
+                Map.of("status", "ON_SALE", "version", 1), token, "prototype-no-images"));
+        assertThat(rejectedPublish.get("detail").asString()).contains("商品描述", "在售商品图片");
+    }
+
+    private static byte[] legacyTemplate() throws Exception {
+        try (var book = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
+            var header = book.createSheet("在售商品").createRow(0);
+            var columns = List.of("SKU编码", "售卖单位", "箱规", "商品描述", "图片对象键", "货架状态", "当前版本");
+            for (int i = 0; i < columns.size(); i++) {
+                header.createCell(i).setCellValue(columns.get(i));
+            }
+            book.write(output);
+            return output.toByteArray();
+        }
+    }
+
+    private void seedCatalog() {
+        jdbc.update("INSERT INTO catalog_category (id, code, name) VALUES (801, 'IMPORT-CAT', '导入品类')");
+        jdbc.update("""
+                INSERT INTO catalog_spu (id, code, name, category_id, master_status)
+                VALUES (811, 'IMPORT-SPU', '导入商品', 801, 'ACTIVE')
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_sku (id, spu_id, sku_code, spec_summary, base_price, pieces_per_box)
+                VALUES (821, 811, 'IMPORT-SKU-A', '规格 A', 10.00, 6),
+                       (822, 811, 'IMPORT-SKU-B', '规格 B', 11.00, 6),
+                       (823, 811, 'IMPORT-SKU-C', '规格 C', 12.00, 6)
+                """);
+    }
+
+    private String number(String sku) {
+        return jdbc.queryForObject("SELECT sale_product_no FROM catalog_listing WHERE sku_code = ? AND deleted = 0",
+                String.class, sku);
+    }
+
+    private static byte[] fill(byte[] template, List<List<String>> entries) throws Exception {
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(template));
+                var output = new ByteArrayOutputStream()) {
+            var sheet = book.getSheet("在售商品");
+            assertThat(sheet.getRow(0).getCell(0).getStringCellValue()).isEqualTo("SKU编码");
+            for (int index = 0; index < entries.size(); index++) {
+                var row = sheet.createRow(index + 1);
+                List<String> fields = entries.get(index);
+                for (int column = 0; column < fields.size(); column++) {
+                    row.createCell(column).setCellValue(fields.get(column));
+                }
+            }
+            book.write(output);
+            return output.toByteArray();
+        }
+    }
+
+    private HttpResponse<String> upload(String token, byte[] file, String mode, String strategy, String key)
+            throws Exception {
+        return upload(token, file, mode, strategy, key, "test.xlsx", XLSX);
+    }
+
+    private HttpResponse<String> upload(String token, byte[] file, String mode, String strategy, String key,
+                                        String filename, String type) throws Exception {
+        String boundary = "MallListingImportBoundary";
+        var parts = new ArrayList<byte[]>();
+        parts.add(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\""
+                + "\r\nContent-Type: " + type + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        parts.add(file);
+        parts.add(("\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"importMode\""
+                + "\r\n\r\n" + mode + "\r\n").getBytes(StandardCharsets.UTF_8));
+        parts.add(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"duplicateStrategy\""
+                + "\r\n\r\n" + strategy + "\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        HttpRequest request = request(LISTINGS + "/imports", token)
+                .header("Idempotency-Key", key)
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArrays(parts)).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> send(String method, String path, Object body, String token, String key)
+            throws Exception {
+        var request = request(path, token);
+        if (key != null) {
+            request.header("Idempotency-Key", key);
+        }
+        if (body != null) {
+            request.header("Content-Type", "application/json");
+        }
+        request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest.Builder request(String path, String token) {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return request;
+    }
+
+    private JsonNode response(int status, HttpResponse<String> response) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+        return json.readTree(response.body());
+    }
+}

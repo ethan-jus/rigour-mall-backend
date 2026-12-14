@@ -8,6 +8,7 @@ import jakarta.validation.ConstraintViolationException;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -18,9 +19,13 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -83,6 +88,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({
             HttpMessageNotReadableException.class,
             MissingServletRequestParameterException.class,
+            MissingRequestHeaderException.class,
+            MissingServletRequestPartException.class,
+            MultipartException.class,
             MethodArgumentTypeMismatchException.class,
             IllegalArgumentException.class
     })
@@ -92,6 +100,16 @@ public class GlobalExceptionHandler {
                 ErrorCode.INVALID_PARAMETER.name(),
                 "请求参数格式错误或缺少必填项",
                 null);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ProblemDetail> handleUploadSize(HttpServletRequest req) {
+        String importsPath = req.getContextPath() + "/api/admin/v1/catalog/listings/imports";
+        String detail = importsPath.equals(req.getRequestURI())
+                ? "导入文件不得超过 8 MiB"
+                : "每张图片不得超过 8 MiB，整次请求不得超过 81 MiB";
+        return problem(HttpStatus.PAYLOAD_TOO_LARGE.value(), ErrorCode.PAYLOAD_TOO_LARGE.name(),
+                detail, null);
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
@@ -116,7 +134,12 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex, HttpServletRequest req) {
-        log.error("Unhandled exception on {} {}", req.getMethod(), req.getRequestURI(), ex);
+        String catalogTraceId = MDC.get(CatalogRequestLogFilter.TRACE_KEY);
+        if (catalogTraceId != null) {
+            log.error("商品接口异常 traceId={} exceptionType={}", catalogTraceId, ex.getClass().getSimpleName());
+        } else {
+            log.error("Unhandled exception on {} {}", req.getMethod(), req.getRequestURI(), ex);
+        }
         return problem(
                 HttpStatus.INTERNAL_SERVER_ERROR.value(),
                 ErrorCode.INTERNAL_ERROR.name(),
@@ -134,6 +157,10 @@ public class GlobalExceptionHandler {
             int status, String code, String detail, List<FieldViolation> errors) {
         ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(status), detail);
         body.setProperty("code", code);
+        String catalogTraceId = MDC.get(CatalogRequestLogFilter.TRACE_KEY);
+        if (catalogTraceId != null) {
+            body.setProperty("traceId", catalogTraceId);
+        }
         if (errors != null && !errors.isEmpty()) {
             body.setProperty("errors", errors);
         }

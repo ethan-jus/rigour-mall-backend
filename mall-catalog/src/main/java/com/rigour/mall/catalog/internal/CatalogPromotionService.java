@@ -1,0 +1,402 @@
+package com.rigour.mall.catalog.internal;
+
+import com.rigour.mall.catalog.api.PromotionCatalog;
+import com.rigour.mall.catalog.api.dto.Mutation;
+import com.rigour.mall.catalog.api.enums.SaleUnitMode;
+import com.rigour.mall.catalog.api.promotion.PromotionDefaultEdit;
+import com.rigour.mall.catalog.api.promotion.PromotionEdit;
+import com.rigour.mall.catalog.api.promotion.PromotionFilters;
+import com.rigour.mall.catalog.api.promotion.PromotionItem;
+import com.rigour.mall.catalog.api.promotion.PromotionItemInput;
+import com.rigour.mall.catalog.api.promotion.PromotionPage;
+import com.rigour.mall.catalog.api.promotion.PromotionRule;
+import com.rigour.mall.catalog.api.promotion.PromotionRuleStatus;
+import com.rigour.mall.catalog.api.promotion.PromotionRuleType;
+import com.rigour.mall.catalog.api.promotion.PromotionSaved;
+import com.rigour.mall.catalog.internal.model.PromotionLineInsert;
+import com.rigour.mall.catalog.internal.model.PromotionLineRow;
+import com.rigour.mall.catalog.internal.model.PromotionRuleRow;
+import com.rigour.mall.catalog.internal.model.PromotionSkuRow;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.IdGenerator;
+import java.math.BigDecimal;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 维护小程序渠道的买赠主表、规格换算和写入幂等状态。 */
+@Service
+class CatalogPromotionService implements PromotionCatalog {
+    private static final Pattern REQUEST_KEY = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
+    private static final String CONDITION = "CONDITION";
+    private static final String GIFT = "GIFT";
+
+    private final CatalogPromotionMapper mapper;
+    private final IdGenerator ids;
+    private final CatalogBusinessSequences sequences;
+    private final JsonMapper resultMapper = JsonMapper.builder().build();
+
+    CatalogPromotionService(CatalogPromotionMapper mapper, IdGenerator ids, CatalogBusinessSequences sequences) {
+        this.mapper = mapper;
+        this.ids = ids;
+        this.sequences = sequences;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PromotionPage list(PromotionFilters filters) {
+        if (filters.page() < 1 || filters.size() < 1 || filters.size() > 100) {
+            throw BizException.badRequest("页码至少为 1，每页数量须在 1 至 100 之间");
+        }
+        var search = new PromotionFilters(clean(filters.keyword(), 100), filters.status(), filters.page(), filters.size());
+        var ordinary = mapper.list(search, (long) (search.page() - 1) * search.size());
+        var defaultRule = mapper.defaultRule();
+        var ruleNos = new ArrayList<>(ordinary.stream().map(PromotionRuleRow::ruleNo).toList());
+        if (defaultRule != null) {
+            ruleNos.add(defaultRule.ruleNo());
+        }
+        Map<String, List<PromotionLineRow>> lines = ruleNos.isEmpty()
+                ? Map.of()
+                : mapper.lines(ruleNos).stream().collect(Collectors.groupingBy(PromotionLineRow::ruleNo));
+        return new PromotionPage(defaultRule == null ? null : view(defaultRule, lines.getOrDefault(defaultRule.ruleNo(), List.of())),
+                ordinary.stream().map(row -> view(row, lines.getOrDefault(row.ruleNo(), List.of()))).toList(),
+                mapper.count(search), mapper.activeCount(), search.page(), search.size());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PromotionRule detail(String ruleNo) {
+        var row = requireRule(mapper.detail(ruleNo));
+        return view(row, mapper.lines(List.of(row.ruleNo())));
+    }
+
+    @Override
+    @Transactional
+    public Mutation<PromotionSaved> create(long staffId, PromotionEdit input, String requestKey) {
+        var edit = normalize(input);
+        return write(staffId, "CREATE", requestKey, PromotionSaved.class, () -> {
+            long id = ids.nextId();
+            String ruleNo = CatalogBusinessCode.promotion(sequences.nextPromotion(staffId));
+            var condition = newLine(ruleNo, CONDITION, edit.condition(), staffId);
+            var gift = newLine(ruleNo, GIFT, edit.gift(), staffId);
+            String name = edit.name() == null ? "商品买赠 " + condition.skuCode() : edit.name();
+            mapper.insertRule(id, ruleNo, PromotionRuleType.PRODUCT_GIFT, name, edit.minOrderAmount(), staffId);
+            mapper.insertLine(condition);
+            mapper.insertLine(gift);
+            return new PromotionSaved(ruleNo, 1);
+        }, edit);
+    }
+
+    @Override
+    @Transactional
+    public Mutation<PromotionSaved> update(long staffId, String ruleNo, long version, PromotionEdit input,
+                                           String requestKey) {
+        var edit = normalize(input);
+        return write(staffId, "EDIT", requestKey, PromotionSaved.class, () -> {
+            var row = locked(ruleNo, version);
+            requireOrdinary(row);
+            var condition = newLine(row.ruleNo(), CONDITION, edit.condition(), staffId);
+            var gift = newLine(row.ruleNo(), GIFT, edit.gift(), staffId);
+            String name = edit.name() == null ? row.name() : edit.name();
+            var saved = save(row, name, edit.minOrderAmount(), row.status(), row.activatedTime(), staffId);
+            mapper.retireLines(row.ruleNo(), staffId);
+            mapper.insertLine(condition);
+            mapper.insertLine(gift);
+            return saved;
+        }, ruleNo, version, edit);
+    }
+
+    @Override
+    @Transactional
+    public Mutation<PromotionSaved> delete(long staffId, String ruleNo, long version, String requestKey) {
+        return write(staffId, "DELETE", requestKey, PromotionSaved.class, () -> {
+            var row = locked(ruleNo, version);
+            requireOrdinary(row);
+            if (row.activatedTime() != null) {
+                throw BizException.stateConflict("规则曾生效，只能取消生效");
+            }
+            requireUpdated(mapper.deleteRule(row.ruleNo(), row.version(), staffId));
+            mapper.retireLines(row.ruleNo(), staffId);
+            return new PromotionSaved(row.ruleNo(), row.version() + 1);
+        }, ruleNo, version);
+    }
+
+    @Override
+    @Transactional
+    public Mutation<PromotionSaved> saveDefault(long staffId, long version, PromotionDefaultEdit input, String requestKey) {
+        var edit = input.enabled()
+                ? new PromotionDefaultEdit(true, normalizeOptionalAmount(input.minOrderAmount()), normalizeOptionalItem(input.gift()))
+                : new PromotionDefaultEdit(false, null, null);
+        return write(staffId, "DEFAULT", requestKey, PromotionSaved.class,
+                () -> saveDefault(staffId, version, edit), version, edit);
+    }
+
+    private PromotionSaved saveDefault(long staffId, long version, PromotionDefaultEdit edit) {
+        var current = mapper.defaultRule();
+        if (current == null) {
+            if (version != 0) {
+                throw staleVersion();
+            }
+            return edit.enabled() ? createDefault(staffId, edit) : null;
+        }
+
+        var row = locked(current.ruleNo(), version);
+        if (!edit.enabled()) {
+            if (row.status() == PromotionRuleStatus.DISABLED) {
+                return new PromotionSaved(row.ruleNo(), row.version());
+            }
+            return save(row, row.name(), row.minOrderAmount(), PromotionRuleStatus.DISABLED, row.activatedTime(), staffId);
+        }
+
+        BigDecimal minimum = edit.minOrderAmount() == null ? row.minOrderAmount() : edit.minOrderAmount();
+        var gift = edit.gift() == null ? null : newLine(row.ruleNo(), GIFT, edit.gift(), staffId);
+        positiveDefault(minimum);
+        if (gift == null) {
+            var currentGift = item(mapper.lines(List.of(row.ruleNo())), GIFT);
+            if (currentGift == null) {
+                throw BizException.badRequest("请选择默认赠品");
+            }
+            requireSku(currentGift.skuCode());
+        }
+        var saved = save(row, row.name(), minimum, PromotionRuleStatus.DRAFT, row.activatedTime(), staffId);
+        if (gift != null) {
+            mapper.retireLines(row.ruleNo(), staffId);
+            mapper.insertLine(gift);
+        }
+        return saved;
+    }
+
+    private PromotionSaved createDefault(long staffId, PromotionDefaultEdit edit) {
+        BigDecimal minimum = positiveDefault(edit.minOrderAmount());
+        if (edit.gift() == null) {
+            throw BizException.badRequest("请选择默认赠品");
+        }
+        long id = ids.nextId();
+        String ruleNo = CatalogBusinessCode.DEFAULT_PROMOTION;
+        var gift = newLine(ruleNo, GIFT, edit.gift(), staffId);
+        try {
+            mapper.insertRule(id, ruleNo, PromotionRuleType.DEFAULT_GIFT, "默认满额赠", minimum, staffId);
+        } catch (DuplicateKeyException conflict) {
+            throw staleVersion();
+        }
+        mapper.insertLine(gift);
+        return new PromotionSaved(ruleNo, 1);
+    }
+
+    @Override
+    @Transactional
+    public Mutation<PromotionRule> changeStatus(long staffId, String ruleNo, long version, boolean active,
+                                                 String requestKey) {
+        return write(staffId, "STATUS", requestKey, PromotionRule.class, () -> {
+            var row = locked(ruleNo, version);
+            var lines = mapper.lines(List.of(row.ruleNo()));
+            if (active) {
+                if (row.ruleType() == PromotionRuleType.DEFAULT_GIFT && row.status() == PromotionRuleStatus.DISABLED) {
+                    throw BizException.stateConflict("请先启用默认满额赠配置");
+                }
+                if (row.status() != PromotionRuleStatus.ACTIVE) {
+                    requireActivatable(row, lines);
+                    save(row, row.name(), row.minOrderAmount(), PromotionRuleStatus.ACTIVE,
+                            LocalDateTime.now(ZoneOffset.UTC), staffId);
+                }
+            } else if (row.status() == PromotionRuleStatus.ACTIVE) {
+                save(row, row.name(), row.minOrderAmount(), PromotionRuleStatus.DRAFT, row.activatedTime(), staffId);
+            }
+            return view(requireRule(mapper.detail(row.ruleNo())), lines);
+        }, ruleNo, version, active);
+    }
+
+    private void requireActivatable(PromotionRuleRow row, List<PromotionLineRow> lines) {
+        var gift = item(lines, GIFT);
+        if (gift == null) {
+            throw BizException.stateConflict("未配置有效赠品，无法生效");
+        }
+        requireSku(gift.skuCode());
+        if (row.ruleType() == PromotionRuleType.PRODUCT_GIFT) {
+            var condition = item(lines, CONDITION);
+            if (condition == null) {
+                throw BizException.stateConflict("未配置有效条件商品，无法生效");
+            }
+            requireSku(condition.skuCode());
+        } else {
+            positiveDefault(row.minOrderAmount());
+        }
+    }
+
+    private PromotionLineInsert newLine(String ruleNo, String role, PromotionItemInput item, long staffId) {
+        var sku = requireSku(item.skuCode());
+        int packQty = item.unitMode() == SaleUnitMode.SINGLE ? 1 : sku.packQty();
+        if (packQty < 1 || (long) item.quantity() * packQty > Integer.MAX_VALUE) {
+            throw BizException.badRequest("买赠规格的基础数量超过允许范围");
+        }
+        return new PromotionLineInsert(ids.nextId(), ruleNo, role, sku.skuCode(), item.quantity(),
+                item.unitMode(), packQty, staffId);
+    }
+
+    private PromotionSkuRow requireSku(String skuCode) {
+        var sku = mapper.lockActiveSku(skuCode);
+        if (sku == null) {
+            throw BizException.stateConflict("买赠商品规格已失效，请重新选择");
+        }
+        return sku;
+    }
+
+    private PromotionSaved save(PromotionRuleRow row, String name, BigDecimal minimum, PromotionRuleStatus status,
+                                LocalDateTime activatedAt, long staffId) {
+        requireUpdated(mapper.updateRule(row.ruleNo(), row.version(), name, minimum, status, activatedAt, staffId));
+        return new PromotionSaved(row.ruleNo(), row.version() + 1);
+    }
+
+    private PromotionRuleRow locked(String ruleNo, long version) {
+        var row = requireRule(mapper.lockRule(ruleNo));
+        if (row.version() != version) {
+            throw staleVersion();
+        }
+        return row;
+    }
+
+    private static PromotionRuleRow requireRule(PromotionRuleRow row) {
+        if (row == null) {
+            throw BizException.notFound("促销规则不存在");
+        }
+        return row;
+    }
+
+    private static void requireOrdinary(PromotionRuleRow row) {
+        if (row.ruleType() != PromotionRuleType.PRODUCT_GIFT) {
+            throw BizException.stateConflict("请使用默认满额赠配置入口");
+        }
+    }
+
+    private static void requireUpdated(int changed) {
+        if (changed != 1) {
+            throw staleVersion();
+        }
+    }
+
+    private static BizException staleVersion() {
+        return BizException.versionConflict("促销规则已变化，请刷新后重试");
+    }
+
+    private static PromotionRule view(PromotionRuleRow row, List<PromotionLineRow> lines) {
+        return new PromotionRule(row.name(), row.ruleNo(), item(lines, CONDITION), row.minOrderAmount(), item(lines, GIFT),
+                row.status(), row.ruleType(), row.version(),
+                row.activatedTime() == null ? null : row.activatedTime().toInstant(ZoneOffset.UTC));
+    }
+
+    private static PromotionItem item(List<PromotionLineRow> lines, String role) {
+        return lines.stream().filter(line -> role.equals(line.itemRole()))
+                .map(line -> new PromotionItem(line.skuCode(), line.productName(), line.quantity(), line.unitMode(),
+                        line.baseUnit(), line.packQty()))
+                .findFirst().orElse(null);
+    }
+
+    private <T> Mutation<T> write(long actorId, String action, String key, Class<T> type, Supplier<T> operation,
+                                  Object... arguments) {
+        if (key == null || !REQUEST_KEY.matcher(key).matches()) {
+            throw BizException.badRequest("请提供有效的 Idempotency-Key");
+        }
+        String hash = writeDigest(arguments);
+        mapper.claimRequest(ids.nextId(), actorId, action, key, hash);
+        var saved = mapper.readRequest(actorId, action, key);
+        if (saved == null || (!hash.equals(saved.requestHash()) && !matchesAlternateNumber(saved.requestHash(), arguments))) {
+            throw BizException.stateConflict("幂等请求键已被用于不同操作内容");
+        }
+        if (saved.resultJson() != null) {
+            return new Mutation<>(resultMapper.readValue(saved.resultJson(), type), true);
+        }
+        T result = operation.get();
+        if (mapper.completeRequest(actorId, action, key, resultMapper.writeValueAsString(result)) != 1) {
+            throw new IllegalStateException("促销写入请求的幂等结果未保存");
+        }
+        return new Mutation<>(result, false);
+    }
+
+    private boolean matchesAlternateNumber(String requestHash, Object[] arguments) {
+        // 按规则编号执行的编辑、删除和生效操作均以编号作为首个幂等参数。
+        if (!(arguments[0] instanceof String ruleNo)) {
+            return false;
+        }
+        String alternate = mapper.alternateNumber(ruleNo);
+        if (alternate == null) {
+            return false;
+        }
+        Object[] previous = arguments.clone();
+        previous[0] = alternate;
+        return requestHash.equals(writeDigest(previous));
+    }
+
+    private String writeDigest(Object[] arguments) {
+        return digest(resultMapper.writeValueAsBytes(Arrays.asList(arguments)));
+    }
+
+    private static String digest(byte[] value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("SHA-256 unavailable", unavailable);
+        }
+    }
+
+    private static PromotionEdit normalize(PromotionEdit edit) {
+        BigDecimal amount = normalizeOptionalAmount(edit.minOrderAmount());
+        if (amount == null) {
+            throw BizException.badRequest("请填写订单金额门槛");
+        }
+        return new PromotionEdit(clean(edit.name(), 120), normalizeItem(edit.condition()), amount, normalizeItem(edit.gift()));
+    }
+
+    private static PromotionItemInput normalizeOptionalItem(PromotionItemInput item) {
+        return item == null ? null : normalizeItem(item);
+    }
+
+    private static PromotionItemInput normalizeItem(PromotionItemInput item) {
+        String code = item == null ? null : clean(item.skuCode(), 64);
+        if (code == null || item.quantity() < 1 || item.unitMode() == null) {
+            throw BizException.badRequest("请填写买赠商品规格、单位与正整数数量");
+        }
+        return new PromotionItemInput(code, item.quantity(), item.unitMode());
+    }
+
+    private static BigDecimal normalizeOptionalAmount(BigDecimal value) {
+        if (value == null) {
+            return null;
+        }
+        var normalized = value.stripTrailingZeros();
+        if (normalized.signum() < 0 || normalized.scale() > 4 || (long) normalized.precision() - normalized.scale() > 17) {
+            throw BizException.badRequest("金额门槛应为非负数，且最多包含 17 位整数、4 位小数");
+        }
+        return normalized;
+    }
+
+    private static BigDecimal positiveDefault(BigDecimal minimum) {
+        if (minimum == null || minimum.signum() <= 0) {
+            throw BizException.badRequest("默认满额赠的金额门槛须大于 0");
+        }
+        return minimum;
+    }
+
+    private static String clean(String value, int maxLength) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String cleaned = value.strip();
+        if (cleaned.length() > maxLength) {
+            throw BizException.badRequest("查询或规则字段超出允许长度");
+        }
+        return cleaned;
+    }
+}
