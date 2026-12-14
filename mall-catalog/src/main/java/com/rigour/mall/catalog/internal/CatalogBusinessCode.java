@@ -1,9 +1,8 @@
 package com.rigour.mall.catalog.internal;
 
-import java.time.Instant;
 import java.util.Locale;
 
-/** 仿后台原型生成在售商品编号和普通商品买赠规则编号。 */
+/** 生成在售商品编号和普通商品买赠规则编号。 */
 final class CatalogBusinessCode {
     /** 小程序渠道唯一公开的默认满额赠配置编号。 */
     static final String DEFAULT_PROMOTION = "PR-DEFAULT-MINI_PROGRAM";
@@ -11,14 +10,25 @@ final class CatalogBusinessCode {
     private CatalogBusinessCode() {}
 
     /**
-     * 用创建时刻和已分配的持久流水生成稳定货架编号。
+     * 从已分配的单调毫秒值生成稳定货架编号。
      *
-     * @param sequence 为货架分配的全局流水，从 1 起。
-     * @param createdAt 本次新增货架的时刻。
-     * @return 原型格式 SAL-毫秒时间戳-十进制序列。
+     * @param number 数据库分配的 13 位毫秒编号。
+     * @return SAL- 和后续 13 位数字组成的货架编号。
      */
-    static String listing(long sequence, Instant createdAt) {
-        return "SAL-" + createdAt.toEpochMilli() + "-" + sequence;
+    static String listing(long number) {
+        validateListingNumber(number);
+        return "SAL-" + number;
+    }
+
+    /**
+     * 校验货架号码仍在 13 位整数范围内。
+     *
+     * @param number 已分配的货架号码。
+     */
+    static void validateListingNumber(long number) {
+        if (number < 1_000_000_000_000L || number > 9_999_999_999_999L) {
+            throw new IllegalStateException("在售商品编号超出 13 位毫秒取值范围");
+        }
     }
 
     /**

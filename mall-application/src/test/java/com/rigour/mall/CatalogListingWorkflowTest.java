@@ -107,9 +107,14 @@ class CatalogListingWorkflowTest {
         String detailPath = LISTINGS + "/" + number;
         String miniDetailPath = MINI + "/products/" + number;
         String legacyNumber = "SAL-125866570681401344";
-        jdbc.update("UPDATE catalog_listing SET legacy_sale_product_no = ? WHERE sale_product_no = ?", legacyNumber, number);
+        String previousNumber = "SAL-1797232514125-1";
+        jdbc.update("""
+                UPDATE catalog_listing SET legacy_sale_product_no = ?, previous_sale_product_no = ?
+                WHERE sale_product_no = ?
+                """, legacyNumber, previousNumber, number);
         String legacyDetailPath = LISTINGS + "/" + legacyNumber;
-        assertThat(number).matches("SAL-[0-9]{13}-1");
+        String previousDetailPath = LISTINGS + "/" + previousNumber;
+        assertThat(number).matches("SAL-[0-9]{13}");
         assertThat(response(201, send("POST", LISTINGS, draft, token, "create-draft"))).isEqualTo(created);
         assertThat(response(409, send("POST", LISTINGS, draft, token, "duplicate-sku"))
                 .get("code").asString()).isEqualTo("DUPLICATE_RESOURCE");
@@ -135,6 +140,7 @@ class CatalogListingWorkflowTest {
 
         assertThat(detail.get("images")).hasSize(2);
         assertThat(response(200, send("GET", legacyDetailPath, null, token, null))).isEqualTo(detail);
+        assertThat(response(200, send("GET", previousDetailPath, null, token, null))).isEqualTo(detail);
         assertThat(detail.get("coverImage").get("file_key").asString()).isEqualTo("catalog/qa-blue.png");
         assertThat(detail.get("coverImage").get("url").asString()).isEqualTo(coverUrl);
         seedOperations(number);
@@ -153,6 +159,8 @@ class CatalogListingWorkflowTest {
                 + "&keyword=QA-SKU-BLUE", null, token, null));
         assertThat(editOptions.get("items").get(0).get("supplierName").asString())
                 .isEqualTo("联调台球器材供应商");
+        assertThat(response(200, send("GET", ADMIN + "/products/options?saleProductNo=" + previousNumber
+                + "&keyword=QA-SKU-BLUE", null, token, null))).isEqualTo(editOptions);
         assertThat(response(200, send("GET", LISTINGS + "?supplierCode=QA-NOT-FOUND", null, token, null))
                 .get("total").asLong()).isZero();
         assertThat(response(200, send("GET", LISTINGS + "?status=PENDING&categoryCode=QA-CATEGORY", null, token, null))
@@ -162,7 +170,7 @@ class CatalogListingWorkflowTest {
 
         String statusPath = detailPath + "/status";
         var publish = Map.of("status", "ON_SALE", "version", 1);
-        JsonNode published = response(200, send("PATCH", statusPath, publish, token, "publish"));
+        JsonNode published = response(200, send("PATCH", previousDetailPath + "/status", publish, token, "publish"));
         assertThat(published.get("version").asLong()).isEqualTo(2);
         assertThat(response(200, send("GET", detailPath, null, token, null)).get("publishingStatus").asString())
                 .isEqualTo("PUBLISHED");
@@ -185,6 +193,8 @@ class CatalogListingWorkflowTest {
         assertThat(publicDetail.get("buyable").asBoolean()).isTrue();
         assertThat(publicDetail.get("images").get(0).get("url").asString()).isEqualTo(coverUrl);
         assertThat(response(200, send("GET", MINI + "/products/" + legacyNumber, null, null, null)))
+                .isEqualTo(publicDetail);
+        assertThat(response(200, send("GET", MINI + "/products/" + previousNumber, null, null, null)))
                 .isEqualTo(publicDetail);
 
         // 禁用主档后，即使货架还是在售也不能从公开目录读取。

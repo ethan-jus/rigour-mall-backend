@@ -96,8 +96,9 @@ class CatalogListingImportWorkflowTest {
 
         String listed = number("IMPORT-SKU-A");
         String draft = number("IMPORT-SKU-C");
-        assertThat(listed).matches("SAL-[0-9]{13}-1");
-        assertThat(draft).matches("SAL-[0-9]{13}-2");
+        assertThat(listed).matches("SAL-[0-9]{13}");
+        assertThat(draft).matches("SAL-[0-9]{13}");
+        assertThat(Long.parseLong(draft.substring(4))).isEqualTo(Long.parseLong(listed.substring(4)) + 1L);
         assertThat(jdbc.queryForObject("SELECT description FROM catalog_listing WHERE sale_product_no = ?",
                 String.class, listed)).isEqualTo("原始描述");
         JsonNode candidates = response(200, send("GET", CATALOG + "/products/options?scene=PROMOTION",
@@ -133,8 +134,11 @@ class CatalogListingImportWorkflowTest {
         assertThat(response(409, send("DELETE", LISTINGS + "/" + listed + "?version=4", null, token, "delete-history"))
                 .get("code").asString()).isEqualTo("LISTING_NOT_DELETABLE");
 
+        String previousDraft = "SAL-1797232514125-2";
+        jdbc.update("UPDATE catalog_listing SET previous_sale_product_no = ? WHERE sale_product_no = ?", previousDraft, draft);
         String deletePath = LISTINGS + "/" + draft + "?version=1";
-        assertThat(send("DELETE", deletePath, null, token, "delete-draft").statusCode()).isEqualTo(204);
+        assertThat(send("DELETE", LISTINGS + "/" + previousDraft + "?version=1",
+                null, token, "delete-draft").statusCode()).isEqualTo(204);
         assertThat(send("DELETE", deletePath, null, token, "delete-draft").statusCode()).isEqualTo(204);
         assertThat(send("GET", LISTINGS + "/" + draft, null, token, null).statusCode()).isEqualTo(404);
         assertThat(jdbc.queryForObject(

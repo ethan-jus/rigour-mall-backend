@@ -64,7 +64,7 @@ public interface ListingCatalog {
     /** 批量导入事务结束前保存可重放的结果。 */
     void completeImport(long staffId, String requestKey, String resultJson);
 
-    /** 一次领取当前导入所需的连续货架流水，返回号段起点。 */
+    /** 一次领取当前导入所需的连续货架毫秒编号，返回号段起点。 */
     long reserveImportNumbers(long staffId, int count);
 
     /** 在行级保存点处理一行。新货架使用预领流水，业务失败时仅回滚该行。 */
