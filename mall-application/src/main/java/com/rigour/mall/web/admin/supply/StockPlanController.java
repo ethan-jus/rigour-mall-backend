@@ -110,9 +110,9 @@ class StockPlanController {
                        @NotNull @Min(0) Integer qualifiedQty, @NotNull @Min(0) Integer rejectedQty) {}
 
     @Schema(description = "使用计划版本，逐行记录正数实到件数。存在拒收时必填本次验收说明")
-    record InspectDelivery(@NotBlank @Pattern(regexp = KEY) String requestKey, @NotNull @Min(1) Long version,
-                   @Size(max = 500) String remark,
-                   @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid ReceiveLine> items) {}
+    record InspectDelivery(@NotBlank @Pattern(regexp = KEY) String requestKey,
+                           @NotNull @Min(1) Long version, @Size(max = 500) String remark,
+                           @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid ReceiveLine> items) {}
 
     private final StockPlanWorkflow workflow;
 
@@ -125,7 +125,7 @@ class StockPlanController {
     @GetMapping("/stock-plans")
     @PreAuthorize("hasAuthority('stockPlans')")
     PageResponse<StockPlans.PlanSummary> plans(@Parameter(hidden = true) @RequestAttribute Actor actor,
-                                          @ParameterObject @ModelAttribute Search search) {
+                                              @ParameterObject @ModelAttribute Search search) {
         return list(actor, false, search);
     }
 
@@ -134,7 +134,7 @@ class StockPlanController {
     @GetMapping("/arrivals")
     @PreAuthorize("hasAuthority('arrivals')")
     PageResponse<StockPlans.PlanSummary> arrivals(@Parameter(hidden = true) @RequestAttribute Actor actor,
-                                             @ParameterObject @ModelAttribute Search search) {
+                                                 @ParameterObject @ModelAttribute Search search) {
         return list(actor, true, search);
     }
 

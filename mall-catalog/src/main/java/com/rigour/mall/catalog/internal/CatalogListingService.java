@@ -84,7 +84,7 @@ class CatalogListingService implements ListingCatalog {
     @Transactional(readOnly = true)
     public ListingPage list(Filters filters, Actions actions) {
         var query = new Filters(clean(filters.productName()), clean(filters.categoryCode()), filters.status(),
-                clean(filters.supplierCode()), filters.supplierId(), filters.page(), filters.size());
+                clean(filters.supplierCode()), filters.supplierMissing(), filters.page(), filters.size());
         List<ListingRow> rows = mapper.list(query, offset(query.page(), query.size()));
         Map<String, List<ImageRow>> images = imagesFor(rows);
         List<Listing> listings = rows.stream()
@@ -127,14 +127,14 @@ class CatalogListingService implements ListingCatalog {
         LocalDateTime publishedAt = target == ListingStatus.ON_SALE
                 ? LocalDateTime.ofInstant(createdAt, ZoneOffset.UTC) : null;
         try {
-            mapper.insert(new ListingInsert(id, saleProductNo, MINI_PROGRAM, sku.skuId(), sku.spuId(),
+            mapper.insert(new ListingInsert(id, saleProductNo, MINI_PROGRAM,
                     sku.productCode(), sku.skuCode(), sku.productName(), sku.baseSalePrice(), target,
                     edit.saleUnitMode(), edit.boxQty(), casePackQty(edit, sku.defaultPackQty()), edit.description(),
                     publishedAt, publishedAt, staffId, staffId));
         } catch (DuplicateKeyException duplicate) {
             throw BizException.duplicate("该 SKU 已有有效货架，请查看已有在售记录");
         }
-        replaceImages(id, saleProductNo, staffId, edit.imageFileKeys());
+        replaceImages(saleProductNo, staffId, edit.imageFileKeys());
         return requireListing(mapper.detail(saleProductNo));
     }
 
@@ -186,7 +186,7 @@ class CatalogListingService implements ListingCatalog {
                 casePackQty(edit, row.casePackQty()), edit.description(), target, staffId) != 1) {
             throw changed();
         }
-        replaceImages(row.id(), row.saleProductNo(), staffId, edit.imageFileKeys());
+        replaceImages(row.saleProductNo(), staffId, edit.imageFileKeys());
         return requireListing(mapper.detail(row.saleProductNo()));
     }
 
@@ -435,14 +435,14 @@ class CatalogListingService implements ListingCatalog {
         return BizException.versionConflict("商品已被更新，请刷新后再操作");
     }
 
-    private void replaceImages(long id, String saleProductNo, long staffId, List<String> keys) {
+    private void replaceImages(String saleProductNo, long staffId, List<String> keys) {
         mapper.retireImages(saleProductNo, staffId);
         if (keys.isEmpty()) {
             return;
         }
         var images = new ArrayList<ImageRow>(keys.size());
         for (int order = 0; order < keys.size(); order++) {
-            images.add(new ImageRow(idGenerator.nextId(), id, saleProductNo, keys.get(order),
+            images.add(new ImageRow(idGenerator.nextId(), saleProductNo, keys.get(order),
                     imageUrls.publicImageUrl(keys.get(order)).orElse(""), order, order == 0, staffId));
         }
         mapper.insertImages(images);

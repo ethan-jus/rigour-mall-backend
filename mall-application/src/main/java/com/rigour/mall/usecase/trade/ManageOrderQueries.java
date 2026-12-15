@@ -8,7 +8,6 @@ import com.rigour.mall.catalog.api.cash.CashOrderRule;
 import com.rigour.mall.contract.api.OrderAgreementFact;
 import com.rigour.mall.contract.api.OrderContractReads;
 import com.rigour.mall.customer.api.OrderClubIdentity;
-import com.rigour.mall.customer.api.OrderClubKey;
 import com.rigour.mall.customer.api.OrderClubReads;
 import com.rigour.mall.finance.api.OrderCollectionsRead;
 import com.rigour.mall.finance.api.OrderFinanceReads;
@@ -17,7 +16,6 @@ import com.rigour.mall.finance.api.OrderReceivableFact;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.OrderBuyerIdentity;
-import com.rigour.mall.identity.api.OrderBuyerKey;
 import com.rigour.mall.identity.api.OrderDisplayName;
 import com.rigour.mall.identity.api.OrderIdentityReads;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
@@ -73,7 +71,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -145,11 +142,10 @@ public class ManageOrderQueries {
             throw BizException.badRequest("订单查询关键字不可超过 100 个字符");
         }
         String keyword = request.keyword() == null || request.keyword().isBlank() ? null : request.keyword().strip();
-        List<OrderBuyerKey> buyers = keyword == null ? List.of() : identity.matchBuyerKeys(keyword);
-        List<OrderClubKey> clubs = keyword == null ? List.of() : customer.matchClubKeys(keyword);
+        List<String> buyers = keyword == null ? List.of() : identity.matchBuyerKeys(keyword);
+        List<String> clubs = keyword == null ? List.of() : customer.matchClubKeys(keyword);
         return new OrderReadFilters(keyword,
-                buyers.stream().map(OrderBuyerKey::userNo).toList(), buyers.stream().map(OrderBuyerKey::id).toList(),
-                clubs.stream().map(OrderClubKey::clubCode).toList(), clubs.stream().map(OrderClubKey::id).toList(),
+                buyers, clubs,
                 request.settlementMode(), request.displayStatus(), request.paymentStage(),
                 request.orderDate() == null ? null : LocalDateTime.ofInstant(
                         request.orderDate().atStartOfDay(BUSINESS_ZONE).toInstant(), ZoneOffset.UTC),
@@ -234,7 +230,7 @@ public class ManageOrderQueries {
         var buyers = buyers(orders);
         var clubs = clubs(orders);
         var goods = index(trade.goods(ids), OrderGoodsSummary::orderId);
-        var references = references(goods.values(), OrderGoodsSummary::skuCode, OrderGoodsSummary::skuId);
+        var references = references(goods.values(), OrderGoodsSummary::skuCode);
         var numbers = orders.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
         var invoices = index(finance.invoices(numbers), OrderInvoiceRead::orderId);
         var pendingAfterSales = Set.copyOf(afterSale.pendingOrders(numbers));
@@ -294,7 +290,7 @@ public class ManageOrderQueries {
         }
         long id = order.id();
         var orderKey = Map.of(id, order.orderNo());
-        var relatedAfterSales = afterSale.byOrder(id, order.orderNo());
+        var relatedAfterSales = afterSale.byOrder(order.orderNo());
         if (focusAfterSaleNo != null && relatedAfterSales.stream()
                 .noneMatch(record -> record.afterSaleNo().equals(focusAfterSaleNo))) {
             throw BizException.notFound("该订单没有这个售后单");
@@ -306,15 +302,15 @@ public class ManageOrderQueries {
         var requests = afterSaleViews(relatedAfterSales, itemsById);
         var pendingAfterSale = relatedAfterSales.stream().anyMatch(record -> AFTER_SALE_PENDING.contains(record.status()));
         var tasks = supply.tasks(orderKey);
-        var shipments = supply.shipments(id, order.orderNo());
-        var shipmentLines = supply.shipmentLines(id, order.orderNo());
+        var shipments = supply.shipments(order.orderNo());
+        var shipmentLines = supply.shipmentLines(order.orderNo());
         var logistics = logistics(party, lines, tasks, shipments, trade.acceptances(id));
         var items = lineViews(order, lines, shipments, shipmentLines, relatedAfterSales, focusAfterSaleNo);
-        var receipts = finance.collections(id, order.orderNo());
-        var cash = order.settlementMode() == OrderSettlementMode.CASH ? finance.cashPayment(id, order.orderNo()) : null;
-        var refunds = finance.latestRefund(id, order.orderNo());
+        var receipts = finance.collections(order.orderNo());
+        var cash = order.settlementMode() == OrderSettlementMode.CASH ? finance.cashPayment(order.orderNo()) : null;
+        var refunds = finance.latestRefund(order.orderNo());
         var invoice = finance.invoices(orderKey).stream().findFirst().orElse(null);
-        var agreement = order.settlementMode() == OrderSettlementMode.CREDIT ? contract.agreement(id, order.orderNo()) : null;
+        var agreement = order.settlementMode() == OrderSettlementMode.CREDIT ? contract.agreement(order.orderNo()) : null;
         String paymentStatus = paymentStatus(order, order.settlementMode() == OrderSettlementMode.CREDIT
                 ? finance.settledOrdersOnPage(orderKey).contains(id) : cash != null);
 
@@ -375,16 +371,13 @@ public class ManageOrderQueries {
     private OrderParty party(OrderHead order) {
         var buyer = buyers(List.of(order)).get(order);
         var club = clubs(List.of(order)).get(order);
-        // 会员主档可用时合并新旧订单。带编号但主档已缺失的订单不能拿旧 ID 统计其他会员。
-        String userNo = buyer == null ? order.userNo() : buyer.userNo();
-        Long legacyBuyerId = buyer == null && order.userNo() != null ? null : (buyer == null ? order.buyerId() : buyer.id());
         var address = trade.address(order.id());
         // 新订单读取成交手机号，老单只在没有快照时回读会员资料。
         String phone = order.buyerPhoneSnapshot() != null || buyer == null ? order.buyerPhoneSnapshot() : buyer.phone();
         return new OrderParty(buyer == null ? null : buyer.displayName(), mask(phone),
                 club == null ? null : club.name(), address == null ? null : address.receiverName(),
                 address == null ? null : mask(address.receiverPhone()), club == null ? null : club.levelName(),
-                trade.buyerOrderCount(userNo, legacyBuyerId), null, address == null ? null : address.detailAddress(),
+                trade.buyerOrderCount(order.userNo()), null, address == null ? null : address.detailAddress(),
                 address == null ? null : address.provinceCode(), address == null ? null : address.cityCode(),
                 address == null ? null : address.districtCode());
     }
@@ -392,10 +385,9 @@ public class ManageOrderQueries {
     private List<OrderItemView> lineViews(OrderHead order, List<OrderReadLine> lines, List<OrderDeliveryShipment> shipments,
                                           List<OrderDeliveryLine> deliveries, List<OrderAfterSaleRead> requests,
                                           String focusAfterSaleNo) {
-        var references = references(lines, OrderReadLine::skuCode, OrderReadLine::skuId);
+        var references = references(lines, OrderReadLine::skuCode);
         var suppliers = resolveBatch(references.values(), OrderCatalogReference::supplierCode,
-                OrderCatalogReference::supplierId, supply::supplierLabels, OrderSupplierLabel::supplierCode,
-                OrderSupplierLabel::id);
+                supply::supplierLabels, OrderSupplierLabel::supplierCode);
         var shipmentsById = index(shipments, OrderDeliveryShipment::id);
         var deliveredByLine = deliveries.stream().collect(Collectors.groupingBy(OrderDeliveryLine::orderItemId));
         var afterSaleByLine = requests.stream().filter(request -> request.orderItemId() != null)
@@ -475,13 +467,13 @@ public class ManageOrderQueries {
 
     private static OrderLogistics logistics(OrderParty party, List<OrderReadLine> lines, List<OrderWarehouseTask> tasks,
                                              List<OrderDeliveryShipment> shipments, List<OrderAcceptance> acceptances) {
-        var byShipment = index(acceptances, OrderAcceptance::shipmentId);
+        var byShipment = index(acceptances, OrderAcceptance::shipmentNo);
         var warehouseNames = warehouses(tasks);
         boolean whollySigned = !acceptances.isEmpty() && lines.stream().anyMatch(item -> item.itemKind().equals("SALE"))
                 && lines.stream().filter(item -> item.itemKind().equals("SALE"))
                 .allMatch(item -> item.acceptedQty() >= item.quantity());
         var legs = shipments.stream().map(shipment -> {
-            var accepted = byShipment.get(shipment.id());
+            var accepted = byShipment.get(shipment.shipmentNo());
             return new OrderLogisticsLeg("CUSTOMER_DELIVERY", shipment.warehouseName(), party.receiverName(),
                     deliveryStatus(shipment.status()), shipment.deliveryMode(), shipment.carrierName(), shipment.trackingNo(),
                     utc(shipment.shippedAt()), null, accepted == null ? null : utc(accepted.acceptedAt()), shipment.shipmentNo());
@@ -643,38 +635,28 @@ public class ManageOrderQueries {
     }
 
     private Map<OrderHead, OrderBuyerIdentity> buyers(List<OrderHead> orders) {
-        return resolveBatch(orders, OrderHead::userNo, OrderHead::buyerId, identity::buyers,
-                OrderBuyerIdentity::userNo, OrderBuyerIdentity::id);
+        return resolveBatch(orders, OrderHead::userNo, identity::buyers, OrderBuyerIdentity::userNo);
     }
 
     private Map<OrderHead, OrderClubIdentity> clubs(List<OrderHead> orders) {
-        return resolveBatch(orders, OrderHead::clubCode, OrderHead::clubId, customer::clubs,
-                OrderClubIdentity::clubCode, OrderClubIdentity::id);
+        return resolveBatch(orders, OrderHead::clubCode, customer::clubs, OrderClubIdentity::clubCode);
     }
 
-    private <T> Map<T, OrderCatalogReference> references(Collection<T> items, Function<T, String> skuCode,
-                                                        Function<T, Long> skuId) {
-        return resolveBatch(items, skuCode, skuId, catalog::references, OrderCatalogReference::skuCode,
-                OrderCatalogReference::id);
+    private <T> Map<T, OrderCatalogReference> references(Collection<T> items, Function<T, String> skuCode) {
+        return resolveBatch(items, skuCode, catalog::references, OrderCatalogReference::skuCode);
     }
 
-    // 每个领域针对当前页只批查一次。已保存编号但未匹配时不回退 ID，防止不同主档串单。
+    // 每个领域按当前页去重后的业务编号批查一次，缺失的主档不参与归并。
     private static <T, R> Map<T, R> resolveBatch(Collection<T> sources, Function<T, String> code,
-            Function<T, Long> id, BiFunction<List<String>, List<Long>, List<R>> load,
-            Function<R, String> resultCode, Function<R, Long> resultId) {
+            Function<List<String>, List<R>> load, Function<R, String> resultCode) {
         var codes = sources.stream().map(code).filter(Objects::nonNull).distinct().toList();
-        var legacyIds = sources.stream().filter(row -> code.apply(row) == null).map(id)
-                .filter(Objects::nonNull).distinct().toList();
-        if (codes.isEmpty() && legacyIds.isEmpty()) {
+        if (codes.isEmpty()) {
             return Map.of();
         }
-        var rows = load.apply(codes, legacyIds);
-        var byCode = index(rows, resultCode);
-        var byId = index(rows, resultId);
+        var byCode = index(load.apply(codes), resultCode);
         var matched = new HashMap<T, R>();
         for (var source : sources) {
-            var number = code.apply(source);
-            var value = number == null ? byId.get(id.apply(source)) : byCode.get(number);
+            var value = byCode.get(code.apply(source));
             if (value != null) {
                 matched.put(source, value);
             }

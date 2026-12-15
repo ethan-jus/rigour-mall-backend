@@ -29,8 +29,7 @@
              ELSE 'WAITING' END
     </sql>
     <sql id="headColumns">
-        o.id, o.order_no, o.user_id AS buyer_id, NULLIF(o.user_no, '') AS user_no,
-        o.club_id, NULLIF(o.club_code, '') AS club_code, o.order_type, o.pay_mode AS settlement_mode,
+        o.id, o.order_no, o.user_no, o.club_code, o.order_type, o.pay_mode AS settlement_mode,
         <include refid="displayStatus"/> AS display_status,
         <include refid="paymentStatus"/> AS payment_status,
         <include refid="paymentStage"/> AS payment_stage,
@@ -48,17 +47,9 @@
                         OR o.user_no IN
                         <foreach collection="filters.userNos" item="userNo" open="(" close=")" separator=",">#{userNo}</foreach>
                     </if>
-                    <if test="!filters.legacyBuyerIds.isEmpty()">
-                        OR (NULLIF(o.user_no, '') IS NULL AND o.user_id IN
-                            <foreach collection="filters.legacyBuyerIds" item="buyer" open="(" close=")" separator=",">#{buyer}</foreach>)
-                    </if>
                     <if test="!filters.clubCodes.isEmpty()">
                         OR o.club_code IN
                         <foreach collection="filters.clubCodes" item="clubCode" open="(" close=")" separator=",">#{clubCode}</foreach>
-                    </if>
-                    <if test="!filters.legacyClubIds.isEmpty()">
-                        OR (NULLIF(o.club_code, '') IS NULL AND o.club_id IN
-                            <foreach collection="filters.legacyClubIds" item="club" open="(" close=")" separator=",">#{club}</foreach>)
                     </if>
                 )
             </if>
@@ -68,17 +59,14 @@
             <if test="filters.from != null">AND o.created_at &gt;= #{filters.from}</if>
             <if test="filters.until != null">AND o.created_at &lt; #{filters.until}</if>
     </sql>
-    <!-- 版本号仅在同一张订单内唯一。旧版未写入编号时按原主键定位，不允许错号回退。 -->
+    <!-- 报价版本只在同一订单内唯一。主表 ID 用于限定已获授权的订单。 -->
     <sql id="priceAndAddress">
-        LEFT JOIN trade_order_price_version p ON p.deleted = 0 AND (
-            (p.order_no = o.order_no AND p.version_no = o.current_price_version_no)
-            OR (o.current_price_version_no IS NULL AND p.id = o.current_price_version_id
-                AND (p.order_no = o.order_no OR (p.order_no IS NULL AND p.order_id = o.id))))
-        LEFT JOIN trade_order_address_snapshot a ON a.deleted = 0 AND
-            (a.order_no = o.order_no OR (a.order_no IS NULL AND a.order_id = o.id))
+        LEFT JOIN trade_order_price_version p ON p.order_no = o.order_no
+            AND p.version_no = o.current_price_version_no AND p.deleted = 0
+        LEFT JOIN trade_order_address_snapshot a ON a.order_no = o.order_no AND a.deleted = 0
     </sql>
     <sql id="orderLink">
-        JOIN trade_order o ON (d.order_no = o.order_no OR (d.order_no IS NULL AND d.order_id = o.id))
+        JOIN trade_order o ON d.order_no = o.order_no
     </sql>
     <sql id="oneOrder">
         <include refid="orderLink"/>
@@ -128,7 +116,7 @@
     </select>
     <select id="goods" resultType="com.rigour.mall.trade.api.OrderGoodsSummary">
         WITH amounts AS (
-            SELECT o.id AS order_id, d.spu_id, d.sku_id, d.spu_name_snapshot, d.sku_code,
+            SELECT o.id AS order_id, d.spu_name_snapshot, d.sku_code,
                    SUM(d.ordered_qty) OVER (PARTITION BY o.id) AS quantity,
                    COUNT(*) OVER (PARTITION BY o.id) AS line_count,
                    ROW_NUMBER() OVER(PARTITION BY o.id ORDER BY d.id) AS position
@@ -136,16 +124,16 @@
             WHERE d.deleted = 0 AND o.deleted = 0 AND o.id IN
             <foreach collection="orderIds" item="orderId" open="(" close=")" separator=",">#{orderId}</foreach>
         )
-        SELECT order_id, spu_id AS product_id, sku_id, spu_name_snapshot AS product_name, sku_code, quantity, line_count
+        SELECT order_id, spu_name_snapshot AS product_name, sku_code, quantity, line_count
         FROM amounts WHERE position = 1
     </select>
     <select id="lines" resultType="com.rigour.mall.trade.api.OrderReadLine">
-        SELECT o.id AS order_id, d.id, d.spu_id AS product_id, d.sku_id, d.spu_name_snapshot AS product_name, d.sku_spec_snapshot AS sku_spec,
+        SELECT o.id AS order_id, d.id, d.spu_name_snapshot AS product_name, d.sku_spec_snapshot AS sku_spec,
                d.ordered_qty AS quantity, d.shipped_qty, d.accepted_qty, d.unit_price, d.line_payable_amount AS subtotal, 'SALE' AS item_kind,
                d.product_code, d.sku_code, d.cover_file_snapshot->>'$.file_key' AS cover_file_key, d.line_discount_amount
         FROM trade_order_item d <include refid="oneOrder"/>
         UNION ALL
-        SELECT o.id, d.id, NULL, d.gift_sku_id, d.gift_name_snapshot, NULL, d.planned_qty, d.delivered_qty, 0, 0, 0, 'GIFT',
+        SELECT o.id, d.id, d.gift_name_snapshot, NULL, d.planned_qty, d.delivered_qty, 0, 0, 0, 'GIFT',
                NULL, d.sku_code, NULL, NULL
         FROM trade_order_gift d <include refid="oneOrder"/>
         ORDER BY item_kind DESC, id
@@ -160,12 +148,11 @@
         ORDER BY d.occurred_at, d.id
     </select>
     <select id="acceptances" resultType="com.rigour.mall.trade.api.OrderAcceptance">
-        SELECT d.shipment_id, d.accepted_at FROM trade_delivery_acceptance d <include refid="oneOrder"/>
+        SELECT d.shipment_no, d.accepted_at FROM trade_delivery_acceptance d <include refid="oneOrder"/>
         ORDER BY d.accepted_at, d.id
     </select>
     <select id="buyerOrderCount" resultType="long">
         SELECT COUNT(*) FROM trade_order
-        WHERE deleted = 0 AND (user_no = #{userNo}
-            OR (NULLIF(user_no, '') IS NULL AND user_id = #{legacyBuyerId}))
+        WHERE deleted = 0 AND user_no = #{userNo}
     </select>
 </mapper>

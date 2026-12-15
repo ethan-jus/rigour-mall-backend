@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 /**
  * 预结算与成交复核所使用的一条真实可售规格。
  *
- * @param listingId 在售记录内部主键，用于保存既有交易表的关联。
+ * @param listingId 在售记录内部主键，交易明细使用 offerId 关联。
  * @param offerId 当前小程序货架业务编号。
  * @param productId 商品主档内部主键。
  * @param productCode 商品主档业务编码。

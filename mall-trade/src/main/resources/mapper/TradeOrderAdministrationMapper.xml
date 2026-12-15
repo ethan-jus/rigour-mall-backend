@@ -19,8 +19,7 @@
         SELECT id FROM trade_order WHERE order_no=#{orderNo} AND deleted=0 FOR UPDATE
     </select>
     <sql id="orderScope">
-        (order_no = (SELECT order_no FROM trade_order WHERE id=#{orderId})
-         OR (order_no IS NULL AND order_id=#{orderId}))
+        order_no = (SELECT order_no FROM trade_order WHERE id = #{orderId} AND deleted = 0)
     </sql>
     <select id="lockPriceLines" resultType="com.rigour.mall.trade.api.OrderPriceBaseLine">
         SELECT id, CASE WHEN line_discount_amount IS NOT NULL THEN line_payable_amount + line_discount_amount
@@ -34,7 +33,7 @@
     </select>
     <update id="adjustPrice">
         UPDATE trade_order
-        SET current_price_version_id=#{id}, current_price_version_no=#{change.pricingVersion}, payable_amount=#{change.payableAmount},
+        SET current_price_version_no=#{change.pricingVersion}, payable_amount=#{change.payableAmount},
             discount_amount=#{change.discountAmount}, version=version+1, updated_by=#{change.actorId}
         WHERE id=#{change.orderId} AND order_no=#{change.orderNo} AND version=#{change.version} AND deleted=0 AND status='PENDING_PAY'
           AND paid_at IS NULL AND cancelled_at IS NULL
@@ -48,7 +47,7 @@
         AS price ON price.id = item.id
         SET item.line_payable_amount=price.payable, item.line_discount_amount=price.discount,
             item.version=item.version+1, item.updated_by=#{change.actorId}, item.updated_at=UTC_TIMESTAMP(6)
-        WHERE (item.order_no=#{change.orderNo} OR (item.order_no IS NULL AND item.order_id=#{change.orderId}))
+        WHERE item.order_no=#{change.orderNo}
           AND item.deleted=0
     </update>
     <update id="retireCurrentPrice">
@@ -63,12 +62,12 @@
           AND status IN ('PENDING_PAY','CLOSED','CANCELLED') AND paid_at IS NULL AND completed_at IS NULL
     </update>
     <insert id="recordRemoval">
-        INSERT INTO trade_order_status_log (id,order_id,order_no,to_status,operator_type,operator_id,remark,occurred_at,created_by)
-        SELECT #{id},id,order_no,'CLOSED','STAFF',#{actorId},'后台删除未成交订单',UTC_TIMESTAMP(6),#{actorId}
+        INSERT INTO trade_order_status_log (id,order_no,to_status,operator_type,operator_id,remark,occurred_at,created_by)
+        SELECT #{id},order_no,'CLOSED','STAFF',#{actorId},'后台删除未成交订单',UTC_TIMESTAMP(6),#{actorId}
         FROM trade_order WHERE id=#{orderId}
     </insert>
     <sql id="activityScope">
-        JOIN trade_order o ON (d.order_no = o.order_no OR (d.order_no IS NULL AND d.order_id = o.id))
+        JOIN trade_order o ON d.order_no = o.order_no
         WHERE o.id IN <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
     </sql>
     <select id="activityOrders" resultType="long">

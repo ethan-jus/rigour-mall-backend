@@ -27,4 +27,6 @@ interface CheckoutCustomerMapper {
 
     List<CheckoutAddressOption> clubAddresses(@Param("userId") long userId, @Param("verifiedPhone") String verifiedPhone,
                                              @Param("clubId") long clubId);
+
+    Long originalClubId(@Param("clubCode") String clubCode);
 }

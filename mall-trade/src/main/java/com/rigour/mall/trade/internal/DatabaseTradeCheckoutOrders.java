@@ -40,21 +40,21 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public OrderSubmissionClaim find(long buyerId, String requestKey) {
+    public OrderSubmissionClaim find(String userNo, String requestKey) {
         // 当前读在买家行锁之后执行，可见前一事务已提交的订单及第一版报价。
-        var saved = mapper.lockReplay(buyerId, requestKey);
+        var saved = mapper.lockReplay(userNo, requestKey);
         if (saved == null) {
             return null;
         }
-        return new OrderSubmissionClaim(saved.requestHash(), saved.clubId(), new OrderSubmissionReceipt(saved.orderId(), saved.orderNo(),
+        return new OrderSubmissionClaim(saved.requestHash(), saved.clubCode(), new OrderSubmissionReceipt(saved.orderId(), saved.orderNo(),
                 1L, saved.pricingVersion(), saved.settlementMode(), saved.payableAmount(), saved.paymentDeadlineAt(),
                 saved.termCode()));
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public boolean hasUsedQuote(long buyerId, String quoteTokenHash) {
-        return mapper.lockOrderByQuote(buyerId, quoteTokenHash) != null;
+    public boolean hasUsedQuote(String userNo, String quoteTokenHash) {
+        return mapper.lockOrderByQuote(userNo, quoteTokenHash) != null;
     }
 
     @Override
@@ -65,29 +65,29 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public void bindApproval(long orderId, long buyerId, long clubId, String ownerPhone, String quoteTokenHash,
+    public void bindApproval(String orderNo, String userNo, String clubCode, String ownerPhone, String quoteTokenHash,
                              String approvalTokenHash) {
-        if (mapper.bindApproval(orderId, buyerId, clubId, ownerPhone, quoteTokenHash, approvalTokenHash) != 1) {
+        if (mapper.bindApproval(orderNo, userNo, clubCode, ownerPhone, quoteTokenHash, approvalTokenHash) != 1) {
             throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "负责人验证已失效或不适用于本次订单");
         }
     }
 
     @Override
-    public void validateCart(long buyerId, Long clubId, List<OrderSubmissionItem> items) {
-        long cartClubId = clubId == null ? 0L : clubId;
-        if (items.isEmpty() || mapper.countEligibleCartRows(buyerId, cartClubId, items) != items.size()) {
+    public void validateCart(String userNo, String clubCode, List<OrderSubmissionItem> items) {
+        String cartClubCode = clubCode == null ? "" : clubCode;
+        if (items.isEmpty() || mapper.countEligibleCartRows(userNo, cartClubCode, items) != items.size()) {
             throw BizException.stateConflict(CART_CHANGED);
         }
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public void removeFromCart(long buyerId, Long clubId, List<OrderSubmissionItem> items) {
-        long cartClubId = clubId == null ? 0L : clubId;
-        if (items.isEmpty() || mapper.deductCart(buyerId, cartClubId, items) != items.size()) {
+    public void removeFromCart(String userNo, String clubCode, List<OrderSubmissionItem> items) {
+        String cartClubCode = clubCode == null ? "" : clubCode;
+        if (items.isEmpty() || mapper.deductCart(userNo, cartClubCode, items) != items.size()) {
             throw BizException.stateConflict(CART_CHANGED);
         }
-        mapper.deleteEmptyCartRows(buyerId, cartClubId, items);
+        mapper.deleteEmptyCartRows(userNo, cartClubCode, items);
     }
 
     @Override
@@ -106,24 +106,23 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
         String orderNo = "DD" + orderId;
         long priceVersionId = ids.nextId();
         String status = draft.settlementMode() == OrderSettlementMode.CASH ? "PENDING_PAY" : "PENDING_SIGN";
-        var order = new CheckoutOrderInsert(orderId, orderNo, draft.clubId() == null ? "PERSONAL" : "CLUB", draft.settlementMode(),
-                draft.buyerId(), draft.userNo(), draft.clubId(), draft.clubCode(), draft.salesOwnerId(),
-                draft.policyVersionId(), draft.policyVersion(), priceVersionId, 1,
+        var order = new CheckoutOrderInsert(orderId, orderNo, draft.clubCode() == null ? "PERSONAL" : "CLUB", draft.settlementMode(),
+                draft.userNo(), draft.clubCode(), draft.salesOwnerId(), draft.policyVersion(), 1,
                 draft.goodsAmount(), draft.discountAmount(), draft.freightAmount(), draft.payableAmount(),
                 draft.termCode(), draft.creditTermDays(), status, draft.buyerNote(), draft.buyerPhone(),
                 draft.paymentDeadlineAt(), draft.createdAt());
         requireChanges(mapper.insert(order), 1);
         requireChanges(mapper.insertSubmission(orderId, orderNo, draft.requestKey(), draft.requestHash(),
                 draft.quoteTokenHash(), draft.paymentDeadlineAt()), 1);
-        requireChanges(mapper.insertAddress(ids.nextId(), orderId, orderNo, draft.address(), draft.createdAt()), 1);
-        requireChanges(mapper.insertInitialPrice(priceVersionId, orderId, orderNo, draft.goodsAmount(), draft.discountRate(),
+        requireChanges(mapper.insertAddress(ids.nextId(), orderNo, draft.address(), draft.createdAt()), 1);
+        requireChanges(mapper.insertInitialPrice(priceVersionId, orderNo, draft.goodsAmount(), draft.discountRate(),
                 draft.payableAmount(), draft.createdAt()), 1);
-        requireChanges(mapper.insertItems(orderId, orderNo, items, draft.createdAt()), items.size());
+        requireChanges(mapper.insertItems(orderNo, items, draft.createdAt()), items.size());
         if (!draft.gifts().isEmpty()) {
             var gifts = draft.gifts().stream().map(gift -> new CheckoutOrderGiftRow(ids.nextId(), gift)).toList();
-            requireChanges(mapper.insertGifts(orderId, orderNo, gifts, draft.createdAt()), gifts.size());
+            requireChanges(mapper.insertGifts(orderNo, gifts, draft.createdAt()), gifts.size());
         }
-        requireChanges(mapper.insertInitialStatus(ids.nextId(), orderId, orderNo, draft.buyerId(), status, draft.createdAt()), 1);
+        requireChanges(mapper.insertInitialStatus(ids.nextId(), orderNo, draft.buyerId(), status, draft.createdAt()), 1);
         return new OrderSubmissionReceipt(orderId, orderNo, 1L, 1, draft.settlementMode(), draft.payableAmount(),
                 draft.paymentDeadlineAt(), draft.termCode());
     }

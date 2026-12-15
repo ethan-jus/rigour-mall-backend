@@ -4,7 +4,7 @@
     <select id="agreement" resultType="com.rigour.mall.contract.api.OrderAgreementRead">
         SELECT contract_no, status, signed_at, signed_pdf->>'$.file_key' AS signed_pdf_key, due_date
         FROM contract_order_agreement
-        WHERE (order_no = #{orderNo} OR (order_no IS NULL AND order_id = #{orderId}))
+        WHERE order_no = #{orderNo}
           AND deleted = 0 AND status != 'VOID'
     </select>
     <select id="agreementsOnPage" resultType="com.rigour.mall.contract.api.OrderAgreementFact">
@@ -16,6 +16,6 @@
         )
         SELECT o.order_id, a.status, a.due_date
         FROM authorized o JOIN contract_order_agreement a
-          ON a.order_no = o.order_no OR (a.order_no IS NULL AND a.order_id = o.order_id)
+          ON a.order_no = o.order_no AND a.deleted = 0 AND a.status != 'VOID'
     </select>
 </mapper>

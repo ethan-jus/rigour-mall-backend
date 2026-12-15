@@ -56,23 +56,26 @@ import org.springframework.web.bind.annotation.RestController;
 class InventoryController {
     private static final String KEY = "[a-zA-Z0-9._:-]{1,64}";
 
-    record StockView(Inventory.Snapshot stock, List<Product> skus) {}
     record EntryView(@JsonUnwrapped Inventory.Entry entry, String operatorName) {}
     record SourceView(@JsonUnwrapped Inventory.Source source, String operatorName, List<String> photoKeys) {}
     record InventoryView(List<Inventory.Balance> balances, List<Inventory.Lot> lots,
                          List<Inventory.Transfer> transfers, List<EntryView> ledger,
                          List<Product> skus, List<WarehouseActivity.Row> activities) {}
-    record Input(@NotNull @Schema(type = "string") @Min(1) Long skuId, @NotBlank @Pattern(regexp = "PIECE|BOX") String inputUnit,
+    record Input(@NotNull @Schema(type = "string") @Min(1) Long skuId,
+                 @NotBlank @Pattern(regexp = "PIECE|BOX") String inputUnit,
                  @NotNull @Min(1) Integer inputQty, @Min(1) Integer packQty) {}
     record Receive(@NotBlank @Pattern(regexp = KEY) String requestKey,
                    @NotNull @Size(min = 1, max = 500) List<@NotNull @Valid Input> items,
                    @Size(max = 500) String reason) {}
-    record Adjustment(@NotBlank @Pattern(regexp = KEY) String requestKey, @NotNull @Schema(type = "string") @Min(1) Long lotId,
+    record Adjustment(@NotBlank @Pattern(regexp = KEY) String requestKey,
+                      @NotNull @Schema(type = "string") @Min(1) Long lotId,
                       @NotNull @Min(1) Long version, @NotNull Integer deltaQty,
                       @NotBlank @Size(max = 500) String reason) {}
-    record DispatchLine(@NotNull @Schema(type = "string") @Min(1) Long lotId, @NotNull @Min(1) Long version, @NotNull @Min(1) Integer qty) {}
+    record DispatchLine(@NotNull @Schema(type = "string") @Min(1) Long lotId,
+                        @NotNull @Min(1) Long version, @NotNull @Min(1) Integer qty) {}
     @Schema(name = "TransferRequest", description = "批次转出，以件计量")
-    record Transfer(@NotBlank @Pattern(regexp = KEY) String requestKey, @NotNull @Schema(type = "string") @Min(1) Long targetWarehouseId,
+    record Transfer(@NotBlank @Pattern(regexp = KEY) String requestKey,
+                    @NotNull @Schema(type = "string") @Min(1) Long targetWarehouseId,
                     @NotBlank @Size(max = 80) String carrierName, @NotBlank @Size(max = 64) String trackingNo,
                     @Size(max = 10) List<@NotBlank String> photoKeys,
                     @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid DispatchLine> items) {}
@@ -129,13 +132,21 @@ class InventoryController {
         var units = SupplyAccess.units(actor, "warehouseDetail");
         var stock = inventory.snapshot(units, id);
         var rows = activity.list(units, id);
-        var keys = java.util.stream.Stream.concat(stock.balances().stream().map(Inventory.Balance::skuId),
+        var keys = java.util.stream.Stream.concat(
+                        stock.balances().stream().map(Inventory.Balance::skuId),
                         rows.stream().map(WarehouseActivity.Row::skuId))
-                .filter(Objects::nonNull).distinct().map(Long::valueOf).toList();
-        var names = staff.displayNames(stock.ledger().stream().map(Inventory.Entry::operatorId)
-                .filter(Objects::nonNull).collect(Collectors.toSet()));
-        var entries = stock.ledger().stream().map(e ->
-                new EntryView(e, e.operatorId() == null ? null : names.get(e.operatorId()))).toList();
+                .filter(Objects::nonNull)
+                .distinct()
+                .map(Long::valueOf)
+                .toList();
+        var operators = stock.ledger().stream()
+                .map(Inventory.Entry::operatorId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        var names = staff.displayNames(operators);
+        var entries = stock.ledger().stream()
+                .map(e -> new EntryView(e, e.operatorId() == null ? null : names.get(e.operatorId())))
+                .toList();
         return new InventoryView(stock.balances(), stock.lots(), stock.transfers(), entries,
                 products.describe(skus.inventory(keys)), rows);
     }
@@ -156,13 +167,14 @@ class InventoryController {
     private boolean canViewDelivery(Actor actor, long id) {
         var allowed = new java.util.HashSet<>(SupplyAccess.optionalUnits(actor, "arrivals"));
         allowed.addAll(SupplyAccess.optionalUnits(actor, "stockPlans", "stockPlans.purchase"));
-        return allowed.contains(Long.parseLong(warehouses.get(SupplyAccess.units(actor, "warehouseDetail"), id).iamUnitId()));
+        var warehouse = warehouses.get(SupplyAccess.units(actor, "warehouseDetail"), id);
+        return allowed.contains(Long.parseLong(warehouse.iamUnitId()));
     }
 
-    private StockView snapshot(Set<Long> units, long id) {
-        var stock = inventory.snapshot(units, id);
-        List<Long> keys = stock.balances().stream().map(row -> Long.valueOf(row.skuId())).toList();
-        return new StockView(stock, skus.inventory(keys).stream().map(Product::new).toList());
+    private Map<String, Product> exportProducts(List<Long> keys) {
+        return skus.inventory(keys).stream()
+                .map(Product::new)
+                .collect(Collectors.toMap(Product::id, Function.identity()));
     }
 
     @Operation(summary = "按件或箱批量入库，整批原子提交")
@@ -170,7 +182,8 @@ class InventoryController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('warehouseDetail.receive')")
     @Transactional
-    Map<String, String> receive(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody Receive body) {
+    Map<String, String> receive(@RequestAttribute Actor actor, @PathVariable long id,
+                                @Valid @RequestBody Receive body) {
         var op = operator(actor, body.requestKey(), "warehouseDetail.receive");
         var products = skus.active(body.items().stream().map(Input::skuId).toList()).stream()
                 .collect(Collectors.toMap(Sku::id, Function.identity()));
@@ -192,9 +205,11 @@ class InventoryController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('warehouseDetail.adjust')")
     @Transactional
-    Map<String, String> adjust(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody Adjustment body) {
+    Map<String, String> adjust(@RequestAttribute Actor actor, @PathVariable long id,
+                               @Valid @RequestBody Adjustment body) {
         var op = operator(actor, body.requestKey(), "warehouseDetail.adjust");
-        return audit(actor, "库存更正", inventory.adjust(op, id, body.lotId(), body.version(), body.deltaQty(), body.reason()));
+        String no = inventory.adjust(op, id, body.lotId(), body.version(), body.deltaQty(), body.reason());
+        return audit(actor, "库存更正", no);
     }
 
     @Operation(summary = "按库存批次转出并记目标仓在途")
@@ -202,9 +217,12 @@ class InventoryController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('warehouseDetail.transfer')")
     @Transactional
-    Map<String, String> transfer(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody Transfer body) {
+    Map<String, String> transfer(@RequestAttribute Actor actor, @PathVariable long id,
+                                 @Valid @RequestBody Transfer body) {
         var op = operator(actor, body.requestKey(), "warehouseDetail.transfer");
-        var items = body.items().stream().map(i -> new Inventory.Dispatch(i.lotId(), i.version(), i.qty())).toList();
+        var items = body.items().stream()
+                .map(i -> new Inventory.Dispatch(i.lotId(), i.version(), i.qty()))
+                .toList();
         var shipment = new Inventory.Shipment(body.targetWarehouseId(), body.carrierName().strip(),
                 body.trackingNo().strip(), Objects.requireNonNullElse(body.photoKeys(), List.of()), items);
         return audit(actor, "跨仓转出", inventory.dispatch(op, id, shipment));
@@ -226,9 +244,12 @@ class InventoryController {
         }
         var units = SupplyAccess.units(actor, permissions.toArray(String[]::new));
         var op = new Operator(actor.access().id(), units, body.requestKey());
-        var rows = body.items().stream().map(i -> new Inspection(null, i.itemId(), i.qualifiedQty(), i.damagedQty(),
-                i.rejectedQty(), i.shortQty(), i.reason())).toList();
-        String no = inventory.inspect(op, id, body.version(), rows, Objects.requireNonNullElse(body.photoKeys(), List.of()));
+        var rows = body.items().stream()
+                .map(i -> new Inspection(null, i.itemId(), i.qualifiedQty(), i.damagedQty(),
+                        i.rejectedQty(), i.shortQty(), i.reason()))
+                .toList();
+        String no = inventory.inspect(op, id, body.version(), rows,
+                Objects.requireNonNullElse(body.photoKeys(), List.of()));
         return audit(actor, permissions.contains("warehouseDetail.shortage") ? "调拨短少确认" : "调拨签收", no);
     }
 
@@ -238,13 +259,16 @@ class InventoryController {
     @GetMapping(value = "/{id}/export", produces = "text/csv")
     @PreAuthorize("hasAuthority('warehouseDetail.export')")
     void export(@RequestAttribute Actor actor, @PathVariable long id, HttpServletResponse response) throws IOException {
-        var view = snapshot(SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export"), id);
-        var products = view.skus().stream().collect(Collectors.toMap(Product::id, Function.identity()));
+        var units = SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export");
+        var balances = inventory.balances(units, id);
+        var products = exportProducts(balances.stream().map(b -> Long.valueOf(b.skuId())).toList());
         var csv = new CsvExport(response, "inventory.csv", "规格编码", "商品", "规格", "可用", "占用", "实物", "在途");
-        for (var b : view.stock().balances()) {
+        for (var b : balances) {
             Product p = products.get(b.skuId());
-            csv.row(p == null ? b.skuId() : p.skuCode(), p == null ? "" : p.productName(), p == null ? "" : p.specSummary(),
-                    "" + b.availableQty(), "" + b.reservedQty(), "" + ((long) b.availableQty() + b.reservedQty()), "" + b.inTransitQty());
+            csv.row(p == null ? b.skuId() : p.skuCode(),
+                    p == null ? "" : p.productName(), p == null ? "" : p.specSummary(),
+                    Integer.toString(b.availableQty()), Integer.toString(b.reservedQty()),
+                    Long.toString((long) b.availableQty() + b.reservedQty()), Integer.toString(b.inTransitQty()));
         }
         staff.record(actor, "仓库管理", "导出库存", Long.toString(id), !response.getWriter().checkError());
     }
@@ -256,11 +280,16 @@ class InventoryController {
     @PreAuthorize("hasAuthority('warehouseDetail.export')")
     void checklist(@RequestAttribute Actor actor, @PathVariable String id, @RequestParam long warehouseId,
                    HttpServletResponse response) throws IOException {
-        var view = snapshot(SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export"), warehouseId);
-        var transfer = view.stock().transfers().stream().filter(t -> t.header().id().equals(id)).findFirst()
-                .orElseThrow(() -> BizException.notFound("调拨单不存在或不在授权范围内"));
-        writeChecklist(response, view, List.of(transfer), false);
-        staff.record(actor, "仓库管理", "下载核货清单", transfer.header().transferNo(),
+        var units = SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export");
+        long transferId;
+        try {
+            transferId = Long.parseLong(id);
+        } catch (NumberFormatException invalid) {
+            throw BizException.notFound("调拨单不存在或不在授权范围内");
+        }
+        var rows = inventory.checklist(units, warehouseId, transferId);
+        writeChecklist(response, rows);
+        staff.record(actor, "仓库管理", "下载核货清单", rows.getFirst().transferNo(),
                 !response.getWriter().checkError());
     }
 
@@ -269,32 +298,32 @@ class InventoryController {
             content = @Content(mediaType = "text/csv", schema = @Schema(type = "string", format = "binary")))
     @GetMapping(value = "/{id}/checklist/export", produces = "text/csv")
     @PreAuthorize("hasAuthority('warehouseDetail.export')")
-    void pending(@RequestAttribute Actor actor, @PathVariable long id, HttpServletResponse response) throws IOException {
-        var view = snapshot(SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export"), id);
-        var inbound = view.stock().transfers().stream()
-                .filter(t -> t.header().toWarehouseId().equals(Long.toString(id))).toList();
-        writeChecklist(response, view, inbound, true);
+    void pending(@RequestAttribute Actor actor, @PathVariable long id, HttpServletResponse response)
+            throws IOException {
+        var units = SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export");
+        writeChecklist(response, inventory.checklist(units, id, null));
         staff.record(actor, "仓库管理", "导出待收核货清单", Long.toString(id), !response.getWriter().checkError());
     }
 
-    private void writeChecklist(HttpServletResponse response, StockView view,
-                                List<Inventory.Transfer> transfers, boolean pendingOnly) throws IOException {
-        var products = view.skus().stream().collect(Collectors.toMap(Product::id, Function.identity()));
+    private void writeChecklist(HttpServletResponse response, List<Inventory.ChecklistRow> rows) throws IOException {
+        var keys = rows.stream()
+                .map(row -> Long.valueOf(row.skuId()))
+                .distinct()
+                .toList();
+        var products = exportProducts(keys);
         var csv = new CsvExport(response, "transfer.csv", "调拨单", "转出仓", "收货仓", "地址", "承运商", "运单号",
                 "来源批次", "规格编码", "商品", "规格", "箱规", "发出件数", "待核", "合格", "破损", "拒收", "短少",
                 "本次实到", "本次合格", "差异说明", "核验人签字");
-        for (var transfer : transfers) {
-            var h = transfer.header();
-            for (var line : transfer.items()) {
-                if (pendingOnly && line.pending() <= 0) {
-                    continue;
-                }
-                Product p = products.get(line.skuId());
-                csv.row(h.transferNo(), h.fromName(), h.toName(), h.address(), h.carrierName(), h.trackingNo(), line.lotId(),
-                        p == null ? line.skuId() : p.skuCode(), p == null ? "" : p.productName(), p == null ? "" : p.specSummary(),
-                        Objects.toString(line.packQty(), ""), "" + line.shippedQty(), "" + line.pending(), "" + line.qualifiedQty(),
-                        "" + line.damagedQty(), "" + line.rejectedQty(), "" + line.shortQty(), "", "", "", "");
-            }
+        for (var row : rows) {
+            Product p = products.get(row.skuId());
+            csv.row(row.transferNo(), row.fromName(), row.toName(), row.address(),
+                    row.carrierName(), row.trackingNo(), row.lotId(),
+                    p == null ? row.skuId() : p.skuCode(),
+                    p == null ? "" : p.productName(), p == null ? "" : p.specSummary(),
+                    Objects.toString(row.packQty(), ""), Integer.toString(row.shippedQty()),
+                    Integer.toString(row.pending()), Integer.toString(row.qualifiedQty()),
+                    Integer.toString(row.damagedQty()), Integer.toString(row.rejectedQty()),
+                    Integer.toString(row.shortQty()), "", "", "", "");
         }
     }
 }

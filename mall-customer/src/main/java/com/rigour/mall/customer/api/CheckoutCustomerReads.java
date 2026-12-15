@@ -45,4 +45,7 @@ public interface CheckoutCustomerReads {
 
     /** 读取会员在所选俱乐部中有权使用的有效收货地址，默认地址优先。 */
     List<CheckoutAddressOption> clubAddresses(long userId, String verifiedPhone, long clubId);
+
+    /** 仅在已核实原下单用户的请求重放中，按原俱乐部编码还原请求摘要所用的 ID，包含已停用档案。 */
+    Long originalClubId(String clubCode);
 }

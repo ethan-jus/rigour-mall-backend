@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.zip.ZipInputStream;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 
 final class ReceiptFile {
@@ -104,7 +105,12 @@ final class ReceiptFile {
                 if (row.getLastCellNum() > HEADER.length) {
                     throw BizException.badRequest("请按入库模板保留三列");
                 }
-                add(rows, List.of(text(row.getCell(0)), text(row.getCell(1)), text(row.getCell(2))));
+                // 数字编码已经丢失前导零或有效位，不能按底层数值匹配另一个 SKU。
+                var sku = row.getCell(0);
+                if (sku != null && sku.getCellType() == CellType.NUMERIC) {
+                    throw BizException.badRequest("第 " + (row.getRowNum() + 1) + " 行 SKU 编码请以文本格式重新填写");
+                }
+                add(rows, List.of(text(sku), text(row.getCell(1)), text(row.getCell(2))));
             }
         }
     }

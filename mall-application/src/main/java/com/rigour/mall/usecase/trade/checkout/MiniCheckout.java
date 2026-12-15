@@ -71,7 +71,7 @@ public class MiniCheckout {
         var facts = resolve(intent, buyer, club, choice, LocalDateTime.now(ZoneOffset.UTC), false);
         var pricing = facts.pricing();
         if (intent.source() == CheckoutSource.CART) {
-            orders.validateCart(buyer.userId(), intent.clubId(), pricing.items());
+            orders.validateCart(buyer.userNo(), club == null ? null : club.clubCode(), pricing.items());
         }
         var terms = facts.credit();
         var items = quotedItems(pricing);
@@ -92,16 +92,17 @@ public class MiniCheckout {
         if (buyer == null) {
             throw BizException.unauthorized("会员状态已变化，请重新登录");
         }
-        var saved = orders.find(requested.buyerId(), requestKey);
+        var saved = orders.find(buyer.userNo(), requestKey);
         if (saved != null) {
             // 对原采购主体计算幂等摘要；俱乐部后来变更、地址删除或报价过期均不阻断重放。
-            var replayScope = requested.clubId() == null ? requested.withClub(saved.clubId()) : requested;
+            var replayScope = requested.clubId() == null ? requested.withClub(
+                    saved.clubCode() == null ? null : customers.originalClubId(saved.clubCode())) : requested;
             if (!tickets.digest(replayScope, tokenHash, note, approvalHash).equals(saved.requestHash())) {
                 throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于其他下单内容");
             }
             return result(saved.receipt(), true);
         }
-        if (orders.hasUsedQuote(requested.buyerId(), tokenHash)) {
+        if (orders.hasUsedQuote(buyer.userNo(), tokenHash)) {
             throw new BizException(ErrorCode.QUOTE_CHANGED, "该报价已下单，请查看原订单");
         }
         var club = subjects.select(buyer, requested.clubId(), true);
@@ -133,16 +134,16 @@ public class MiniCheckout {
         var receipt = orders.create(draft);
         // 验证凭证、采购单扣减、额度和待签合同共享同一提交点，任何环节失败均无建单副作用。
         if (club != null) {
-            orders.bindApproval(receipt.orderId(), buyer.userId(), club.clubId(), club.ownerPhone(), tokenHash, approvalHash);
+            orders.bindApproval(receipt.orderNo(), buyer.userNo(), club.clubCode(), club.ownerPhone(), tokenHash, approvalHash);
         }
         if (intent.source() == CheckoutSource.CART) {
-            orders.removeFromCart(buyer.userId(), intent.clubId(), prices.items());
+            orders.removeFromCart(buyer.userNo(), club == null ? null : club.clubCode(), prices.items());
         }
         if (term != null) {
-            credit.reserve(term, receipt.orderId(), receipt.orderNo(), prices.payable());
+            credit.reserve(term, receipt.orderNo(), prices.payable());
             var createdDay = now.atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate();
-            contracts.createPending(facts.template(), receipt.orderId(), receipt.orderNo(), contractNumber(receipt),
-                    club.clubId(), club.clubCode(), prices.payable(), term.days(), createdDay.plusDays(term.days()));
+            contracts.createPending(facts.template(), receipt.orderNo(), contractNumber(receipt),
+                    club.clubCode(), prices.payable(), term.days(), createdDay.plusDays(term.days()));
         }
         return result(receipt, false);
     }
@@ -168,7 +169,7 @@ public class MiniCheckout {
         CreditConditions term = null;
         ContractTemplate template = null;
         if (intent.settlementMode() == OrderSettlementMode.CREDIT) {
-            term = credit.conditions(club.clubId(), club.clubCode(), intent.termCode(), lock);
+            term = credit.conditions(club.clubCode(), intent.termCode(), lock);
             if (term == null || !term.termCode().equals(intent.termCode())
                     || term.availableAmount().compareTo(prices.payable()) < 0) {
                 throw BizException.stateConflict("账期档位不可用或俱乐部额度不足");

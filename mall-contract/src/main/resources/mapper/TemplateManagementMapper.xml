@@ -44,8 +44,7 @@
         FROM contract_order_agreement a
         JOIN contract_template_version v
           ON (a.template_code = v.template_code AND a.template_version_no = v.version_no)
-          OR (a.template_code IS NULL AND a.template_version_no IS NULL AND a.template_version_id = v.id)
-        WHERE (a.order_no = #{orderNo} OR (a.order_no IS NULL AND a.order_id = #{orderId}))
+        WHERE a.order_no = #{orderNo}
           AND a.status!='VOID' AND a.deleted=0
     </select>
 </mapper>

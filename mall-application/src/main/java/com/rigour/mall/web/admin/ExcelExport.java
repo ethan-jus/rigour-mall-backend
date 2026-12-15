@@ -9,15 +9,11 @@ import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 /** 按行写入，保留单号前导零，不把业务内容解析为公式。 */
 public final class ExcelExport implements AutoCloseable {
     public static final String MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    private final HttpServletResponse response;
     private final SXSSFWorkbook book = new SXSSFWorkbook(100);
     private final Sheet sheet = book.createSheet("清单");
     private int index;
 
-    public ExcelExport(HttpServletResponse response, String filename, String... header) {
-        this.response = response;
-        response.setContentType(MIME);
-        response.setHeader("Content-Disposition", "attachment; filename=" + filename);
+    public ExcelExport(String... header) {
         sheet.createFreezePane(0, 1);
         sheet.setDefaultColumnWidth(24);
         CellStyle style = book.createCellStyle();
@@ -35,10 +31,21 @@ public final class ExcelExport implements AutoCloseable {
         }
     }
 
+    public void textColumn(int column) {
+        var style = book.createCellStyle();
+        style.setDataFormat(book.createDataFormat().getFormat("@"));
+        sheet.setDefaultColumnStyle(column, style);
+    }
+
+    // 查询和组装全部成功后才提交响应，异常退出时 close 只释放临时文件。
+    public void write(HttpServletResponse response, String filename) throws IOException {
+        response.setContentType(MIME);
+        response.setHeader("Content-Disposition", "attachment; filename=" + filename);
+        book.write(response.getOutputStream());
+    }
+
     @Override
     public void close() throws IOException {
-        try (var workbook = book) {
-            workbook.write(response.getOutputStream());
-        }
+        book.close();
     }
 }

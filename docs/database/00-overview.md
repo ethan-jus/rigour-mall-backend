@@ -213,9 +213,9 @@ flowchart LR
 | 关联场景 | 引用方表.列 | 目标方表.列 | 校验与同步规则 |
 |---|---|---|---|
 | 仓库权限对照 | `supply_warehouse.iam_unit_id` | `iam_unit.id` | 仓库创建/编辑时通过 `mall-identity` API 绑定 `UNIT(WAREHOUSE)` |
-| 商品默认供应商 | `catalog_spu.supplier_id` | `supply_supplier.id` | 正式建档/发布前调用 `mall-supply` API 校验未删除且合作中 |
+| 商品默认供应商 | `catalog_spu.supplier_code` | `supply_supplier.supplier_code` | 正式建档/发布前调用 `mall-supply` API 校验未删除且合作中 |
 | 供应商供货行 | `supply_supplier_offer.spu_id` | `catalog_spu.id` | 维护供货行前调用 `mall-catalog` API 校验商品有效 |
-| 客服工单关联订单 | `support_ticket.order_id` | `trade_order.id` | 提交工单前调用 `mall-trade` API 核验订单属于当前用户/俱乐部 |
+| 客服工单关联订单 | `support_ticket.order_no` | `trade_order.order_no` | 提交工单前调用 `mall-trade` API 核验订单属于当前用户/俱乐部 |
 | 看板读模型构建 | `operations_*_summary` | `trade_order` / `finance_receipt` / `customer_club` | 通过定时任务或领域事件异步聚合更新，查询看板绝不触发交易写入 |
 
 ---
@@ -232,3 +232,6 @@ flowchart LR
 | `202612141537` | `V202612141537__catalog_listing_channel_and_requests.sql` | 在售货架、效果图切换业务编码关联，新增 `catalog_listing_request` | **124** |
 | `202612141646` | `V202612141646__catalog_promotion_rules.sql` | 复用买赠规则表和历史 ID，新增按角色关联的 `catalog_promo_gift_rule_item` 和幂等表 `catalog_promo_gift_request` | **126** |
 | `202612141725` | `V202612141725__catalog_prototype_business_numbers.sql` | 迁移货架及买赠业务编号，保留旧号别名，新增编号流水控制表 | **127** |
+| `202612152000` | `V202612152000__use_business_keys_only.sql` | 在售、交易、账期合同、售后、财务及关联单据按唯一业务编码引用，迁移前核对旧 ID 与编码，保留无编号明细的内部键 | **134** |
+
+本次增量要求先停旧版本写入。缺少主档或编号冲突会在变更业务表之前中止。迁移完成后使用配套代码，旧应用依赖已移除的关联列。历史基线 SQL 仅记录当时结构，当前结构以完整 Flyway 迁移序列和对应版本的物理模型为准。

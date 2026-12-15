@@ -16,14 +16,13 @@ interface OrderSupplyReadsMapper extends OrderSupplyReads {
     List<OrderWarehouseTask> tasks(@Param("orders") Map<Long, String> orders);
 
     @Override
-    List<OrderDeliveryShipment> shipments(@Param("orderId") long orderId, @Param("orderNo") String orderNo);
+    List<OrderDeliveryShipment> shipments(@Param("orderNo") String orderNo);
 
     @Override
-    List<OrderDeliveryLine> shipmentLines(@Param("orderId") long orderId, @Param("orderNo") String orderNo);
+    List<OrderDeliveryLine> shipmentLines(@Param("orderNo") String orderNo);
 
     @Override
-    List<OrderSupplierLabel> supplierLabels(@Param("supplierCodes") List<String> supplierCodes,
-                                              @Param("legacyIds") List<Long> legacyIds);
+    List<OrderSupplierLabel> supplierLabels(@Param("supplierCodes") List<String> supplierCodes);
 
     @Override
     List<Long> operationalOrders(@Param("orders") Map<Long, String> orders);

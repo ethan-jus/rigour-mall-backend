@@ -148,7 +148,7 @@ public interface StockPlans {
     /** 返回授权范围内的明细、审批及批次历史。越权与不存在均报未找到。 */
     Detail detail(Access access, long id);
 
-    /** 仅在当前员工可见的需求行中查找提报时冻结的图片键，不使用最新商品封面替代。 */
+    /** 在可见需求行及有权读取的审批快照中精确匹配图片键，历史图片同时校验新旧仓权限。 */
     boolean hasImage(Access access, String key);
 
     /** 创建本人草稿或直接提交。调用方须先按提交权限核实每个仓库，重复请求冲突。 */

@@ -185,16 +185,16 @@ class CatalogListingImportWorkflowTest {
 
     private void assertPrototypeTemplateAndImport(String token, byte[] template) throws Exception {
         jdbc.update("""
-                INSERT INTO catalog_spu (id, code, name, category_id, unit_name, master_status)
-                VALUES (812, 'PROTOTYPE-SPU-A', '唯一导入名称', 801, '卷', 'ACTIVE'),
-                       (813, 'PROTOTYPE-SPU-B', '另一个唯一名称', 801, '卷', 'ACTIVE'),
-                       (814, 'PROTOTYPE-SPU-C', 'prototype-sku-b', 801, '卷', 'ACTIVE')
+                INSERT INTO catalog_spu (id, code, name, category_code, unit_name, master_status)
+                VALUES (812, 'PROTOTYPE-SPU-A', '唯一导入名称', 'IMPORT-CAT', '卷', 'ACTIVE'),
+                       (813, 'PROTOTYPE-SPU-B', '另一个唯一名称', 'IMPORT-CAT', '卷', 'ACTIVE'),
+                       (814, 'PROTOTYPE-SPU-C', 'prototype-sku-b', 'IMPORT-CAT', '卷', 'ACTIVE')
                 """);
         jdbc.update("""
-                INSERT INTO catalog_sku (id, spu_id, sku_code, spec_summary, base_price, pieces_per_box)
-                VALUES (824, 812, 'PROTOTYPE-SKU-A', '规格 A', 75.25, 8),
-                       (825, 813, 'PROTOTYPE-SKU-B', '规格 B', 88.00, 12),
-                       (826, 814, 'PROTOTYPE-SKU-C', '名称等于另一个 SKU', 90.00, 9)
+                INSERT INTO catalog_sku (id, product_code, sku_code, spec_summary, base_price, pieces_per_box)
+                VALUES (824, 'PROTOTYPE-SPU-A', 'PROTOTYPE-SKU-A', '规格 A', 75.25, 8),
+                       (825, 'PROTOTYPE-SPU-B', 'PROTOTYPE-SKU-B', '规格 B', 88.00, 12),
+                       (826, 'PROTOTYPE-SPU-C', 'PROTOTYPE-SKU-C', '名称等于另一个 SKU', 90.00, 9)
                 """);
         byte[] ready;
         try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(template));
@@ -336,14 +336,14 @@ class CatalogListingImportWorkflowTest {
     private void seedCatalog() {
         jdbc.update("INSERT INTO catalog_category (id, code, name) VALUES (801, 'IMPORT-CAT', '导入品类')");
         jdbc.update("""
-                INSERT INTO catalog_spu (id, code, name, category_id, master_status)
-                VALUES (811, 'IMPORT-SPU', '导入商品', 801, 'ACTIVE')
+                INSERT INTO catalog_spu (id, code, name, category_code, master_status)
+                VALUES (811, 'IMPORT-SPU', '导入商品', 'IMPORT-CAT', 'ACTIVE')
                 """);
         jdbc.update("""
-                INSERT INTO catalog_sku (id, spu_id, sku_code, spec_summary, base_price, pieces_per_box)
-                VALUES (821, 811, 'IMPORT-SKU-A', '规格 A', 10.00, 6),
-                       (822, 811, 'IMPORT-SKU-B', '规格 B', 11.00, 6),
-                       (823, 811, 'IMPORT-SKU-C', '规格 C', 12.00, 6)
+                INSERT INTO catalog_sku (id, product_code, sku_code, spec_summary, base_price, pieces_per_box)
+                VALUES (821, 'IMPORT-SPU', 'IMPORT-SKU-A', '规格 A', 10.00, 6),
+                       (822, 'IMPORT-SPU', 'IMPORT-SKU-B', '规格 B', 11.00, 6),
+                       (823, 'IMPORT-SPU', 'IMPORT-SKU-C', '规格 C', 12.00, 6)
                 """);
     }
 

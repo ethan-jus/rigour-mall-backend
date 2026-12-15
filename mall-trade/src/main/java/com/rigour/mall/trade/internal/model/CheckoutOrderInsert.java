@@ -14,15 +14,11 @@ import java.time.LocalDateTime;
  * @param orderNo 对外销售订单号。
  * @param orderType 下单主体类型，个人或俱乐部。
  * @param payMode 本单冻结的结算方式。
- * @param userId 已鉴权的商城下单用户 ID。
  * @param userNo 下单会员业务编号，关联会员主档。
- * @param clubId 俱乐部采购主体 ID，个人单为空。
  * @param clubCode 采购俱乐部业务编号，个人单为空。
  * @param salesOwnerId 可核验的销售归属员工 ID。
- * @param policyVersionId 本次采用的交易策略版本，基线缺省时为空。
  * @param policyVersion 下单冻结的交易策略业务版本号，基线缺省时为空。
  * @param currentPriceVersionNo 本订单当前报价业务版本号，从 1 开始。
- * @param currentPriceVersionId 本次创建的第一版报价主键。
  * @param goodsAmount 下单时商品折前合计，人民币元。
  * @param discountAmount 下单时订单总优惠，人民币元。
  * @param freightAmount 下单时运费，人民币元。
@@ -39,8 +35,7 @@ import java.time.LocalDateTime;
 public record CheckoutOrderInsert(
         @TableId(type = IdType.INPUT) Long id,
         String orderNo, String orderType,
-        OrderSettlementMode payMode, long userId, String userNo, Long clubId, String clubCode, Long salesOwnerId,
-        Long policyVersionId, String policyVersion,
-        long currentPriceVersionId, int currentPriceVersionNo, BigDecimal goodsAmount, BigDecimal discountAmount, BigDecimal freightAmount,
+        OrderSettlementMode payMode, String userNo, String clubCode, Long salesOwnerId,
+        String policyVersion, int currentPriceVersionNo, BigDecimal goodsAmount, BigDecimal discountAmount, BigDecimal freightAmount,
         BigDecimal payableAmount, String creditTermCode, Integer creditTermDays, String status, String buyerRemark, String buyerPhoneSnapshot,
         LocalDateTime payExpireAt, LocalDateTime createdAt) {}

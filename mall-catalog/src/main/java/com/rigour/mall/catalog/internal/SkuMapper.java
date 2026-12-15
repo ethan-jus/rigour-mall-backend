@@ -12,5 +12,6 @@ interface SkuMapper {
     long count(@Param("keyword") String keyword);
 
     List<Sku> find(@Param("keyword") String keyword, @Param("ids") List<Long> ids,
-                   @Param("codes") List<String> codes, @Param("active") boolean active, @Param("offset") long offset, @Param("size") int size);
+                   @Param("codes") List<String> codes, @Param("active") boolean active,
+                   @Param("offset") long offset, @Param("size") int size);
 }

@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
+import java.util.Objects;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -77,7 +78,7 @@ class StockPlanExportController {
         var rows = workflow.exportBatch(actor, arrivals, search.filter(), null);
         String file = arrivals ? "arrivals.xlsx" : "stock-plans.xlsx";
         int count = 0;
-        try (var out = new ExcelExport(response, file, "计划单号", "月份", "申请人", "申请时间", "审批状态",
+        try (var out = new ExcelExport("计划单号", "月份", "申请人", "申请时间", "审批状态",
                 "首项商品", "商品项数", "首项品类", "品类数", "首项收货仓", "收货仓数", "首项收货地址",
                 "申请件数", "批准件数", "累计发货", "合格件数", "拒收件数", "待验件数", "可发件数",
                 "最早期望到货日", "最晚期望到货日", "最近发货批次", "物流公司", "物流单号", "最近验收时间", "到货进度")) {
@@ -87,15 +88,18 @@ class StockPlanExportController {
                             STATES.get(row.status()), row.productName(), Integer.toString(row.itemCount()),
                             row.categoryName(), Integer.toString(row.categoryCount()), row.receivingWarehouseName(),
                             Integer.toString(row.warehouseCount()), row.receivingAddress(),
-                            Long.toString(row.requestedQty()), Long.toString(row.approvedQty()), Long.toString(row.shippedQty()),
-                            Long.toString(row.qualifiedQty()), Long.toString(row.rejectedQty()), Long.toString(row.pendingQty()),
-                            Long.toString(row.remainingQty()), java.util.Objects.toString(row.expectedFrom(), ""), java.util.Objects.toString(row.expectedTo(), ""),
+                            Long.toString(row.requestedQty()), Long.toString(row.approvedQty()),
+                            Long.toString(row.shippedQty()), Long.toString(row.qualifiedQty()),
+                            Long.toString(row.rejectedQty()), Long.toString(row.pendingQty()),
+                            Long.toString(row.remainingQty()),
+                            Objects.toString(row.expectedFrom(), ""), Objects.toString(row.expectedTo(), ""),
                             row.deliveryNo(), row.carrierName(), row.trackingNo(), time(row.inspectedAt()),
                             "APPROVED".equals(row.status()) ? STATES.get(row.progress()) : "");
                 }
                 count += rows.size();
                 rows = workflow.exportBatch(actor, arrivals, search.filter(), Long.valueOf(rows.getLast().id()));
             }
+            out.write(response, file);
         }
         staff.record(actor, arrivals ? "到货情况" : "备货计划", "导出列表", count + " 条", true);
     }
@@ -146,10 +150,11 @@ class StockPlanExportController {
                 "实际收货仓", "收货地址", "已发件数", "合格件数", "拒收件数", "待验件数", "可发件数"};
         boolean success = true;
         if (excel) {
-            try (var out = new ExcelExport(response, plan.planNo() + (review ? "-review.xlsx" : ".xlsx"), headers)) {
+            try (var out = new ExcelExport(headers)) {
                 for (var item : rows) {
                     out.row(fields(plan, item, review));
                 }
+                out.write(response, plan.planNo() + (review ? "-review.xlsx" : ".xlsx"));
             }
         } else {
             var csv = new CsvExport(response, plan.planNo() + ".csv", headers);
@@ -166,7 +171,7 @@ class StockPlanExportController {
                 item.productName(), item.skuCode(), item.specSummary(), item.categoryName(),
                 "BOX".equals(item.unitMode()) ? "箱" : "件", Integer.toString(item.inputQty()),
                 Integer.toString(item.packQty()), Integer.toString(review ? item.requestedQty() : item.approvedQty()),
-                item.expectedOn().toString(), item.receivingWarehouseName(), item.receivingAddress(),
+                Objects.toString(item.expectedOn(), ""), item.receivingWarehouseName(), item.receivingAddress(),
                 Long.toString(item.shippedQty()), Integer.toString(item.qualifiedQty()),
                 Long.toString(item.rejectedQty()), Integer.toString(item.pendingQty()),
                 Integer.toString(item.remainingQty())};

@@ -17,9 +17,9 @@ import org.apache.ibatis.annotations.Param;
 /** 小程序订单写入与请求重放。 */
 @Mapper
 interface TradeCheckoutOrderMapper extends BaseMapper<CheckoutOrderInsert> {
-    CheckoutOrderReplayRow lockReplay(@Param("buyerId") long buyerId, @Param("requestKey") String requestKey);
+    CheckoutOrderReplayRow lockReplay(@Param("userNo") String userNo, @Param("requestKey") String requestKey);
 
-    Long lockOrderByQuote(@Param("buyerId") long buyerId, @Param("quoteTokenHash") String quoteTokenHash);
+    Long lockOrderByQuote(@Param("userNo") String userNo, @Param("quoteTokenHash") String quoteTokenHash);
 
     TradePaymentPolicy paymentPolicy(@Param("now") LocalDateTime now);
 
@@ -28,32 +28,32 @@ interface TradeCheckoutOrderMapper extends BaseMapper<CheckoutOrderInsert> {
                          @Param("key") String key, @Param("hash") String hash, @Param("quote") String quote,
                          @Param("deadline") LocalDateTime deadline);
 
-    int insertAddress(@Param("id") long id, @Param("orderId") long orderId, @Param("orderNo") String orderNo,
+    int insertAddress(@Param("id") long id, @Param("orderNo") String orderNo,
                       @Param("address") OrderSubmissionAddress address, @Param("createdAt") LocalDateTime createdAt);
 
-    int insertInitialPrice(@Param("id") long id, @Param("orderId") long orderId, @Param("orderNo") String orderNo, @Param("goodsAmount") BigDecimal goodsAmount,
+    int insertInitialPrice(@Param("id") long id, @Param("orderNo") String orderNo, @Param("goodsAmount") BigDecimal goodsAmount,
                            @Param("discountRate") BigDecimal discountRate, @Param("payableAmount") BigDecimal payableAmount,
                            @Param("createdAt") LocalDateTime createdAt);
 
-    int insertItems(@Param("orderId") long orderId, @Param("orderNo") String orderNo, @Param("items") List<CheckoutOrderItemRow> items,
+    int insertItems(@Param("orderNo") String orderNo, @Param("items") List<CheckoutOrderItemRow> items,
                     @Param("createdAt") LocalDateTime createdAt);
 
-    int insertGifts(@Param("orderId") long orderId, @Param("orderNo") String orderNo, @Param("gifts") List<CheckoutOrderGiftRow> gifts,
+    int insertGifts(@Param("orderNo") String orderNo, @Param("gifts") List<CheckoutOrderGiftRow> gifts,
                     @Param("createdAt") LocalDateTime createdAt);
 
-    int insertInitialStatus(@Param("id") long id, @Param("orderId") long orderId, @Param("orderNo") String orderNo, @Param("buyerId") long buyerId,
+    int insertInitialStatus(@Param("id") long id, @Param("orderNo") String orderNo, @Param("buyerId") long buyerId,
                             @Param("status") String status, @Param("createdAt") LocalDateTime createdAt);
 
-    int bindApproval(@Param("orderId") long orderId, @Param("buyerId") long buyerId, @Param("clubId") long clubId,
+    int bindApproval(@Param("orderNo") String orderNo, @Param("userNo") String userNo, @Param("clubCode") String clubCode,
                      @Param("ownerPhone") String ownerPhone, @Param("quoteTokenHash") String quoteTokenHash,
                      @Param("approvalTokenHash") String approvalTokenHash);
 
-    int countEligibleCartRows(@Param("buyerId") long buyerId, @Param("clubId") long clubId,
+    int countEligibleCartRows(@Param("userNo") String userNo, @Param("clubCode") String clubCode,
                               @Param("items") List<OrderSubmissionItem> items);
 
-    int deductCart(@Param("buyerId") long buyerId, @Param("clubId") long clubId,
+    int deductCart(@Param("userNo") String userNo, @Param("clubCode") String clubCode,
                    @Param("items") List<OrderSubmissionItem> items);
 
-    void deleteEmptyCartRows(@Param("buyerId") long buyerId, @Param("clubId") long clubId,
+    void deleteEmptyCartRows(@Param("userNo") String userNo, @Param("clubCode") String clubCode,
                              @Param("items") List<OrderSubmissionItem> items);
 }

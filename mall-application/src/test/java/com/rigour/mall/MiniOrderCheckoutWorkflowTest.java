@@ -163,15 +163,15 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(countOrders()).isEqualTo(1);
         long orderId = jdbc.queryForObject("SELECT id FROM trade_order WHERE order_no=?", Long.class, orderNo);
         assertThat(orderNo).isEqualTo("DD" + orderId);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_item WHERE order_id=?", Long.class, orderId))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_item WHERE order_no=?", Long.class, orderNo))
                 .isEqualTo(2);
-        assertThat(jdbc.queryForObject("SELECT ordered_qty FROM trade_order_item WHERE order_id=? AND sku_code='QA-SKU-CASE'",
-                Integer.class, orderId)).isEqualTo(12);
-        assertThat(jdbc.queryForObject("SELECT planned_qty FROM trade_order_gift WHERE order_id=? AND sku_code='QA-SKU-GIFT'",
-                Integer.class, orderId)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT detail_address FROM trade_order_address_snapshot WHERE order_id=?",
-                String.class, orderId)).isEqualTo("结算验收测试地址");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_payment_txn WHERE order_id=?", Long.class, orderId))
+        assertThat(jdbc.queryForObject("SELECT ordered_qty FROM trade_order_item WHERE order_no=? AND sku_code='QA-SKU-CASE'",
+                Integer.class, orderNo)).isEqualTo(12);
+        assertThat(jdbc.queryForObject("SELECT planned_qty FROM trade_order_gift WHERE order_no=? AND sku_code='QA-SKU-GIFT'",
+                Integer.class, orderNo)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT detail_address FROM trade_order_address_snapshot WHERE order_no=?",
+                String.class, orderNo)).isEqualTo("结算验收测试地址");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_payment_txn WHERE order_no=?", Long.class, orderNo))
                 .isZero();
 
         var login = body(200, send("POST", "/api/admin/v1/auth/login",
@@ -220,17 +220,19 @@ class MiniOrderCheckoutWorkflowTest {
 
     private void verifyCartConflictRollsBack(String buyerToken) throws Exception {
         jdbc.update("""
-                INSERT INTO trade_cart_item (id,user_id,club_id,listing_id,sku_id,quantity)
-                VALUES (39681,39601,0,39641,39631,15),(39683,39602,0,39642,39632,20),(39684,39601,39699,39642,39632,20)
-                """);
+                INSERT INTO trade_cart_item (id,user_no,club_code,sale_product_no,sku_code,quantity)
+                VALUES (39681,'QA-CHECKOUT-BUYER','',?,'QA-SKU-CASE',15),
+                       (39683,'QA-CHECKOUT-OTHER','',?,'QA-SKU-PIECE',20),
+                       (39684,'QA-CHECKOUT-BUYER','QA-CHECKOUT-CLUB',?,'QA-SKU-PIECE',20)
+                """, CASE_OFFER, PIECE_OFFER, PIECE_OFFER);
         var purchase = new LinkedHashMap<>(purchase(2, 3));
         purchase.put("source", "CART");
         assertCartConflict(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
 
         jdbc.update("""
-                INSERT INTO trade_cart_item (id,user_id,listing_id,sku_id,quantity,selected)
-                VALUES (39682,39601,39642,39632,3,0)
-                """);
+                INSERT INTO trade_cart_item (id,user_no,club_code,sale_product_no,sku_code,quantity,selected)
+                VALUES (39682,'QA-CHECKOUT-BUYER','',?,'QA-SKU-PIECE',3,0)
+                """, PIECE_OFFER);
         assertCartConflict(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
         jdbc.update("UPDATE trade_cart_item SET selected=1 WHERE id=39682");
         jdbc.update("UPDATE trade_cart_item SET quantity=11 WHERE id=39681");
@@ -291,7 +293,7 @@ class MiniOrderCheckoutWorkflowTest {
     }
 
     private long countOrders() {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM trade_order WHERE user_id=?", Long.class, BUYER);
+        return jdbc.queryForObject("SELECT COUNT(*) FROM trade_order WHERE user_no='QA-CHECKOUT-BUYER'", Long.class);
     }
 
     private static String quoteToken(JsonNode quote) {
@@ -365,24 +367,25 @@ class MiniOrderCheckoutWorkflowTest {
                 """);
         jdbc.update("INSERT INTO catalog_category (id,code,name) VALUES (39620,'QA-CHECKOUT-CATEGORY','结算验收品类')");
         jdbc.update("""
-                INSERT INTO catalog_spu (id,code,name,category_id,master_status)
-                VALUES (39621,'QA-SPU-CASE','验收整箱巧粉',39620,'ACTIVE'),(39622,'QA-SPU-PIECE','验收单件球套',39620,'ACTIVE'),
-                       (39623,'QA-SPU-GIFT','验收买赠清洁布',39620,'ACTIVE')
+                INSERT INTO catalog_spu (id,code,name,category_code,master_status)
+                VALUES (39621,'QA-SPU-CASE','验收整箱巧粉','QA-CHECKOUT-CATEGORY','ACTIVE'),
+                       (39622,'QA-SPU-PIECE','验收单件球套','QA-CHECKOUT-CATEGORY','ACTIVE'),
+                       (39623,'QA-SPU-GIFT','验收买赠清洁布','QA-CHECKOUT-CATEGORY','ACTIVE')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_sku
-                    (id,spu_id,sku_code,spec_summary,base_price,pieces_per_box,sale_uom,min_sale_qty)
-                VALUES (39631,39621,'QA-SKU-CASE','六件装',12.50,6,'BOX',2),
-                       (39632,39622,'QA-SKU-PIECE','标准款',20.00,1,'PIECE',1),
-                       (39633,39623,'QA-SKU-GIFT','赠品单张',5.00,1,'PIECE',1)
+                    (id,product_code,sku_code,spec_summary,base_price,pieces_per_box,sale_uom,min_sale_qty)
+                VALUES (39631,'QA-SPU-CASE','QA-SKU-CASE','六件装',12.50,6,'BOX',2),
+                       (39632,'QA-SPU-PIECE','QA-SKU-PIECE','标准款',20.00,1,'PIECE',1),
+                       (39633,'QA-SPU-GIFT','QA-SKU-GIFT','赠品单张',5.00,1,'PIECE',1)
                 """);
         jdbc.update("""
                 INSERT INTO catalog_listing
-                    (id,sale_product_no,channel_code,sku_id,spu_id,product_code,sku_code,display_title,sale_price,
+                    (id,sale_product_no,channel_code,product_code,sku_code,display_title,sale_price,
                      status,sale_unit_mode,box_qty,case_pack_qty,description,first_published_at,published_at)
-                VALUES (39641,?,'MINI_PROGRAM',39631,39621,'QA-SPU-CASE','QA-SKU-CASE',
+                VALUES (39641,?,'MINI_PROGRAM','QA-SPU-CASE','QA-SKU-CASE',
                         '验收整箱巧粉',12.50,'ON_SALE','CASE',6,6,'整箱售卖',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),
-                       (39642,?,'MINI_PROGRAM',39632,39622,'QA-SPU-PIECE','QA-SKU-PIECE',
+                       (39642,?,'MINI_PROGRAM','QA-SPU-PIECE','QA-SKU-PIECE',
                         '验收单件球套',20.00,'ON_SALE','SINGLE',1,1,'单件售卖',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                 """, CASE_OFFER, PIECE_OFFER);
         jdbc.update("""

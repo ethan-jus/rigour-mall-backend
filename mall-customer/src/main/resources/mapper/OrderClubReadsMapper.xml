@@ -12,13 +12,9 @@
                 OR c.club_code IN
                 <foreach collection="clubCodes" item="code" open="(" close=")" separator=",">#{code}</foreach>
             </if>
-            <if test="!legacyIds.isEmpty()">
-                OR c.id IN
-                <foreach collection="legacyIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
-            </if>
         )
     </select>
-    <select id="matchClubKeys" resultType="com.rigour.mall.customer.api.OrderClubKey">
-        SELECT id, club_code FROM customer_club WHERE INSTR(name, #{keyword}) &gt; 0 OR club_code = #{keyword}
+    <select id="matchClubKeys" resultType="string">
+        SELECT club_code FROM customer_club WHERE INSTR(name, #{keyword}) &gt; 0 OR club_code = #{keyword}
     </select>
 </mapper>

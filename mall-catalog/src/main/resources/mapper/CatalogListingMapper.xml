@@ -14,12 +14,12 @@
         s.version AS sku_version, p.version AS spu_version, c.version AS category_version,
         l.first_published_at, l.published_at, l.off_shelf_at, l.updated_at
     </sql>
-    <!-- 商品与品类使用业务编号。仅历史档案未写编号时兼容内部主键，编号失配不能改查旧主键。 -->
+    <!-- 仅按商品和品类编号关联。货架保存的商品编号还必须与 SKU 主档一致。 -->
     <sql id="skuProductLink">
-        (p.code = s.product_code OR (s.product_code IS NULL AND p.id = s.spu_id))
+        p.code = s.product_code
     </sql>
     <sql id="productCategoryLink">
-        (c.code = p.category_code OR (p.category_code IS NULL AND c.id = p.category_id))
+        c.code = p.category_code
     </sql>
     <sql id="listingTables">
         FROM catalog_listing l
@@ -47,15 +47,11 @@
             AND l.status = #{filters.status}
         </if>
         <choose>
-            <when test="filters.supplierId != null and filters.supplierId == 0">
+            <when test="filters.supplierMissing">
                 AND 1 = 0
             </when>
             <when test="filters.supplierCode != null">
-                AND (p.supplier_code = #{filters.supplierCode}
-                    OR (p.supplier_code IS NULL AND p.supplier_id = #{filters.supplierId}))
-            </when>
-            <when test="filters.supplierId != null">
-                AND p.supplier_id = #{filters.supplierId}
+                AND p.supplier_code = #{filters.supplierCode}
             </when>
         </choose>
     </sql>
@@ -75,7 +71,7 @@
         </if>
     </sql>
     <sql id="skuColumns">
-        s.id AS sku_id, p.id AS spu_id, p.code AS product_code, p.name AS product_name,
+        p.code AS product_code, p.name AS product_name,
         s.sku_code, s.spec_summary AS spec, c.code AS category_code, c.name AS category_name,
         p.unit_name AS base_unit, s.base_price AS base_sale_price,
         s.pieces_per_box AS default_pack_qty, s.min_sale_qty
@@ -233,17 +229,17 @@
     </update>
     <insert id="insertImages">
         INSERT INTO catalog_listing_image (
-            id, listing_id, sale_product_no, file_ref, sort_order, is_cover, created_by, updated_by
+            id, sale_product_no, file_ref, sort_order, is_cover, created_by, updated_by
         )
         VALUES
         <foreach collection="images" item="image" separator=",">
-            (#{image.id}, #{image.listingId}, #{image.saleProductNo},
+            (#{image.id}, #{image.saleProductNo},
              JSON_OBJECT('file_key', #{image.fileKey}, 'url', #{image.url}),
              #{image.sortOrder}, #{image.cover}, #{image.staffId}, #{image.staffId})
         </foreach>
     </insert>
     <select id="images" resultType="com.rigour.mall.catalog.internal.model.ImageRow">
-        SELECT id, listing_id, sale_product_no, file_ref->>'$.file_key' AS file_key,
+        SELECT id, sale_product_no, file_ref->>'$.file_key' AS file_key,
                file_ref->>'$.url' AS url, sort_order, is_cover AS cover, created_by AS staff_id
         FROM catalog_listing_image
         WHERE deleted = 0 AND sale_product_no IN

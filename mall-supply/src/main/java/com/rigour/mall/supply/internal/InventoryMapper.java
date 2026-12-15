@@ -24,6 +24,7 @@ interface InventoryMapper {
     Inventory.Source source(long warehouse, long lot);
     List<Inventory.Fulfillment> fulfillment(long warehouse);
     List<Balance> balances(long warehouse);
+    List<Inventory.ChecklistRow> checklist(long warehouse, Long transferId);
     List<Lot> lots(long warehouse);
     List<Entry> ledger(long warehouse);
     Lot lockLot(long warehouse, long id);

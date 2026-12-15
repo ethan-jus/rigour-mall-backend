@@ -3,19 +3,16 @@
 <mapper namespace="com.rigour.mall.catalog.internal.OrderCatalogReadsMapper">
     <select id="references" resultType="com.rigour.mall.catalog.api.OrderCatalogReference">
         SELECT s.id, s.sku_code, p.code AS product_code, s.spec_summary AS spec,
-               c.name AS category_name, p.unit_name AS base_unit, p.supplier_code, p.supplier_id
+               c.name AS category_name, p.unit_name AS base_unit, p.supplier_code
         FROM catalog_sku s
         LEFT JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
         LEFT JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-        WHERE (1 = 0
-            <if test="!skuCodes.isEmpty()">
-                OR s.sku_code IN
+        <choose>
+            <when test="skuCodes != null and !skuCodes.isEmpty()">
+                WHERE s.sku_code IN
                 <foreach collection="skuCodes" item="skuCode" open="(" close=")" separator=",">#{skuCode}</foreach>
-            </if>
-            <if test="!legacyIds.isEmpty()">
-                OR s.id IN
-                <foreach collection="legacyIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
-            </if>
-        )
+            </when>
+            <otherwise>WHERE 1 = 0</otherwise>
+        </choose>
     </select>
 </mapper>

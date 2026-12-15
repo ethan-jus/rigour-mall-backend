@@ -61,4 +61,9 @@ class DatabaseCheckoutCustomers implements CheckoutCustomerReads {
             throw new IllegalStateException("下单共享锁必须处于当前写事务中");
         }
     }
+
+    @Override
+    public Long originalClubId(String clubCode) {
+        return customers.originalClubId(clubCode);
+    }
 }

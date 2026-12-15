@@ -43,17 +43,17 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         String preview = "supply/product-image?key=";
         String publicBase = "https://media.example.test/public/";
         jdbc.update("""
-                INSERT INTO catalog_listing (id, sale_product_no, sku_id, spu_id, sku_code, product_code,
+                INSERT INTO catalog_listing (id, sale_product_no, sku_code, product_code,
                         display_title, description, sale_price, sale_unit_mode, box_qty, channel_code, status)
-                VALUES (8120, 'SAL-1700000008120', 8101, 8110, 'CHECK-A', 'CHECK-GOODS',
+                VALUES (8120, 'SAL-1700000008120', 'CHECK-A', 'CHECK-GOODS',
                         '验证主图', '', 10, 'CASE', 6, 'MINI_PROGRAM', 'ON_SALE'),
-                       (8122, 'SAL-1700000008122', 8101, 8110, 'CHECK-A', 'CHECK-GOODS',
+                       (8122, 'SAL-1700000008122', 'CHECK-A', 'CHECK-GOODS',
                         '其他渠道', '', 10, 'SINGLE', 1, 'OTHER', 'ON_SALE')
                 """);
         try {
             jdbc.update("""
-                    INSERT INTO catalog_listing_image (id, listing_id, sale_product_no, file_ref, is_cover)
-                    VALUES (8121, 8120, 'SAL-1700000008120', JSON_OBJECT('file_key', ?, 'url', ''), 1)
+                    INSERT INTO catalog_listing_image (id, sale_product_no, file_ref, is_cover)
+                    VALUES (8121, 'SAL-1700000008120', JSON_OBJECT('file_key', ?, 'url', ''), 1)
                     """, original);
             var skus = sales.read("supply/skus?keyword=CHECK-A");
             assertThat(skus.get("total").asInt()).isOne();
@@ -63,8 +63,8 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
             var plan = create(sales, plan(target.get("id").asString(), box(1)));
             jdbc.update("UPDATE catalog_listing_image SET deleted = 1 WHERE id = 8121");
             jdbc.update("""
-                    INSERT INTO catalog_listing_image (id, listing_id, sale_product_no, file_ref, is_cover)
-                    VALUES (8123, 8120, 'SAL-1700000008120', JSON_OBJECT('file_key', ?, 'url', ''), 1)
+                    INSERT INTO catalog_listing_image (id, sale_product_no, file_ref, is_cover)
+                    VALUES (8123, 'SAL-1700000008120', JSON_OBJECT('file_key', ?, 'url', ''), 1)
                     """, replacement);
             assertThat(sales.read("supply/skus?keyword=CHECK-A").at("/items/0/imageKey").asString()).isEqualTo(replacement);
             assertThat(sales.read(plan).at("/items/0/imageKey").asString()).isEqualTo(original);
@@ -105,8 +105,8 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
             assertThat(offShelf.at("/items/0/imageKey").isNull()).isTrue();
         } finally {
             jdbc.update("UPDATE catalog_spu SET enabled = 1 WHERE id = 8110");
-            jdbc.update("DELETE FROM catalog_listing_image WHERE id IN (8121, 8123) AND listing_id = 8120");
-            jdbc.update("DELETE FROM catalog_listing WHERE id IN (8120, 8122) AND sku_id = 8101");
+            jdbc.update("DELETE FROM catalog_listing_image WHERE id IN (8121, 8123) AND sale_product_no = 'SAL-1700000008120'");
+            jdbc.update("DELETE FROM catalog_listing WHERE id IN (8120, 8122) AND sku_code = 'CHECK-A'");
         }
     }
 
@@ -144,6 +144,10 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         var next = employee(admin, "next-reviewer", after, "REVISION_REVIEW");
         var request = plan(before.get("id").asString(), box(1));
         String path = create(admin, request);
+        String image = "catalog/listings/rejected.webp";
+        String preview = "supply/product-image?key=" + image;
+        jdbc.update("UPDATE supply_stock_plan_item SET image_key = ? WHERE plan_id = ?",
+                image, admin.read(path).at("/plan/id").asLong());
         assertThat(next.get(path).statusCode()).isEqualTo(404);
         first.write("POST", path + "/reviews", decision(1, "REJECTED", "原仓审批意见"), 201);
         request.remove("requestKey");
@@ -157,6 +161,12 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(current.get("reviews").size()).isOne();
         assertThat(current.toString()).doesNotContain("重提前仓", "原仓审批意见");
         assertThat(admin.read(path).get("reviews").size()).isEqualTo(2);
+        assertThat(admin.read(preview).get("url").asString()).isEqualTo("https://media.example.test/public/" + image);
+        assertThat(admin.get(preview.replace("rejected", "Rejected")).statusCode()).isEqualTo(404);
+        assertThat(first.get(preview).statusCode()).isEqualTo(404);
+        assertThat(next.get(preview).statusCode()).isEqualTo(404);
+        var inspector = employee(admin, "new-inspector", after, "WAREHOUSE");
+        assertThat(inspector.get(preview).statusCode()).isEqualTo(404);
     }
 
     @Test
@@ -395,6 +405,71 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void mixedWarehouseDeliveryCannotBeClosedOrPostedToTheFirstWarehouse() throws Exception {
+        var admin = admin();
+        var a = warehouse(admin, "旧批次甲仓");
+        var b = warehouse(admin, "旧批次乙仓");
+        var sales = employee(admin, "legacy-sales", a, "SALES");
+        var inspector = employee(admin, "legacy-inspect", a, "WAREHOUSE");
+        String warehouseId = a.get("id").asString();
+        var form = plan(warehouseId, box(1));
+        form.put("items", List.of(box(1), Map.of("skuId", "8102", "unitMode", "PIECE",
+                "inputQty", 1, "expectedOn", "2027-03-21")));
+        String path = create(sales, form);
+        admin.write("POST", path + "/reviews", decision(1, "APPROVED", ""), 201);
+        var items = admin.read(path).get("items");
+        String first = items.at("/0/id").asString();
+        String second = items.at("/1/id").asString();
+        var send = shipment(2, first, 1);
+        send.put("items", List.of(Map.of("planItemId", first, "shippedQty", 1),
+                Map.of("planItemId", second, "shippedQty", 1)));
+        admin.write("POST", path + "/deliveries", send, 201);
+
+        // 模拟旧批次混入异仓明细。只见首行和可见整批两种情况下，都不能变更任何库存或单据。
+        jdbc.update("UPDATE supply_stock_plan_item SET receiving_warehouse_id = ? WHERE id = ?",
+                b.get("id").asLong(), Long.valueOf(second));
+        String arrival = path.replace("stock-plans", "arrivals");
+        var lines = admin.read(arrival).get("deliveryItems");
+        var line = inspector.read(arrival).at("/deliveryItems/0");
+        String receive = receiptPath(arrival, line);
+        inspector.write("POST", receive, receipt(3, line, 1, 0, ""), 409);
+        var both = receipt(3, line, 1, 0, "");
+        both.put("items", List.of(
+                Map.of("deliveryItemId", lines.at("/0/id").asString(), "qualifiedQty", 1, "rejectedQty", 0),
+                Map.of("deliveryItemId", lines.at("/1/id").asString(), "qualifiedQty", 1, "rejectedQty", 0)));
+        admin.write("POST", receive, both, 409);
+        var unchanged = admin.read(arrival);
+        assertThat(unchanged.at("/plan/version").asLong()).isEqualTo(3);
+        assertThat(unchanged.at("/deliveries/0/status").asString()).isEqualTo("SHIPPED");
+        assertThat(unchanged.get("receipts").size()).isZero();
+        inventory(warehouseId, 0, 1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM supply_inventory_ledger WHERE warehouse_id IN (?, ?)",
+                Long.class, a.get("id").asLong(), b.get("id").asLong())).isEqualTo(2L);
+
+        // 旧批次已经有乙仓的验收时，甲仓不能从批次反查乙仓人员、备注和凭证。
+        long deliveryId = line.get("deliveryId").asLong();
+        jdbc.update("""
+                UPDATE supply_purchase_delivery SET photo_keys_json = JSON_ARRAY('legacy-photo') WHERE id = ?
+                """, deliveryId);
+        jdbc.update("""
+                INSERT INTO supply_purchase_receipt
+                    (id, receipt_no, delivery_id, warehouse_id, inspector_id, inspector_name, remark, inspected_at)
+                VALUES (96101, 'TEST-RECEIPT-B', ?, ?, 1, '乙仓验收人员', '乙仓验收备注', UTC_TIMESTAMP(6))
+                """, deliveryId, b.get("id").asLong());
+        jdbc.update("""
+                INSERT INTO supply_purchase_receipt_item
+                    (id, receipt_id, delivery_item_id, sku_id, qualified_qty)
+                VALUES (96102, 96101, ?, 8102, 1)
+                """, lines.at("/1/id").asLong());
+        var scoped = inspector.read(arrival);
+        assertThat(scoped.get("receipts").size()).isZero();
+        assertThat(scoped.get("receiptItems").size()).isZero();
+        assertThat(scoped.at("/deliveries/0/photoKeys").size()).isZero();
+        assertThat(scoped.toString()).doesNotContain("乙仓验收人员", "乙仓验收备注", "legacy-photo");
+        assertThat(admin.read(arrival).at("/receipts/0/remark").asString()).isEqualTo("乙仓验收备注");
+    }
+
+    @Test
     void partialReceiptRejectReplacementAndRetriesBookOnlyQualifiedPieces() throws Exception {
         var admin = admin();
         var target = warehouse(admin, "分批验收仓");
@@ -447,6 +522,11 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(partial.get("pendingQty").asInt()).isEqualTo(40);
         assertThat(partial.get("remainingQty").asInt()).isEqualTo(5);
         inventory(warehouseId, 55, 40);
+        String warehouse = "supply/warehouses/" + warehouseId;
+        String lot = admin.read(warehouse + "/inventory").at("/lots/0/id").asString();
+        var source = admin.read(warehouse + "/lots/" + lot + "/source");
+        assertThat(source.get("shippedOn").asString()).isEqualTo("2026-12-10");
+        assertThat(source.get("dispatchedAt").isNull()).isTrue();
         var rest = receipt(5, second, 20, 0, "");
         rest.put("requestKey", accepted.get("requestKey"));
         inspector.write("POST", receiptPath(arrival, second), rest, 409);

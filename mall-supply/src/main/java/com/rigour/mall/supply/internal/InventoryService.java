@@ -57,15 +57,34 @@ class InventoryService implements Inventory {
         return db.fulfillment(warehouseId);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<Balance> balances(Set<Long> units, long warehouseId) {
+        requireActive(units, warehouseId);
+        return db.balances(warehouseId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ChecklistRow> checklist(Set<Long> units, long warehouseId, Long transferId) {
+        requireActive(units, warehouseId);
+        var rows = db.checklist(warehouseId, transferId);
+        if (transferId != null && rows.isEmpty()) {
+            throw BizException.notFound("调拨单不存在或不在授权范围内");
+        }
+        return rows;
+    }
+
     @Transactional(readOnly = true)
     public Snapshot snapshot(Set<Long> units, long warehouseId) {
         requireActive(units, warehouseId);
         // 一次读取本仓的单头、明细和签收，避免为每张历史调拨单重复查询。
         var lines = db.lines(null, warehouseId).stream().collect(Collectors.groupingBy(Line::orderId));
         var results = db.results(warehouseId).stream().collect(Collectors.groupingBy(Inspection::receiptId));
-        var receipts = db.receipts(warehouseId).stream().collect(Collectors.groupingBy(
-                InventoryMapper.ReceiptRow::orderId, Collectors.mapping(r -> new Receipt(r.no(), r.receivedAt(),
-                        keys(r.photosJson()), results.getOrDefault(r.id(), List.of())), Collectors.toList())));
+        var receipts = db.receipts(warehouseId).stream()
+                .collect(Collectors.groupingBy(InventoryMapper.ReceiptRow::orderId,
+                        Collectors.mapping(r -> new Receipt(r.no(), r.receivedAt(), keys(r.photosJson()),
+                                results.getOrDefault(r.id(), List.of())), Collectors.toList())));
         var transfers = db.transfers(warehouseId).stream().map(header -> {
             long id = Long.parseLong(header.id());
             return new Transfer(header, keys(header.photosJson()), lines.getOrDefault(id, List.of()),

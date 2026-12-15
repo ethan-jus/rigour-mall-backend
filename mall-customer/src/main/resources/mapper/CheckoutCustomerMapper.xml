@@ -92,4 +92,7 @@
         )
         ORDER BY a.is_default DESC, a.id DESC
     </select>
+    <select id="originalClubId" resultType="long">
+        SELECT id FROM customer_club WHERE club_code = #{clubCode}
+    </select>
 </mapper>

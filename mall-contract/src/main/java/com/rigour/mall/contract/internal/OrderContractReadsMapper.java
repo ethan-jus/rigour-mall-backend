@@ -11,7 +11,7 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 interface OrderContractReadsMapper extends OrderContractReads {
     @Override
-    OrderAgreementRead agreement(@Param("orderId") long orderId, @Param("orderNo") String orderNo);
+    OrderAgreementRead agreement(@Param("orderNo") String orderNo);
 
     @Override
     List<OrderAgreementFact> agreementsOnPage(@Param("orders") Map<Long, String> orders);
