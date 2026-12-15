@@ -57,6 +57,24 @@ class InventoryService implements Inventory {
         return db.fulfillment(warehouseId);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<Balance> balances(Set<Long> units, long warehouseId) {
+        requireActive(units, warehouseId);
+        return db.balances(warehouseId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ChecklistRow> checklist(Set<Long> units, long warehouseId, Long transferId) {
+        requireActive(units, warehouseId);
+        var rows = db.checklist(warehouseId, transferId);
+        if (transferId != null && rows.isEmpty()) {
+            throw BizException.notFound("调拨单不存在或不在授权范围内");
+        }
+        return rows;
+    }
+
     @Transactional(readOnly = true)
     public Snapshot snapshot(Set<Long> units, long warehouseId) {
         requireActive(units, warehouseId);

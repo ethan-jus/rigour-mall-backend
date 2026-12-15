@@ -56,7 +56,6 @@ import org.springframework.web.bind.annotation.RestController;
 class InventoryController {
     private static final String KEY = "[a-zA-Z0-9._:-]{1,64}";
 
-    record StockView(Inventory.Snapshot stock, List<Product> skus) {}
     record EntryView(@JsonUnwrapped Inventory.Entry entry, String operatorName) {}
     record SourceView(@JsonUnwrapped Inventory.Source source, String operatorName, List<String> photoKeys) {}
     record InventoryView(List<Inventory.Balance> balances, List<Inventory.Lot> lots,
@@ -159,10 +158,10 @@ class InventoryController {
         return allowed.contains(Long.parseLong(warehouses.get(SupplyAccess.units(actor, "warehouseDetail"), id).iamUnitId()));
     }
 
-    private StockView snapshot(Set<Long> units, long id) {
-        var stock = inventory.snapshot(units, id);
-        List<Long> keys = stock.balances().stream().map(row -> Long.valueOf(row.skuId())).toList();
-        return new StockView(stock, skus.inventory(keys).stream().map(Product::new).toList());
+    private Map<String, Product> exportProducts(List<Long> keys) {
+        return skus.inventory(keys).stream()
+                .map(Product::new)
+                .collect(Collectors.toMap(Product::id, Function.identity()));
     }
 
     @Operation(summary = "按件或箱批量入库，整批原子提交")
@@ -238,13 +237,16 @@ class InventoryController {
     @GetMapping(value = "/{id}/export", produces = "text/csv")
     @PreAuthorize("hasAuthority('warehouseDetail.export')")
     void export(@RequestAttribute Actor actor, @PathVariable long id, HttpServletResponse response) throws IOException {
-        var view = snapshot(SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export"), id);
-        var products = view.skus().stream().collect(Collectors.toMap(Product::id, Function.identity()));
+        var units = SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export");
+        var balances = inventory.balances(units, id);
+        var products = exportProducts(balances.stream().map(b -> Long.valueOf(b.skuId())).toList());
         var csv = new CsvExport(response, "inventory.csv", "规格编码", "商品", "规格", "可用", "占用", "实物", "在途");
-        for (var b : view.stock().balances()) {
+        for (var b : balances) {
             Product p = products.get(b.skuId());
-            csv.row(p == null ? b.skuId() : p.skuCode(), p == null ? "" : p.productName(), p == null ? "" : p.specSummary(),
-                    "" + b.availableQty(), "" + b.reservedQty(), "" + ((long) b.availableQty() + b.reservedQty()), "" + b.inTransitQty());
+            csv.row(p == null ? b.skuId() : p.skuCode(),
+                    p == null ? "" : p.productName(), p == null ? "" : p.specSummary(),
+                    Integer.toString(b.availableQty()), Integer.toString(b.reservedQty()),
+                    Long.toString((long) b.availableQty() + b.reservedQty()), Integer.toString(b.inTransitQty()));
         }
         staff.record(actor, "仓库管理", "导出库存", Long.toString(id), !response.getWriter().checkError());
     }
@@ -256,11 +258,16 @@ class InventoryController {
     @PreAuthorize("hasAuthority('warehouseDetail.export')")
     void checklist(@RequestAttribute Actor actor, @PathVariable String id, @RequestParam long warehouseId,
                    HttpServletResponse response) throws IOException {
-        var view = snapshot(SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export"), warehouseId);
-        var transfer = view.stock().transfers().stream().filter(t -> t.header().id().equals(id)).findFirst()
-                .orElseThrow(() -> BizException.notFound("调拨单不存在或不在授权范围内"));
-        writeChecklist(response, view, List.of(transfer), false);
-        staff.record(actor, "仓库管理", "下载核货清单", transfer.header().transferNo(),
+        var units = SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export");
+        long transferId;
+        try {
+            transferId = Long.parseLong(id);
+        } catch (NumberFormatException invalid) {
+            throw BizException.notFound("调拨单不存在或不在授权范围内");
+        }
+        var rows = inventory.checklist(units, warehouseId, transferId);
+        writeChecklist(response, rows);
+        staff.record(actor, "仓库管理", "下载核货清单", rows.getFirst().transferNo(),
                 !response.getWriter().checkError());
     }
 
@@ -269,32 +276,32 @@ class InventoryController {
             content = @Content(mediaType = "text/csv", schema = @Schema(type = "string", format = "binary")))
     @GetMapping(value = "/{id}/checklist/export", produces = "text/csv")
     @PreAuthorize("hasAuthority('warehouseDetail.export')")
-    void pending(@RequestAttribute Actor actor, @PathVariable long id, HttpServletResponse response) throws IOException {
-        var view = snapshot(SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export"), id);
-        var inbound = view.stock().transfers().stream()
-                .filter(t -> t.header().toWarehouseId().equals(Long.toString(id))).toList();
-        writeChecklist(response, view, inbound, true);
+    void pending(@RequestAttribute Actor actor, @PathVariable long id, HttpServletResponse response)
+            throws IOException {
+        var units = SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export");
+        writeChecklist(response, inventory.checklist(units, id, null));
         staff.record(actor, "仓库管理", "导出待收核货清单", Long.toString(id), !response.getWriter().checkError());
     }
 
-    private void writeChecklist(HttpServletResponse response, StockView view,
-                                List<Inventory.Transfer> transfers, boolean pendingOnly) throws IOException {
-        var products = view.skus().stream().collect(Collectors.toMap(Product::id, Function.identity()));
+    private void writeChecklist(HttpServletResponse response, List<Inventory.ChecklistRow> rows) throws IOException {
+        var keys = rows.stream()
+                .map(row -> Long.valueOf(row.skuId()))
+                .distinct()
+                .toList();
+        var products = exportProducts(keys);
         var csv = new CsvExport(response, "transfer.csv", "调拨单", "转出仓", "收货仓", "地址", "承运商", "运单号",
                 "来源批次", "规格编码", "商品", "规格", "箱规", "发出件数", "待核", "合格", "破损", "拒收", "短少",
                 "本次实到", "本次合格", "差异说明", "核验人签字");
-        for (var transfer : transfers) {
-            var h = transfer.header();
-            for (var line : transfer.items()) {
-                if (pendingOnly && line.pending() <= 0) {
-                    continue;
-                }
-                Product p = products.get(line.skuId());
-                csv.row(h.transferNo(), h.fromName(), h.toName(), h.address(), h.carrierName(), h.trackingNo(), line.lotId(),
-                        p == null ? line.skuId() : p.skuCode(), p == null ? "" : p.productName(), p == null ? "" : p.specSummary(),
-                        Objects.toString(line.packQty(), ""), "" + line.shippedQty(), "" + line.pending(), "" + line.qualifiedQty(),
-                        "" + line.damagedQty(), "" + line.rejectedQty(), "" + line.shortQty(), "", "", "", "");
-            }
+        for (var row : rows) {
+            Product p = products.get(row.skuId());
+            csv.row(row.transferNo(), row.fromName(), row.toName(), row.address(),
+                    row.carrierName(), row.trackingNo(), row.lotId(),
+                    p == null ? row.skuId() : p.skuCode(),
+                    p == null ? "" : p.productName(), p == null ? "" : p.specSummary(),
+                    Objects.toString(row.packQty(), ""), Integer.toString(row.shippedQty()),
+                    Integer.toString(row.pending()), Integer.toString(row.qualifiedQty()),
+                    Integer.toString(row.damagedQty()), Integer.toString(row.rejectedQty()),
+                    Integer.toString(row.shortQty()), "", "", "", "");
         }
     }
 }

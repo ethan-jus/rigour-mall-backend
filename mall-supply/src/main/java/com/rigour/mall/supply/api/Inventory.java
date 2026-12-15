@@ -33,6 +33,10 @@ public interface Inventory {
     record Receipt(String receiptNo, Instant receivedAt, List<String> photoKeys, List<Inspection> items) {}
     record Transfer(@JsonUnwrapped TransferHeader header, List<String> photoKeys,
                     List<Line> items, List<Receipt> receipts) {}
+    record ChecklistRow(String transferNo, String fromName, String toName, String address,
+                        String carrierName, String trackingNo, String lotId, String skuId,
+                        int shippedQty, Integer packQty, int qualifiedQty, int damagedQty,
+                        int rejectedQty, int shortQty, int pending) {}
     record Fulfillment(Long orderId, Long shipmentId, String status, String no, String skuId, Integer qty,
                        String trackingNo, Instant occurredAt) {}
     record Source(String sourceNo, String sourceType, String planNo, String deliveryNo, String receiptNo,
@@ -52,6 +56,12 @@ public interface Inventory {
 
     /** 仅返回已授权且启用仓库的余额、批次、流水和相关调拨，越权返回 404。 */
     Snapshot snapshot(Set<Long> units, long warehouseId);
+
+    /** 只查授权启用仓的余额，不加载库存历史。 */
+    List<Balance> balances(Set<Long> units, long warehouseId);
+
+    /** 指定单据须关联授权启用仓，否则返回 404。未指定时仅查本仓待收行。 */
+    List<ChecklistRow> checklist(Set<Long> units, long warehouseId, Long transferId);
 
     /** 按真实 SKU 箱规整批入账，重复请求冲突。 */
     String receive(Operator op, long warehouseId, List<Input> items, String reason);

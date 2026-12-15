@@ -347,17 +347,32 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         String item = order.get("items").get(0).get("id").asString();
         assertThat(admin.get(base + "/export?warehouseId=" + b.get("id").asString()).body())
                 .contains("CHECK-A", "TEST-01");
+        var unrelated = warehouse(admin, "无关导出仓");
+        assertThat(admin.get(base + "/export?warehouseId=" + unrelated.get("id").asString()).statusCode())
+                .isEqualTo(404);
+        assertThat(admin.get(path(b) + "/export").body()).contains("CHECK-A").doesNotContain("TEST-01");
         assertThat(admin.get(path(b) + "/checklist/export").body()).contains("CHECK-A", "核验人签字");
-        assertThat(admin.get(path(a) + "/checklist/export").body()).doesNotContain("CHECK-A");
+        var outbound = admin.get(path(a) + "/checklist/export");
+        assertThat(outbound.statusCode()).isEqualTo(200);
+        assertThat(outbound.body()).contains("核验人签字").doesNotContain("CHECK-A");
         var balance = stock(admin, b).get("balances").get(0);
         assertThat(balance.get("availableQty").asInt()).isZero();
         assertThat(balance.get("inTransitQty").asInt()).isEqualTo(10);
+
+        admin.write("POST", "system/roles", Map.of("code", "CHECK_EXPORT", "name", "本仓核货导出", "enabled", true,
+                "grants", List.of(grant("warehouseDetail", "UNIT"), grant("warehouseDetail.export", "UNIT"))), 201);
+        admin.write("POST", "system/accounts", account("check-export", unit(b), "CHECK_EXPORT"), 201);
+        var exporter = new Browser();
+        exporter.login("check-export", EMPLOYEE_PASSWORD, 200);
+        assertThat(exporter.get(base + "/export?warehouseId=" + a.get("id").asString()).statusCode()).isEqualTo(404);
+        assertThat(exporter.get(path(a) + "/export").statusCode()).isEqualTo(404);
 
         admin.write("POST", "system/roles", Map.of("code", "SIGN_ONLY", "name", "仅签收", "enabled", true,
                 "grants", List.of(grant("warehouseDetail", "UNIT"), grant("warehouseDetail.sign", "UNIT"))), 201);
         admin.write("POST", "system/accounts", account("check-sign", unit(b), "SIGN_ONLY"), 201);
         var receiver = new Browser();
         receiver.login("check-sign", EMPLOYEE_PASSWORD, 200);
+        assertThat(receiver.get(path(b) + "/checklist/export").statusCode()).isEqualTo(403);
         var receipt = Map.of("requestKey", key(), "version", 1, "items", List.of(
                 Map.of("itemId", item, "qualifiedQty", 7, "damagedQty", 1, "reason", "外包装破损")));
         receiver.write("POST", sign, receipt, 201);
@@ -372,6 +387,8 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         var partial = afterRetry.get("balances").get(0);
         assertThat(partial.get("availableQty").asInt()).isEqualTo(7);
         assertThat(partial.get("inTransitQty").asInt()).isEqualTo(2);
+        assertThat(exporter.get(path(b) + "/checklist/export").body())
+                .contains("\"10\",\"2\",\"7\",\"1\",\"0\",\"0\"");
         var shortage = Map.of("requestKey", key(), "version", 2, "items", List.of(
                 Map.of("itemId", item, "shortQty", 2, "reason", "已核对短少")));
         receiver.write("POST", sign, shortage, 403);
@@ -385,7 +402,11 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         assertThat(closed.at("/transfers/0/receipts/0/items/0/reason").asString()).isEqualTo("已核对短少");
         assertThat(closed.at("/transfers/0/receipts/1/items/0/reason").asString()).isEqualTo("外包装破损");
         assertThat(closed.get("ledger").size()).isEqualTo(3);
-        assertThat(admin.get(path(b) + "/checklist/export").body()).doesNotContain("CHECK-A");
+        var finished = admin.get(path(b) + "/checklist/export");
+        assertThat(finished.statusCode()).isEqualTo(200);
+        assertThat(finished.body()).contains("核验人签字").doesNotContain("CHECK-A");
+        assertThat(admin.get(base + "/export?warehouseId=" + a.get("id").asString()).body())
+                .contains("CHECK-A", "TEST-01");
     }
 
     @Test

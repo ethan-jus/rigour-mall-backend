@@ -115,10 +115,33 @@
         WHERE from_warehouse_id = #{warehouse} OR to_warehouse_id = #{warehouse}
         ORDER BY id DESC
     </select>
+    <sql id="transferQuantities">
+        COALESCE(SUM(r.received_qty), 0) AS qualified, COALESCE(SUM(r.damaged_qty), 0) AS damaged,
+        COALESCE(SUM(r.rejected_qty), 0) AS rejected, COALESCE(SUM(r.short_qty), 0) AS shortage
+    </sql>
+    <select id="checklist" resultType="com.rigour.mall.supply.api.Inventory$ChecklistRow">
+        SELECT t.transfer_no, t.from_name, t.to_name, t.receiver_address, t.carrier_name, t.tracking_no,
+               i.source_lot_id, i.sku_id, i.shipped_qty, i.pack_qty,
+               <include refid="transferQuantities"/>,
+               i.shipped_qty - COALESCE(SUM(r.received_qty + r.damaged_qty + r.rejected_qty + r.short_qty), 0) AS pending
+        FROM supply_transfer_order t
+        JOIN supply_transfer_order_item i ON i.transfer_order_id = t.id
+        LEFT JOIN supply_transfer_receipt_item r ON r.transfer_item_id = i.id
+        <choose>
+            <when test="transferId != null">
+                WHERE t.id = #{transferId} AND (t.from_warehouse_id = #{warehouse} OR t.to_warehouse_id = #{warehouse})
+            </when>
+            <otherwise>
+                WHERE t.to_warehouse_id = #{warehouse} AND t.status IN ('IN_TRANSIT', 'PARTIAL_RECEIVED')
+            </otherwise>
+        </choose>
+        GROUP BY t.id, i.id
+        <if test="transferId == null">HAVING pending > 0</if>
+        ORDER BY t.id DESC, i.id
+    </select>
     <select id="lines" resultType="com.rigour.mall.supply.api.Inventory$Line">
         SELECT i.transfer_order_id, i.id, i.source_lot_id, i.sku_id, i.shipped_qty, i.pack_qty,
-               COALESCE(SUM(r.received_qty), 0) AS qualified, COALESCE(SUM(r.damaged_qty), 0) AS damaged,
-               COALESCE(SUM(r.rejected_qty), 0) AS rejected, COALESCE(SUM(r.short_qty), 0) AS shortage
+               <include refid="transferQuantities"/>
         FROM supply_transfer_order_item i
         LEFT JOIN supply_transfer_receipt_item r ON r.transfer_item_id = i.id
         <choose>
