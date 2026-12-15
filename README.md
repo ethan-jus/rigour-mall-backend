@@ -4,6 +4,8 @@
 
 本仓库是可直接用 IntelliJ IDEA 打开的 Maven 多模块工程。唯一启动类是 [MallApplication](mall-application/src/main/java/com/rigour/mall/MallApplication.java)。
 
+从[项目文档导航](docs/README.md)查找开发规范、架构说明和库表设计。了解下单归属、分批履约、备货验收及各模块实现范围，请先读[一期业务指南](docs/business/README.md)。
+
 团队评审使用[四页开发架构图](docs/architecture/商城开发架构.pdf)，包含系统分层、双主机部署、模块协作及订单履约。需要调整模块边界时可编辑 [draw.io 图源](docs/architecture/商城开发架构.drawio)。
 
 关联仓库：[rigour-mall-admin-web](https://github.com/ethan-jus/rigour-mall-admin-web)。
