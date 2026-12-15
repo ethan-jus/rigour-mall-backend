@@ -395,6 +395,71 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void mixedWarehouseDeliveryCannotBeClosedOrPostedToTheFirstWarehouse() throws Exception {
+        var admin = admin();
+        var a = warehouse(admin, "旧批次甲仓");
+        var b = warehouse(admin, "旧批次乙仓");
+        var sales = employee(admin, "legacy-sales", a, "SALES");
+        var inspector = employee(admin, "legacy-inspect", a, "WAREHOUSE");
+        String warehouseId = a.get("id").asString();
+        var form = plan(warehouseId, box(1));
+        form.put("items", List.of(box(1), Map.of("skuId", "8102", "unitMode", "PIECE",
+                "inputQty", 1, "expectedOn", "2027-03-21")));
+        String path = create(sales, form);
+        admin.write("POST", path + "/reviews", decision(1, "APPROVED", ""), 201);
+        var items = admin.read(path).get("items");
+        String first = items.at("/0/id").asString();
+        String second = items.at("/1/id").asString();
+        var send = shipment(2, first, 1);
+        send.put("items", List.of(Map.of("planItemId", first, "shippedQty", 1),
+                Map.of("planItemId", second, "shippedQty", 1)));
+        admin.write("POST", path + "/deliveries", send, 201);
+
+        // 模拟旧批次混入异仓明细。只见首行和可见整批两种情况下，都不能变更任何库存或单据。
+        jdbc.update("UPDATE supply_stock_plan_item SET receiving_warehouse_id = ? WHERE id = ?",
+                b.get("id").asLong(), Long.valueOf(second));
+        String arrival = path.replace("stock-plans", "arrivals");
+        var lines = admin.read(arrival).get("deliveryItems");
+        var line = inspector.read(arrival).at("/deliveryItems/0");
+        String receive = receiptPath(arrival, line);
+        inspector.write("POST", receive, receipt(3, line, 1, 0, ""), 409);
+        var both = receipt(3, line, 1, 0, "");
+        both.put("items", List.of(
+                Map.of("deliveryItemId", lines.at("/0/id").asString(), "qualifiedQty", 1, "rejectedQty", 0),
+                Map.of("deliveryItemId", lines.at("/1/id").asString(), "qualifiedQty", 1, "rejectedQty", 0)));
+        admin.write("POST", receive, both, 409);
+        var unchanged = admin.read(arrival);
+        assertThat(unchanged.at("/plan/version").asLong()).isEqualTo(3);
+        assertThat(unchanged.at("/deliveries/0/status").asString()).isEqualTo("SHIPPED");
+        assertThat(unchanged.get("receipts").size()).isZero();
+        inventory(warehouseId, 0, 1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM supply_inventory_ledger WHERE warehouse_id IN (?, ?)",
+                Long.class, a.get("id").asLong(), b.get("id").asLong())).isEqualTo(2L);
+
+        // 旧批次已经有乙仓的验收时，甲仓不能从批次反查乙仓人员、备注和凭证。
+        long deliveryId = line.get("deliveryId").asLong();
+        jdbc.update("""
+                UPDATE supply_purchase_delivery SET photo_keys_json = JSON_ARRAY('legacy-photo') WHERE id = ?
+                """, deliveryId);
+        jdbc.update("""
+                INSERT INTO supply_purchase_receipt
+                    (id, receipt_no, delivery_id, warehouse_id, inspector_id, inspector_name, remark, inspected_at)
+                VALUES (96101, 'TEST-RECEIPT-B', ?, ?, 1, '乙仓验收人员', '乙仓验收备注', UTC_TIMESTAMP(6))
+                """, deliveryId, b.get("id").asLong());
+        jdbc.update("""
+                INSERT INTO supply_purchase_receipt_item
+                    (id, receipt_id, delivery_item_id, sku_id, qualified_qty)
+                VALUES (96102, 96101, ?, 8102, 1)
+                """, lines.at("/1/id").asLong());
+        var scoped = inspector.read(arrival);
+        assertThat(scoped.get("receipts").size()).isZero();
+        assertThat(scoped.get("receiptItems").size()).isZero();
+        assertThat(scoped.at("/deliveries/0/photoKeys").size()).isZero();
+        assertThat(scoped.toString()).doesNotContain("乙仓验收人员", "乙仓验收备注", "legacy-photo");
+        assertThat(admin.read(arrival).at("/receipts/0/remark").asString()).isEqualTo("乙仓验收备注");
+    }
+
+    @Test
     void partialReceiptRejectReplacementAndRetriesBookOnlyQualifiedPieces() throws Exception {
         var admin = admin();
         var target = warehouse(admin, "分批验收仓");

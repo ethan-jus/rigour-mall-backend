@@ -90,8 +90,11 @@ class DatabaseStockPlans implements StockPlans {
         }
         List<Long> batches = lines.stream().map(row -> Long.valueOf(row.deliveryId())).distinct().toList();
         List<Long> lineIds = lines.stream().map(row -> Long.valueOf(row.id())).toList();
-        return new Detail(plan, items, reviews, mapper.deliveries(access, batches).stream().map(this::delivery).toList(),
-                lines, mapper.receipts(batches), mapper.receiptItems(lineIds));
+        var deliveries = mapper.deliveries(access, batches).stream()
+                .map(this::delivery)
+                .toList();
+        return new Detail(plan, items, reviews, deliveries, lines,
+                mapper.receipts(lineIds), mapper.receiptItems(lineIds));
     }
 
     private Delivery delivery(StockPlanMapper.DeliveryRow row) {
@@ -234,6 +237,10 @@ class DatabaseStockPlans implements StockPlans {
         }
         var rows = StockPlanRules.inspection(items, batch, inspection);
         long warehouseId = lockDestination(rows.getFirst().item(), access.receive());
+        // 只凭可见行计算余量可能把旧的混仓批次提前结清。整批归属一致后才能按行分次验收。
+        if (!mapper.matchesDestination(deliveryId, id, warehouseId)) {
+            throw BizException.stateConflict("发货批次与计划明细不一致，请先核对原单");
+        }
         long receiptId = ids.nextId();
         String number = "YS" + receiptId;
         mapper.insertReceipt(receiptId, deliveryId, warehouseId, access, number, inspection);
@@ -253,7 +260,8 @@ class DatabaseStockPlans implements StockPlans {
             inventory.purchase(access.actorId(), warehouseId, skuId, number, lineId,
                     line.qualifiedQty(), -total, item.packQty());
         }
-        changed(mapper.updateDelivery(deliveryId, id, access.actorId(), pending == 0 ? "RECEIVED" : "PARTIAL_RECEIVED"));
+        String status = pending == 0 ? "RECEIVED" : "PARTIAL_RECEIVED";
+        changed(mapper.updateDelivery(deliveryId, id, access.actorId(), status));
         return receiptId;
     }
 

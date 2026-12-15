@@ -345,7 +345,14 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
                 Map.of("itemId", item, "qualifiedQty", 7, "damagedQty", 1, "reason", "外包装破损")));
         receiver.write("POST", sign, receipt, 201);
         receiver.write("POST", sign, receipt, 409);
-        var partial = stock(admin, b).get("balances").get(0);
+        // 新版本仍有两件在途，即使本次数量足够也不能复用旧请求号。
+        receiver.write("POST", sign, Map.of("requestKey", receipt.get("requestKey"), "version", 2,
+                "items", List.of(Map.of("itemId", item, "qualifiedQty", 1))), 409);
+        var afterRetry = stock(admin, b);
+        assertThat(afterRetry.get("ledger").size()).isEqualTo(2);
+        assertThat(afterRetry.get("lots").size()).isOne();
+        assertThat(afterRetry.at("/transfers/0/receipts").size()).isOne();
+        var partial = afterRetry.get("balances").get(0);
         assertThat(partial.get("availableQty").asInt()).isEqualTo(7);
         assertThat(partial.get("inTransitQty").asInt()).isEqualTo(2);
         var shortage = Map.of("requestKey", key(), "version", 2, "items", List.of(

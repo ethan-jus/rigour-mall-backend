@@ -260,16 +260,27 @@
         ORDER BY l.id
     </select>
 
+    <select id="matchesDestination" resultType="boolean">
+        SELECT NOT EXISTS (
+            SELECT 1
+            FROM supply_purchase_delivery_item l
+            LEFT JOIN supply_stock_plan_item i ON i.id = l.plan_item_id AND i.plan_id = #{planId}
+                AND i.sku_id = l.sku_id AND i.receiving_warehouse_id = #{warehouseId}
+            WHERE l.delivery_id = #{deliveryId} AND i.id IS NULL
+        )
+    </select>
+
     <select id="deliveries" resultType="com.rigour.mall.supply.internal.StockPlanMapper$DeliveryRow">
         <include refid="permissions"/>
         SELECT id, delivery_no, carrier_name, tracking_no, shipped_on, status, remark,
                created_at, created_by, created_by_name, version,
-               CASE WHEN EXISTS (
+               CASE WHEN NOT EXISTS (
                    SELECT 1
                    FROM supply_purchase_delivery_item l
-                   JOIN supply_stock_plan_item i ON i.id = l.plan_item_id
-                   JOIN permissions w ON w.id = i.receiving_warehouse_id
-                   WHERE l.delivery_id = d.id AND (w.can_purchase OR w.can_arrival)
+                   LEFT JOIN supply_stock_plan_item i ON i.id = l.plan_item_id AND i.plan_id = d.plan_id
+                   LEFT JOIN permissions w ON w.id = i.receiving_warehouse_id
+                       AND w.active AND (w.can_purchase OR w.can_arrival)
+                   WHERE l.delivery_id = d.id AND w.id IS NULL
                ) THEN photo_keys_json END AS photo_keys_json
         FROM supply_purchase_delivery d
         WHERE id IN
@@ -277,20 +288,26 @@
         ORDER BY id DESC
     </select>
 
+    <!-- 同批次的旧验收单可能分属不同仓，验收头和行都要按可见的发货明细及其实际收货仓裁剪。 -->
+    <sql id="visibleReceipts">
+        FROM supply_purchase_receipt_item a
+        JOIN supply_purchase_receipt r ON r.id = a.receipt_id
+        JOIN supply_purchase_delivery_item l ON l.id = a.delivery_item_id AND l.delivery_id = r.delivery_id
+        JOIN supply_stock_plan_item i ON i.id = l.plan_item_id AND i.receiving_warehouse_id = r.warehouse_id
+        WHERE a.delivery_item_id IN
+            <foreach collection="deliveryItemIds" item="item" open="(" separator="," close=")">#{item}</foreach>
+    </sql>
+
     <select id="receipts" resultType="com.rigour.mall.supply.api.StockPlans$PurchaseReceipt">
-        SELECT id, receipt_no, delivery_id, inspector_id, inspector_name, remark, inspected_at
-        FROM supply_purchase_receipt
-        WHERE delivery_id IN
-            <foreach collection="deliveryIds" item="item" open="(" separator="," close=")">#{item}</foreach>
-        ORDER BY id DESC
+        SELECT DISTINCT r.id, r.receipt_no, r.delivery_id, r.inspector_id, r.inspector_name, r.remark, r.inspected_at
+        <include refid="visibleReceipts"/>
+        ORDER BY r.id DESC
     </select>
 
     <select id="receiptItems" resultType="com.rigour.mall.supply.api.StockPlans$ReceiptItem">
-        SELECT receipt_id, delivery_item_id, qualified_qty, rejected_qty
-        FROM supply_purchase_receipt_item
-        WHERE delivery_item_id IN
-            <foreach collection="deliveryItemIds" item="item" open="(" separator="," close=")">#{item}</foreach>
-        ORDER BY id
+        SELECT a.receipt_id, a.delivery_item_id, a.qualified_qty, a.rejected_qty
+        <include refid="visibleReceipts"/>
+        ORDER BY a.id
     </select>
 
     <insert id="insertPlan">

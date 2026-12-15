@@ -55,6 +55,11 @@ final class StockPlanRules {
             }
             if (!result.isEmpty()) {
                 Item first = result.getFirst().item();
+                // 老单可能没有品类快照，仍可逐行发货，不能据此判定多行同品类。
+                if (first.categoryName() == null || first.categoryName().isBlank()
+                        || item.categoryName() == null || item.categoryName().isBlank()) {
+                    throw BizException.stateConflict("缺少品类快照，请逐行登记发货");
+                }
                 if (!first.receivingWarehouseId().equals(item.receivingWarehouseId())
                         || !first.categoryName().equals(item.categoryName())) {
                     throw BizException.badRequest("同一批次的收货仓和品类必须一致");

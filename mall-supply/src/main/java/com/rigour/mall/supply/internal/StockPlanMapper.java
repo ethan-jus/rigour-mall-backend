@@ -37,9 +37,11 @@ interface StockPlanMapper {
 
     List<StockPlans.DeliveryItem> deliveryItems(long id, List<Long> itemIds);
 
+    boolean matchesDestination(long deliveryId, long planId, long warehouseId);
+
     List<DeliveryRow> deliveries(Access scope, List<Long> deliveryIds);
 
-    List<StockPlans.PurchaseReceipt> receipts(List<Long> deliveryIds);
+    List<StockPlans.PurchaseReceipt> receipts(List<Long> deliveryItemIds);
 
     List<StockPlans.ReceiptItem> receiptItems(List<Long> deliveryItemIds);
 

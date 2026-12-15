@@ -40,6 +40,15 @@ class StockPlanRulesTest {
     }
 
     @Test
+    void missingHistoricalCategoryCannotEstablishThatTwoLinesBelongTogether() {
+        var items = Map.of(1L, item("1", "A", null), 2L, item("2", "A", null));
+        var first = new DispatchLine(1, 1);
+        assertThat(StockPlanRules.shipment(items, List.of(first))).hasSize(1);
+        fails(ErrorCode.STATE_CONFLICT,
+                () -> StockPlanRules.shipment(items, List.of(first, new DispatchLine(2, 1))));
+    }
+
+    @Test
     void inspectionsCannotOverflowOrAllocateTheSamePendingQuantityTwice() {
         var items = Map.of(1L, item("1", "A", "甲"));
         var batch = Map.of(2L, new DeliveryItem("2", "9", "1", 10, 3, 2, 5));
