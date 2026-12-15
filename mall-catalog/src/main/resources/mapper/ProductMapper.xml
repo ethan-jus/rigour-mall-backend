@@ -8,9 +8,9 @@
         p.code,
         p.name,
         p.short_name AS shortName,
-        p.category_id AS categoryId,
+        c.id AS categoryId,
         c.name AS categoryName,
-        p.supplier_id AS supplierId,
+        (SELECT sup.id FROM supply_supplier sup WHERE sup.supplier_code = p.supplier_code LIMIT 1) AS supplierId,
         p.brand_name AS brandName,
         p.description,
         p.image_key AS imageKey,
@@ -24,9 +24,9 @@
         p.remark,
         p.master_status AS masterStatus,
         p.enabled,
-        (SELECT COUNT(*) FROM catalog_sku s WHERE s.spu_id = p.id AND s.status = 'ENABLED') AS skuCount,
-        (SELECT MIN(s.base_price) FROM catalog_sku s WHERE s.spu_id = p.id AND s.status = 'ENABLED') AS minBasePrice,
-        (SELECT MIN(s.cost_price) FROM catalog_sku s WHERE s.spu_id = p.id AND s.status = 'ENABLED') AS minCostPrice,
+        (SELECT COUNT(*) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED') AS skuCount,
+        (SELECT MIN(s.base_price) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED') AS minBasePrice,
+        (SELECT MIN(s.cost_price) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED') AS minCostPrice,
         p.version,
         p.created_at AS createdAt,
         p.updated_at AS updatedAt
@@ -34,7 +34,7 @@
 
     <sql id="spuFilter">
         FROM catalog_spu p
-        JOIN catalog_category c ON c.id = p.category_id
+        JOIN catalog_category c ON c.code = p.category_code
         WHERE p.deleted = 0
         <if test="keyword != null and keyword != ''">
           AND (
@@ -44,18 +44,18 @@
               OR COALESCE(p.brand_name, '') LIKE CONCAT('%', #{keyword}, '%')
               OR EXISTS (
                   SELECT 1 FROM catalog_sku s
-                  WHERE s.spu_id = p.id AND s.sku_code LIKE CONCAT('%', #{keyword}, '%')
+                  WHERE s.product_code = p.code AND s.sku_code LIKE CONCAT('%', #{keyword}, '%')
               )
           )
         </if>
         <if test="categoryId != null">
-          AND p.category_id = #{categoryId}
+          AND c.id = #{categoryId}
         </if>
         <if test="masterStatus != null and masterStatus != ''">
           AND p.master_status = #{masterStatus}
         </if>
         <if test="supplierId != null">
-          AND p.supplier_id = #{supplierId}
+          AND p.supplier_code = (SELECT sup.supplier_code FROM supply_supplier sup WHERE sup.id = #{supplierId} LIMIT 1)
         </if>
         <if test="enabled != null">
           AND p.enabled = #{enabled}
@@ -85,7 +85,7 @@
     <select id="selectById" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductItem">
         SELECT <include refid="spuColumns"/>
         FROM catalog_spu p
-        JOIN catalog_category c ON c.id = p.category_id
+        JOIN catalog_category c ON c.code = p.category_code
         WHERE p.id = #{id} AND p.deleted = 0
     </select>
 
@@ -107,11 +107,14 @@
 
     <insert id="insertSpu">
         INSERT INTO catalog_spu (
-            id, code, name, short_name, category_id, supplier_id, brand_name, description,
+            id, code, name, short_name, category_code, supplier_code, brand_name, description,
             image_key, unit_name, aux_unit_name, box_ratio, tax_rate, need_cert,
             lead_time_days, tags, remark, master_status, enabled, created_by, updated_by
         ) VALUES (
-            #{id}, #{code}, #{name}, #{shortName}, #{categoryId}, #{supplierId}, #{brandName}, #{description},
+            #{id}, #{code}, #{name}, #{shortName},
+            (SELECT c.code FROM catalog_category c WHERE c.id = #{categoryId} LIMIT 1),
+            (SELECT sup.supplier_code FROM supply_supplier sup WHERE sup.id = #{supplierId} LIMIT 1),
+            #{brandName}, #{description},
             #{imageKey}, #{unitName}, #{auxUnitName}, #{boxRatio}, #{taxRate}, #{needCert},
             #{leadTimeDays}, #{tags}, #{remark}, #{masterStatus}, #{enabled}, #{operatorId}, #{operatorId}
         )
@@ -121,8 +124,8 @@
         UPDATE catalog_spu
         SET name = #{name},
             short_name = #{shortName},
-            category_id = #{categoryId},
-            supplier_id = #{supplierId},
+            category_code = (SELECT c.code FROM catalog_category c WHERE c.id = #{categoryId} LIMIT 1),
+            supplier_code = (SELECT sup.supplier_code FROM supply_supplier sup WHERE sup.id = #{supplierId} LIMIT 1),
             brand_name = #{brandName},
             description = #{description},
             image_key = #{imageKey},
@@ -151,7 +154,10 @@
     </update>
 
     <select id="countActiveListings" resultType="long">
-        SELECT COUNT(*) FROM catalog_listing WHERE spu_id = #{spuId} AND deleted = 0
+        SELECT COUNT(*)
+        FROM catalog_listing l
+        JOIN catalog_spu p ON p.code = l.product_code
+        WHERE p.id = #{spuId} AND l.deleted = 0
     </select>
 
     <update id="softDeleteSpuByVersion">
@@ -167,17 +173,19 @@
     <select id="selectAttributes" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductAttributeItem">
         SELECT id, attr_name AS attrName, attr_value AS attrValue, show_front AS showFront, sort_order AS sortOrder
         FROM catalog_product_attribute
-        WHERE spu_id = #{spuId}
+        WHERE product_code = (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1)
+          AND deleted = 0
         ORDER BY sort_order ASC, id ASC
     </select>
 
     <delete id="deleteAttributesBySpu">
-        DELETE FROM catalog_product_attribute WHERE spu_id = #{spuId}
+        DELETE FROM catalog_product_attribute
+        WHERE product_code = (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1)
     </delete>
 
     <insert id="insertAttribute">
-        INSERT INTO catalog_product_attribute (id, spu_id, attr_name, attr_value, show_front, sort_order)
-        VALUES (#{id}, #{spuId}, #{attrName}, #{attrValue}, #{showFront}, #{sortOrder})
+        INSERT INTO catalog_product_attribute (id, product_code, attr_name, attr_value, show_front, sort_order)
+        VALUES (#{id}, (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1), #{attrName}, #{attrValue}, #{showFront}, #{sortOrder})
     </insert>
 
     <select id="selectSkus" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductSkuItem">
@@ -193,16 +201,17 @@
                status,
                version
         FROM catalog_sku
-        WHERE spu_id = #{spuId}
+        WHERE product_code = (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1)
+          AND deleted = 0
         ORDER BY id ASC
     </select>
 
     <insert id="insertSku">
         INSERT INTO catalog_sku (
-            id, spu_id, sku_code, spec_summary, base_price, cost_price,
+            id, product_code, sku_code, spec_summary, base_price, cost_price,
             pieces_per_box, sale_uom, min_sale_qty, barcode, status, created_by, updated_by
         ) VALUES (
-            #{id}, #{spuId}, #{skuCode}, #{specSummary}, #{basePrice}, #{costPrice},
+            #{id}, (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1), #{skuCode}, #{specSummary}, #{basePrice}, #{costPrice},
             #{piecesPerBox}, #{saleUom}, #{minSaleQty}, #{barcode}, #{status}, #{operatorId}, #{operatorId}
         )
     </insert>
@@ -219,13 +228,14 @@
             status = #{status},
             version = version + 1,
             updated_by = #{operatorId}
-        WHERE id = #{id} AND spu_id = #{spuId}
+        WHERE id = #{id}
+          AND product_code = (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1)
     </update>
 
     <update id="disableMissingSkus">
         UPDATE catalog_sku
         SET status = 'DISABLED', version = version + 1, updated_by = #{operatorId}
-        WHERE spu_id = #{spuId}
+        WHERE product_code = (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1)
           AND status = 'ENABLED'
           AND id NOT IN
           <foreach collection="keepIds" item="keepId" open="(" separator="," close=")">#{keepId}</foreach>
@@ -234,7 +244,8 @@
     <update id="disableAllSkusBySpu">
         UPDATE catalog_sku
         SET status = 'DISABLED', version = version + 1, updated_by = #{operatorId}
-        WHERE spu_id = #{spuId} AND status = 'ENABLED'
+        WHERE product_code = (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1)
+          AND status = 'ENABLED'
     </update>
 
 </mapper>

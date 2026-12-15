@@ -11,7 +11,7 @@
         c.alias,
         c.icon_key AS iconKey,
         c.description,
-        c.parent_id AS parentId,
+        (SELECT pc.id FROM catalog_category pc WHERE pc.code = c.parent_code LIMIT 1) AS parentId,
         c.level,
         c.sort_order AS sortOrder,
         c.default_credit_term_code AS defaultCreditTermCode,
@@ -19,7 +19,7 @@
         c.status,
         c.enabled,
         c.published,
-        (SELECT COUNT(*) FROM catalog_spu s WHERE s.category_id = c.id AND s.deleted = 0) AS productCount,
+        (SELECT COUNT(*) FROM catalog_spu s WHERE s.category_code = c.code AND s.deleted = 0) AS productCount,
         c.version,
         c.created_at AS createdAt,
         c.updated_at AS updatedAt
@@ -77,11 +77,12 @@
     <insert id="insert">
         INSERT INTO catalog_category (
             id, code, name, short_name, alias, icon_key, description,
-            parent_id, level, sort_order, default_credit_term_code, default_supplier_id,
+            parent_code, level, sort_order, default_credit_term_code, default_supplier_id,
             status, enabled, published, created_by, updated_by
         ) VALUES (
             #{id}, #{code}, #{name}, #{shortName}, #{alias}, #{iconKey}, #{description},
-            #{parentId}, #{level}, #{sortOrder}, #{defaultCreditTermCode}, #{defaultSupplierId},
+            (SELECT t.code FROM (SELECT code FROM catalog_category WHERE id = #{parentId} LIMIT 1) t),
+            #{level}, #{sortOrder}, #{defaultCreditTermCode}, #{defaultSupplierId},
             #{status}, #{enabled}, #{published}, #{operatorId}, #{operatorId}
         )
     </insert>
@@ -93,7 +94,7 @@
             alias = #{alias},
             icon_key = #{iconKey},
             description = #{description},
-            parent_id = #{parentId},
+            parent_code = (SELECT t.code FROM (SELECT code FROM catalog_category WHERE id = #{parentId} LIMIT 1) t),
             level = #{level},
             sort_order = #{sortOrder},
             default_credit_term_code = #{defaultCreditTermCode},
@@ -117,11 +118,17 @@
     </update>
 
     <select id="countActiveProducts" resultType="long">
-        SELECT COUNT(*) FROM catalog_spu WHERE category_id = #{categoryId} AND deleted = 0
+        SELECT COUNT(*)
+        FROM catalog_spu s
+        JOIN catalog_category c ON c.code = s.category_code
+        WHERE c.id = #{categoryId} AND s.deleted = 0
     </select>
 
     <select id="countActiveChildren" resultType="long">
-        SELECT COUNT(*) FROM catalog_category WHERE parent_id = #{categoryId} AND deleted = 0
+        SELECT COUNT(*)
+        FROM catalog_category ch
+        JOIN catalog_category p ON p.code = ch.parent_code
+        WHERE p.id = #{categoryId} AND ch.deleted = 0
     </select>
 
     <update id="softDeleteByVersion">
