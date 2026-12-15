@@ -57,7 +57,8 @@ class DatabaseTemplateManagement implements TemplateManagement {
     public TemplateProfile confirm(String code, int version, String content, long actor) {
         String body = normalize(content);
         advance(code, version, actor);
-        var current = profile(code);
+        var versions = mapper.profiles(code);
+        var current = view(versions);
         var prior = current.candidate() == null ? current.active() : current.candidate();
         if (prior != null && prior.content().equals(body)) {
             throw BizException.stateConflict("当前正文没有变化，请核对已有版本");
@@ -65,7 +66,9 @@ class DatabaseTemplateManagement implements TemplateManagement {
         // 电子章沿用已保存的私有对象键，正文保存接口不接受客户端提供任意文件路径。
         mapper.withdraw(code, TemplateState.DRAFT.name(), actor);
         var draft = new TemplateDraft(ids.nextId(), code, mapper.nextVersion(code), current.title(), body,
-                prior == null ? null : prior.sealFileKey(), TemplateState.DRAFT.name(), actor);
+                prior == null ? null : versions.stream().filter(row -> row.id().toString().equals(prior.versionId()))
+                        .findFirst().map(TemplateRow::sealImage).orElse(null),
+                TemplateState.DRAFT.name(), actor);
         if (mapper.insert(draft) != 1) {
             throw BizException.stateConflict("合同待生效版本保存失败");
         }

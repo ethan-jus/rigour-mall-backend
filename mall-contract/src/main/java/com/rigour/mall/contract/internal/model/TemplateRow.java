@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
  * @param status 模板状态。
  * @param contentHtml 历史及当前确认的正文。
  * @param sealImageKey 合同印章对象键。
+ * @param sealImage 原电子章的 JSON 引用，仅用于复制到新模板版本。
  * @param activatedAt 生效时间，协调世界时。
  */
 public record TemplateRow(
@@ -25,4 +26,5 @@ public record TemplateRow(
         TemplateState status,
         String contentHtml,
         String sealImageKey,
-        LocalDateTime activatedAt) {}
+        LocalDateTime activatedAt,
+        String sealImage) {}

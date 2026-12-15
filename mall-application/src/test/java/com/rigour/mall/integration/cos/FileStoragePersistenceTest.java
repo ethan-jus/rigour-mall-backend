@@ -26,9 +26,15 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /** 使用真实迁移和 Mapper，只替换 COS 网络传输。 */
+@TestPropertySource(properties = {
+        "mall.cos.mini-display-domains=banner",
+        "mall.cos.public-file-prefix=test/public",
+        "mall.cos.private-bucket.key-prefix=test/documents"
+})
 class FileStoragePersistenceTest extends AdminHttpTestSupport {
     @Autowired FileStorage files;
     @Autowired JdbcTemplate database;
@@ -41,8 +47,8 @@ class FileStoragePersistenceTest extends AdminHttpTestSupport {
             return null;
         }).when(cos).putFile(any(), anyString(), anyString(), anyLong(), any());
         doNothing().when(cos).deleteFile(any(), anyString());
-        var owner = new Owner("trade", 12);
-        var other = new Owner("trade", 13);
+        var owner = new Owner("banner", 12);
+        var other = new Owner("order", 13);
         var publicFile = files.upload(new Upload(Bucket.PUBLIC, owner, Uploader.STAFF, 10,
                 "介绍.PNG", "image/png", 3), new ByteArrayInputStream(new byte[]{1, 2, 3}));
         var privateFile = files.upload(new Upload(Bucket.PRIVATE, other, Uploader.CUSTOMER, 21,

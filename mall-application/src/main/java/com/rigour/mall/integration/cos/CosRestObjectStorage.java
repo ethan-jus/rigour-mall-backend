@@ -15,6 +15,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -25,6 +27,7 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 /** 商城 COS 传输与签名。商品图和业务文件使用独立的对象键范围。 */
@@ -38,8 +41,12 @@ final class CosRestObjectStorage implements CosObjectStorage {
     private static final Pattern REGION = Pattern.compile("[a-z]{2}(?:-[a-z0-9]+)+");
     private static final Pattern PREFIX = Pattern.compile("[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*");
     private static final Pattern KEY = Pattern.compile("[\\p{L}\\p{N}_-][\\p{L}\\p{N}._/-]{0,511}");
+    private static final DateTimeFormatter BUSINESS_DAY = DateTimeFormatter.ofPattern("uuuu/MM/dd", Locale.ROOT)
+            .withZone(ZoneId.of("Asia/Shanghai"));
+    // 已入库的旧键没有日期段。新键与旧键均限定在同一业务目录内。
     private static final Pattern FILE_NAME = Pattern.compile(
-            "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?:[.][a-z0-9]{1,10})?");
+            "(?:[0-9]{4}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12][0-9]|3[01])/)?"
+                    + "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?:[.][a-z0-9]{1,10})?");
     private static final Pattern SECRET_ID = Pattern.compile("[A-Za-z0-9_-]{1,128}");
     private static final Set<String> INLINE_IMAGES = Set.of("image/jpeg", "image/png", "image/webp", "image/gif");
     private static final Set<String> PUBLIC_EXTENSIONS = Set.of("jpg", "png", "webp");
@@ -52,10 +59,45 @@ final class CosRestObjectStorage implements CosObjectStorage {
     private final URI privateEndpoint;
 
     @Autowired
-    CosRestObjectStorage(CosProperties properties) {
+    CosRestObjectStorage(CosProperties properties, Environment environment) {
         this(properties, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER).version(HttpClient.Version.HTTP_1_1).build(),
                 Clock.systemUTC());
+        for (String profile : environment.getActiveProfiles()) {
+            if ("prod".equals(profile) || "dev".equals(profile)) {
+                validateDeployment(profile);
+            }
+        }
+    }
+
+    /** 已启用的存储必须显式配置，根目录首段需与当前部署环境一致。 */
+    private void validateDeployment(String profile) {
+        if (properties.allowFixtureReferences()) {
+            throw new IllegalStateException("部署环境不允许跳过 COS 文件校验");
+        }
+        var images = properties.publicBucket();
+        var files = properties.privateBucket();
+        if (images.enabled()) {
+            requireEnvironmentPrefix(profile, images.keyPrefix());
+            if (!properties.miniDisplayDomains().isEmpty() || matches(PREFIX, properties.publicFilePrefix())) {
+                requireEnvironmentPrefix(profile, properties.publicFilePrefix());
+            }
+            if (publicEndpoint == null || publicDelivery == null) {
+                throw new IllegalStateException("请检查当前环境的 COS 公桶配置和交付域名");
+            }
+        }
+        if (files.enabled()) {
+            requireEnvironmentPrefix(profile, files.keyPrefix());
+            if (privateEndpoint == null) {
+                throw new IllegalStateException("请检查当前环境的 COS 私桶配置");
+            }
+        }
+    }
+
+    private static void requireEnvironmentPrefix(String profile, String prefix) {
+        if (!matches(PREFIX, prefix) || !prefix.strip().startsWith(profile + "/")) {
+            throw new IllegalStateException("COS 目录前缀缺失或与部署环境不一致");
+        }
     }
 
     CosRestObjectStorage(CosProperties properties, HttpClient http, Clock clock) {
@@ -81,7 +123,12 @@ final class CosRestObjectStorage implements CosObjectStorage {
         if (!PUBLIC_EXTENSIONS.contains(extension)) {
             throw new IllegalArgumentException("不支持该公开图片扩展名");
         }
-        return properties.publicBucket().keyPrefix().strip() + "/" + UUID.randomUUID() + "." + extension;
+        return datedKey(properties.publicBucket().keyPrefix().strip() + "/", extension);
+    }
+
+    private String datedKey(String directory, String extension) {
+        return directory + BUSINESS_DAY.format(clock.instant()) + "/" + UUID.randomUUID()
+                + (extension.matches("[a-z0-9]{1,10}") ? "." + extension : "");
     }
 
     @Override
@@ -110,6 +157,9 @@ final class CosRestObjectStorage implements CosObjectStorage {
     }
 
     String newFileKey(Upload upload) {
+        if (upload.bucket() == Bucket.PUBLIC && !properties.miniDisplayDomains().contains(upload.owner().domain())) {
+            throw BizException.badRequest("该业务未配置为小程序公开展示，请使用私桶");
+        }
         String directory = directory(upload.bucket(), upload.owner());
         if (directory == null) {
             throw unavailable();
@@ -117,14 +167,14 @@ final class CosRestObjectStorage implements CosObjectStorage {
         String name = upload.originalName();
         int dot = name.lastIndexOf('.');
         String extension = dot > 0 ? name.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
-        return directory + UUID.randomUUID()
-                + (extension.matches("[a-z0-9]{1,10}") ? "." + extension : "");
+        return datedKey(directory, extension);
     }
 
     Bucket fileBucket(Owner owner, String key) {
         for (Bucket bucket : Bucket.values()) {
             String prefix = directory(bucket, owner);
-            if (prefix != null && key.startsWith(prefix) && FILE_NAME.matcher(key.substring(prefix.length())).matches()) {
+            if (prefix != null && key != null && key.startsWith(prefix)
+                    && FILE_NAME.matcher(key.substring(prefix.length())).matches()) {
                 return bucket;
             }
         }

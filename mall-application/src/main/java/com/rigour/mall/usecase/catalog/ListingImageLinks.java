@@ -9,7 +9,7 @@ import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.integration.cos.CosObjectStorage;
 import org.springframework.stereotype.Service;
 
-/** 在应用层补齐公开图片链接，业务库继续以对象键为唯一引用。 */
+/** 读取时按当前域名及公桶前缀重新解析对象键，避免返回历史域名或不可信链接。 */
 @Service
 public final class ListingImageLinks {
     private final CosObjectStorage storage;

@@ -1,7 +1,7 @@
 package com.rigour.mall.web.admin.contract;
 
 import com.rigour.mall.config.OrderRequestLogFilter;
-import com.rigour.mall.contract.api.OrderContractView;
+import com.rigour.mall.usecase.trade.view.OrderContractDetail;
 import com.rigour.mall.contract.api.TemplateEdition;
 import com.rigour.mall.contract.api.TemplateManagement;
 import com.rigour.mall.contract.api.TemplateProfile;
@@ -10,6 +10,7 @@ import com.rigour.mall.usecase.trade.ManageOrderSettings;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
@@ -99,7 +100,9 @@ public class AdminOrderContractController {
     @GetMapping("/trade/orders/{orderNo}/contract")
     @PreAuthorize("hasAuthority('orders')")
     @Operation(operationId = "orderAdminOrderContract", summary = "查看订单已关联的账期合同")
-    OrderContractView agreement(@RequestAttribute Actor actor, HttpServletRequest request, @PathVariable String orderNo) {
+    OrderContractDetail agreement(@RequestAttribute Actor actor, HttpServletRequest request,
+                                  HttpServletResponse response, @PathVariable String orderNo) {
+        response.setHeader("Cache-Control", "private, no-store");
         var agreement = settings.contract(actor, orderNo);
         OrderRequestLogFilter.result(request, Map.of("订单号", agreement.orderNo(), "合同号", agreement.contractNo(),
                 "状态", agreement.status(), "账期天数", agreement.creditDays()));

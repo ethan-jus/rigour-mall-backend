@@ -233,16 +233,18 @@
     </update>
     <insert id="insertImages">
         INSERT INTO catalog_listing_image (
-            id, listing_id, sale_product_no, file_key, sort_order, is_cover, created_by, updated_by
+            id, listing_id, sale_product_no, file_ref, sort_order, is_cover, created_by, updated_by
         )
         VALUES
         <foreach collection="images" item="image" separator=",">
-            (#{image.id}, #{image.listingId}, #{image.saleProductNo}, #{image.fileKey},
+            (#{image.id}, #{image.listingId}, #{image.saleProductNo},
+             JSON_OBJECT('file_key', #{image.fileKey}, 'url', #{image.url}),
              #{image.sortOrder}, #{image.cover}, #{image.staffId}, #{image.staffId})
         </foreach>
     </insert>
     <select id="images" resultType="com.rigour.mall.catalog.internal.model.ImageRow">
-        SELECT id, listing_id, sale_product_no, file_key, sort_order, is_cover AS cover, created_by AS staff_id
+        SELECT id, listing_id, sale_product_no, file_ref->>'$.file_key' AS file_key,
+               file_ref->>'$.url' AS url, sort_order, is_cover AS cover, created_by AS staff_id
         FROM catalog_listing_image
         WHERE deleted = 0 AND sale_product_no IN
         <foreach collection="listingNumbers" item="id" open="(" separator="," close=")">

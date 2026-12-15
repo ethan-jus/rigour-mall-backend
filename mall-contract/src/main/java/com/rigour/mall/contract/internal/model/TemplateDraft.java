@@ -12,7 +12,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
  * @param versionNo 递增版本号。
  * @param title 确认时的标题。
  * @param contentHtml 确认时的正文。
- * @param sealImageKey 沿用的私有电子章对象键。
+ * @param sealImage 沿用的私有电子章 JSON 引用，url 为空串。
  * @param status 初始状态为待生效。
  * @param createdBy 确认人员工编号。
  */
@@ -23,6 +23,6 @@ public record TemplateDraft(
         int versionNo,
         String title,
         String contentHtml,
-        String sealImageKey,
+        String sealImage,
         String status,
         long createdBy) {}

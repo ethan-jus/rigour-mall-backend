@@ -52,8 +52,8 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
                 """);
         try {
             jdbc.update("""
-                    INSERT INTO catalog_listing_image (id, listing_id, sale_product_no, file_key, is_cover)
-                    VALUES (8121, 8120, 'SAL-1700000008120', ?, 1)
+                    INSERT INTO catalog_listing_image (id, listing_id, sale_product_no, file_ref, is_cover)
+                    VALUES (8121, 8120, 'SAL-1700000008120', JSON_OBJECT('file_key', ?, 'url', ''), 1)
                     """, original);
             var skus = sales.read("supply/skus?keyword=CHECK-A");
             assertThat(skus.get("total").asInt()).isOne();
@@ -63,8 +63,8 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
             var plan = create(sales, plan(target.get("id").asString(), box(1)));
             jdbc.update("UPDATE catalog_listing_image SET deleted = 1 WHERE id = 8121");
             jdbc.update("""
-                    INSERT INTO catalog_listing_image (id, listing_id, sale_product_no, file_key, is_cover)
-                    VALUES (8123, 8120, 'SAL-1700000008120', ?, 1)
+                    INSERT INTO catalog_listing_image (id, listing_id, sale_product_no, file_ref, is_cover)
+                    VALUES (8123, 8120, 'SAL-1700000008120', JSON_OBJECT('file_key', ?, 'url', ''), 1)
                     """, replacement);
             assertThat(sales.read("supply/skus?keyword=CHECK-A").at("/items/0/imageKey").asString()).isEqualTo(replacement);
             assertThat(sales.read(plan).at("/items/0/imageKey").asString()).isEqualTo(original);
@@ -91,10 +91,10 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
             assertThat(sales.read(image).get("url").asString()).isEqualTo(publicBase + original);
             jdbc.update("UPDATE catalog_spu SET enabled = 1 WHERE id = 8110");
             for (String invalid : List.of("legacy.jpg", "mall/private/file.png", "catalog/listings/../file.png")) {
-                jdbc.update("UPDATE catalog_listing_image SET file_key = ? WHERE id = 8123", invalid);
+                jdbc.update("UPDATE catalog_listing_image SET file_ref = JSON_OBJECT('file_key', ?, 'url', '') WHERE id = 8123", invalid);
                 assertThat(other.get(preview + invalid).statusCode()).isEqualTo(404);
             }
-            jdbc.update("UPDATE catalog_listing_image SET file_key = 'catalog/listings/球.jpg' WHERE id = 8123");
+            jdbc.update("UPDATE catalog_listing_image SET file_ref = JSON_OBJECT('file_key','catalog/listings/球.jpg','url','') WHERE id = 8123");
             String encoded = "catalog/listings/%E7%90%83.jpg";
             assertThat(other.read(preview + encoded).get("url").asString()).isEqualTo(publicBase + encoded);
             jdbc.update("UPDATE catalog_listing SET status = 'OFF_SHELF' WHERE id = 8120");

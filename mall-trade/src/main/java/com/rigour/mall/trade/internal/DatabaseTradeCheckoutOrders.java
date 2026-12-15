@@ -3,6 +3,7 @@ package com.rigour.mall.trade.internal;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.foundation.PublicImageUrls;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderSubmissionClaim;
 import com.rigour.mall.trade.api.OrderSubmissionDraft;
@@ -28,10 +29,12 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     private static final String CART_CHANGED = "采购单商品、勾选状态或数量已变化，请重新结算";
 
     private final TradeCheckoutOrderMapper mapper;
+    private final PublicImageUrls imageUrls;
     private final IdGenerator ids;
 
-    DatabaseTradeCheckoutOrders(TradeCheckoutOrderMapper mapper, IdGenerator ids) {
+    DatabaseTradeCheckoutOrders(TradeCheckoutOrderMapper mapper, IdGenerator ids, PublicImageUrls imageUrls) {
         this.mapper = mapper;
+        this.imageUrls = imageUrls;
         this.ids = ids;
     }
 
@@ -91,7 +94,8 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     @Transactional(propagation = Propagation.MANDATORY)
     public OrderSubmissionReceipt create(OrderSubmissionDraft draft) {
         var items = draft.items().stream().map(item -> new CheckoutOrderItemRow(ids.nextId(), item,
-                basePrice(item.unitPrice(), item.packQuantity()))).toList();
+                basePrice(item.unitPrice(), item.packQuantity()),
+                item.coverFileKey() == null ? null : imageUrls.publicImageUrl(item.coverFileKey()).orElse(""))).toList();
         if (items.isEmpty()) {
             throw new IllegalArgumentException("订单商品不能为空");
         }

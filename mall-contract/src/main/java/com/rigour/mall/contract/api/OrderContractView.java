@@ -17,6 +17,7 @@ import java.time.LocalDate;
  * @param creditDays 成交时锁定的账期自然日数。
  * @param dueDate 北京时间口径的到期日期。
  * @param amount 签约金额，人民币元。
+ * @param signedPdfKey 私桶已签合同的对象键，仅供授权后的应用服务签名。
  * @param signedAt 签署时间，未签署时为空。
  */
 public record OrderContractView(
@@ -30,4 +31,5 @@ public record OrderContractView(
         int creditDays,
         LocalDate dueDate,
         BigDecimal amount,
-        Instant signedAt) {}
+        Instant signedAt,
+        String signedPdfKey) {}

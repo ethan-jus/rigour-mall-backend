@@ -33,6 +33,7 @@ import com.rigour.mall.catalog.internal.model.SkuRow;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.foundation.PublicImageUrls;
 import com.rigour.mall.foundation.PageResponse;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
@@ -67,11 +68,14 @@ class CatalogListingService implements ListingCatalog {
     private static final Pattern FILE_KEY = Pattern.compile("[\\p{L}\\p{N}_-][\\p{L}\\p{N}._/-]{0,511}");
 
     private final CatalogListingMapper mapper;
+    private final PublicImageUrls imageUrls;
     private final IdGenerator idGenerator;
     private final CatalogBusinessSequences sequences;
 
-    CatalogListingService(CatalogListingMapper mapper, IdGenerator idGenerator, CatalogBusinessSequences sequences) {
+    CatalogListingService(CatalogListingMapper mapper, IdGenerator idGenerator, CatalogBusinessSequences sequences,
+                          PublicImageUrls imageUrls) {
         this.mapper = mapper;
+        this.imageUrls = imageUrls;
         this.idGenerator = idGenerator;
         this.sequences = sequences;
     }
@@ -438,8 +442,8 @@ class CatalogListingService implements ListingCatalog {
         }
         var images = new ArrayList<ImageRow>(keys.size());
         for (int order = 0; order < keys.size(); order++) {
-            images.add(new ImageRow(idGenerator.nextId(), id, saleProductNo, keys.get(order), order,
-                    order == 0, staffId));
+            images.add(new ImageRow(idGenerator.nextId(), id, saleProductNo, keys.get(order),
+                    imageUrls.publicImageUrl(keys.get(order)).orElse(""), order, order == 0, staffId));
         }
         mapper.insertImages(images);
     }

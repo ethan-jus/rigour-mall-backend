@@ -12,7 +12,7 @@
                UPPER(s.sale_uom) AS sku_sale_uom, s.pieces_per_box AS sku_pack_qty, s.min_sale_qty,
                s.base_price AS base_unit_price,
                CONCAT_WS('.', l.version, s.version, p.version, c.version) AS catalog_version,
-               (SELECT image.file_key
+               (SELECT image.file_ref->>'$.file_key'
                 FROM catalog_listing_image image
                 WHERE image.sale_product_no = l.sale_product_no AND image.deleted = 0
                 ORDER BY image.sort_order, image.id LIMIT 1) AS cover_file_key

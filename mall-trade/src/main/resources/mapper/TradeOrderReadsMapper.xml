@@ -142,7 +142,7 @@
     <select id="lines" resultType="com.rigour.mall.trade.api.OrderReadLine">
         SELECT o.id AS order_id, d.id, d.spu_id AS product_id, d.sku_id, d.spu_name_snapshot AS product_name, d.sku_spec_snapshot AS sku_spec,
                d.ordered_qty AS quantity, d.shipped_qty, d.accepted_qty, d.unit_price, d.line_payable_amount AS subtotal, 'SALE' AS item_kind,
-               d.product_code, d.sku_code, d.cover_file_key_snapshot AS cover_file_key, d.line_discount_amount
+               d.product_code, d.sku_code, d.cover_file_snapshot->>'$.file_key' AS cover_file_key, d.line_discount_amount
         FROM trade_order_item d <include refid="oneOrder"/>
         UNION ALL
         SELECT o.id, d.id, NULL, d.gift_sku_id, d.gift_name_snapshot, NULL, d.planned_qty, d.delivered_qty, 0, 0, 0, 'GIFT',

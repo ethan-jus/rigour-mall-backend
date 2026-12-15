@@ -3,7 +3,8 @@
 <mapper namespace="com.rigour.mall.contract.internal.TemplateManagementMapper">
     <sql id="profileFields">
         p.template_code,p.title,p.version,v.id,v.version_no,v.status,
-        v.content_html,v.seal_image_key,v.activated_at
+        v.content_html,v.seal_image->>'$.file_key' AS seal_image_key,v.activated_at,
+        IF(v.seal_image IS NULL, NULL, JSON_OBJECT('file_key', v.seal_image->>'$.file_key', 'url', '')) AS seal_image
     </sql>
     <select id="profiles" resultType="com.rigour.mall.contract.internal.model.TemplateRow">
         SELECT <include refid="profileFields"/>
@@ -38,7 +39,8 @@
     </update>
     <select id="agreement" resultType="com.rigour.mall.contract.api.OrderContractView">
         SELECT #{orderNo} AS order_no,a.contract_no,v.template_code,v.version_no,v.title,v.content_html AS content,
-               a.status,a.credit_days,a.due_date,a.contract_amount AS amount,a.signed_at
+               a.status,a.credit_days,a.due_date,a.contract_amount AS amount,a.signed_at,
+               a.signed_pdf->>'$.file_key' AS signed_pdf_key
         FROM contract_order_agreement a
         JOIN contract_template_version v
           ON (a.template_code = v.template_code AND a.template_version_no = v.version_no)

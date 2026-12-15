@@ -101,9 +101,16 @@ class CatalogListingWorkflowTest {
                 "productCode", "QA-PRODUCT", "skuCode", "QA-SKU-BLUE", "saleUnitMode", "CASE",
                 "boxQty", 6, "description", "测试在售商品",
                 "imageFileKeys", List.of("catalog/qa-blue.png", "catalog/qa-side.png"));
+        String coverUrl = "https://qa-catalog.example.test/catalog/qa-blue.png";
+        doReturn(Optional.of(coverUrl)).when(storage).publicImageUrl("catalog/qa-blue.png");
         JsonNode created = response(201, send("POST", LISTINGS, draft, token, "create-draft"));
         assertThat(created.get("version").asLong()).isEqualTo(1);
         String number = created.get("saleProductNo").asString();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM catalog_listing_image
+                WHERE sale_product_no=? AND is_cover=1 AND JSON_LENGTH(file_ref)=2
+                  AND file_ref->>'$.file_key'='catalog/qa-blue.png' AND file_ref->>'$.url'=?
+                """, Integer.class, number, coverUrl)).isEqualTo(1);
         String detailPath = LISTINGS + "/" + number;
         String miniDetailPath = MINI + "/products/" + number;
         String legacyNumber = "SAL-125866570681401344";
@@ -129,8 +136,6 @@ class CatalogListingWorkflowTest {
         assertThat(response(409, mismatch).get("traceId").asString())
                 .isEqualTo(mismatch.headers().firstValue("X-Trace-Id").orElseThrow());
 
-        String coverUrl = "https://qa-catalog.example.test/catalog/qa-blue.png";
-        doReturn(Optional.of(coverUrl)).when(storage).publicImageUrl("catalog/qa-blue.png");
         JsonNode detail = response(200, send("GET", detailPath, null, token, null));
         assertThat(detail.get("status").asString()).isEqualTo("PENDING");
         assertThat(detail.get("publishingStatus").asString()).isEqualTo("UNPUBLISHED");

@@ -15,7 +15,6 @@ import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.finance.api.OrderInvoiceRead;
 import com.rigour.mall.finance.api.OrderReceivableFact;
 import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.OrderBuyerIdentity;
 import com.rigour.mall.identity.api.OrderBuyerKey;
@@ -100,13 +99,14 @@ public class ManageOrderQueries {
     private final OrderAfterSaleReads afterSale;
     private final OrderContractReads contract;
     private final CosObjectStorage storage;
+    private final OrderContractFiles files;
     private final OrderOperatingPolicy operations;
     private final TradeOrderAdministration administration;
 
     ManageOrderQueries(TradeOrderReads trade, OrderIdentityReads identity, OrderClubReads customer,
                        OrderCatalogReads catalog, OrderSupplyReads supply, OrderFinanceReads finance,
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
-                       OrderOperatingPolicy operations, TradeOrderAdministration administration) {
+                       OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files) {
         this.trade = trade;
         this.identity = identity;
         this.customer = customer;
@@ -116,6 +116,7 @@ public class ManageOrderQueries {
         this.afterSale = afterSale;
         this.contract = contract;
         this.storage = storage;
+        this.files = files;
         this.operations = operations;
         this.administration = administration;
     }
@@ -367,8 +368,8 @@ public class ManageOrderQueries {
         return new OrderDetail(summary, discount,
                 nodes, party, items, new OrderAmounts(order.goodsAmount(), order.discountAmount(), order.freightAmount(),
                         received, order.payableAmount(), outstanding), logistics, payment, invoiceView, requests,
-                List.copyOf(allLogs), List.of(), agreement != null && agreement.status().equals("SIGNED")
-                        ? signedContract(agreement.signedPdfKey()) : null, receivableView);
+                List.copyOf(allLogs), List.of(), agreement == null ? null
+                        : files.signedContract(agreement.status(), agreement.signedPdfKey()), receivableView);
     }
 
     private OrderParty party(OrderHead order) {
@@ -546,21 +547,6 @@ public class ManageOrderQueries {
                     request.stage().equals("PENDING") ? "CURRENT" : "DONE", null, request.goods(), null));
         }
         return new OrderStatusNodes(current, List.copyOf(steps), List.copyOf(services));
-    }
-
-    private OrderFileReference signedContract(String key) {
-        if (key == null || key.isBlank()) {
-            return null;
-        }
-        try {
-            return new OrderFileReference(key, storage.signPrivateGet(key));
-        } catch (BizException failure) {
-            if (failure.errorCode() == ErrorCode.OBJECT_STORAGE_UNAVAILABLE
-                    || failure.errorCode() == ErrorCode.INVALID_PARAMETER) {
-                return new OrderFileReference(key, null);
-            }
-            throw failure;
-        }
     }
 
     private static List<String> warehouses(List<OrderWarehouseTask> tasks) {

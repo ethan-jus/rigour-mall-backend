@@ -1,11 +1,11 @@
 package com.rigour.mall.usecase.trade;
 
-import com.rigour.mall.contract.api.OrderContractView;
 import com.rigour.mall.contract.api.TemplateManagement;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.trade.view.OrderContractDetail;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,10 +14,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class ManageOrderSettings {
     private final TradeOrderReads trade;
     private final TemplateManagement contracts;
+    private final OrderContractFiles files;
 
-    ManageOrderSettings(TradeOrderReads trade, TemplateManagement contracts) {
+    ManageOrderSettings(TradeOrderReads trade, TemplateManagement contracts, OrderContractFiles files) {
         this.trade = trade;
         this.contracts = contracts;
+        this.files = files;
     }
 
     /** 订单全局权限和操作权限必须同时成立，未配置数据范围时拒绝访问。 */
@@ -31,7 +33,7 @@ public class ManageOrderSettings {
 
     /** 通过已授权订单查合同快照，尚未生成合同或订单不存在时返回 404。 */
     @Transactional(readOnly = true)
-    public OrderContractView contract(Actor actor, String orderNo) {
+    public OrderContractDetail contract(Actor actor, String orderNo) {
         require(actor, "orders");
         if (!orderNo.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
             throw BizException.badRequest("订单号格式无效");
@@ -40,6 +42,9 @@ public class ManageOrderSettings {
         if (order == null) {
             throw BizException.notFound("订单不存在");
         }
-        return contracts.agreement(order.orderNo(), order.id());
+        var row = contracts.agreement(order.orderNo(), order.id());
+        return new OrderContractDetail(row.orderNo(), row.contractNo(), row.templateCode(), row.versionNo(),
+                row.title(), row.content(), row.status(), row.creditDays(), row.dueDate(), row.amount(), row.signedAt(),
+                files.signedContract(row.status(), row.signedPdfKey()));
     }
 }

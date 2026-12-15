@@ -300,9 +300,9 @@ class AdminOrderReadWorkflowTest {
                 """);
         jdbc.update("""
                 INSERT INTO contract_order_agreement (id,contract_no,order_id,club_id,template_version_id,contract_amount,
-                    credit_days,status,signed_at,signed_pdf_key)
+                    credit_days,status,signed_at,signed_pdf)
                 VALUES (36331,'QA-CONTRACT-ONE',36203,36102,36331,400.50,30,'SIGNED',
-                        '2026-12-15 02:00:00','mall/private/contracts/qa.pdf')
+                        '2026-12-15 02:00:00',JSON_OBJECT('file_key','mall/private/contracts/qa.pdf','url',''))
                 """);
     }
 }

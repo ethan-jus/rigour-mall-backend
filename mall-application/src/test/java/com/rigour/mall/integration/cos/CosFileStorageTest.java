@@ -44,21 +44,24 @@ class CosFileStorageTest {
             new CosBucketProperties(true, "public-1234567890", "ap-beijing", "public-id", "mock-public",
                     null, "dev/catalog/listings", "https://media.example.test"),
             new CosBucketProperties(true, "private-1234567890", "ap-beijing", "private-id", "mock-private",
-                    "private-token", "dev/mall/private", null), "dev/public", false),
+                    "private-token", "dev/mall/private", null), "dev/public", false, Set.of("help")),
             http, Clock.systemUTC()), mapper, new IdGenerator(2));
 
     @ParameterizedTest
     @EnumSource(Bucket.class)
     void usesCorrectBucketAndSignsTransfersWithoutExposingCredentials(Bucket bucket) throws Exception {
         respond(200, 200, 204);
-        when(mapper.insert(eq(OWNER), any())).thenReturn(1);
-        var info = files.upload(upload(bucket), new ByteArrayInputStream(CONTENT));
         boolean open = bucket == Bucket.PUBLIC;
+        var owner = open ? new Owner("help", 1) : OWNER;
+        when(mapper.insert(eq(owner), any())).thenReturn(1);
+        var upload = open ? new Upload(bucket, owner, Uploader.STAFF, 1, "帮助.pdf", "application/pdf", CONTENT.length)
+                : upload(bucket);
+        var info = files.upload(upload, new ByteArrayInputStream(CONTENT));
         String host = (open ? "public" : "private") + "-1234567890.cos.ap-beijing.myqcloud.com";
-        assertThat(info.objectKey()).startsWith(open ? "dev/public/trade/" : "dev/mall/private/trade/")
+        assertThat(info.objectKey()).startsWith(open ? "dev/public/help/" : "dev/mall/private/trade/")
                 .endsWith(".pdf").doesNotContain("合同");
-        when(mapper.find(OWNER, List.of(info.id()))).thenReturn(List.of(row(info.id(), info.objectKey())));
-        String url = files.downloadUrl(OWNER, info.id());
+        when(mapper.find(owner, List.of(info.id()))).thenReturn(List.of(row(info.id(), info.objectKey())));
+        String url = files.downloadUrl(owner, info.id());
         if (open) {
             assertThat(url).isEqualTo("https://media.example.test/" + info.objectKey());
         } else {
@@ -66,10 +69,10 @@ class CosFileStorageTest {
                     .contains("q-signature=", "x-cos-security-token=private-token").doesNotContain("mock-private");
         }
         var destination = new ByteArrayOutputStream();
-        files.download(OWNER, info.id(), destination);
+        files.download(owner, info.id(), destination);
         assertThat(destination.toByteArray()).isEqualTo(CONTENT);
-        files.delete(OWNER, info.id());
-        verify(mapper).markDeleted(OWNER, info.id());
+        files.delete(owner, info.id());
+        verify(mapper).markDeleted(owner, info.id());
         assertThat(requests).extracting(HttpRequest::method).containsExactly("PUT", "GET", "DELETE");
         for (var request : requests) {
             assertThat(request.uri().getHost()).isEqualTo(host);
