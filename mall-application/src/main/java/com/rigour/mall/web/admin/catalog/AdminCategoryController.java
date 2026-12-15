@@ -1,0 +1,187 @@
+package com.rigour.mall.web.admin.catalog;
+
+import com.rigour.mall.catalog.api.CategoryDirectory;
+import com.rigour.mall.catalog.api.CategoryDirectory.CategoryFilter;
+import com.rigour.mall.catalog.api.CategoryDirectory.CategoryItem;
+import com.rigour.mall.catalog.api.CategoryDirectory.CategorySaveCommand;
+import com.rigour.mall.catalog.api.CategoryDirectory.CategoryStatus;
+import com.rigour.mall.catalog.api.CategoryDirectory.CategorySummary;
+import com.rigour.mall.foundation.PageResponse;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 05 品类管理后台接口。
+ */
+@Tag(name = "品类管理", description = "商品品类的新增、编辑、发布与删除管理")
+@RestController
+@RequestMapping("/api/admin/v1/catalog/categories")
+@PreAuthorize("hasAuthority('categories')")
+public class AdminCategoryController {
+    public record CreateCategoryRequest(
+            @Size(max = 64) String code,
+            @NotBlank(message = "品类名称不能为空") @Size(max = 80) String name,
+            @Size(max = 40) String shortName,
+            @Size(max = 120) String alias,
+            @Size(max = 512) String iconKey,
+            @Size(max = 500) String description,
+            Long parentId,
+            Integer sortOrder,
+            @Size(max = 32) String defaultCreditTermCode,
+            Long defaultSupplierId,
+            CategoryStatus status,
+            Boolean published) {}
+
+    public record UpdateCategoryRequest(
+            @NotNull(message = "版本号不能为空") @Min(1) Long version,
+            @NotBlank(message = "品类名称不能为空") @Size(max = 80) String name,
+            @Size(max = 40) String shortName,
+            @Size(max = 120) String alias,
+            @Size(max = 512) String iconKey,
+            @Size(max = 500) String description,
+            Long parentId,
+            Integer sortOrder,
+            @Size(max = 32) String defaultCreditTermCode,
+            Long defaultSupplierId,
+            CategoryStatus status,
+            Boolean published) {}
+
+    public record PublishCategoryRequest(
+            @NotNull(message = "版本号不能为空") @Min(1) Long version,
+            @NotNull(message = "发布状态不能为空") Boolean published) {}
+
+    private final CategoryDirectory categories;
+    private final StaffPlatform staff;
+
+    public AdminCategoryController(CategoryDirectory categories, StaffPlatform staff) {
+        this.categories = categories;
+        this.staff = staff;
+    }
+
+    @Operation(summary = "分页查询品类列表")
+    @GetMapping
+    public PageResponse<CategoryItem> list(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) CategoryStatus status,
+            @RequestParam(required = false) Boolean published,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return categories.list(new CategoryFilter(keyword, status, published, page, size));
+    }
+
+    @Operation(summary = "查询品类统计指标")
+    @GetMapping("/summary")
+    public CategorySummary summary() {
+        return categories.summary();
+    }
+
+    @Operation(summary = "查询单个品类详情")
+    @GetMapping("/{id}")
+    public CategoryItem detail(@PathVariable long id) {
+        return categories.get(id);
+    }
+
+    @Operation(summary = "新增品类")
+    @PostMapping
+    @PreAuthorize("hasAuthority('categories.create')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CategoryItem create(
+            @RequestAttribute Actor actor,
+            @Valid @RequestBody CreateCategoryRequest req) {
+        var saved = categories.create(
+                new CategorySaveCommand(
+                        req.code(),
+                        req.name(),
+                        req.shortName(),
+                        req.alias(),
+                        req.iconKey(),
+                        req.description(),
+                        req.parentId(),
+                        req.sortOrder() == null ? 0 : req.sortOrder(),
+                        req.defaultCreditTermCode(),
+                        req.defaultSupplierId(),
+                        req.status(),
+                        req.published()),
+                actor.access().id());
+        staff.record(actor, "品类管理", "新增品类", saved.code() + " · " + saved.name(), true);
+        return saved;
+    }
+
+    @Operation(summary = "编辑品类信息")
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('categories.edit')")
+    public CategoryItem update(
+            @RequestAttribute Actor actor,
+            @PathVariable long id,
+            @Valid @RequestBody UpdateCategoryRequest req) {
+        var saved = categories.update(
+                id,
+                req.version(),
+                new CategorySaveCommand(
+                        null,
+                        req.name(),
+                        req.shortName(),
+                        req.alias(),
+                        req.iconKey(),
+                        req.description(),
+                        req.parentId(),
+                        req.sortOrder() == null ? 0 : req.sortOrder(),
+                        req.defaultCreditTermCode(),
+                        req.defaultSupplierId(),
+                        req.status(),
+                        req.published()),
+                actor.access().id());
+        staff.record(actor, "品类管理", "编辑品类", saved.code() + " · " + saved.name(), true);
+        return saved;
+    }
+
+    @Operation(summary = "发布或取消发布品类")
+    @PutMapping("/{id}/publish")
+    @PreAuthorize("hasAuthority('categories.publish')")
+    public CategoryItem publish(
+            @RequestAttribute Actor actor,
+            @PathVariable long id,
+            @Valid @RequestBody PublishCategoryRequest req) {
+        var saved = categories.setPublished(id, req.version(), req.published(), actor.access().id());
+        staff.record(
+                actor,
+                "品类管理",
+                Boolean.TRUE.equals(req.published()) ? "发布品类" : "取消发布品类",
+                saved.code() + " · " + saved.name(),
+                true);
+        return saved;
+    }
+
+    @Operation(summary = "逻辑删除品类（无关联商品和子品类时允许）")
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('categories.delete')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(
+            @RequestAttribute Actor actor,
+            @PathVariable long id,
+            @RequestParam long version) {
+        var existing = categories.get(id);
+        categories.delete(id, version, actor.access().id());
+        staff.record(actor, "品类管理", "删除品类", existing.code() + " · " + existing.name(), true);
+    }
+}
