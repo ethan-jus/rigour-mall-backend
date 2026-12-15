@@ -6,6 +6,7 @@ import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomize
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.module.SimpleModule;
@@ -47,6 +48,8 @@ public class FoundationConfiguration {
             SimpleModule module = new SimpleModule("mall-safe-long");
             module.addSerializer(Long.class, safeLongSerializer);
             module.addSerializer(Long.TYPE, safeLongSerializer);
+            // 整数件数、版本号与标识不能将小数静默截断为另一合法值。
+            builder.disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
             builder.addModule(module);
         };
     }

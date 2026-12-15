@@ -1,0 +1,402 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+
+class WarehouseWorkflowTest extends AdminHttpTestSupport {
+    private static final String ROOT = "supply/warehouses";
+
+    private Browser admin() throws Exception {
+        var admin = new Browser();
+        admin.login("developer", BOOTSTRAP, 200);
+        return admin;
+    }
+
+    private String key() {
+        return UUID.randomUUID().toString();
+    }
+
+    private String path(JsonNode w) {
+        return ROOT + "/" + w.get("id").asString();
+    }
+
+    private long unit(JsonNode w) {
+        return Long.parseLong(w.get("iamUnitId").asString());
+    }
+
+    private JsonNode stock(Browser user, JsonNode w) throws Exception {
+        return user.read(path(w) + "/inventory");
+    }
+
+    private Map<String, Object> receive(int qty) {
+        return Map.of("requestKey", key(), "items", List.of(
+                Map.of("skuId", "8101", "inputUnit", "BOX", "inputQty", qty, "packQty", 12)));
+    }
+
+    private Map<String, Object> transfer(JsonNode target, List<?> rows) {
+        return Map.of("requestKey", key(), "targetWarehouseId", target.get("id").asString(),
+                "carrierName", "测试物流", "trackingNo", "TEST-01", "items", rows);
+    }
+
+    private Map<String, Object> lot(JsonNode source, int qty) {
+        return Map.of("lotId", source.get("id").asString(), "version", source.get("version").asLong(), "qty", qty);
+    }
+
+    private Browser operator(Browser admin, String username, JsonNode warehouse) throws Exception {
+        admin.write("POST", "system/accounts", account(username, unit(warehouse), "WAREHOUSE"), 201);
+        var browser = new Browser();
+        browser.login(username, EMPLOYEE_PASSWORD, 200);
+        return browser;
+    }
+
+    @Test
+    void onlyAuthorizedUnusedWarehousesCanBeSoftDeleted() throws Exception {
+        var admin = admin();
+        var unused = warehouse(admin, "误建待删仓");
+        var used = warehouse(admin, "保留业务仓");
+        var user = operator(admin, "no-delete", unused);
+        String deletion = path(unused) + "?version=1";
+        user.write("DELETE", deletion, null, 403);
+        admin.write("DELETE", path(unused) + "?version=9", null, 409);
+        admin.write("POST", path(used) + "/receipts", receive(1), 201);
+        admin.write("DELETE", path(used) + "?version=1", null, 409);
+        assertThat(stock(admin, used).get("lots").size()).isOne();
+        admin.write("DELETE", deletion, null, 204);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM supply_warehouse
+                WHERE id = ? AND deleted = 1 AND status = 'DISABLED'
+                """, Long.class, unused.get("id").asLong())).isOne();
+        assertThat(admin.get(ROOT + "/by-unit/" + unit(unused)).statusCode()).isEqualTo(404);
+        assertThat(admin.read(ROOT + "?keyword=误建待删仓").get("total").asLong()).isZero();
+        assertThat(user.read("auth/me").toString()).doesNotContain("误建待删仓");
+        admin.write("POST", path(unused) + "/receipts", receive(1), 404);
+    }
+
+    @Test
+    void bothHeaderAndActualReceivingWarehouseAreProtectedFromDeletion() throws Exception {
+        var admin = admin();
+        var header = warehouse(admin, "备货表头仓");
+        var receiver = warehouse(admin, "异地实收仓");
+        var line = Map.of("skuId", "8101", "unitMode", "BOX", "inputQty", 1,
+                "expectedOn", "2027-03-19", "receivingWarehouseId", receiver.get("id").asString());
+        admin.write("POST", "stock-plans", Map.of("requestKey", key(), "submit", true,
+                "planMonth", "2027-03", "warehouseId", header.get("id").asString(), "items", List.of(line)), 201);
+        admin.write("DELETE", path(header) + "?version=1", null, 409);
+        admin.write("DELETE", path(receiver) + "?version=1", null, 409);
+    }
+
+    @Test
+    void warehouseActivitiesOnlyExposeTheirOwnOrdersShipmentsInvoicesAndReturns() throws Exception {
+        var admin = admin();
+        var local = warehouse(admin, "履约本仓");
+        var remote = warehouse(admin, "履约异仓");
+        var viewer = operator(admin, "activity-reader", local);
+        long here = local.get("id").asLong();
+        long there = remote.get("id").asLong();
+        // 分仓测试数据只关联虚构单号，两个仓的商品相同，不能通过商品号串到另一仓的开票或退货。
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_task (id, task_no, order_id, warehouse_id, status)
+                VALUES (93101, 'LOCAL-TASK', 93001, ?, 'PARTIAL_SHIPPED'),
+                       (93102, 'OTHER-TASK', 93002, ?, 'PARTIAL_SHIPPED')
+                """, here, there);
+        jdbc.update("""
+                INSERT INTO supply_shipment
+                    (id, shipment_no, task_id, order_id, warehouse_id, status, shipped_at)
+                VALUES (93201, 'LOCAL-SENT', 93101, 93001, ?, 'SHIPPED', UTC_TIMESTAMP(6)),
+                       (93202, 'LOCAL-SIGNED', 93101, 93001, ?, 'DELIVERED', UTC_TIMESTAMP(6)),
+                       (93203, 'OTHER-SENT', 93102, 93002, ?, 'DELIVERED', UTC_TIMESTAMP(6))
+                """, here, here, there);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id, shipment_id, order_item_id, sku_id, shipped_qty)
+                VALUES (93301, 93201, 93011, 8101, 2), (93302, 93202, 93011, 8101, 5),
+                       (93303, 93203, 93012, 8101, 3)
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_request (id, request_no, user_id, invoice_type, title, total_amount)
+                VALUES (93401, 'LOCAL-INVOICE', 31, 'VAT_NORMAL', '测试票一', 15),
+                       (93402, 'OTHER-INVOICE', 32, 'VAT_NORMAL', '测试票二', 20)
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_order (id, request_id, order_id, applied_amount)
+                VALUES (93501, 93401, 93001, 15), (93502, 93402, 93002, 20)
+                """);
+        jdbc.update("""
+                INSERT INTO aftersale_request
+                    (id, aftersale_no, order_id, user_id, aftersale_type, reason_code, status)
+                VALUES (93601, 'LOCAL-AFTER', 93001, 31, 'RETURN_REFUND', 'DAMAGED', 'RETURNING'),
+                       (93602, 'LOCAL-RETURN', 93001, 31, 'RETURN_REFUND', 'DAMAGED', 'COMPLETED'),
+                       (93603, 'OTHER-RETURN', 93002, 32, 'RETURN_REFUND', 'DAMAGED', 'COMPLETED')
+                """);
+        jdbc.update("""
+                INSERT INTO aftersale_request_item
+                    (id, aftersale_id, order_item_id, shipment_id, sku_id, applied_qty, warehouse_received_qty)
+                VALUES (93701, 93601, 93011, 93202, 8101, 1, 0),
+                       (93702, 93602, 93011, 93202, 8101, 2, 2),
+                       (93703, 93603, 93012, 93203, 8101, 1, 1)
+                """);
+        var data = stock(viewer, local);
+        var activities = data.get("activities");
+        var statuses = new ArrayList<String>();
+        for (JsonNode entry : activities) {
+            statuses.add(entry.get("status").asString());
+        }
+        assertThat(statuses).containsExactlyInAnyOrder("PENDING", "SHIPPED", "SIGNED", "INVOICE", "AFTERSALE", "RETURNED");
+        assertThat(activities.toString()).contains("LOCAL-INVOICE", "LOCAL-AFTER", "LOCAL-RETURN")
+                .doesNotContain("OTHER-", "测试票一");
+        assertThat(data.get("balances").size()).isZero();
+        assertThat(viewer.get(path(remote) + "/inventory").statusCode()).isEqualTo(404);
+        assertThat(stock(admin, remote).get("activities").toString()).contains("OTHER-INVOICE", "OTHER-RETURN")
+                .doesNotContain("LOCAL-");
+    }
+
+    @Test
+    void receivedLotCanTraceItsTransferWithoutOpeningTheSourceWarehouse() throws Exception {
+        var admin = admin();
+        var source = warehouse(admin, "溯源转出仓");
+        var target = warehouse(admin, "溯源转入仓");
+        var reader = operator(admin, "lot-reader", target);
+        admin.write("POST", path(source) + "/receipts", receive(1), 201);
+        var original = stock(admin, source).get("lots").get(0);
+        admin.write("POST", path(source) + "/transfers", transfer(target, List.of(lot(original, 4))), 201);
+        var order = stock(admin, target).get("transfers").get(0);
+        var item = order.get("items").get(0);
+        var receipt = Map.of("requestKey", key(), "version", 1,
+                "items", List.of(Map.of("itemId", item.get("id").asString(), "qualifiedQty", 4)));
+        admin.write("POST", ROOT + "/transfers/" + order.get("id").asString() + "/receipts", receipt, 201);
+        var received = stock(reader, target).get("lots").get(0);
+        var trace = reader.read(path(target) + "/lots/" + received.get("id").asString() + "/source");
+        assertThat(trace.get("transferNo").asString()).isEqualTo(order.get("transferNo").asString());
+        assertThat(trace.get("sourceLotId").asString()).isEqualTo(original.get("id").asString());
+        assertThat(trace.get("address").asString()).isEqualTo("河南省洛阳市洛龙区验证路1号");
+        String originalPath = "/lots/" + original.get("id").asString() + "/source";
+        assertThat(reader.get(path(source) + originalPath).statusCode()).isEqualTo(404);
+        assertThat(reader.get(path(target) + originalPath).statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void realRegionsAllowMunicipalitiesDirectCountiesAndTownsWithoutSyntheticAddressParts() throws Exception {
+        var admin = admin();
+        var regions = admin.read(ROOT + "/regions");
+        Map<String, JsonNode> byCode = new HashMap<>();
+        for (var row : regions) {
+            assertThat(byCode.put(row.get("code").asString(), row)).isNull();
+        }
+        assertThat(byCode.values().stream().filter(r -> r.get("level").asInt() == 1).count()).isEqualTo(34);
+        var parents = new HashSet<String>();
+        for (var row : byCode.values()) {
+            int level = row.get("level").asInt();
+            if (level > 1) {
+                String parent = row.get("parentCode").asString();
+                assertThat(byCode.get(parent).get("level").asInt()).isEqualTo(level - 1);
+                parents.add(parent);
+            }
+        }
+        for (var row : byCode.values()) {
+            if (row.get("level").asInt() < 3) {
+                assertThat(parents).contains(row.get("code").asString());
+            }
+        }
+        for (var example : List.of(
+                List.of("110000", "110100", "110105", "北京市朝阳区"),
+                List.of("500000", "500100", "500229", "重庆市城口县"),
+                List.of("410000", "419000", "419001", "河南省济源市"),
+                List.of("440000", "441900", "441900121", "广东省东莞市虎门镇"),
+                List.of("710000", "710100", "710101", "台湾省台北市中正区"),
+                List.of("810000", "810100", "810101", "香港特别行政区香港岛中西区"),
+                List.of("820000", "820100", "820102", "澳门特别行政区澳门半岛花地玛堂区"))) {
+            var form = new HashMap<>(warehouseForm("地址仓" + example.get(2)));
+            form.put("provinceCode", example.get(0));
+            form.put("cityCode", example.get(1));
+            form.put("districtCode", example.get(2));
+            form.put("coverageCodes", List.of(example.get(1)));
+            admin.write("POST", ROOT, form, 201);
+            assertThat(admin.read("supply/warehouse-options?purpose=SUBMIT").toString())
+                    .contains(example.get(3) + "验证路1号");
+        }
+    }
+
+    @Test
+    void existingJiyuanAddressAndCoverageCanBeReadAndSavedWithThreeLevels() throws Exception {
+        var admin = admin();
+        var w = warehouse(admin, "济源旧仓");
+        long id = w.get("id").asLong();
+        jdbc.update("UPDATE supply_warehouse SET city_code = '419001', district_code = NULL WHERE id = ?", id);
+        jdbc.update("DELETE FROM supply_warehouse_coverage WHERE warehouse_id = ?", id);
+        jdbc.update("""
+                INSERT INTO supply_warehouse_coverage (id, warehouse_id, region_code) VALUES (9501, ?, '419001')
+                """, id);
+
+        var row = admin.read(ROOT + "?keyword=济源旧仓&cityCode=419000").at("/items/0");
+        assertThat(row.path("id").asString()).isEqualTo(w.get("id").asString());
+        assertThat(row.get("cityCode").asString()).isEqualTo("419000");
+        assertThat(row.get("districtCode").asString()).isEqualTo("419001");
+        assertThat(row.get("coverageCodes").toString()).isEqualTo("[\"419000\"]");
+        var edit = new HashMap<>(warehouseForm("济源旧仓"));
+        edit.put("version", row.get("version"));
+        edit.put("cityCode", row.get("cityCode"));
+        edit.put("districtCode", row.get("districtCode"));
+        edit.put("coverageCodes", row.get("coverageCodes"));
+        admin.write("PUT", path(w), edit, 204);
+        assertThat(admin.read("supply/warehouse-options?purpose=SUBMIT").toString()).contains("河南省济源市验证路1号");
+    }
+
+    @Test
+    void coverageVersionMenuAndScopeStayConsistent() throws Exception {
+        var user = new Browser();
+        assertThat(user.get(ROOT).statusCode()).isEqualTo(401);
+        var admin = admin();
+        var a = warehouse(admin, "覆盖甲仓");
+        var b = warehouse(admin, "覆盖乙仓");
+        assertThat(a.get("id").asString()).isNotEqualTo(a.get("iamUnitId").asString());
+        // 整省包含洛阳市，跨省的武汉市仍应独立保留。
+        assertThat(a.get("coverageCodes").toString()).isEqualTo("[\"410000\",\"420100\"]");
+        assertThat(admin.get(ROOT + "/export?keyword=覆盖甲仓").body())
+                .contains("河南省", "洛阳市", "洛龙区", "河南省、武汉市");
+        assertThat(admin.get(ROOT + "?size=101").statusCode()).isEqualTo(400);
+        admin.write("POST", "system/accounts", account("store-user", unit(a), "WAREHOUSE"), 201);
+        user.login("store-user", EMPLOYEE_PASSWORD, 200);
+        assertThat(user.read(ROOT + "?keyword=覆盖").get("total").asLong()).isEqualTo(1);
+        assertThat(user.read(ROOT + "/summary").get("total").asLong()).isEqualTo(1);
+        assertThat(user.get(ROOT + "/by-unit/" + unit(b)).statusCode()).isEqualTo(404);
+        assertThat(user.get(path(b) + "/inventory").statusCode()).isEqualTo(404);
+        assertThat(user.get(ROOT + "/export").statusCode()).isEqualTo(403);
+        user.write("POST", path(a) + "/receipts", receive(1), 403);
+
+        var edit = new HashMap<>(warehouseForm("覆盖新名称"));
+        edit.put("version", 1);
+        edit.put("provinceCode", "420000");
+        admin.write("PUT", path(a), edit, 400);
+        edit.put("provinceCode", "410000");
+        edit.put("districtCode", "410102");
+        admin.write("PUT", path(a), edit, 400);
+        assertThat(user.read("auth/me").toString()).contains("覆盖甲仓").doesNotContain("覆盖新名称");
+        edit.put("cityCode", "410100");
+        edit.put("coverageCodes", List.of());
+        admin.write("PUT", path(a), edit, 400);
+        edit.put("coverageMode", "ALL");
+        edit.put("full", true);
+        admin.write("PUT", path(a), edit, 204);
+        admin.write("PUT", path(a), edit, 409);
+        var detail = user.read(ROOT + "/by-unit/" + unit(a));
+        assertThat(detail.get("coverageCodes").isEmpty()).isTrue();
+        assertThat(detail.get("full").asBoolean()).isTrue();
+        assertThat(admin.get(ROOT + "/export?full=true").body())
+                .contains("覆盖新名称", "郑州市", "中原区", "全国").doesNotContain("覆盖乙仓");
+        edit.put("version", 2);
+        edit.put("status", "DISABLED");
+        admin.write("PUT", path(a), edit, 204);
+        assertThat(user.read("auth/me").toString()).doesNotContain("覆盖新名称");
+        assertThat(user.get(path(a) + "/inventory").statusCode()).isEqualTo(404);
+        admin.write("POST", path(a) + "/receipts", receive(1), 404);
+    }
+
+    @Test
+    void atomicDispatchAndPartialReceiptsKeepLotAndBalanceInSync() throws Exception {
+        var admin = admin();
+        var a = warehouse(admin, "转出仓");
+        var b = warehouse(admin, "签收仓");
+        var input = receive(1);
+        admin.write("POST", path(a) + "/receipts", input, 201);
+        admin.write("POST", path(a) + "/receipts", input, 409);
+        admin.write("POST", path(a) + "/receipts", receive(1), 201);
+        admin.write("POST", path(a) + "/receipts", receive(Integer.MAX_VALUE), 400);
+        var lots = stock(admin, a).get("lots");
+        assertThat(lots.size()).isEqualTo(2);
+        var first = lot(lots.get(0), 10);
+        admin.write("POST", path(a) + "/transfers", transfer(a, List.of(first)), 400);
+        admin.write("POST", path(a) + "/transfers", transfer(b, List.of(first, lot(lots.get(1), 13))), 409);
+        assertThat(stock(admin, a).get("balances").get(0).get("availableQty").asInt()).isEqualTo(24);
+        assertThat(stock(admin, b).get("balances").isEmpty()).isTrue();
+        var dispatch = transfer(b, List.of(first));
+        admin.write("POST", path(a) + "/transfers", dispatch, 201);
+        admin.write("POST", path(a) + "/transfers", dispatch, 409);
+        var origin = stock(admin, a);
+        assertThat(origin.get("lots").get(0).get("remainingQty").asInt()).isEqualTo(2);
+        assertThat(origin.get("lots").get(1).get("remainingQty").asInt()).isEqualTo(12);
+        var target = stock(admin, b);
+        var order = target.get("transfers").get(0);
+        String base = ROOT + "/transfers/" + order.get("id").asString();
+        String sign = base + "/receipts";
+        String item = order.get("items").get(0).get("id").asString();
+        assertThat(admin.get(base + "/export?warehouseId=" + b.get("id").asString()).body())
+                .contains("CHECK-A", "TEST-01");
+        assertThat(admin.get(path(b) + "/checklist/export").body()).contains("CHECK-A", "核验人签字");
+        assertThat(admin.get(path(a) + "/checklist/export").body()).doesNotContain("CHECK-A");
+        var balance = stock(admin, b).get("balances").get(0);
+        assertThat(balance.get("availableQty").asInt()).isZero();
+        assertThat(balance.get("inTransitQty").asInt()).isEqualTo(10);
+
+        admin.write("POST", "system/roles", Map.of("code", "SIGN_ONLY", "name", "仅签收", "enabled", true,
+                "grants", List.of(grant("warehouseDetail", "UNIT"), grant("warehouseDetail.sign", "UNIT"))), 201);
+        admin.write("POST", "system/accounts", account("check-sign", unit(b), "SIGN_ONLY"), 201);
+        var receiver = new Browser();
+        receiver.login("check-sign", EMPLOYEE_PASSWORD, 200);
+        var receipt = Map.of("requestKey", key(), "version", 1, "items", List.of(
+                Map.of("itemId", item, "qualifiedQty", 7, "damagedQty", 1, "reason", "外包装破损")));
+        receiver.write("POST", sign, receipt, 201);
+        receiver.write("POST", sign, receipt, 409);
+        var partial = stock(admin, b).get("balances").get(0);
+        assertThat(partial.get("availableQty").asInt()).isEqualTo(7);
+        assertThat(partial.get("inTransitQty").asInt()).isEqualTo(2);
+        var shortage = Map.of("requestKey", key(), "version", 2, "items", List.of(
+                Map.of("itemId", item, "shortQty", 2, "reason", "已核对短少")));
+        receiver.write("POST", sign, shortage, 403);
+        admin.write("POST", sign, Map.of("requestKey", key(), "version", 2,
+                "items", List.of(Map.of("itemId", item, "shortQty", 2))), 400);
+        admin.write("POST", sign, shortage, 201);
+        var closed = stock(admin, b);
+        assertThat(closed.get("balances").get(0).get("inTransitQty").asInt()).isZero();
+        assertThat(closed.get("lots").get(0).get("remainingQty").asInt()).isEqualTo(7);
+        assertThat(closed.get("transfers").get(0).get("status").asString()).isEqualTo("RECEIVED");
+        assertThat(closed.at("/transfers/0/receipts/0/items/0/reason").asString()).isEqualTo("已核对短少");
+        assertThat(closed.at("/transfers/0/receipts/1/items/0/reason").asString()).isEqualTo("外包装破损");
+        assertThat(closed.get("ledger").size()).isEqualTo(3);
+        assertThat(admin.get(path(b) + "/checklist/export").body()).doesNotContain("CHECK-A");
+    }
+
+    @Test
+    void simultaneousTransfersCannotOversellAndAdjustmentCannotConsumeReservations() throws Exception {
+        var admin = admin();
+        var a = warehouse(admin, "来源批次仓");
+        var b = warehouse(admin, "并发收货仓");
+        admin.write("POST", path(a) + "/receipts", receive(1), 201);
+        var source = stock(admin, a).get("lots").get(0);
+        var line = lot(source, 8);
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Integer> action = () -> {
+                start.await();
+                return admin.send(path(a) + "/transfers", "POST", transfer(b, List.of(line))).statusCode();
+            };
+            var x = pool.submit(action);
+            var y = pool.submit(action);
+            start.countDown();
+            assertThat(List.of(x.get(), y.get())).containsExactlyInAnyOrder(201, 409);
+        }
+        jdbc.update("UPDATE supply_warehouse_inventory SET reserved_qty = 3, available_qty = 1 WHERE warehouse_id = ?",
+                a.get("id").asString());
+        var adjustment = new HashMap<String, Object>();
+        adjustment.put("lotId", source.get("id").asString());
+        adjustment.put("version", 2);
+        adjustment.put("requestKey", key());
+        adjustment.put("reason", "复盘差异");
+        adjustment.put("deltaQty", -2);
+        admin.write("POST", path(a) + "/adjustments", adjustment, 409);
+        adjustment.put("deltaQty", -1);
+        admin.write("POST", path(a) + "/adjustments", adjustment, 201);
+        var after = stock(admin, a);
+        assertThat(after.get("balances").get(0).get("reservedQty").asInt()).isEqualTo(3);
+        assertThat(after.get("lots").get(0).get("remainingQty").asInt()).isEqualTo(3);
+        assertThat(after.get("ledger").get(0).get("reason").asString()).isEqualTo("复盘差异");
+    }
+}

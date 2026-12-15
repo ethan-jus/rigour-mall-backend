@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.supply.internal.EvidenceMapper">
+    <insert id="upload">
+        INSERT INTO supply_evidence (id, file_key, created_by, mime_type, content)
+        VALUES (#{id}, #{key}, #{actor}, #{mime}, #{bytes})
+    </insert>
+    <delete id="purge">
+        DELETE FROM supply_evidence
+        WHERE created_by = #{actor} AND biz_id IS NULL AND created_at &lt; UTC_TIMESTAMP() - INTERVAL 1 DAY
+    </delete>
+    <update id="bind">
+        UPDATE supply_evidence SET biz_type = #{type}, biz_id = #{businessId}, warehouse_id = #{warehouse}
+        WHERE file_key = #{key} AND created_by = #{actor} AND biz_id IS NULL
+            AND created_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY
+    </update>
+    <select id="read" resultType="com.rigour.mall.supply.api.EvidenceStore$Photo">
+        SELECT e.mime_type, e.content FROM supply_evidence e
+        LEFT JOIN supply_transfer_receipt r ON e.biz_type = 'SIGN' AND e.biz_id = r.id
+        LEFT JOIN supply_transfer_order t ON t.id = CASE
+            WHEN e.biz_type = 'TRANSFER' THEN e.biz_id ELSE r.transfer_order_id END
+        WHERE e.file_key = #{key} AND (
+            (e.biz_id IS NULL AND e.created_by = #{actor} AND e.created_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY)
+            <if test="!delivery.isEmpty()">
+                OR (e.biz_type = 'DELIVERY' AND EXISTS (
+                    SELECT 1 FROM supply_warehouse w WHERE w.id = e.warehouse_id
+                    AND w.status = 'ENABLED' AND w.iam_unit_id IN
+                    <foreach collection="delivery" item="u" open="(" separator="," close=")">#{u}</foreach>))
+            </if>
+            <if test="!transfer.isEmpty()">
+                OR (e.biz_type IN ('TRANSFER', 'SIGN') AND EXISTS (
+                    SELECT 1 FROM supply_warehouse w WHERE w.id IN (t.from_warehouse_id, t.to_warehouse_id)
+                    AND w.status = 'ENABLED' AND w.iam_unit_id IN
+                    <foreach collection="transfer" item="u" open="(" separator="," close=")">#{u}</foreach>))
+            </if>
+        )
+    </select>
+</mapper>

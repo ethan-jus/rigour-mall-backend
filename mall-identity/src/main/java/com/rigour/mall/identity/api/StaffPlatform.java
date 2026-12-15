@@ -7,6 +7,9 @@ import java.util.Map;
 import java.util.Set;
 
 public interface StaffPlatform {
+    /** 批量解析已授权业务单据中的操作员，仅返回显示名。 */
+    Map<Long, String> displayNames(Set<Long> staffIds);
+
     enum Scope {
         SELF,
         UNIT,
@@ -57,6 +60,7 @@ public interface StaffPlatform {
             boolean root,
             List<RoleRef> roles,
             Set<Long> units,
+            Set<Long> enabledWarehouseUnits,
             Map<String, Scope> permissions) {
         public Scope scope(String code) {
             Scope scope = permissions.get(code);
@@ -102,6 +106,7 @@ public interface StaffPlatform {
             String password,
             Set<String> roles,
             Set<Long> units,
+            Set<Long> enabledWarehouseUnits,
             Long version) {}
 
     record Role(
@@ -167,7 +172,11 @@ public interface StaffPlatform {
 
     Access access(String username);
 
-    SessionView session(Access access);
+    /** 只为已启用、已映射的业务仓生成单仓路由。 */
+    SessionView session(Access access, Set<Long> mappedUnits);
+
+    /** 应在业务仓建档或改名事务中调用，受建仓或本仓编辑权限约束。 */
+    long warehouseUnit(Actor actor, Long unitId, String name, boolean creating);
 
     void bootstrap(String login, String password);
 

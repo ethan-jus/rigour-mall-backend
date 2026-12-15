@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.supply.internal.WarehouseMapper">
+    <select id="suppliers" resultType="com.rigour.mall.supply.api.WarehouseDirectory$Supplier">
+        SELECT id, name FROM supply_supplier WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+    <select id="carriers" resultType="string">
+        SELECT DISTINCT name FROM supply_carrier WHERE enabled = 1 AND deleted = 0 ORDER BY name
+    </select>
+    <!-- 覆盖是主档属性。即使余量为零，发生过业务的仓也只能停用。 -->
+    <update id="delete">
+        UPDATE supply_warehouse w
+        SET deleted = 1, status = 'DISABLED', updated_by = #{actor}, version = version + 1
+        WHERE w.id = #{id} AND w.version = #{version} AND <include refid="scope"/>
+          AND NOT EXISTS (SELECT 1 FROM supply_warehouse_inventory WHERE warehouse_id = #{id})
+          AND NOT EXISTS (SELECT 1 FROM supply_inventory_lot WHERE warehouse_id = #{id})
+          AND NOT EXISTS (SELECT 1 FROM supply_inventory_ledger WHERE warehouse_id = #{id})
+          AND NOT EXISTS (SELECT 1 FROM supply_inventory_operation WHERE warehouse_id = #{id})
+          AND NOT EXISTS (SELECT 1 FROM supply_stock_plan WHERE warehouse_id = #{id})
+          AND NOT EXISTS (SELECT 1 FROM supply_stock_plan_item WHERE receiving_warehouse_id = #{id})
+          AND NOT EXISTS (SELECT 1 FROM supply_purchase_receipt WHERE warehouse_id = #{id})
+          AND NOT EXISTS (SELECT 1 FROM supply_transfer_order WHERE from_warehouse_id = #{id} OR to_warehouse_id = #{id})
+          AND NOT EXISTS (SELECT 1 FROM supply_transfer_receipt WHERE to_warehouse_id = #{id})
+          AND NOT EXISTS (SELECT 1 FROM supply_fulfillment_task WHERE warehouse_id = #{id})
+          AND NOT EXISTS (SELECT 1 FROM supply_shipment WHERE warehouse_id = #{id})
+          AND NOT EXISTS (
+              SELECT 1 FROM supply_stock_plan_review r
+              WHERE JSON_UNQUOTE(JSON_EXTRACT(r.snapshot_json, '$.plan.warehouseId')) = CAST(#{id} AS CHAR)
+                 OR EXISTS (
+                     SELECT 1 FROM JSON_TABLE(r.snapshot_json, '$.items[*]'
+                         COLUMNS (warehouse_id BIGINT UNSIGNED PATH '$.receivingWarehouseId')) AS revision
+                     WHERE revision.warehouse_id = #{id}
+                 )
+          )
+          AND NOT EXISTS (SELECT 1 FROM supply_evidence WHERE warehouse_id = #{id})
+    </update>
+    <!-- 公共字典将济源列在河南省下。仓库三级地址选择经省直辖县级分组，不改公共区划。 -->
+    <sql id="jiyuan">
+        region_code = '419001' AND parent_code = '410000' AND level = 2
+    </sql>
+    <select id="regions" resultType="com.rigour.mall.supply.api.WarehouseDirectory$Region">
+        SELECT region_code, name,
+               IF(<include refid="jiyuan"/>, '419000', parent_code) AS parent_code,
+               IF(<include refid="jiyuan"/>, 3, level) AS level
+        FROM sys_region WHERE enabled = 1 ORDER BY level, sort_order, region_code
+    </select>
+
+    <select id="mappedUnits" resultType="long">
+        SELECT iam_unit_id FROM supply_warehouse
+        <if test="activeOnly">WHERE status = 'ENABLED'</if>
+    </select>
+    <sql id="scope">
+        w.deleted = 0 AND
+        <choose>
+            <when test="units != null and !units.isEmpty()">
+                w.iam_unit_id IN <foreach collection="units" item="unit" open="(" separator="," close=")">#{unit}</foreach>
+            </when>
+            <otherwise>1 = 0</otherwise>
+        </choose>
+    </sql>
+    <sql id="address">
+        <!-- 直辖市只写一次。省直辖县级行政区划是选择分组，收货地址直接写省、县。 -->
+        SELECT w.id, w.name, CONCAT_WS('', p.name,
+                   CASE WHEN c.name = p.name OR c.name IN ('省直辖县级行政区划', '自治区直辖县级行政区划')
+                        THEN NULL ELSE c.name END,
+                   d.name, w.detail_address) AS address
+        FROM supply_warehouse w
+        LEFT JOIN sys_region p ON p.region_code = w.province_code
+        LEFT JOIN sys_region c ON c.region_code = w.city_code
+        LEFT JOIN sys_region d ON d.region_code = w.district_code
+        WHERE w.status = 'ENABLED' AND <include refid="scope"/>
+    </sql>
+    <select id="options" resultType="com.rigour.mall.supply.api.WarehouseDirectory$Option">
+        <include refid="address"/> ORDER BY w.name, w.id
+    </select>
+    <select id="lockActive" resultType="com.rigour.mall.supply.api.WarehouseDirectory$Option">
+        <include refid="address"/> AND w.id = #{id} FOR UPDATE OF w
+    </select>
+    <sql id="legacyJiyuanAddress">
+        w.city_code = '419001' AND w.province_code = '410000'
+        AND (w.district_code IS NULL OR w.district_code = '')
+    </sql>
+    <sql id="filter">
+        WHERE <include refid="scope"/>
+        <if test="f != null">
+            <if test="f.keyword != null and f.keyword != ''">
+                AND (INSTR(w.name, #{f.keyword}) OR INSTR(w.owner_name, #{f.keyword})
+                    OR INSTR(w.warehouse_code, #{f.keyword}) OR INSTR(w.contact_phone, #{f.keyword}))
+            </if>
+            <if test="f.cityCode != null and f.cityCode != ''">
+                AND (w.city_code = #{f.cityCode}
+                    <if test="f.cityCode == '419000'">OR (<include refid="legacyJiyuanAddress"/>)</if>)
+            </if>
+            <if test="f.status != null and f.status != ''">AND w.status = #{f.status}</if>
+            <if test="f.full != null">AND w.is_full = #{f.full}</if>
+        </if>
+    </sql>
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM supply_warehouse w <include refid="filter"/>
+    </select>
+    <select id="summary" resultType="com.rigour.mall.supply.api.WarehouseDirectory$Summary">
+        SELECT COUNT(*), COALESCE(SUM(status = 'ENABLED'), 0) AS enabled,
+               COALESCE(SUM(warehouse_type = 'REGIONAL'), 0) AS regional,
+               COALESCE(SUM(is_full), 0) AS full_count
+        FROM supply_warehouse w WHERE <include refid="scope"/>
+    </select>
+    <select id="find" resultType="com.rigour.mall.supply.api.WarehouseDirectory$Warehouse">
+        SELECT w.id, w.iam_unit_id, w.warehouse_code, w.name, w.warehouse_type,
+               w.owner_name, w.contact_phone, w.province_code,
+               IF(<include refid="legacyJiyuanAddress"/>, '419000', w.city_code) AS city_code,
+               IF(<include refid="legacyJiyuanAddress"/>, '419001', w.district_code) AS district_code,
+               w.detail_address, w.area_m2, w.lease_start, w.lease_end, w.is_full, w.status,
+               w.remark, w.coverage_mode, w.version,
+               COALESCE(SUM(i.available_qty), 0) AS available_qty,
+               COALESCE(SUM(i.reserved_qty), 0) AS reserved_qty,
+               COALESCE(SUM(i.in_transit_qty), 0) AS transit,
+               w.created_by, w.created_at, w.updated_by, w.updated_at
+        FROM supply_warehouse w LEFT JOIN supply_warehouse_inventory i ON i.warehouse_id = w.id
+        <include refid="filter"/>
+        <if test="id != null">AND w.id = #{id}</if>
+        <if test="unitId != null">AND w.iam_unit_id = #{unitId} AND w.status = 'ENABLED'</if>
+        GROUP BY w.id ORDER BY (w.warehouse_type = 'HQ') DESC, w.id DESC LIMIT #{offset}, #{size}
+    </select>
+    <select id="coverage" resultType="com.rigour.mall.supply.internal.WarehouseMapper$Coverage">
+        <!-- 仅在分组不含其他县市时转换旧覆盖码，避免保存时扩大自定义配送范围。 -->
+        SELECT DISTINCT warehouse_id,
+               IF(region_code = '419001'
+                  AND EXISTS (SELECT 1 FROM sys_region WHERE <include refid="jiyuan"/> AND enabled = 1)
+                  AND NOT EXISTS (SELECT 1 FROM sys_region WHERE parent_code = '419000' AND region_code != '419001'),
+                  '419000', region_code) AS region_code
+        FROM supply_warehouse_coverage WHERE warehouse_id IN
+        <foreach collection="ids" item="key" open="(" separator="," close=")">#{key}</foreach>
+        ORDER BY warehouse_id, region_code
+    </select>
+    <select id="stock" resultType="com.rigour.mall.supply.internal.WarehouseMapper$Stock">
+        SELECT warehouse_id, sku_id FROM supply_warehouse_inventory WHERE warehouse_id IN
+        <foreach collection="ids" item="key" open="(" separator="," close=")">#{key}</foreach>
+        AND (available_qty > 0 OR reserved_qty > 0)
+    </select>
+    <sql id="fields">
+        name = #{f.name}, warehouse_type = #{f.warehouseType}, owner_name = #{f.ownerName},
+        contact_phone = #{f.contactPhone}, province_code = #{f.provinceCode}, city_code = #{f.cityCode},
+        district_code = #{f.districtCode}, detail_address = #{f.address}, area_m2 = #{f.areaM2},
+        lease_start = #{f.leaseStart}, lease_end = #{f.leaseEnd}, is_full = #{f.full},
+        status = #{f.status}, remark = #{f.remark}, coverage_mode = #{f.coverageMode}, updated_by = #{actor}
+    </sql>
+    <insert id="insert">
+        INSERT INTO supply_warehouse SET id = #{id}, warehouse_code = #{code}, iam_unit_id = #{unit},
+        created_by = #{actor}, <include refid="fields"/>
+    </insert>
+    <update id="update">
+        UPDATE supply_warehouse SET <include refid="fields"/>, version = version + 1
+        WHERE id = #{id} AND iam_unit_id = #{unit} AND version = #{version} AND deleted = 0
+    </update>
+    <delete id="clearCoverage">
+        DELETE FROM supply_warehouse_coverage WHERE warehouse_id = #{id}
+    </delete>
+    <insert id="cover">
+        INSERT INTO supply_warehouse_coverage (id, warehouse_id, region_code, created_by)
+        VALUES (#{id}, #{warehouse}, #{code}, #{actor})
+    </insert>
+</mapper>

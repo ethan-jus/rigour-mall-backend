@@ -1,6 +1,7 @@
 package com.rigour.mall.web.admin;
 
 import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.supply.api.WarehouseDirectory;
 import com.rigour.mall.identity.api.StaffPlatform.*;
 
 import jakarta.servlet.http.HttpServletResponse;
@@ -29,14 +30,16 @@ class SystemController {
     record UnitRequest(@NotBlank String name, @NotBlank String kind) {}
 
     private final StaffPlatform staff;
+    private final WarehouseDirectory warehouses;
 
-    SystemController(StaffPlatform staff) {
+    SystemController(StaffPlatform staff, WarehouseDirectory warehouses) {
         this.staff = staff;
+        this.warehouses = warehouses;
     }
 
     @GetMapping("/session/me")
     SessionView me(@RequestAttribute Actor actor) {
-        return staff.session(actor.access());
+        return staff.session(actor.access(), warehouses.mappedUnits(true));
     }
 
     @PostMapping("/session/password")

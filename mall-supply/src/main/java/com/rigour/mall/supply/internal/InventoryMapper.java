@@ -1,0 +1,48 @@
+package com.rigour.mall.supply.internal;
+
+import com.rigour.mall.supply.api.Inventory;
+import com.rigour.mall.supply.api.Inventory.Balance;
+import com.rigour.mall.supply.api.Inventory.Entry;
+import com.rigour.mall.supply.api.Inventory.Inspection;
+import com.rigour.mall.supply.api.Inventory.Line;
+import com.rigour.mall.supply.api.Inventory.Lot;
+import com.rigour.mall.supply.api.Inventory.Shipment;
+import com.rigour.mall.supply.api.Inventory.TransferHeader;
+import com.rigour.mall.supply.api.WarehouseDirectory.Option;
+import java.time.Instant;
+import java.util.List;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+
+@Mapper
+interface InventoryMapper {
+    record Movement(long actor, long warehouse, long sku, String type, String no, long item,
+                    int available, int transit, Long lot, String reason) {}
+    record ReceiptRow(long orderId, long id, String no, Instant receivedAt, String photosJson) {}
+    record TransferRow(long id, long warehouse, long version) {}
+
+    Inventory.Source source(long warehouse, long lot);
+    List<Inventory.Fulfillment> fulfillment(long warehouse);
+    List<Balance> balances(long warehouse);
+    List<Lot> lots(long warehouse);
+    List<Entry> ledger(long warehouse);
+    Lot lockLot(long warehouse, long id);
+    int changeLot(long actor, long warehouse, long id, long version, int delta);
+    int createLot(Movement m, String unit, int input, int pack);
+    int operation(long id, long warehouse, long actor, String key);
+    int ensureBalance(long id, Movement m);
+    int changeBalance(@Param("m") Movement m);
+    int append(long id, Movement m);
+
+    List<TransferHeader> transfers(long warehouse);
+    List<Line> lines(Long order, Long warehouse);
+    List<ReceiptRow> receipts(long warehouse);
+    List<Inspection> results(long warehouse);
+    int dispatch(long id, long actor, String key, String no, Option source, Option target,
+                 Shipment shipment, String photos);
+    int dispatchItem(long id, long order, Lot lot, int qty);
+    TransferRow lockOrder(long order);
+    int sign(long id, long actor, String key, String no, TransferRow order, String photos);
+    int signItem(long id, long receipt, Inspection i, String sku);
+    int finish(long id, long version, String status, long actor);
+}
