@@ -1,12 +1,10 @@
 package com.rigour.mall;
 
 import com.rigour.mall.web.admin.ExcelExport;
-import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -15,24 +13,23 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
-import javax.imageio.ImageIO;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
 import tools.jackson.databind.JsonNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@TestPropertySource(properties = {
+        "mall.cos.public-bucket.enabled=true",
+        "mall.cos.public-bucket.bucket=mall-test-1234567890",
+        "mall.cos.public-bucket.region=ap-beijing",
+        "mall.cos.public-bucket.secret-id=test-id",
+        "mall.cos.public-bucket.secret-key=mock-secret",
+        "mall.cos.public-bucket.key-prefix=catalog/listings",
+        "mall.cos.public-bucket.delivery-base-url=https://media.example.test/public/"
+})
 class StockPlanWorkflowTest extends AdminHttpTestSupport {
-    @TempDir static Path images;
-
-    @DynamicPropertySource
-    static void imageRoot(DynamicPropertyRegistry properties) {
-        properties.add("mall.catalog.image-root", () -> images.toString());
-    }
-
     @Test
     void replacedCoverIsAvailableOnlyThroughVisibleHistoricalPlanItems() throws Exception {
         var admin = admin();
@@ -40,10 +37,11 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         var sales = employee(admin, "cover-sales", target, "SALES");
         var inspector = employee(admin, "cover-inspect", target, "WAREHOUSE");
         var other = employee(admin, "cover-other", warehouse(admin, "图片隔离仓"), "WAREHOUSE");
-        var pixel = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
-        ImageIO.write(pixel, "png", images.resolve("original.png").toFile());
-        ImageIO.write(pixel, "png", images.resolve("Original.png").toFile());
-        ImageIO.write(pixel, "png", images.resolve("new.png").toFile());
+        var support = employee(admin, "cover-support", target, "SUPPORT");
+        String original = "catalog/listings/original.webp";
+        String replacement = "catalog/listings/new.png";
+        String preview = "supply/product-image?key=";
+        String publicBase = "https://media.example.test/public/";
         jdbc.update("""
                 INSERT INTO catalog_listing (id, sale_product_no, sku_id, spu_id, sku_code, product_code,
                         display_title, description, sale_price, sale_unit_mode, box_qty, channel_code, status)
@@ -55,34 +53,52 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         try {
             jdbc.update("""
                     INSERT INTO catalog_listing_image (id, listing_id, sale_product_no, file_key, is_cover)
-                    VALUES (8121, 8120, 'SAL-1700000008120', 'original.png', 1)
-                    """);
+                    VALUES (8121, 8120, 'SAL-1700000008120', ?, 1)
+                    """, original);
             var skus = sales.read("supply/skus?keyword=CHECK-A");
             assertThat(skus.get("total").asInt()).isOne();
+            assertThat(skus.at("/items/0/imageKey").asString()).isEqualTo(original);
             assertThat(skus.at("/items/0/salePrice").asInt()).isEqualTo(60);
             assertThat(skus.at("/items/0/packQty").asInt()).isEqualTo(12);
             var plan = create(sales, plan(target.get("id").asString(), box(1)));
             jdbc.update("UPDATE catalog_listing_image SET deleted = 1 WHERE id = 8121");
             jdbc.update("""
                     INSERT INTO catalog_listing_image (id, listing_id, sale_product_no, file_key, is_cover)
-                    VALUES (8123, 8120, 'SAL-1700000008120', 'new.png', 1)
-                    """);
-            assertThat(sales.read("supply/skus?keyword=CHECK-A").at("/items/0/imageKey").asString()).isEqualTo("new.png");
-            assertThat(sales.read(plan).at("/items/0/imageKey").asString()).isEqualTo("original.png");
-            String image = "supply/product-image?key=original.png";
-            assertThat(sales.download(image).statusCode()).isEqualTo(200);
-            assertThat(sales.download("supply/product-image?key=Original.png").statusCode()).isEqualTo(404);
-            assertThat(inspector.download(image).statusCode()).isEqualTo(404);
+                    VALUES (8123, 8120, 'SAL-1700000008120', ?, 1)
+                    """, replacement);
+            assertThat(sales.read("supply/skus?keyword=CHECK-A").at("/items/0/imageKey").asString()).isEqualTo(replacement);
+            assertThat(sales.read(plan).at("/items/0/imageKey").asString()).isEqualTo(original);
+            String image = preview + original;
+            var response = sales.get(image);
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.headers().firstValue("Cache-Control")).contains("private, no-store");
+            assertThat(json.readTree(response.body())).isEqualTo(json.valueToTree(Map.of("url", publicBase + original)));
+            assertThat(sales.get(preview).statusCode()).isEqualTo(404);
+            assertThat(sales.get(preview + "catalog/listings/" + "a".repeat(512)).statusCode()).isEqualTo(404);
+            assertThat(sales.get(preview + "catalog/listings/Original.webp").statusCode()).isEqualTo(404);
+            assertThat(inspector.get(image).statusCode()).isEqualTo(404);
             admin.write("POST", plan + "/reviews", decision(1, "APPROVED", ""), 201);
-            assertThat(inspector.download(image).statusCode()).isEqualTo(200);
-            assertThat(other.download(image).statusCode()).isEqualTo(404);
-            String current = "supply/product-image?key=new.png";
-            assertThat(other.download(current).statusCode()).isEqualTo(200);
+            assertThat(inspector.read(plan.replace("stock-plans", "arrivals")).at("/items/0/imageKey").asString())
+                    .isEqualTo(original);
+            assertThat(inspector.read(image).get("url").asString()).isEqualTo(publicBase + original);
+            assertThat(other.get(image).statusCode()).isEqualTo(404);
+            String current = preview + replacement;
+            assertThat(new Browser().get(current).statusCode()).isEqualTo(401);
+            assertThat(support.get(current).statusCode()).isEqualTo(403);
+            assertThat(other.read(current).get("url").asString()).isEqualTo(publicBase + replacement);
             jdbc.update("UPDATE catalog_spu SET enabled = 0 WHERE id = 8110");
-            assertThat(other.download(current).statusCode()).isEqualTo(404);
-            assertThat(sales.download(image).statusCode()).isEqualTo(200);
+            assertThat(other.get(current).statusCode()).isEqualTo(404);
+            assertThat(sales.read(image).get("url").asString()).isEqualTo(publicBase + original);
             jdbc.update("UPDATE catalog_spu SET enabled = 1 WHERE id = 8110");
+            for (String invalid : List.of("legacy.jpg", "mall/private/file.png", "catalog/listings/../file.png")) {
+                jdbc.update("UPDATE catalog_listing_image SET file_key = ? WHERE id = 8123", invalid);
+                assertThat(other.get(preview + invalid).statusCode()).isEqualTo(404);
+            }
+            jdbc.update("UPDATE catalog_listing_image SET file_key = 'catalog/listings/球.jpg' WHERE id = 8123");
+            String encoded = "catalog/listings/%E7%90%83.jpg";
+            assertThat(other.read(preview + encoded).get("url").asString()).isEqualTo(publicBase + encoded);
             jdbc.update("UPDATE catalog_listing SET status = 'OFF_SHELF' WHERE id = 8120");
+            assertThat(other.get(preview + encoded).statusCode()).isEqualTo(404);
             var offShelf = sales.read("supply/skus?keyword=CHECK-A");
             assertThat(offShelf.get("total").asInt()).isOne();
             assertThat(offShelf.at("/items/0/salePrice").isNull()).isTrue();
@@ -101,6 +117,10 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(result.statusCode()).isEqualTo(200);
         var report = json.readTree(result.body());
         var schemas = report.path("components").path("schemas");
+        var image = report.path("paths").path("/api/admin/v1/supply/product-image").at("/get/responses/200/content");
+        assertThat(image.propertyNames()).containsExactly("application/json");
+        var link = image.path("application/json").at("/schema/$ref").asString();
+        assertThat(report.at(link.substring(1)).path("properties").propertyNames()).containsExactly("url");
         var detail = schemas.path("Detail").path("properties");
         var plan = detail.path("plan").path("$ref").asString();
         var receipt = detail.path("receipts").path("items").path("$ref").asString();
