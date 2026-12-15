@@ -179,6 +179,20 @@
     <select id="hasImage" resultType="boolean">
         <include refid="visible"/>
         SELECT EXISTS (SELECT 1 FROM visible WHERE CAST(image_key AS BINARY) = CAST(#{key} AS BINARY))
+        <if test="!scope.submit.isEmpty() or !scope.review.isEmpty()">
+            OR EXISTS (
+                SELECT 1
+                <include refid="reviewSource"/>
+                  AND JSON_CONTAINS(JSON_EXTRACT(r.snapshot_json, '$.items[*].imageKey'), JSON_QUOTE(#{key}))
+                  AND r.plan_id IN (
+                      SELECT v.plan_id
+                      FROM visible v
+                      GROUP BY v.plan_id
+                      HAVING (MIN(v.owner_scope) OR MIN(v.review_scope))
+                         AND COUNT(*) = (SELECT COUNT(*) FROM supply_stock_plan_item WHERE plan_id = v.plan_id)
+                  )
+            )
+        </if>
     </select>
 
     <select id="metrics" resultType="com.rigour.mall.supply.api.StockPlans$Metrics">
@@ -228,14 +242,11 @@
     </select>
 
     <!-- 重提时可能更换收货仓。未经授权不能通过旧的审批快照查看其他仓的历史明细。 -->
-    <select id="reviews" resultType="com.rigour.mall.supply.api.StockPlans$Review">
-        <include refid="permissions"/>
-        SELECT r.revision, r.reviewer_name, r.decision, r.comment, r.reviewed_at, r.snapshot_json
+    <sql id="reviewSource">
         FROM supply_stock_plan_review r
         JOIN supply_stock_plan p ON p.id = r.plan_id
         JOIN permissions h ON h.id = CAST(JSON_UNQUOTE(JSON_EXTRACT(r.snapshot_json, '$.plan.warehouseId')) AS UNSIGNED)
-        WHERE r.plan_id = #{id}
-          AND (h.can_review OR (p.applicant_id = #{scope.actorId} AND h.can_submit))
+        WHERE (h.can_review OR (p.applicant_id = #{scope.actorId} AND h.can_submit))
           AND NOT EXISTS (
               SELECT 1
               FROM JSON_TABLE(r.snapshot_json, '$.items[*]'
@@ -243,6 +254,13 @@
               LEFT JOIN permissions w ON w.id = old_line.warehouse_id
               WHERE w.id IS NULL OR NOT (w.can_review OR (p.applicant_id = #{scope.actorId} AND w.can_submit))
           )
+    </sql>
+
+    <select id="reviews" resultType="com.rigour.mall.supply.api.StockPlans$Review">
+        <include refid="permissions"/>
+        SELECT r.revision, r.reviewer_name, r.decision, r.comment, r.reviewed_at, r.snapshot_json
+        <include refid="reviewSource"/>
+          AND r.plan_id = #{id}
         ORDER BY r.revision
     </select>
 

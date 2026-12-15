@@ -144,6 +144,10 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         var next = employee(admin, "next-reviewer", after, "REVISION_REVIEW");
         var request = plan(before.get("id").asString(), box(1));
         String path = create(admin, request);
+        String image = "catalog/listings/rejected.webp";
+        String preview = "supply/product-image?key=" + image;
+        jdbc.update("UPDATE supply_stock_plan_item SET image_key = ? WHERE plan_id = ?",
+                image, admin.read(path).at("/plan/id").asLong());
         assertThat(next.get(path).statusCode()).isEqualTo(404);
         first.write("POST", path + "/reviews", decision(1, "REJECTED", "原仓审批意见"), 201);
         request.remove("requestKey");
@@ -157,6 +161,12 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(current.get("reviews").size()).isOne();
         assertThat(current.toString()).doesNotContain("重提前仓", "原仓审批意见");
         assertThat(admin.read(path).get("reviews").size()).isEqualTo(2);
+        assertThat(admin.read(preview).get("url").asString()).isEqualTo("https://media.example.test/public/" + image);
+        assertThat(admin.get(preview.replace("rejected", "Rejected")).statusCode()).isEqualTo(404);
+        assertThat(first.get(preview).statusCode()).isEqualTo(404);
+        assertThat(next.get(preview).statusCode()).isEqualTo(404);
+        var inspector = employee(admin, "new-inspector", after, "WAREHOUSE");
+        assertThat(inspector.get(preview).statusCode()).isEqualTo(404);
     }
 
     @Test
