@@ -55,13 +55,16 @@ final class CosRestObjectStorage implements CosObjectStorage {
         this.http = http;
         this.clock = clock;
 
-        URI writeEndpoint = endpoint(properties.publicBucket());
-        URI readEndpoint = endpoint(properties.privateBucket());
-        boolean sharesBucket = writeEndpoint != null && readEndpoint != null
-                && properties.publicBucket().bucket().strip().equals(properties.privateBucket().bucket().strip());
-        publicEndpoint = sharesBucket ? null : writeEndpoint;
-        privateEndpoint = sharesBucket ? null : readEndpoint;
-        publicDelivery = parseDelivery(properties.publicBucket().deliveryBaseUrl());
+        var images = properties.publicBucket();
+        var files = properties.privateBucket();
+        boolean sharesBucket = matches(BUCKET_NAME, images.bucket()) && matches(BUCKET_NAME, files.bucket())
+                && images.bucket().strip().equals(files.bucket().strip());
+        publicEndpoint = sharesBucket ? null : endpoint(images);
+        privateEndpoint = sharesBucket ? null : endpoint(files);
+        // 本地允许预览已有商品图，上传和私有附件签名仍要求有效凭据。
+        boolean localPreview = !images.enabled() && properties.allowFixtureReferences()
+                && !sharesBucket && matches(PREFIX, images.keyPrefix());
+        publicDelivery = publicEndpoint != null || localPreview ? parseDelivery(images.deliveryBaseUrl()) : null;
     }
 
     @Override
@@ -84,7 +87,7 @@ final class CosRestObjectStorage implements CosObjectStorage {
 
     @Override
     public Optional<String> publicImageUrl(String objectKey) {
-        if (publicEndpoint == null || publicDelivery == null || !keyAllowed(objectKey, properties.publicBucket())) {
+        if (publicDelivery == null || !keyAllowed(objectKey, properties.publicBucket())) {
             return Optional.empty();
         }
         return Optional.of(objectUri(publicDelivery, objectKey).toASCIIString());
