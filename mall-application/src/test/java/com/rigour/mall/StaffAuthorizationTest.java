@@ -9,6 +9,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.jdbc.Sql;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -299,6 +300,7 @@ class StaffAuthorizationTest {
     }
 
     @Test
+    @Sql("/supply-fixtures.sql")
     void menusActionsRowsAndSessionChangesFollowDatabaseGrants() throws Exception {
         var admin = new Browser();
         admin.login("developer", BOOTSTRAP, 204);
@@ -313,6 +315,13 @@ class StaffAuthorizationTest {
                         .get("id")
                         .asString();
         long south = Long.parseLong(southStr);
+        // 动态单仓菜单要求授权单元已经绑定启用的业务仓，避免空单元成为可办理入口。
+        assertThat(admin.read("auth/me").get("menus").toString()).doesNotContain(northStr, southStr);
+        for (var entry : Map.of(northStr, "范围甲", southStr, "范围乙").entrySet()) {
+            var warehouse = new HashMap<>(AdminHttpTestSupport.warehouseForm(entry.getValue()));
+            warehouse.put("iamUnitId", entry.getKey());
+            admin.write("POST", "supply/warehouses", warehouse, 201);
+        }
         admin.write("POST", "system/roles", role("UNIT", 0), 201);
         var readerId =
                 admin.write(

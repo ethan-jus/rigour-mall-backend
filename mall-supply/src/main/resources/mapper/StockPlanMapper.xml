@@ -1,0 +1,418 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.supply.internal.StockPlanMapper">
+    <sql id="hasUnit">
+        <choose>
+            <when test="units != null and !units.isEmpty()">
+                iam_unit_id IN
+                <foreach collection="units" item="unit" open="(" separator="," close=")">#{unit}</foreach>
+            </when>
+            <otherwise>FALSE</otherwise>
+        </choose>
+    </sql>
+
+    <!-- 仓库主键与 IAM 授权单元分开。先按仓解析各操作范围，空集合不能退化为全部。 -->
+    <sql id="permissions">
+        WITH permissions AS (
+            SELECT id, status = 'ENABLED' AS active,
+                   <bind name="units" value="scope.submit"/><include refid="hasUnit"/> AS can_submit,
+                   <bind name="units" value="scope.review"/><include refid="hasUnit"/> AS can_review,
+                   <bind name="units" value="scope.purchase"/><include refid="hasUnit"/> AS can_purchase,
+                   <bind name="units" value="scope.export"/><include refid="hasUnit"/> AS can_export,
+                   <bind name="units" value="scope.ship"/><include refid="hasUnit"/> AS can_ship,
+                   <bind name="units" value="scope.arrival"/><include refid="hasUnit"/> AS can_arrival,
+                   <bind name="units" value="scope.reviewExport"/><include refid="hasUnit"/> AS can_review_export,
+                   <bind name="units" value="scope.purchaseLink"/><include refid="hasUnit"/> AS purchase_link,
+                   <bind name="units" value="scope.arrivalLink"/><include refid="hasUnit"/> AS arrival_link,
+                   <if test="_parameter.containsKey('exportUnits')">
+                       <bind name="units" value="exportUnits"/><include refid="hasUnit"/> AS can_list_export,
+                   </if>
+                   <bind name="units" value="scope.receive"/><include refid="hasUnit"/> AS can_receive
+            FROM supply_warehouse
+        )
+    </sql>
+
+    <!-- 一张计划可以有多个实际收货仓。先裁剪明细，再统计和筛选，避免从数量、关键词推测未授权商品。 -->
+    <sql id="visible">
+        <include refid="permissions"/>,
+        visible AS (
+            SELECT i.id, i.plan_id, i.sku_id, i.sku_code, i.spec_summary, i.product_code, i.product_name,
+                   i.category_name, i.unit_mode, i.input_qty, i.pack_qty, i.requested_qty,
+                   i.approved_qty, i.received_qty, i.expected_on, i.receiving_warehouse_id,
+                   i.receiving_warehouse_name, i.receiving_address, i.image_key,
+                   (SELECT MAX(l.delivery_id) FROM supply_purchase_delivery_item l
+                    WHERE l.plan_item_id = i.id) AS last_delivery,
+                   (SELECT MAX(r.inspected_at) FROM supply_purchase_delivery_item l
+                    JOIN supply_purchase_receipt_item a ON a.delivery_item_id = l.id
+                    JOIN supply_purchase_receipt r ON r.id = a.receipt_id
+                    WHERE l.plan_item_id = i.id) AS inspected_at,
+                   COALESCE((SELECT SUM(d.shipped_qty) FROM supply_purchase_delivery_item d
+                             WHERE d.plan_item_id = i.id), 0) AS shipped,
+                   COALESCE((SELECT SUM(r.rejected_qty)
+                             FROM supply_purchase_delivery_item d
+                             JOIN supply_purchase_receipt_item r ON r.delivery_item_id = d.id
+                             WHERE d.plan_item_id = i.id), 0) AS rejected,
+                   (p.applicant_id = #{scope.actorId} AND h.can_submit AND w.can_submit) AS owner_scope,
+                   (h.can_review AND w.can_review) AS review_scope,
+                   ((p.applicant_id = #{scope.actorId} AND h.can_submit OR h.can_review
+                       OR (p.status = 'APPROVED' AND (h.can_purchase OR h.can_arrival)))
+                      <if test="_parameter.containsKey('exportUnits')">AND h.can_list_export</if>
+                   ) AS show_header,
+                   (p.status = 'PENDING_REVIEW' AND p.applicant_id != #{scope.actorId}
+                       AND h.can_review AND w.can_review AND w.can_review_export) AS review_exportable,
+                   (p.status = 'APPROVED' AND (w.can_purchase OR w.purchase_link)) AS can_purchase,
+                   (p.status = 'APPROVED' AND (w.can_arrival OR w.arrival_link)) AS can_track,
+                   (p.status = 'APPROVED' AND w.can_export) AS exportable,
+                   (p.status = 'APPROVED' AND w.active AND w.can_ship) AS shippable,
+                   (p.status = 'APPROVED' AND w.active AND w.can_receive) AS receivable
+            FROM supply_stock_plan p
+            JOIN supply_stock_plan_item i ON i.plan_id = p.id
+            JOIN permissions h ON h.id = p.warehouse_id
+            JOIN permissions w ON w.id = i.receiving_warehouse_id
+            WHERE p.deleted = 0
+              AND ((p.applicant_id = #{scope.actorId} AND h.can_submit AND w.can_submit)
+                OR (p.status != 'DRAFT' AND h.can_review AND w.can_review)
+                OR (p.status = 'APPROVED' AND (w.can_purchase OR w.can_arrival)))
+            <if test="_parameter.containsKey('id')">
+                AND p.id = #{id}
+            </if>
+            <if test="_parameter.containsKey('exportUnits')">
+                AND w.can_list_export
+                <if test="beforeId != null">AND p.id &lt; #{beforeId}</if>
+            </if>
+            <if test="_parameter.containsKey('query')">
+                <if test="query.planMonth != null and query.planMonth != ''">
+                    AND p.plan_month = #{query.planMonth}
+                </if>
+                <if test="query.status != null and query.status != ''">
+                    AND p.status = #{query.status}
+                </if>
+            </if>
+        )
+    </sql>
+
+    <sql id="summaries">
+        <include refid="visible"/>,
+        totals AS (
+            SELECT v.plan_id, MIN(v.id) AS first_id, COUNT(*) AS item_count,
+                   COUNT(DISTINCT v.category_name) AS category_count,
+                   COUNT(DISTINCT v.receiving_warehouse_id) AS warehouse_count,
+                   MAX(v.last_delivery) AS last_delivery, MAX(v.inspected_at) AS inspected_at,
+                   SUM(v.requested_qty) AS requested, SUM(v.approved_qty) AS approved,
+                   SUM(v.shipped) AS shipped, SUM(v.received_qty) AS qualified, SUM(v.rejected) AS rejected,
+                   MIN(v.expected_on) AS expected_from, MAX(v.expected_on) AS expected_to,
+                   MIN(v.owner_scope) AS owner_scope, MIN(v.review_scope) AS review_scope,
+                   MAX(v.show_header) AS show_header, MAX(v.exportable) AS exportable,
+                   MAX(v.review_exportable) AS review_exportable, MAX(v.can_purchase) AS can_purchase,
+                   MAX(v.can_track) AS can_track,
+                   MAX(v.shippable AND v.approved_qty > v.shipped - v.rejected) AS shippable,
+                   MAX(v.receivable AND v.shipped > v.received_qty + v.rejected) AS receivable,
+                   CASE WHEN SUM(v.approved_qty) > 0 AND SUM(v.received_qty) = SUM(v.approved_qty)
+                             THEN 'COMPLETED'
+                        WHEN SUM(v.received_qty) > 0 THEN 'PARTIAL'
+                        WHEN SUM(v.shipped) > SUM(v.rejected) THEN 'SHIPPED'
+                        ELSE 'WAITING' END AS progress
+            FROM visible v
+            GROUP BY v.plan_id
+        )
+    </sql>
+
+    <sql id="projection">
+        SELECT p.id, p.plan_no, p.plan_month,
+               IF(t.show_header, p.warehouse_id, NULL) AS warehouse_id,
+               IF(t.show_header, p.warehouse_name, NULL) AS warehouse_name,
+               IF(t.show_header, p.delivery_address, NULL) AS delivery_address,
+               IF(t.show_header, p.remark, NULL) AS remark,
+               p.applicant_id, p.applicant_name, p.submitted_at, p.revision, p.version, p.status,
+               t.progress, i.product_name, t.item_count, t.requested, t.approved, t.shipped, t.qualified, t.rejected,
+               t.shipped - t.qualified - t.rejected AS pending,
+               t.approved - t.shipped + t.rejected AS remaining,
+               t.expected_from, t.expected_to, i.category_name, t.category_count,
+               i.receiving_warehouse_name, i.receiving_address, t.warehouse_count,
+               d.delivery_no, d.carrier_name, d.tracking_no, t.inspected_at,
+               (t.owner_scope AND t.item_count = (SELECT COUNT(*) FROM supply_stock_plan_item WHERE plan_id = p.id)),
+               (t.review_scope AND t.item_count = (SELECT COUNT(*) FROM supply_stock_plan_item WHERE plan_id = p.id)),
+               (p.applicant_id != #{scope.actorId}), t.exportable, t.shippable, t.receivable,
+               t.review_exportable, t.can_purchase, t.can_track
+    </sql>
+
+    <sql id="summarySource">
+        FROM totals t
+        JOIN supply_stock_plan p ON p.id = t.plan_id
+        JOIN supply_stock_plan_item i ON i.id = t.first_id
+        LEFT JOIN supply_purchase_delivery d ON d.id = t.last_delivery AND d.plan_id = p.id
+    </sql>
+
+    <sql id="filtered">
+        <include refid="summarySource"/>
+        <where>
+            <if test="query.warehouseId != null">
+                AND EXISTS (SELECT 1 FROM visible x WHERE x.plan_id = p.id
+                            AND x.receiving_warehouse_id = #{query.warehouseId})
+            </if>
+            <if test="query.keyword != null and query.keyword != ''">
+                AND (LOCATE(#{query.keyword}, p.plan_no) > 0
+                     OR LOCATE(#{query.keyword}, p.applicant_name) > 0
+                     OR EXISTS (SELECT 1 FROM visible x WHERE x.plan_id = p.id
+                                AND (LOCATE(#{query.keyword}, x.product_name) > 0
+                                  OR LOCATE(#{query.keyword}, x.category_name) > 0
+                                  OR LOCATE(#{query.keyword}, x.sku_code) > 0
+                                  OR LOCATE(#{query.keyword}, x.product_code) > 0))
+                     OR EXISTS (SELECT 1 FROM visible x
+                                JOIN supply_purchase_delivery_item l ON l.plan_item_id = x.id
+                                JOIN supply_purchase_delivery b ON b.id = l.delivery_id
+                                WHERE x.plan_id = p.id AND (LOCATE(#{query.keyword}, b.tracking_no) > 0
+                                  OR LOCATE(#{query.keyword}, b.delivery_no) > 0)))
+            </if>
+            <if test="query.progress != null and query.progress != ''">
+                AND t.progress = #{query.progress}
+            </if>
+        </where>
+    </sql>
+
+    <select id="count" resultType="long">
+        <include refid="summaries"/>
+        SELECT COUNT(*)
+        <include refid="filtered"/>
+    </select>
+
+    <select id="hasImage" resultType="boolean">
+        <include refid="visible"/>
+        SELECT EXISTS (SELECT 1 FROM visible WHERE CAST(image_key AS BINARY) = CAST(#{key} AS BINARY))
+    </select>
+
+    <select id="metrics" resultType="com.rigour.mall.supply.api.StockPlans$Metrics">
+        <include refid="summaries"/>
+        SELECT COALESCE(SUM(p.plan_month = #{month}), 0) AS month_count,
+               COALESCE(SUM(p.status = 'PENDING_REVIEW'), 0) AS pending_count,
+               COALESCE(SUM(t.requested), 0) AS requested_qty,
+               COALESCE(SUM(t.shipped > t.qualified + t.rejected), 0) AS awaiting_count,
+               COALESCE(SUM(t.progress = 'COMPLETED'), 0) AS completed_count,
+               COALESCE(SUM(t.approved), 0) AS approved_qty,
+               COALESCE(SUM(t.qualified), 0) AS qualified_qty
+        <include refid="filtered"/>
+    </select>
+
+    <select id="list" resultType="com.rigour.mall.supply.api.StockPlans$PlanSummary">
+        <include refid="summaries"/>
+        <include refid="projection"/>
+        <include refid="filtered"/>
+        ORDER BY p.id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <select id="summary" resultType="com.rigour.mall.supply.api.StockPlans$PlanSummary">
+        <include refid="summaries"/>
+        <include refid="projection"/>
+        <include refid="summarySource"/>
+    </select>
+
+    <select id="exportBatch" resultType="com.rigour.mall.supply.api.StockPlans$PlanSummary">
+        <include refid="summaries"/>
+        <include refid="projection"/>
+        <include refid="filtered"/>
+        ORDER BY p.id DESC
+        LIMIT 200
+    </select>
+
+    <select id="items" resultType="com.rigour.mall.supply.api.StockPlans$Item">
+        <include refid="visible"/>
+        SELECT id, sku_id, sku_code, spec_summary, product_code, product_name, category_name, unit_mode,
+               input_qty, pack_qty, requested_qty, approved_qty, shipped, received_qty, rejected,
+               shipped - received_qty - rejected AS pending, approved_qty - shipped + rejected AS remaining,
+               expected_on, receiving_warehouse_id, receiving_warehouse_name, receiving_address, image_key,
+               exportable, (shippable AND approved_qty > shipped - rejected),
+               (receivable AND shipped > received_qty + rejected), review_exportable, can_purchase, can_track
+        FROM visible
+        ORDER BY id
+    </select>
+
+    <!-- 重提时可能更换收货仓。未经授权不能通过旧的审批快照查看其他仓的历史明细。 -->
+    <select id="reviews" resultType="com.rigour.mall.supply.api.StockPlans$Review">
+        <include refid="permissions"/>
+        SELECT r.revision, r.reviewer_name, r.decision, r.comment, r.reviewed_at, r.snapshot_json
+        FROM supply_stock_plan_review r
+        JOIN supply_stock_plan p ON p.id = r.plan_id
+        JOIN permissions h ON h.id = CAST(JSON_UNQUOTE(JSON_EXTRACT(r.snapshot_json, '$.plan.warehouseId')) AS UNSIGNED)
+        WHERE r.plan_id = #{id}
+          AND (h.can_review OR (p.applicant_id = #{scope.actorId} AND h.can_submit))
+          AND NOT EXISTS (
+              SELECT 1
+              FROM JSON_TABLE(r.snapshot_json, '$.items[*]'
+                   COLUMNS(warehouse_id BIGINT PATH '$.receivingWarehouseId')) old_line
+              LEFT JOIN permissions w ON w.id = old_line.warehouse_id
+              WHERE w.id IS NULL OR NOT (w.can_review OR (p.applicant_id = #{scope.actorId} AND w.can_submit))
+          )
+        ORDER BY r.revision
+    </select>
+
+    <select id="deliveryItems" resultType="com.rigour.mall.supply.api.StockPlans$DeliveryItem">
+        SELECT l.id, l.delivery_id, l.plan_item_id, l.shipped_qty,
+               COALESCE(SUM(r.qualified_qty), 0) AS qualified,
+               COALESCE(SUM(r.rejected_qty), 0) AS rejected,
+               l.shipped_qty - COALESCE(SUM(r.qualified_qty + r.rejected_qty), 0) AS pending
+        FROM supply_purchase_delivery_item l
+        JOIN supply_purchase_delivery d ON d.id = l.delivery_id
+        LEFT JOIN supply_purchase_receipt_item r ON r.delivery_item_id = l.id
+        WHERE d.plan_id = #{id} AND l.plan_item_id IN
+            <foreach collection="itemIds" item="item" open="(" separator="," close=")">#{item}</foreach>
+        GROUP BY l.id
+        ORDER BY l.id
+    </select>
+
+    <select id="deliveries" resultType="com.rigour.mall.supply.internal.StockPlanMapper$DeliveryRow">
+        <include refid="permissions"/>
+        SELECT id, delivery_no, carrier_name, tracking_no, shipped_on, status, remark,
+               created_at, created_by, created_by_name, version,
+               CASE WHEN EXISTS (
+                   SELECT 1
+                   FROM supply_purchase_delivery_item l
+                   JOIN supply_stock_plan_item i ON i.id = l.plan_item_id
+                   JOIN permissions w ON w.id = i.receiving_warehouse_id
+                   WHERE l.delivery_id = d.id AND (w.can_purchase OR w.can_arrival)
+               ) THEN photo_keys_json END AS photo_keys_json
+        FROM supply_purchase_delivery d
+        WHERE id IN
+            <foreach collection="deliveryIds" item="item" open="(" separator="," close=")">#{item}</foreach>
+        ORDER BY id DESC
+    </select>
+
+    <select id="receipts" resultType="com.rigour.mall.supply.api.StockPlans$PurchaseReceipt">
+        SELECT id, receipt_no, delivery_id, inspector_id, inspector_name, remark, inspected_at
+        FROM supply_purchase_receipt
+        WHERE delivery_id IN
+            <foreach collection="deliveryIds" item="item" open="(" separator="," close=")">#{item}</foreach>
+        ORDER BY id DESC
+    </select>
+
+    <select id="receiptItems" resultType="com.rigour.mall.supply.api.StockPlans$ReceiptItem">
+        SELECT receipt_id, delivery_item_id, qualified_qty, rejected_qty
+        FROM supply_purchase_receipt_item
+        WHERE delivery_item_id IN
+            <foreach collection="deliveryItemIds" item="item" open="(" separator="," close=")">#{item}</foreach>
+        ORDER BY id
+    </select>
+
+    <insert id="insertPlan">
+        INSERT INTO supply_stock_plan (
+            id, plan_no, plan_month, warehouse_id, warehouse_name, delivery_address, remark,
+            applicant_id, applicant_name, status, submitted_at, revision, request_key, created_by, updated_by
+        ) VALUES (
+            #{id}, CONCAT('BH', #{id}), #{form.planMonth}, #{form.warehouseId}, #{form.warehouseName},
+            #{form.deliveryAddress}, #{form.remark}, #{scope.actorId}, #{scope.actorName},
+            IF(#{form.submit}, 'PENDING_REVIEW', 'DRAFT'),
+            IF(#{form.submit}, CURRENT_TIMESTAMP(6), NULL), IF(#{form.submit}, 1, 0),
+            #{requestKey}, #{scope.actorId}, #{scope.actorId}
+        )
+    </insert>
+
+    <update id="updatePlan">
+        UPDATE supply_stock_plan
+        SET plan_month = #{form.planMonth}, warehouse_id = #{form.warehouseId},
+            warehouse_name = #{form.warehouseName}, delivery_address = #{form.deliveryAddress},
+            remark = #{form.remark}, status = IF(#{form.submit}, 'PENDING_REVIEW', 'DRAFT'),
+            submitted_at = IF(#{form.submit}, CURRENT_TIMESTAMP(6), NULL),
+            revision = revision + IF(#{form.submit}, 1, 0), version = version + 1, updated_by = #{scope.actorId}
+        WHERE id = #{id} AND applicant_id = #{scope.actorId} AND version = #{version}
+          AND deleted = 0 AND (status = 'DRAFT' OR (status = 'REJECTED' AND #{form.submit}))
+    </update>
+
+    <update id="deleteDraft">
+        UPDATE supply_stock_plan
+        SET deleted = 1, version = version + 1, updated_by = #{actorId}
+        WHERE id = #{id} AND version = #{version} AND applicant_id = #{actorId}
+          AND status = 'DRAFT' AND deleted = 0
+    </update>
+
+    <!-- 仅在已通过版本校验的草稿/驳回重提事务中替换明细。已审批的快照独立保留。 -->
+    <delete id="deleteItems">
+        DELETE FROM supply_stock_plan_item WHERE plan_id = #{id}
+    </delete>
+
+    <insert id="insertItem">
+        INSERT INTO supply_stock_plan_item (
+            id, plan_id, sku_id, sku_code, spec_summary, product_code, product_name, category_name,
+            unit_mode, input_qty, pack_qty, requested_qty, expected_on, receiving_warehouse_id,
+            receiving_warehouse_name, receiving_address, image_key
+        ) VALUES (
+            #{id}, #{planId}, #{item.skuId}, #{item.skuCode}, #{item.specSummary}, #{item.productCode},
+            #{item.productName}, #{item.categoryName}, #{item.unitMode}, #{item.inputQty}, #{item.packQty},
+            #{qty}, #{item.expectedOn}, #{item.receivingWarehouseId}, #{item.receivingWarehouseName},
+            #{item.receivingAddress}, #{item.imageKey}
+        )
+    </insert>
+
+    <update id="reviewPlan">
+        UPDATE supply_stock_plan
+        SET status = #{decision}, version = version + 1, updated_by = #{actorId}
+        WHERE id = #{id} AND version = #{version} AND applicant_id != #{actorId}
+          AND deleted = 0 AND status = 'PENDING_REVIEW'
+    </update>
+
+    <update id="approveItems">
+        UPDATE supply_stock_plan_item SET approved_qty = requested_qty
+        WHERE plan_id = #{id}
+    </update>
+
+    <insert id="insertReview">
+        INSERT INTO supply_stock_plan_review (
+            id, plan_id, revision, reviewer_id, reviewer_name, decision, comment, request_key, snapshot_json
+        ) VALUES (
+            #{id}, #{plan.id}, #{plan.revision}, #{scope.actorId}, #{scope.actorName},
+            #{decision}, #{comment}, #{requestKey}, #{snapshotJson}
+        )
+    </insert>
+
+    <!-- 每次发货、验收先占用同一计划版本，其他事务必须基于新余量重新提交。 -->
+    <update id="advance">
+        UPDATE supply_stock_plan SET version = version + 1, updated_by = #{actorId}
+        WHERE id = #{id} AND version = #{version} AND status = 'APPROVED' AND deleted = 0
+    </update>
+
+    <insert id="insertDelivery">
+        INSERT INTO supply_purchase_delivery (
+            id, delivery_no, plan_id, carrier_name, tracking_no, shipped_on, remark, photo_keys_json,
+            request_key, created_by, created_by_name, updated_by
+        ) VALUES (
+            #{id}, #{deliveryNo}, #{planId}, #{form.carrierName}, #{form.trackingNo}, #{form.shippedOn},
+            #{form.remark}, #{photoKeysJson}, #{form.requestKey}, #{scope.actorId}, #{scope.actorName}, #{scope.actorId}
+        )
+    </insert>
+
+    <insert id="insertDeliveryItem">
+        INSERT INTO supply_purchase_delivery_item (
+            id, delivery_id, plan_item_id, sku_id, shipped_qty
+        ) VALUES (
+            #{id}, #{deliveryId}, #{planItemId}, #{skuId}, #{qty}
+        )
+    </insert>
+
+    <update id="updateDelivery">
+        UPDATE supply_purchase_delivery
+        SET status = #{status}, version = version + 1, updated_by = #{actorId}
+        WHERE id = #{id} AND plan_id = #{planId} AND status IN ('SHIPPED', 'PARTIAL_RECEIVED')
+    </update>
+
+    <insert id="insertReceipt">
+        INSERT INTO supply_purchase_receipt (
+            id, receipt_no, delivery_id, warehouse_id, inspector_id, inspector_name, inspected_at, remark, request_key,
+            created_by, updated_by
+        ) VALUES (
+            #{id}, #{receiptNo}, #{deliveryId}, #{warehouseId}, #{scope.actorId}, #{scope.actorName},
+            CURRENT_TIMESTAMP(6), #{form.remark}, #{form.requestKey}, #{scope.actorId}, #{scope.actorId}
+        )
+    </insert>
+
+    <insert id="insertReceiptItem">
+        INSERT INTO supply_purchase_receipt_item (
+            id, receipt_id, delivery_item_id, sku_id, qualified_qty, rejected_qty
+        ) VALUES (
+            #{id}, #{receiptId}, #{item.deliveryItemId}, #{skuId}, #{item.qualifiedQty}, #{item.rejectedQty}
+        )
+    </insert>
+
+    <update id="receive">
+        UPDATE supply_stock_plan_item SET received_qty = received_qty + #{qty}
+        WHERE id = #{itemId} AND plan_id = #{planId} AND received_qty + #{qty} &lt;= approved_qty
+    </update>
+</mapper>

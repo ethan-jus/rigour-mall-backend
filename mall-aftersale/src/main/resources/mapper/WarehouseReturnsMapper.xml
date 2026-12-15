@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.aftersale.internal.WarehouseReturnsMapper">
+    <select id="items" resultType="com.rigour.mall.aftersale.api.WarehouseReturns$Item">
+        SELECT r.aftersale_no, i.sku_id, r.status = 'COMPLETED',
+               IF(r.status = 'COMPLETED', i.warehouse_received_qty, i.applied_qty),
+               r.return_tracking_no, r.updated_at
+        FROM aftersale_request_item i JOIN aftersale_request r ON r.id = i.aftersale_id
+        WHERE r.status NOT IN ('CANCELLED','REJECTED') AND i.shipment_id IN
+            <foreach collection="collection" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY i.id DESC
+    </select>
+</mapper>

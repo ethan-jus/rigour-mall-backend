@@ -71,8 +71,8 @@ class AdminOrderReadWorkflowTest {
     void returnsAuthorizedOrderListAndActualRelatedDetail(CapturedOutput output) throws Exception {
         seed();
         assertThat(get(ORDERS, null).statusCode()).isEqualTo(401);
-        var limited = new Actor(new Access(8L, "qa", "局部权限", 1, false, List.of(), Set.of(), Map.of("orders", Scope.SELF)),
-                "127.0.0.1");
+        var limited = new Actor(new Access(8L, "qa", "局部权限", 1, false, List.of(), Set.of(), Set.of(),
+                Map.of("orders", Scope.SELF)), "127.0.0.1");
         var empty = new OrderListCriteria(null, null, null, null, null, null, null, 1, 20);
         assertThatThrownBy(() -> queries.list(limited, empty)).isInstanceOfSatisfying(BizException.class,
                 failure -> assertThat(failure.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));

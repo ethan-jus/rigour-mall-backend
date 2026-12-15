@@ -10,6 +10,10 @@ import java.util.List;
 
 @Mapper
 interface IdentityMapper {
+    record DisplayName(long id, String name) {}
+
+    List<DisplayName> displayNames(@org.apache.ibatis.annotations.Param("ids") java.util.Set<Long> ids);
+
     record AccountRow(
             long id,
             String username,
@@ -102,6 +106,10 @@ interface IdentityMapper {
     List<RoleRef> visibleRoles(@Param("actor") long actor, @Param("scope") String scope);
 
     List<Unit> units();
+
+    List<Long> enabledWarehouseUnits();
+
+    int renameWarehouseUnit(@Param("id") long id, @Param("name") String name);
 
     void insertUnit(Unit unit);
 

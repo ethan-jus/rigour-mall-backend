@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.catalog.internal.SkuMapper">
+    <sql id="onSale">
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.liveChannel"/>
+        AND l.status = 'ON_SALE'
+        AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
+    </sql>
+    <sql id="source">
+        FROM catalog_sku s
+        JOIN catalog_spu p ON p.id = s.spu_id
+        JOIN catalog_category c ON c.id = p.category_id
+        LEFT JOIN catalog_listing l ON l.sku_code = s.sku_code AND l.product_code = p.code
+            AND <include refid="onSale"/>
+    </sql>
+    <sql id="eligible">
+        AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
+        AND s.pieces_per_box > 0
+        <if test="keyword != null and keyword != ''">
+            AND (INSTR(s.sku_code, #{keyword}) OR INSTR(p.name, #{keyword})
+                 OR INSTR(p.code, #{keyword}) OR INSTR(c.name, #{keyword}) OR INSTR(s.spec_summary, #{keyword}))
+        </if>
+    </sql>
+    <select id="hasImage" resultType="boolean">
+        SELECT EXISTS(
+            SELECT 1 <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.listingTables"/>
+            JOIN catalog_listing_image img ON l.sale_product_no = img.sale_product_no
+            WHERE <include refid="onSale"/>
+              AND img.deleted = 0 AND CAST(img.file_key AS BINARY) = CAST(#{key} AS BINARY)
+        )
+    </select>
+    <select id="count" resultType="long">
+        SELECT COUNT(*) <include refid="source"/> WHERE 1 = 1 <include refid="eligible"/>
+    </select>
+    <select id="find" resultType="com.rigour.mall.catalog.api.SkuDirectory$Sku">
+        SELECT s.id, s.sku_code, p.code, p.name AS product_name, c.name AS category_name,
+               s.spec_summary, s.pieces_per_box,
+               s.base_price * CASE l.sale_unit_mode WHEN 'CASE' THEN l.box_qty WHEN 'SINGLE' THEN 1 END AS sale_price,
+               (SELECT img.file_key FROM catalog_listing_image img
+                WHERE img.sale_product_no = l.sale_product_no AND img.deleted = 0
+                ORDER BY img.is_cover DESC, img.sort_order, img.id LIMIT 1) AS image_key,
+               p.unit_name, p.supplier_id
+        <include refid="source"/>
+        WHERE 1 = 1
+        <if test="active"><include refid="eligible"/></if>
+        <if test="ids != null">
+            AND s.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
+        <if test="codes != null">
+            AND s.sku_code IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+        </if>
+        ORDER BY (s.sku_code = #{keyword}) DESC, s.id DESC
+        <if test="size > 0">LIMIT #{offset}, #{size}</if>
+    </select>
+</mapper>

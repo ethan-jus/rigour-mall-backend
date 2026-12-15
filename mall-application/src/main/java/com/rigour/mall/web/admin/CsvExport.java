@@ -10,10 +10,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.stream.Collectors;
 
-final class CsvExport {
+public final class CsvExport {
     private final PrintWriter out;
 
-    CsvExport(HttpServletResponse response, String filename, String... header) throws IOException {
+    public CsvExport(HttpServletResponse response, String filename, String... header) throws IOException {
         response.setContentType("text/csv;charset=UTF-8");
         response.setHeader("Content-Disposition", "attachment; filename=" + filename);
         out = response.getWriter();
@@ -21,11 +21,11 @@ final class CsvExport {
         row(header);
     }
 
-    void row(String... fields) {
+    public void row(String... fields) {
         out.println(Arrays.stream(fields).map(CsvExport::cell).collect(Collectors.joining(",")));
     }
 
-    static String time(LocalDateTime utc) {
+    public static String time(LocalDateTime utc) {
         return utc == null
                 ? ""
                 : utc.atOffset(ZoneOffset.UTC)

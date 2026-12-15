@@ -139,14 +139,16 @@ class DatabaseStaffPlatform implements StaffPlatform {
                 root,
                 roles,
                 Set.copyOf(db.unitIds(row.id())),
+                Set.copyOf(db.enabledWarehouseUnits()),
                 Map.copyOf(permissions));
     }
 
     @Override
-    public SessionView session(Access access) {
+    public SessionView session(Access access, Set<Long> mappedUnits) {
         List<Unit> units =
                 access.permissions().containsKey("warehouseDetail")
-                        ? warehouses(access, "warehouseDetail")
+                        ? warehouses(access, "warehouseDetail").stream()
+                                .filter(unit -> mappedUnits.contains(unit.id())).toList()
                         : List.of();
         return new SessionView(
                 access.username(),
@@ -532,6 +534,36 @@ class DatabaseStaffPlatform implements StaffPlatform {
         db.insertUnit(unit);
         record(actor, "账号管理", "新增授权组织", unit.name(), true);
         return unit;
+    }
+
+    @Override
+    public long warehouseUnit(Actor actor, Long unitId, String name, boolean creating) {
+        String permission = creating ? "warehouses.create" : "warehouses.edit";
+        var access = writer(actor, permission).access();
+        String title = text(name, 80, "仓库名称");
+        if (creating) {
+            global(access, permission);
+            if (unitId == null) {
+                long id = idGenerator.nextId();
+                db.insertUnit(new Unit(id, "UNIT_" + id, title, "WAREHOUSE"));
+                return id;
+            }
+        }
+        if (unitId == null || !access.enabledWarehouseUnits().contains(unitId)
+                || access.scope(permission) != Scope.ALL && !access.units().contains(unitId)) {
+            throw new Problem(404, "仓库授权单元不可用");
+        }
+        changed(db.renameWarehouseUnit(unitId, title));
+        return unitId;
+    }
+
+    @Override
+    public Map<Long, String> displayNames(Set<Long> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return db.displayNames(ids).stream().collect(java.util.stream.Collectors.toMap(
+                IdentityMapper.DisplayName::id, IdentityMapper.DisplayName::name));
     }
 
     @Override

@@ -1,0 +1,66 @@
+package com.rigour.mall.supply.api;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+
+/** 库存以件过账。所有入口使用服务端解析的 IAM 授权单元集合。 */
+public interface Inventory {
+    record Operator(long actor, Set<Long> units, String requestKey) {}
+    record Balance(String skuId, int availableQty, int reservedQty, int inTransitQty,
+                   int safetyStockQty, long version) {}
+    record Lot(String id, String skuId, String sourceType, String sourceNo, Instant receivedAt,
+               String inputUnit, int inputQty, int packQty, int originalQty, int remainingQty, long version, String sourceItemId) {}
+    record Entry(String skuId, String lotId, String bizType, String bizNo, int deltaAvailable,
+                 int deltaReserved, int deltaInTransit, int afterAvailable, Integer afterReserved,
+                 Integer afterInTransit, Instant occurredAt, String reason, @JsonIgnore Long operatorId) {}
+    record Input(long skuId, String inputUnit, int inputQty, int packQty) {}
+    record Dispatch(long lotId, long version, int qty) {}
+    record Inspection(@JsonIgnore Long receiptId, String itemId, int qualifiedQty, int damagedQty, int rejectedQty, int shortQty, String reason) {}
+    record TransferHeader(String id, String transferNo, String fromWarehouseId, String fromName,
+                          String toWarehouseId, String toName, String address, String carrierName,
+                          String trackingNo, Instant dispatchedAt, String status, long version,
+                          @JsonIgnore String photosJson) {}
+    record Line(@JsonIgnore long orderId, String id, String lotId, String skuId, int shippedQty, Integer packQty, int qualifiedQty,
+                int damagedQty, int rejectedQty, int shortQty) {
+        public int pending() {
+            return shippedQty - qualifiedQty - damagedQty - rejectedQty - shortQty;
+        }
+    }
+    record Receipt(String receiptNo, Instant receivedAt, List<String> photoKeys, List<Inspection> items) {}
+    record Transfer(@JsonUnwrapped TransferHeader header, List<String> photoKeys,
+                    List<Line> items, List<Receipt> receipts) {}
+    record Fulfillment(Long orderId, Long shipmentId, String status, String no, String skuId, Integer qty,
+                       String trackingNo, Instant occurredAt) {}
+    record Source(String sourceNo, String sourceType, String planNo, String deliveryNo, String receiptNo,
+                  String transferNo, String sourceLotId, String fromName, String toName, String address,
+                  String carrierName, String trackingNo, Instant dispatchedAt, Instant receivedAt,
+                  @JsonIgnore Long operatorId, String reason, @JsonIgnore String photoJson) {}
+
+    /** 只查本仓已入库批次的来源，越权、停用或批次不存在均返回 404。 */
+    Source source(Set<Long> units, long warehouseId, long lotId);
+
+    /** 根据已授权仓库返回只读履约任务与发货行。 */
+    List<Fulfillment> fulfillment(Set<Long> units, long warehouseId);
+
+    record Snapshot(List<Balance> balances, List<Lot> lots, List<Entry> ledger, List<Transfer> transfers) {}
+    record Shipment(long targetWarehouseId, String carrierName, String trackingNo,
+                    List<String> photoKeys, List<Dispatch> items) {}
+
+    /** 仅返回已授权且启用仓库的余额、批次、流水和相关调拨，越权返回 404。 */
+    Snapshot snapshot(Set<Long> units, long warehouseId);
+
+    /** 按真实 SKU 箱规整批入账，重复请求冲突。 */
+    String receive(Operator op, long warehouseId, List<Input> items, String reason);
+
+    /** 按批次版本更正，不改变原始记录，余额不足或过期时整笔失败。 */
+    String adjust(Operator op, long warehouseId, long lotId, long version, int delta, String reason);
+
+    /** 双仓均需授权，同单行共用物流，原子扣源仓并加目标仓在途。 */
+    String dispatch(Operator op, long fromId, Shipment shipment);
+
+    /** 调拨签收和最终短少各按对应权限校验目标仓，不能超额冲减在途。 */
+    String inspect(Operator op, long orderId, long version, List<Inspection> items, List<String> photoKeys);
+}

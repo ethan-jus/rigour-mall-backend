@@ -32,7 +32,7 @@ set +a
 SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.jar
 ```
 
-默认仅监听本机，后端 8080、MySQL 33306、Redis 36379。数据库迁移位于 [db/migration](mall-application/src/main/resources/db/migration)，本地启动自动执行。测试使用独立临时容器。Docker 运行时启动后，执行 `./mvnw verify` 即可编译、验证架构约束并跑完整 HTTP 集成测试。在使用 OrbStack 且 Testcontainers 未自动找到套接字的 Mac 上，可为此命令设置 `DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"` 与 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`。
+默认仅监听本机，后端 8080、MySQL 33306、Redis 36379。数据库迁移位于 [db/migration](mall-application/src/main/resources/db/migration)，本地仅在显式设置 `MALL_RUN_MIGRATIONS=true` 时自动执行。空库须先迁移再启动，测试使用独立临时容器。Docker 运行时启动后，执行 `./mvnw verify` 即可编译、验证架构约束并跑完整 HTTP 集成测试。在使用 OrbStack 且 Testcontainers 未自动找到套接字的 Mac 上，可为此命令设置 `DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"` 与 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`。
 
 ## 模块与首条可运行链路
 
@@ -48,13 +48,14 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 | mall-support | 客服工单与知识库，包含可运行的 FAQ 实现 |
 | mall-operations / mall-hawk | 首页内容、运营查询 / 设备、续租和报修 |
 
-跨模块用例由 mall-application 调用各模块的 `api` 包。模块私有的 Mapper 和数据库实现放在本模块 `internal` 包中。业务域之间没有直接 Maven 依赖。员工认证、系统管理、菜单和授权由 mall-identity 实现。账号、角色、授权单元及审计保存在 MySQL。客服 FAQ 已接入本期员工认证，采购、库存、交易和财务等业务域保留独立 Maven 模块。
+跨模块用例由 mall-application 调用各模块的 `api` 包。模块私有的 Mapper 和数据库实现放在本模块 `internal` 包中。业务域之间没有直接 Maven 依赖。员工认证、系统管理、菜单和授权由 mall-identity 实现。账号、角色、授权单元及审计保存在 MySQL。客服 FAQ、仓库、库存、调拨和备货均已接入员工认证。仓库迁移预置[全国行政区划](docs/architecture/行政区划.md)，无需联网获取。具体的迁移、授权和商品前置条件见[仓库与备货](docs/architecture/仓库与备货.md)。
 
 | 路径 | 行为 |
 |---|---|
-| `GET /api/admin/v1/session/csrf` | 返回请求头名和令牌。客户端在登录及每次写入前获取当前会话的令牌 |
-| `POST /api/admin/v1/session/login`、`POST /api/admin/v1/session/logout` | 表单登录与退出，后台会话保存在 MySQL |
-| `GET /api/admin/v1/session/me` | 当前员工、角色、菜单路径、视图标识及操作数据范围 |
+| `POST /api/admin/v1/auth/login`、`POST /api/admin/v1/auth/logout` | JSON 登录与退出，Bearer 令牌保存在 Redis |
+| `GET /api/admin/v1/auth/me` | 当前员工、角色、动态仓库菜单及操作数据范围 |
+| `/api/admin/v1/supply` | 业务仓、覆盖范围、商品选择、库存批次、调拨及签收 |
+| `/api/admin/v1/stock-plans`、`/api/admin/v1/arrivals` | 备货申请、审批、采购导出、发货和分批验收 |
 | `/api/admin/v1/system/{accounts,roles,menus,logs}` | 账号管理、角色授权、菜单维护、审计与受控导出 |
 | `GET /api/admin/v1/support/faqs`、`POST /api/admin/v1/support/faqs` | 有客服管理权限的员工查询、新增普通 FAQ |
 | `PUT /api/admin/v1/support/faqs/{id}/visibility` | 提交 `version` 和 `enabled`，旧版本返回 409 |
@@ -81,9 +82,9 @@ docker compose --env-file ../../config/dev.env -f compose.dev.yaml up -d --wait
 
 1. 在测试环境验证镜像与迁移。以迁移账号在发布环境运行一次 `docker compose -f compose.host.yaml run --rm --no-deps api migrate`。
 2. 从上游摘除 A，使用运行账号执行 `docker compose -f compose.host.yaml up -d --wait api`，验证 `/actuator/health/readiness` 和一个关键接口后恢复流量。
-3. 对 B 重复同一步骤。业务会话由 MySQL 共享，副本间可以接续请求。回退时逐台切回上一个兼容的镜像摘要；数据库变更须支持新旧版本短暂共存。
+3. 对 B 重复同一步骤。员工令牌由 Redis 共享，副本间可以接续请求。回退时逐台切回上一个兼容的镜像摘要；数据库变更须支持新旧版本短暂共存。
 
-首次向空库部署时，在一个应用节点注入 `MALL_BOOTSTRAP_USERNAME` 和高强度的 `MALL_BOOTSTRAP_PASSWORD`。引导账号只在空员工表上创建一次。完成首次登录和员工授权后，移除引导变量。应用节点使用同一套员工表与会话表。生产环境的域名、证书、代理来源、数据库连接和外部渠道仍需在目标环境验收。
+首次向空库部署时，在一个应用节点注入 `MALL_BOOTSTRAP_USERNAME` 和高强度的 `MALL_BOOTSTRAP_PASSWORD`。引导账号只在空员工表上创建一次。完成首次登录和员工授权后，移除引导变量。应用节点使用同一套员工表与 Redis 令牌。生产环境的域名、证书、代理来源、数据库连接和外部渠道仍需在目标环境验收。
 
 部署图中的 A、B 对应同一环境的两台主机。只有一台生产机时，多个进程可以支持逐个替换；整机容错需要第二台生产主机。开发环境拥有独立的数据库和凭据。
 
@@ -112,7 +113,8 @@ docker compose --env-file ../../config/dev.env -f compose.dev.yaml up -d --wait
 | 持久层与 SQL 分页 | MyBatis **3.5.19**、MyBatis-Spring **4.1.0**、JSqlParser **5.4** | MyBatis-Plus |
 | JDBC 与连接池 | MySQL Connector/J **26.10.0**、HikariCP **7.1.0** | Boot BOM |
 | 数据库迁移 | Flyway Core 和 `flyway-mysql` 均为 **12.11.0** | Boot BOM |
-| 多实例会话 | Spring Session JDBC **4.2.0**，会话存于 MySQL | Boot BOM |
+| 后台认证 | Spring Security 与 Redis Bearer 令牌 | Boot BOM |
+| 商品、仓库与备货文件 | Apache POI **5.5.1**、Apache Commons CSV **1.14.1** | 商品导入、入库预览、Excel 模板和单据导出 |
 | 商品缓存 | Spring Data Redis **4.2.0**、Lettuce **7.8.0.RELEASE** | Boot BOM |
 | JSON、日志、监控 | Jackson Core / Databind **3.1.8**、Logback **1.6.6**、Micrometer **1.18.0** | Boot BOM |
 | 单元与集成测试 | JUnit Jupiter **6.1.3**、Testcontainers MySQL **2.0.5** | Boot BOM |
