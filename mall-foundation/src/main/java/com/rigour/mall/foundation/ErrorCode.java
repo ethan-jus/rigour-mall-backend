@@ -12,6 +12,14 @@ public enum ErrorCode {
     TOKEN_EXPIRED(401),
     FORBIDDEN(403),
     NOT_FOUND(404),
+    /** 同一买家的幂等键已经提交了其他订单内容。 */
+    IDEMPOTENCY_KEY_REUSED(409),
+    /** 报价已用、失效或交易条件已发生变化。 */
+    QUOTE_CHANGED(409),
+    /** 提交内容与预结算确认的购买范围不一致。 */
+    QUOTE_SCOPE_MISMATCH(409),
+    /** 负责人审批凭证缺失、无效或与本次报价不符。 */
+    ORDER_APPROVAL_TOKEN_INVALID(403),
     VERSION_CONFLICT(409),
     DUPLICATE_RESOURCE(409),
     STATE_CONFLICT(409),

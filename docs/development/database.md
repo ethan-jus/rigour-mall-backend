@@ -30,7 +30,7 @@
 ### 1.2 字符集与存储引擎
 
 - 强制指定 `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`。
-- 表与关键业务字段必须附带简明中文 `COMMENT`。
+- 每张业务表和每个业务字段都必须附带简明中文 `COMMENT`。
 
 ## 2. 主键与字段类型规范
 
@@ -54,22 +54,26 @@
 | 比例 / 折扣率 | `DECIMAL(10, 4)` | 如 `0.8000` 表示 8 折，注释写明取值范围 |
 | 数量 | `INT` / `BIGINT` | 底层数量统一按最小计量单位（如“件”），箱规换算在明细或快照保留 |
 | 日期 / 时间点 | `DATE` / `DATETIME(6)` | **统一存储 UTC 时间**，SQL 中使用 `CURRENT_TIMESTAMP(6)` 保持微秒精度一致；严禁使用 `TIMESTAMP` |
-| 文件引用 | `VARCHAR(512)` | 保存对象存储 Key 或受控文件引用 ID，不直接存带签名的临时 URL |
+| 业务文件引用 | `JSON` | 在售、订单、合同、售后、财务的单份文件存一列 `{"file_key":"对象键","url":""}`。公桶可存稳定地址，私桶始终留空串，查询时重新签名。系统文件索引单独保存唯一对象键 |
 | 扩展结构化快照 | `JSON` | 仅用于不可变快照或非高频筛选扩展属性，高频筛选字段必须抽为独立列 |
 
 ## 3. 公共字段规范
 
-除纯流水/只追加事件表外，核心业务主表统一包含以下尾部字段：
+商城业务表统一包含以下六个公共字段，Flyway 的迁移元数据表按框架定义维护。
 
 ```sql
 version     BIGINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '乐观锁版本号',
-created_by  BIGINT UNSIGNED NULL COMMENT '创建人员工 ID（系统或客户触发时可空）',
-updated_by  BIGINT UNSIGNED NULL COMMENT '最后修改人员工 ID',
-created_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间(UTC)',
-updated_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间(UTC)'
+created_by  BIGINT UNSIGNED NULL COMMENT '创建人员工ID，未知或无员工时为空',
+created_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间（UTC）',
+updated_by  BIGINT UNSIGNED NULL COMMENT '更新人员工ID，未知或无员工时为空',
+updated_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间（UTC）',
+deleted     TINYINT(1)      NOT NULL DEFAULT 0 COMMENT '逻辑删除标志，0有效、1已删除'
 ```
 
-- 只追加的日志/事件/快照表（如 `iam_audit`、`trade_order_status_log`、`operations_user_browse_event`）不需要 `version` 与 `updated_at`。
+- 只追加的日志、事件和快照同样保留六字段。记录创建后保持固定版本，初始 `updated_at` 取插入时间，后续禁止更新该记录。
+- 货架、图片、促销规则、促销明细、写入幂等记录和商品编号流水的旧同义列通过 `V202612151600` 原位更名并保留原值。`supply_stock_plan.revision` 与 `supply_stock_plan_review.revision` 分别表示备货提交轮次和对应审批轮次，公共并发版本使用各自的 `version`。
+- 给存量表补时间时，仅根据已有创建、事件、处理或刷新时间回填可确认的数据。缺少时间依据的旧行保留 `NULL`。业务时间如 `occurred_at`、`processed_at` 仍作为独立事实使用。
+- `deleted` 的字段存在性与删除能力分别由本节和第 5 节定义。
 
 ## 4. 外键与跨模块引用（架构红线）
 
@@ -79,7 +83,7 @@ updated_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURR
 
 ## 5. 删除与历史保留策略
 
-严禁为所有表一刀切加 `deleted` 或一律开放物理删除。每张表建表时必须归入以下三类之一，并与接口 `DELETE` 行为对齐：
+每张表必须归入以下三类之一，并与接口 `DELETE` 行为对齐。只有允许逻辑删除的表才能通过业务操作更改 `deleted`。
 
 | 策略 | 适用场景 | 规范要求 |
 |---|---|---|
@@ -104,3 +108,7 @@ updated_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURR
 - 合并 PR 前必须检查当前 `main` 分支最大版本号，避免冲突。
 - **已上线或已在共享环境执行的迁移脚本严禁修改**（当前未上线前允许由架构负责人统一做一次基线重整，重整完成后即冻结历史版本）。
 - **双实例滚动发布兼容**：生产环境执行 `api migrate` 后新旧两版应用会短暂共存。新增列优先允许为 `NULL` 或带默认值；删除/重命名列分两期发布完成。
+
+### 在售、交易和财务的编号关联
+
+稳定且唯一的业务编码是跨单据关联的首选。以供应商编码、商品编码、SKU 编码、在售编号、订单号、合同编号、收付款流水号和发票申请单号等为准。业务版本须带主单编号，禁止单独用版本号关联。内部自增或雪花 ID 继续承担行定位、鉴权和没有稳定编号时的引用。历史行缺少业务编码时才允许按原 ID 兼容读取。主档编号禁止复用。业务单据不存页面按钮、统计、风险颜色等可推导值。需持久化的防重信息由技术记录承载。

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.contract.internal.TemplateManagementMapper">
+    <sql id="profileFields">
+        p.template_code,p.title,p.version,v.id,v.version_no,v.status,
+        v.content_html,v.seal_image->>'$.file_key' AS seal_image_key,v.activated_at,
+        IF(v.seal_image IS NULL, NULL, JSON_OBJECT('file_key', v.seal_image->>'$.file_key', 'url', '')) AS seal_image
+    </sql>
+    <select id="profiles" resultType="com.rigour.mall.contract.internal.model.TemplateRow">
+        SELECT <include refid="profileFields"/>
+        FROM contract_template_profile p
+        LEFT JOIN contract_template_version v ON v.template_code=p.template_code
+          AND v.status IN ('DRAFT','ACTIVE') AND v.deleted=0
+        WHERE p.deleted=0
+        <if test="code!=null"> AND p.template_code=#{code}</if>
+        ORDER BY p.template_code,v.version_no DESC
+    </select>
+    <select id="edition" resultType="com.rigour.mall.contract.internal.model.TemplateRow">
+        SELECT <include refid="profileFields"/>
+        FROM contract_template_profile p
+        JOIN contract_template_version v ON v.template_code=p.template_code AND v.deleted=0
+        WHERE p.template_code=#{code} AND v.id=#{id} AND p.deleted=0
+    </select>
+    <select id="nextVersion" resultType="int">
+        SELECT COALESCE(MAX(version_no),0)+1 FROM contract_template_version WHERE template_code=#{code}
+    </select>
+    <update id="advance">
+        UPDATE contract_template_profile SET version=version+1,updated_by=#{actor}
+        WHERE template_code=#{code} AND version=#{version} AND deleted=0
+    </update>
+    <update id="withdraw">
+        UPDATE contract_template_version SET status='RETIRED',version=version+1,updated_by=#{actor}
+        WHERE template_code=#{code} AND status=#{state} AND deleted=0
+    </update>
+    <update id="activate">
+        UPDATE contract_template_version
+        SET status='ACTIVE',version=version+1,updated_by=#{actor},activated_at=UTC_TIMESTAMP(6)
+        WHERE id=#{id} AND template_code=#{code} AND status='DRAFT' AND deleted=0
+    </update>
+    <select id="agreement" resultType="com.rigour.mall.contract.api.OrderContractView">
+        SELECT #{orderNo} AS order_no,a.contract_no,v.template_code,v.version_no,v.title,v.content_html AS content,
+               a.status,a.credit_days,a.due_date,a.contract_amount AS amount,a.signed_at,
+               a.signed_pdf->>'$.file_key' AS signed_pdf_key
+        FROM contract_order_agreement a
+        JOIN contract_template_version v
+          ON (a.template_code = v.template_code AND a.template_version_no = v.version_no)
+          OR (a.template_code IS NULL AND a.template_version_no IS NULL AND a.template_version_id = v.id)
+        WHERE (a.order_no = #{orderNo} OR (a.order_no IS NULL AND a.order_id = #{orderId}))
+          AND a.status!='VOID' AND a.deleted=0
+    </select>
+</mapper>

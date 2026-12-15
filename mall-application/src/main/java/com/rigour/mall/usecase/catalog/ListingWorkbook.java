@@ -17,14 +17,14 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.apache.poi.hssf.record.SupBookRecord;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
-import org.apache.poi.hssf.util.HSSFColor;
 import org.apache.poi.poifs.filesystem.FileMagic;
 import org.apache.poi.poifs.filesystem.POIFSFileSystem;
 import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
-import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Component;
@@ -33,52 +33,46 @@ import org.springframework.stereotype.Component;
 @Component
 final class ListingWorkbook {
     static final int MAX_FILE_BYTES = 8 * 1024 * 1024;
-    private static final int MAX_ROWS = 500;
+    static final int MAX_ROWS = 500;
     private static final int MAX_ZIP_ENTRIES = 200;
     private static final long MAX_UNCOMPRESSED_BYTES = 48L * 1024 * 1024;
     private static final String TEMPLATE_NAME = "在售商品-导入模板";
     private static final String LEGACY_SHEET = "在售商品";
-    private static final String SAMPLE_LABEL = "（示例行，导入前请删除）";
-    private static final List<String> TEMPLATE_COLUMNS = List.of(
+    static final String SAMPLE_LABEL = "（示例行，导入前请删除）";
+    static final List<String> TEMPLATE_COLUMNS = List.of(
             "商品名称", "品类", "售卖价格", "成本价", "单位", "供应商名称", "库存", "累计销量", "商品状态", "发布状态");
     private static final List<Object> SAMPLE = List.of(
             SAMPLE_LABEL, "台呢 / 台布", 1280, 680, "卷", "瑞森纺织", 4, 307, "在售", true);
-    private static final List<Integer> COLUMN_WIDTH = List.of(30, 16, 13, 13, 9, 17, 10, 13, 14, 14);
+    private static final List<Integer> COLUMN_WIDTH = List.of(24, 12, 10, 9, 7, 13, 7, 10, 10, 10);
     private static final List<String> LEGACY_COLUMNS =
             List.of("SKU编码", "售卖单位", "箱规", "商品描述", "图片对象键", "货架状态", "当前版本");
 
     byte[] template() {
         try (var book = new HSSFWorkbook(); var output = new ByteArrayOutputStream()) {
-            short background = HSSFColor.HSSFColorPredefined.LAVENDER.getIndex();
-            short foreground = HSSFColor.HSSFColorPredefined.INDIGO.getIndex();
-            var palette = book.getCustomPalette();
-            palette.setColorAtIndex(background, (byte) 0xef, (byte) 0xe9, (byte) 0xff);
-            palette.setColorAtIndex(foreground, (byte) 0x3b, (byte) 0x2a, (byte) 0x6b);
-            var headerStyle = book.createCellStyle();
-            var font = book.createFont();
-            font.setBold(true);
-            font.setColor(foreground);
-            headerStyle.setFont(font);
-            headerStyle.setFillForegroundColor(background);
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
             var rowStyle = book.createCellStyle();
             rowStyle.setBorderTop(BorderStyle.THIN);
             rowStyle.setBorderBottom(BorderStyle.THIN);
             rowStyle.setBorderLeft(BorderStyle.THIN);
             rowStyle.setBorderRight(BorderStyle.THIN);
-            headerStyle.setBorderTop(BorderStyle.THIN);
-            headerStyle.setBorderBottom(BorderStyle.THIN);
-            headerStyle.setBorderLeft(BorderStyle.THIN);
-            headerStyle.setBorderRight(BorderStyle.THIN);
+            rowStyle.setVerticalAlignment(VerticalAlignment.CENTER);
+            var headerStyle = book.createCellStyle();
+            headerStyle.cloneStyleFrom(rowStyle);
+            headerStyle.setAlignment(HorizontalAlignment.CENTER);
+            var font = book.createFont();
+            font.setBold(true);
+            headerStyle.setFont(font);
+
+            // 整列只设置文本格式以保留编码前导零，边框仅应用于表头和示例行。
+            var textColumn = book.createCellStyle();
+            textColumn.setDataFormat(book.createDataFormat().getFormat("@"));
             var nameStyle = book.createCellStyle();
             nameStyle.cloneStyleFrom(rowStyle);
-            nameStyle.setDataFormat(book.createDataFormat().getFormat("@"));
+            nameStyle.setDataFormat(textColumn.getDataFormat());
 
             var sheet = book.createSheet(TEMPLATE_NAME);
             var header = sheet.createRow(0);
-            header.setHeightInPoints(24);
             var example = sheet.createRow(1);
-            sheet.setDefaultColumnStyle(0, nameStyle);
+            sheet.setDefaultColumnStyle(0, textColumn);
             for (int column = 0; column < TEMPLATE_COLUMNS.size(); column++) {
                 var title = header.createCell(column, CellType.STRING);
                 title.setCellValue(TEMPLATE_COLUMNS.get(column));
@@ -102,8 +96,8 @@ final class ListingWorkbook {
         }
     }
 
-    List<ListingWorkbookRow> read(byte[] file) {
-        try (var workbook = open(file)) {
+    List<ListingWorkbookRow> read(String filename, byte[] file) {
+        try (var workbook = open(filename, file)) {
             var sheet = workbook.getSheet(TEMPLATE_NAME);
             if (sheet == null) {
                 sheet = workbook.getSheet(LEGACY_SHEET);
@@ -148,15 +142,17 @@ final class ListingWorkbook {
         }
     }
 
-    private static Workbook open(byte[] file) throws IOException {
-        return switch (FileMagic.valueOf(file)) {
-            case OOXML -> {
-                verifyArchive(file);
-                yield new XSSFWorkbook(new ByteArrayInputStream(file));
-            }
-            case OLE2 -> openXls(file);
-            default -> throw invalidTemplate();
-        };
+    private static Workbook open(String filename, byte[] file) throws IOException {
+        // 浏览器的 MIME 类型不稳定，文件签名和扩展名须同时匹配，避免把改名文件按其他格式处理。
+        FileMagic format = FileMagic.valueOf(file);
+        if (format == FileMagic.OOXML && filename.endsWith(".xlsx")) {
+            verifyArchive(file);
+            return new XSSFWorkbook(new ByteArrayInputStream(file));
+        }
+        if (format == FileMagic.OLE2 && filename.endsWith(".xls")) {
+            return openXls(file);
+        }
+        throw invalidTemplate();
     }
 
     private static Workbook openXls(byte[] file) throws IOException {
@@ -235,23 +231,26 @@ final class ListingWorkbook {
     }
 
     private static String productReference(Row row) {
-        String reference = text(row, 0, "商品名称或 SKU 编码");
+        Cell publication = row.getCell(9);
+        String published = blank(publication) ? "" : publication.getCellType() == CellType.BOOLEAN
+                ? Boolean.toString(publication.getBooleanCellValue())
+                : text(row, 9, "发布状态");
+        return productReference(text(row, 0, "商品名称或 SKU 编码"), text(row, 8, "商品状态"), published);
+    }
+
+    // 十列模板仅登记待发布的商品，Excel 和 CSV 共用校验，防止通过转换文件格式绕过发布条件。
+    static String productReference(String reference, String status, String published) {
         if (reference.isEmpty() || reference.length() > 160) {
             throw BizException.badRequest("商品名称须填写商品主档准确名称或 SKU 编码");
         }
-        String status = text(row, 8, "商品状态").toUpperCase(Locale.ROOT);
-        switch (status) {
+        switch (status.toUpperCase(Locale.ROOT)) {
             case "", "PENDING", "待发布" -> {
             }
             case "ON_SALE", "在售" -> throw publishAfterImport();
             case "OFF_SHELF", "停售" -> throw BizException.badRequest("新模板只能登记待发布货架，请在在售清单中办理停售");
             default -> throw BizException.badRequest("商品状态留空或填写「待发布」");
         }
-        Cell publication = row.getCell(9);
-        String published = blank(publication) ? "" : publication.getCellType() == CellType.BOOLEAN
-                ? Boolean.toString(publication.getBooleanCellValue())
-                : text(row, 9, "发布状态").toLowerCase(Locale.ROOT);
-        return switch (published) {
+        return switch (published.toLowerCase(Locale.ROOT)) {
             case "", "否", "false", "待发布", "未发布" -> reference;
             case "是", "true", "已发布" -> throw publishAfterImport();
             default -> throw BizException.badRequest("发布状态留空或填写「否」「false」");
@@ -346,6 +345,6 @@ final class ListingWorkbook {
     }
 
     private static BizException invalidTemplate() {
-        return BizException.badRequest("请上传按在售商品模板填写的有效 XLS 或 XLSX 工作簿");
+        return BizException.badRequest("请上传按在售商品模板填写的有效 XLSX、XLS 或 CSV 文件");
     }
 }

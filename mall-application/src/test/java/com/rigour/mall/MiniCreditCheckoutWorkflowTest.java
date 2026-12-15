@@ -1,0 +1,310 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/** 通过真实 HTTP 验证俱乐部审批、采购单扣减、额度预占和建单待签约。 */
+@Testcontainers
+@ActiveProfiles("local")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class MiniCreditCheckoutWorkflowTest {
+    @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
+    @Container static final GenericContainer<?> redis = new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
+    private static final String ORDERS = "/api/mini/v1/trade/orders";
+    private static final String PASSWORD = UUID.randomUUID().toString();
+    private static final long BUYER = 39701L;
+    private static final String OWNER_PHONE = "13800000062";
+    private static final String OFFER = "SAL-1780000000201";
+    private static final String ORDER_KEY = "qa-credit-submit";
+
+    @DynamicPropertySource
+    static void configure(DynamicPropertyRegistry p) {
+        p.add("spring.datasource.url", mysql::getJdbcUrl);
+        p.add("spring.datasource.username", mysql::getUsername);
+        p.add("spring.datasource.password", mysql::getPassword);
+        p.add("spring.data.redis.host", redis::getHost);
+        p.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        p.add("spring.flyway.enabled", () -> "true");
+        p.add("mall.dev.username", () -> "qa-credit-checkout");
+        p.add("mall.dev.password", () -> PASSWORD);
+    }
+
+    @LocalServerPort int port;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper json;
+    @Autowired StringRedisTemplate tokens;
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    @Test
+    void bindsOnlyValidApprovalAndRollsBackCreditAndCartUntilOrderIsCreated() throws Exception {
+        seed();
+        String token = issueMiniToken();
+        var checkout = Map.of("addressId", "39713", "settlementMode", "CREDIT", "termCode", "QA-NET30",
+                "source", "CART", "items", List.of(Map.of("offerId", OFFER, "skuCode", "QA-CREDIT-SKU", "quantity", 2)));
+        var explicit = new LinkedHashMap<>(checkout);
+        explicit.put("clubId", "39710");
+        String subjects = "/api/mini/v1/trade/order-club-options";
+        String addresses = "/api/mini/v1/trade/order-address-options";
+        get(401, subjects, null);
+        var one = get(200, subjects, token);
+        assertThat(one.get("items").size()).isEqualTo(1);
+        assertThat(one.get("defaultClubId").asString()).isEqualTo("39710");
+        assertThat(one.get("choiceRequired").asBoolean()).isFalse();
+        var selectedAddresses = get(200, addresses, token);
+        assertThat(selectedAddresses.get("clubId").asString()).isEqualTo("39710");
+        assertThat(selectedAddresses.at("/items/0/addressId").asString()).isEqualTo("39713");
+        assertThat(selectedAddresses.at("/items/0/receiverPhone").asString()).isEqualTo("138****0063");
+        get(404, addresses + "?clubId=39799", token);
+
+        post(409, ORDERS + "/quote", checkout, token, null);
+        jdbc.update("UPDATE credit_payment_term_option SET contract_template_code='QA-CREDIT-TEMPLATE' WHERE id=39751");
+        jdbc.update("INSERT INTO customer_club (id,club_code,name) VALUES (39760,'QA-SECOND-CREDIT-CLUB','验收第二俱乐部')");
+        jdbc.update("""
+                INSERT INTO customer_club_purchase_role (id,club_id,user_id,role_type,member_name,member_phone,effective_at)
+                VALUES (39761,39760,39701,'MANAGER','测试采购员','13800000061',UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
+                """);
+        var two = get(200, subjects, token);
+        assertThat(two.get("items").size()).isEqualTo(2);
+        assertThat(two.get("defaultClubId").isNull()).isTrue();
+        assertThat(two.get("choiceRequired").asBoolean()).isTrue();
+        get(400, addresses, token);
+        post(400, ORDERS + "/quote", checkout, token, null);
+        assertThat(post(200, ORDERS + "/quote", explicit, token, null).get("clubId").asString()).isEqualTo("39710");
+        post(404, ORDERS + "/quote", Map.of("addressId", "39713", "clubId", "39799", "settlementMode", "CREDIT",
+                "termCode", "QA-NET30", "items", checkout.get("items")), token, null);
+        jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE id=39761");
+        var quote = post(200, ORDERS + "/quote", checkout, token, null);
+        assertThat(quote.get("clubId").asString()).isEqualTo("39710");
+        assertThat(quote.get("approvalRequired").asBoolean()).isTrue();
+        assertThat(quote.get("creditTermDays").asInt()).isEqualTo(30);
+        assertThat(new BigDecimal(quote.get("payableAmount").asString())).isEqualByComparingTo("40.00");
+        assertThat(count("SELECT COUNT(*) FROM trade_order_submission")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
+
+        String quoteToken = quote.get("quoteToken").asString();
+        var submission = new LinkedHashMap<>(checkout);
+        submission.put("quoteToken", quoteToken);
+        // 提交时必须重查成员资格。区分资格未生效和已具资格但未完成负责人验证。
+        jdbc.update("UPDATE customer_club_purchase_role SET effective_at=UTC_TIMESTAMP(6) + INTERVAL 1 DAY WHERE id=39711");
+        var notEffective = post(403, ORDERS, submission, token, ORDER_KEY);
+        assertThat(notEffective.get("code").asString()).isEqualTo("FORBIDDEN");
+        assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM trade_order_submission")).isZero();
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
+        jdbc.update("UPDATE customer_club_purchase_role SET effective_at=UTC_TIMESTAMP(6) - INTERVAL 1 DAY WHERE id=39711");
+        var missingApproval = post(403, ORDERS, submission, token, ORDER_KEY);
+        assertThat(missingApproval.get("code").asString())
+                .as("有效采购人缺少负责人验证，响应详情 %s，追踪号 %s", missingApproval.path("detail"), missingApproval.path("traceId"))
+                .isEqualTo("ORDER_APPROVAL_TOKEN_INVALID");
+
+        String approval = UUID.randomUUID().toString();
+        seedApproval(quoteToken, approval);
+        submission.put("approvalToken", approval);
+        assertThat(post(403, ORDERS, submission, token, ORDER_KEY).get("code").asString())
+                .isEqualTo("ORDER_APPROVAL_TOKEN_INVALID");
+        jdbc.update("UPDATE trade_club_order_verification SET expires_at=UTC_TIMESTAMP(6) + INTERVAL 30 MINUTE WHERE id=39754");
+
+        jdbc.update("UPDATE trade_cart_item SET quantity=1 WHERE id=39745");
+        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertNoCommittedOrder();
+        assertThat(cartQuantity()).isEqualTo(1);
+
+        jdbc.update("UPDATE trade_cart_item SET quantity=3 WHERE id=39745");
+        jdbc.update("UPDATE credit_account SET used_amount=120.00 WHERE id=39752");
+        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertNoCommittedOrder();
+        assertThat(cartQuantity()).isEqualTo(3);
+        assertThat(usedCredit()).isEqualByComparingTo("120.00");
+
+        jdbc.update("UPDATE credit_account SET used_amount=10.00 WHERE id=39752");
+        var created = post(201, ORDERS, submission, token, ORDER_KEY);
+        assertThat(created.get("displayStatus").asString()).isEqualTo("PENDING_AUTHORIZATION");
+        assertThat(created.get("paymentStatus").asString()).isEqualTo("UNPAID");
+        assertThat(created.get("settlementAuthorizationStatus").asString()).isEqualTo("PENDING");
+        assertThat(created.get("nextAction").asString()).isEqualTo("SIGN_CONTRACT");
+        assertThat(created.at("/orderStatus").isNull()).isTrue();
+        assertThat(created.at("/paymentDeadlineAt").isNull()).isTrue();
+        assertThat(post(200, ORDERS, submission, token, ORDER_KEY)).isEqualTo(created);
+        var confirmedClub = new LinkedHashMap<>(submission);
+        confirmedClub.put("clubId", "39710");
+        jdbc.update("UPDATE customer_club_purchase_role SET status='REVOKED', revoked_at=UTC_TIMESTAMP(6) WHERE id=39711");
+        assertThat(post(200, ORDERS, confirmedClub, token, ORDER_KEY)).isEqualTo(created);
+        assertThat(post(200, ORDERS, submission, token, ORDER_KEY)).isEqualTo(created);
+        assertThat(get(200, subjects, token).get("items").isEmpty()).isTrue();
+        post(403, ORDERS + "/quote", checkout, token, null);
+        post(409, ORDERS, submission, token, "qa-credit-new-key");
+
+        String orderNo = created.get("orderNo").asString();
+        long orderId = jdbc.queryForObject("SELECT id FROM trade_order WHERE order_no=?", Long.class, orderNo);
+        assertThat(orderNo).isEqualTo("DD" + orderId);
+        assertThat(created.get("contractNo").asString()).isEqualTo("HT" + orderId);
+        assertThat(count("SELECT COUNT(*) FROM trade_order")).isEqualTo(1);
+        assertThat(count("""
+                SELECT COUNT(*) FROM trade_order o
+                JOIN identity_user u ON u.user_no=o.user_no AND u.id=o.user_id
+                JOIN customer_club c ON c.club_code=o.club_code AND c.id=o.club_id
+                JOIN trade_club_order_verification v ON v.order_no=o.order_no AND v.buyer_no=u.user_no AND v.club_code=c.club_code
+                JOIN contract_order_agreement a ON a.order_no=o.order_no AND a.club_code=c.club_code
+                JOIN contract_template_version t ON t.template_code=a.template_code AND t.version_no=a.template_version_no
+                JOIN credit_reservation r ON r.order_no=o.order_no
+                JOIN credit_movement m ON m.order_no=o.order_no
+                WHERE a.signer_user_no IS NULL AND a.template_version_id=t.id
+                """)).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM credit_movement")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM contract_order_agreement")).isEqualTo(1);
+        assertThat(usedCredit()).isEqualByComparingTo("50.00");
+        assertThat(cartQuantity()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT order_id FROM trade_club_order_verification WHERE id=39754", Long.class))
+                .isEqualTo(orderId);
+        assertThat(jdbc.queryForObject("SELECT reserved_amount FROM credit_reservation WHERE order_id=? AND status='RESERVED'",
+                BigDecimal.class, orderId)).isEqualByComparingTo("40.00");
+        assertThat(jdbc.queryForObject("SELECT after_used_amount FROM credit_movement WHERE biz_type='RESERVE' AND biz_no=?",
+                BigDecimal.class, orderNo)).isEqualByComparingTo("50.00");
+        assertThat(jdbc.queryForObject("SELECT status FROM contract_order_agreement WHERE order_id=?", String.class, orderId))
+                .isEqualTo("PENDING_SIGN");
+        var createdAt = jdbc.queryForObject("SELECT created_at FROM trade_order WHERE id=?", LocalDateTime.class, orderId);
+        var dueDate = jdbc.queryForObject("SELECT due_date FROM contract_order_agreement WHERE order_id=?", LocalDate.class, orderId);
+        assertThat(dueDate).isEqualTo(createdAt.atOffset(ZoneOffset.UTC)
+                .atZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate().plusDays(30));
+    }
+
+    private String issueMiniToken() {
+        byte[] opaque = new byte[32];
+        new SecureRandom().nextBytes(opaque);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(opaque);
+        tokens.opsForValue().set("rigour:mall:auth:mini:token:" + token, BUYER + "|1", Duration.ofMinutes(20));
+        return token;
+    }
+
+    private JsonNode get(int expected, String path, String token) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(20));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        var response = http.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as("HTTP trace %s", response.headers().firstValue("X-Trace-Id")).isEqualTo(expected);
+        return json.readTree(response.body());
+    }
+
+    private JsonNode post(int expected, String path, Map<String, ?> body, String token, String key) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(20)).header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        if (key != null) {
+            request.header("Idempotency-Key", key);
+        }
+        var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as("HTTP trace %s", response.headers().firstValue("X-Trace-Id")).isEqualTo(expected);
+        return json.readTree(response.body());
+    }
+
+    private void assertNoCommittedOrder() {
+        assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM contract_order_agreement")).isZero();
+        assertThat(jdbc.queryForObject("SELECT order_id FROM trade_club_order_verification WHERE id=39754", Long.class)).isNull();
+    }
+
+    private long count(String sql) {
+        return jdbc.queryForObject(sql, Long.class);
+    }
+
+    private BigDecimal usedCredit() {
+        return jdbc.queryForObject("SELECT used_amount FROM credit_account WHERE id=39752", BigDecimal.class);
+    }
+
+    private int cartQuantity() {
+        return jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39745", Integer.class);
+    }
+
+    private void seedApproval(String quoteToken, String approvalToken) throws Exception {
+        var sha256 = MessageDigest.getInstance("SHA-256");
+        var hex = HexFormat.of();
+        jdbc.update("""
+                INSERT INTO trade_club_order_verification
+                    (id,club_id,target_phone,challenge_no,code_hash,status,verified_at,expires_at,
+                     buyer_id,checkout_token_hash,approval_token_hash)
+                VALUES (39754,39710,?,'QA-CREDIT-CHALLENGE','only-test-fixture','VERIFIED',
+                        UTC_TIMESTAMP(6) - INTERVAL 5 MINUTE,UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE,39701,?,?)
+                """, OWNER_PHONE, hex.formatHex(sha256.digest(quoteToken.getBytes(StandardCharsets.UTF_8))),
+                hex.formatHex(sha256.digest(approvalToken.getBytes(StandardCharsets.UTF_8))));
+    }
+
+    private void seed() {
+        jdbc.update("""
+                INSERT INTO identity_user (id,user_no,display_name,verified_phone,phone_verified_at)
+                VALUES (39701,'QA-CREDIT-BUYER','测试采购员','13800000061',UTC_TIMESTAMP(6)),
+                       (39702,'QA-CREDIT-OWNER','测试负责人',?,UTC_TIMESTAMP(6))
+                """, OWNER_PHONE);
+        jdbc.update("INSERT INTO customer_club (id,club_code,name) VALUES (39710,'QA-CREDIT-CLUB','验收台球俱乐部')");
+        jdbc.update("""
+                INSERT INTO customer_club_purchase_role (id,club_id,user_id,role_type,member_name,member_phone,effective_at)
+                VALUES (39711,39710,39701,'MANAGER','测试采购员','13800000061',UTC_TIMESTAMP(6) - INTERVAL 1 DAY),
+                       (39712,39710,39702,'OWNER','测试负责人',?,UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
+                """, OWNER_PHONE);
+        jdbc.update("""
+                INSERT INTO customer_club_address
+                    (id,club_id,receiver_name,receiver_phone,province_code,city_code,district_code,detail_address)
+                VALUES (39713,39710,'测试收货人','13800000063','410000','410300','410311','俱乐部测试地址')
+                """);
+        jdbc.update("INSERT INTO catalog_category (id,code,name) VALUES (39720,'QA-CREDIT-CAT','测试台球耗材')");
+        jdbc.update("""
+                INSERT INTO catalog_spu (id,code,name,category_id,master_status)
+                VALUES (39721,'QA-CREDIT-SPU','测试止滑巧粉',39720,'ACTIVE')
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_sku (id,spu_id,sku_code,spec_summary,base_price,pieces_per_box,sale_uom,min_sale_qty)
+                VALUES (39731,39721,'QA-CREDIT-SKU','绿色单粒',20.00,1,'PIECE',1)
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_listing
+                    (id,sale_product_no,channel_code,sku_id,spu_id,product_code,sku_code,display_title,sale_price,
+                     status,sale_unit_mode,box_qty,case_pack_qty,description,first_published_at,published_at)
+                VALUES (39741,?,'MINI_PROGRAM',39731,39721,'QA-CREDIT-SPU','QA-CREDIT-SKU',
+                        '测试止滑巧粉',20.00,'ON_SALE','SINGLE',1,1,'测试单个售卖',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
+                """, OFFER);
+        jdbc.update("INSERT INTO trade_cart_item (id,user_id,club_id,listing_id,sku_id,quantity) VALUES (39745,39701,39710,39741,39731,3)");
+        jdbc.update("INSERT INTO credit_payment_term_option (id,term_code,term_name,credit_days) VALUES (39751,'QA-NET30','测试30天账期',30)");
+        jdbc.update("INSERT INTO credit_account (id,club_id,credit_limit,used_amount,frozen_amount) VALUES (39752,39710,150,10,20)");
+        jdbc.update("""
+                INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status,activated_at)
+                VALUES (39753,'QA-CREDIT-TEMPLATE',1,'验收账期合同','<p>验收合同</p>','ACTIVE',UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
+                """);
+    }
+}

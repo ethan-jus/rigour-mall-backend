@@ -42,6 +42,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/admin/v1/supply")
 @ApiResponse(responseCode = "403", description = "缺少办理权限")
 class SupplyController {
+    @Schema(name = "SupplyProduct", description = "备货选品规格，与小程序在售商品分开描述")
     record Product(String id, String skuCode, String productCode, String productName, String categoryName,
                    String specSummary, int packQty, @Schema(description = "当前在售标价，元，未发布为空") BigDecimal salePrice,
                    String imageKey, String unitName, String supplierName) {

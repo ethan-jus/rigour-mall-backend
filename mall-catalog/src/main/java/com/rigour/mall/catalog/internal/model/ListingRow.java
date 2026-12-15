@@ -25,14 +25,14 @@ import java.time.LocalDateTime;
  * @param minSaleQty SKU 最小起订数量，来自 catalog_sku.min_sale_qty。
  * @param status 来自 catalog_listing.status 的当前货架状态。
  * @param description 来自货架表的当前商品描述。
- * @param version 来自 catalog_listing.revision 的货架乐观锁版本。
+ * @param version 来自 catalog_listing.version 的货架乐观锁版本。
  * @param skuVersion SKU 当前版本，用于生成目录版本。
  * @param spuVersion 商品主档当前版本，用于生成目录版本。
  * @param categoryVersion 所属品类当前版本，用于生成目录版本。
  * @param firstPublishedAt 首次成功发布时间，UTC 时间，可为空。
  * @param publishedAt 最近一次成功发布时间，UTC 时间，可为空。
  * @param offShelfAt 最近一次停售时间，UTC 时间，无记录时为空。
- * @param updatedAt 货架最近更新时间，来自 catalog_listing.updated_time，按 UTC 存储。
+ * @param updatedAt 货架最近更新时间，来自 catalog_listing.updated_at，按 UTC 存储。
  */
 public record ListingRow(
         long id, String saleProductNo, String productCode, String skuCode, String productName,

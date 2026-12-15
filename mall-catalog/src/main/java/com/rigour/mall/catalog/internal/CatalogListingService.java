@@ -33,6 +33,7 @@ import com.rigour.mall.catalog.internal.model.SkuRow;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.foundation.PublicImageUrls;
 import com.rigour.mall.foundation.PageResponse;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
@@ -67,11 +68,14 @@ class CatalogListingService implements ListingCatalog {
     private static final Pattern FILE_KEY = Pattern.compile("[\\p{L}\\p{N}_-][\\p{L}\\p{N}._/-]{0,511}");
 
     private final CatalogListingMapper mapper;
+    private final PublicImageUrls imageUrls;
     private final IdGenerator idGenerator;
     private final CatalogBusinessSequences sequences;
 
-    CatalogListingService(CatalogListingMapper mapper, IdGenerator idGenerator, CatalogBusinessSequences sequences) {
+    CatalogListingService(CatalogListingMapper mapper, IdGenerator idGenerator, CatalogBusinessSequences sequences,
+                          PublicImageUrls imageUrls) {
         this.mapper = mapper;
+        this.imageUrls = imageUrls;
         this.idGenerator = idGenerator;
         this.sequences = sequences;
     }
@@ -80,7 +84,7 @@ class CatalogListingService implements ListingCatalog {
     @Transactional(readOnly = true)
     public ListingPage list(Filters filters, Actions actions) {
         var query = new Filters(clean(filters.productName()), clean(filters.categoryCode()), filters.status(),
-                filters.supplierId(), filters.page(), filters.size());
+                clean(filters.supplierCode()), filters.supplierId(), filters.page(), filters.size());
         List<ListingRow> rows = mapper.list(query, offset(query.page(), query.size()));
         Map<String, List<ImageRow>> images = imagesFor(rows);
         List<Listing> listings = rows.stream()
@@ -138,7 +142,7 @@ class CatalogListingService implements ListingCatalog {
     @Transactional
     public Mutation<Saved> update(long staffId, String saleProductNo, long version, Edit input, boolean mayChangeStatus,
                                   String requestKey, Consumer<String> verifyNewImageKey) {
-        Edit edit = normalize(input);
+        Edit edit = normalize(input, true);
         RequestRow request = reserveForNumber(staffId, "UPDATE", requestKey, saleProductNo,
                 number -> digest(body(edit, number, Long.toString(version), edit.productCode(),
                         edit.skuCode(), Objects.toString(edit.status(), ""))));
@@ -155,10 +159,22 @@ class CatalogListingService implements ListingCatalog {
         }
         var currentImageKeys = mapper.images(List.of(row.saleProductNo())).stream()
                 .map(ImageRow::fileKey).collect(Collectors.toSet());
+        if (edit.imageFileKeys().isEmpty()) {
+            validateEmptyImages(row, target, !currentImageKeys.isEmpty());
+        }
         edit.imageFileKeys().stream().filter(key -> !currentImageKeys.contains(key)).forEach(verifyNewImageKey);
         row = updateListing(staffId, row, edit, target);
         complete(staffId, "UPDATE", requestKey, row);
         return new Mutation<>(new Saved(row.saleProductNo(), row.version()), false);
+    }
+
+    // 页面和导入均只允许未发布过的无图草稿继续留空，防止覆盖时清空原图或绕过发布校验。
+    private static void validateEmptyImages(ListingRow row, ListingStatus target, boolean hasImages) {
+        boolean emptyDraft = row.status() == ListingStatus.PENDING && row.firstPublishedAt() == null && target == null;
+        boolean stopping = row.status() == ListingStatus.ON_SALE && target == ListingStatus.OFF_SHELF;
+        if (hasImages || !(emptyDraft || stopping)) {
+            throw BizException.badRequest("发布或编辑已有图片的商品须保留至少一张效果图");
+        }
     }
 
     private ListingRow updateListing(long staffId, ListingRow row, Edit edit, ListingStatus target) {
@@ -255,19 +271,23 @@ class CatalogListingService implements ListingCatalog {
     public ListingImportRowAction importRow(long staffId, ListingImportDraft draft, ListingImportMode mode,
                                             ListingDuplicateStrategy duplicateStrategy, boolean publishAllowed,
                                             long listingNumber) {
+        ListingRow existing = mapper.listingBySku(clean(draft.skuCode()));
+        if (existing != null && (mode == ListingImportMode.CREATE_ONLY
+                || duplicateStrategy == ListingDuplicateStrategy.SKIP)) {
+            return ListingImportRowAction.SKIPPED;
+        }
         Edit edit = normalize(new Edit(null, draft.skuCode(), draft.saleUnitMode(), draft.boxQty(),
-                draft.casePackQty(), draft.status(), draft.description(), draft.imageFileKeys()));
-        ListingRow existing = mapper.listingBySku(edit.skuCode());
+                draft.casePackQty(), draft.status(), draft.description(), draft.imageFileKeys()), existing != null);
         if (existing != null) {
-            if (mode == ListingImportMode.CREATE_ONLY || duplicateStrategy == ListingDuplicateStrategy.SKIP) {
-                return ListingImportRowAction.SKIPPED;
-            }
             if (draft.version() == null || draft.version() < 1) {
                 throw BizException.badRequest("覆盖已有货架时须填写其当前版本");
             }
             ListingRow locked = requireVersion(existing.saleProductNo(), draft.version());
             if (edit.status() != null && edit.status() != locked.status()) {
                 throw BizException.stateConflict("导入覆盖不变更货架状态，请在页面发布、取消发布或停售");
+            }
+            if (edit.imageFileKeys().isEmpty()) {
+                validateEmptyImages(locked, null, !mapper.images(List.of(locked.saleProductNo())).isEmpty());
             }
             updateListing(staffId, locked,
                     new Edit(null, existing.skuCode(), edit.saleUnitMode(), edit.boxQty(), edit.casePackQty(), edit.status(),
@@ -355,7 +375,7 @@ class CatalogListingService implements ListingCatalog {
             Offer offer = offer(row);
             return new Product(row.saleProductNo(), row.productCode(), row.productName(), row.categoryCode(),
                     row.categoryName(), offer.listPrice(), cover(images.getOrDefault(row.saleProductNo(), List.of())),
-                    true, offer);
+                    offer.buyable(), offer);
         }).toList();
         return PageResponse.of(products, mapper.countPublishedProducts(query), query.page(), query.size());
     }
@@ -368,7 +388,7 @@ class CatalogListingService implements ListingCatalog {
         return new ProductDetail(row.saleProductNo(), row.productCode(), row.productName(), row.categoryCode(),
                 row.categoryName(), offer.listPrice(), row.description(),
                 mapper.images(List.of(row.saleProductNo())).stream().map(CatalogListingService::image).toList(),
-                List.of(offer), true);
+                List.of(offer), offer.buyable());
     }
 
     private void checkTransition(ListingRow row, ListingStatus target, boolean replacingImages) {
@@ -422,8 +442,8 @@ class CatalogListingService implements ListingCatalog {
         }
         var images = new ArrayList<ImageRow>(keys.size());
         for (int order = 0; order < keys.size(); order++) {
-            images.add(new ImageRow(idGenerator.nextId(), id, saleProductNo, keys.get(order), order,
-                    order == 0, staffId));
+            images.add(new ImageRow(idGenerator.nextId(), id, saleProductNo, keys.get(order),
+                    imageUrls.publicImageUrl(keys.get(order)).orElse(""), order, order == 0, staffId));
         }
         mapper.insertImages(images);
     }
@@ -487,7 +507,7 @@ class CatalogListingService implements ListingCatalog {
         String catalogVersion =
                 row.version() + "." + row.skuVersion() + "." + row.spuVersion() + "." + row.categoryVersion();
         return new Offer(row.saleProductNo(), row.skuCode(), row.spec(), row.baseUnit(), row.saleUnitMode(),
-                packQty, row.minSaleQty(), price, catalogVersion, true);
+                packQty, row.minSaleQty(), price, catalogVersion, price.signum() > 0);
     }
 
     private static long offset(int page, int size) {
@@ -511,6 +531,10 @@ class CatalogListingService implements ListingCatalog {
     }
 
     private static Edit normalize(Edit value) {
+        return normalize(value, false);
+    }
+
+    private static Edit normalize(Edit value, boolean editing) {
         if (value.saleUnitMode() == null || value.boxQty() < 1
                 || (value.saleUnitMode() == SaleUnitMode.SINGLE && value.boxQty() != 1)) {
             throw BizException.badRequest("售卖单位换算量无效，按件销售时每个售卖单位须折合 1 件");
@@ -520,7 +544,8 @@ class CatalogListingService implements ListingCatalog {
                 || (value.saleUnitMode() == SaleUnitMode.CASE && casePackQty != value.boxQty()))) {
             throw BizException.badRequest("整箱数量须为正整数，按箱销售时须与售卖单位换算量一致");
         }
-        if (value.imageFileKeys() == null || value.imageFileKeys().isEmpty() || value.imageFileKeys().size() > 10) {
+        if (value.imageFileKeys() == null || (!editing && value.imageFileKeys().isEmpty())
+                || value.imageFileKeys().size() > 10) {
             throw BizException.badRequest("请填写 1 至 10 个在售商品图片文件键");
         }
         List<String> keys = value.imageFileKeys().stream().map(CatalogListingService::clean).toList();

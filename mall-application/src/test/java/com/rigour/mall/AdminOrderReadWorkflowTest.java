@@ -170,6 +170,16 @@ class AdminOrderReadWorkflowTest {
         assertOrderNumber(api.at("/components/schemas/OrderListRow/properties/orderNo/example"), NEW_ORDER_NO);
         assertOrderNumber(api.at("/components/schemas/OrderOverview/properties/orderNo/example"), NEW_ORDER_NO);
 
+        // 编号存在时按编号查，历史 ID 相同也不能读到错号的会员、俱乐部、收货人或其他订单的应收。
+        jdbc.update("UPDATE trade_order SET user_no='UNKNOWN-USER',club_code='UNKNOWN-CLUB' WHERE id=36203");
+        jdbc.update("UPDATE trade_order_address_snapshot SET order_no='UNKNOWN-ORDER' WHERE order_id=36203");
+        jdbc.update("UPDATE finance_receivable SET order_no='UNKNOWN-ORDER' WHERE order_id=36203");
+        var unmatched = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token));
+        assertThat(unmatched.at("/buyerAndShipping/buyerName").isNull()).isTrue();
+        assertThat(unmatched.at("/buyerAndShipping/clubName").isNull()).isTrue();
+        assertThat(unmatched.at("/buyerAndShipping/receiverPhone").isNull()).isTrue();
+        assertThat(unmatched.toString()).doesNotContain("QA-REC-PAID");
+
         assertThat(output.getOut()).contains("operation=订单列表", "operation=订单详情", "orderNo=" + NEW_ORDER_NO)
                 .doesNotContain("13800000000", "街道测试门牌", token);
     }
@@ -290,9 +300,9 @@ class AdminOrderReadWorkflowTest {
                 """);
         jdbc.update("""
                 INSERT INTO contract_order_agreement (id,contract_no,order_id,club_id,template_version_id,contract_amount,
-                    credit_days,status,signed_at,signed_pdf_key)
+                    credit_days,status,signed_at,signed_pdf)
                 VALUES (36331,'QA-CONTRACT-ONE',36203,36102,36331,400.50,30,'SIGNED',
-                        '2026-12-15 02:00:00','mall/private/contracts/qa.pdf')
+                        '2026-12-15 02:00:00',JSON_OBJECT('file_key','mall/private/contracts/qa.pdf','url',''))
                 """);
     }
 }

@@ -10,17 +10,21 @@
     <select id="supplierId" resultType="long">
         SELECT id FROM supply_supplier WHERE supplier_code = #{supplierCode} AND deleted = 0
     </select>
+    <sql id="supplierLink">
+        (supplier.supplier_code = p.supplier_code OR (p.supplier_code IS NULL AND supplier.id = p.supplier_id))
+        AND supplier.deleted = 0
+    </sql>
     <select id="suppliersBySku" resultType="com.rigour.mall.usecase.catalog.ListingSkuSupplier">
         SELECT s.sku_code, supplier.name AS supplier_name
         FROM catalog_sku s
-        JOIN catalog_spu p ON p.id = s.spu_id
-        JOIN supply_supplier supplier ON supplier.id = p.supplier_id AND supplier.deleted = 0
+        JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        JOIN supply_supplier supplier ON <include refid="supplierLink"/>
         WHERE s.sku_code IN
         <foreach collection="skuCodes" item="code" open="(" separator="," close=")">#{code}</foreach>
     </select>
     <select id="metrics" resultType="com.rigour.mall.usecase.catalog.ListingOperationalData">
         WITH page_skus AS (
-            SELECT id, sku_code, spu_id FROM catalog_sku WHERE sku_code IN
+            SELECT id, sku_code, product_code, spu_id FROM catalog_sku WHERE sku_code IN
             <foreach collection="skuCodes" item="code" open="(" separator="," close=")">#{code}</foreach>
         ), stock AS (
             SELECT i.sku_id, SUM(i.available_qty) AS available_qty, SUM(i.safety_stock_qty) AS safety_qty
@@ -28,13 +32,20 @@
             JOIN supply_warehouse_inventory i ON i.sku_id = s.id
             JOIN supply_warehouse w ON w.id = i.warehouse_id AND w.status = 'ENABLED'
             GROUP BY i.sku_id
-        ), sales AS (
-            SELECT i.sku_id, SUM(i.ordered_qty) AS total_sales_qty
+        ), sale_lines AS (
+            SELECT s.sku_code, i.order_no, i.order_id, i.ordered_qty
             FROM page_skus s
-            JOIN trade_order_item i ON i.sku_id = s.id
-            JOIN trade_order o ON o.id = i.order_id
-            WHERE o.status IN ('TO_SHIP', 'PARTIAL_SHIPPED', 'SHIPPED', 'COMPLETED')
-            GROUP BY i.sku_id
+            JOIN trade_order_item i ON i.sku_code = s.sku_code AND i.deleted = 0
+            UNION ALL
+            SELECT s.sku_code, i.order_no, i.order_id, i.ordered_qty
+            FROM page_skus s
+            JOIN trade_order_item i ON i.sku_code IS NULL AND i.sku_id = s.id AND i.deleted = 0
+        ), sales AS (
+            SELECT i.sku_code, SUM(i.ordered_qty) AS total_sales_qty
+            FROM sale_lines i
+            JOIN trade_order o ON (o.order_no = i.order_no OR (i.order_no IS NULL AND o.id = i.order_id))
+            WHERE o.deleted = 0 AND o.status IN ('TO_SHIP', 'PARTIAL_SHIPPED', 'SHIPPED', 'COMPLETED')
+            GROUP BY i.sku_code
         )
         SELECT s.sku_code, supplier.supplier_code, supplier.name AS supplier_name,
                (SELECT quote.supply_price FROM supply_supplier_offer quote
@@ -49,9 +60,9 @@
                IF(stock.safety_qty &gt; 0 AND stock.available_qty &lt;= stock.safety_qty, 1, 0) AS stock_warning,
                COALESCE(sales.total_sales_qty, 0) AS total_sales_quantity
         FROM page_skus s
-        JOIN catalog_spu p ON p.id = s.spu_id
-        LEFT JOIN supply_supplier supplier ON supplier.id = p.supplier_id AND supplier.deleted = 0
+        JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        LEFT JOIN supply_supplier supplier ON <include refid="supplierLink"/>
         LEFT JOIN stock ON stock.sku_id = s.id
-        LEFT JOIN sales ON sales.sku_id = s.id
+        LEFT JOIN sales ON sales.sku_code = s.sku_code
     </select>
 </mapper>

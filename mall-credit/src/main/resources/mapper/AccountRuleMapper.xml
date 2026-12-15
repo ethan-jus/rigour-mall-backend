@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.credit.internal.AccountRuleMapper">
+    <select id="policy" resultType="com.rigour.mall.credit.internal.model.AccountPolicyRow">
+        SELECT version,cash_discount,default_club_limit AS account_limit,warn_before_days AS remind_days
+        FROM credit_risk_policy WHERE policy_version='ORDER-WARNING' AND deleted=0 AND status='ACTIVE'
+    </select>
+    <select id="tiers" resultType="com.rigour.mall.credit.internal.model.AccountTierRow">
+        SELECT t.rule_code AS code, t.credit_days AS days, w.tier_no, w.tier_name,
+               CASE WHEN w.tier_no=1 THEN t.credit_days ELSE w.upper_days END AS upper_days, w.color
+        FROM credit_payment_term_option t
+        JOIN credit_warning_tier w ON w.rule_code=t.rule_code AND w.deleted=0
+        WHERE t.rule_code IN ('A','B') AND t.deleted=0
+        ORDER BY t.rule_code,w.tier_no
+    </select>
+    <update id="changePolicy">
+        UPDATE credit_risk_policy
+        SET version=version+1,updated_by=#{actor},cash_discount=#{value.cashDiscount},
+            default_club_limit=#{value.accountLimit},warn_before_days=#{value.remindDays}
+        WHERE policy_version='ORDER-WARNING' AND status='ACTIVE' AND deleted=0 AND version=#{value.version}
+    </update>
+    <update id="changeTerms">
+        UPDATE credit_payment_term_option
+        SET credit_days=CASE rule_code
+            <foreach collection="value.rules" item="r">WHEN #{r.code} THEN #{r.days} </foreach>
+            END,version=version+1,updated_by=#{actor}
+        WHERE deleted=0 AND rule_code IN ('A','B')
+    </update>
+    <update id="changeTiers">
+        UPDATE credit_warning_tier w
+        JOIN (
+            <foreach collection="rows" item="r" separator=" UNION ALL ">
+                SELECT #{r.code} AS code,#{r.tierNo} AS level_no,#{r.tierName} AS label,
+                       #{r.upperDays} AS days,#{r.color} AS color
+            </foreach>
+        ) changes ON changes.code=w.rule_code AND changes.level_no=w.tier_no
+        SET w.tier_name=changes.label,w.upper_days=IF(w.tier_no=1,NULL,changes.days),
+            w.color=changes.color,w.version=w.version+1,w.updated_by=#{actor}
+        WHERE w.deleted=0
+    </update>
+</mapper>

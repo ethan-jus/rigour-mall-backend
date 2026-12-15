@@ -1,7 +1,4 @@
 mall:
   cos:
-    public-file-prefix: ${MALL_COS_PUBLIC_FILE_PREFIX:prod/public}
-    public-bucket:
-      key-prefix: ${MALL_COS_PUBLIC_KEY_PREFIX:prod/catalog/listings}
-    private-bucket:
-      key-prefix: ${MALL_COS_PRIVATE_KEY_PREFIX:prod/mall/private}
+    # 生产环境只能使用部署时注入的两套授权，禁止本地样本键绕过校验。
+    allow-fixture-references: false

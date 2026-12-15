@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.trade.internal.TradeCheckoutOrderMapper">
+    <select id="lockReplay" resultType="com.rigour.mall.trade.internal.model.CheckoutOrderReplayRow">
+        SELECT r.request_hash, o.club_id, o.id AS order_id, o.order_no, p.version_no AS pricing_version,
+               o.pay_mode AS settlement_mode, p.adjusted_amount AS payable_amount,
+               r.original_deadline AS payment_deadline_at, o.credit_term_code AS term_code
+        FROM trade_order_submission r
+        JOIN trade_order o ON o.order_no = r.order_no
+        JOIN trade_order_price_version p ON p.order_no = o.order_no AND p.version_no = 1
+        WHERE r.request_key = #{requestKey} AND o.user_id = #{buyerId}
+        FOR UPDATE OF o
+    </select>
+
+    <select id="lockOrderByQuote" resultType="java.lang.Long">
+        SELECT o.id
+        FROM trade_order_submission r JOIN trade_order o ON o.order_no = r.order_no
+        WHERE r.quote_hash = #{quoteTokenHash} AND o.user_id = #{buyerId}
+        FOR UPDATE OF o
+    </select>
+
+    <insert id="insertSubmission">
+        INSERT INTO trade_order_submission (id, order_no, request_key, request_hash, quote_hash, original_deadline)
+        VALUES (#{id}, #{orderNo}, #{key}, #{hash}, #{quote}, #{deadline})
+    </insert>
+
+    <select id="paymentPolicy" resultType="com.rigour.mall.trade.api.TradePaymentPolicy">
+        SELECT id AS policy_version_id, policy_version, pay_timeout_minutes AS payment_timeout_minutes
+        FROM trade_policy_version
+        WHERE status = 'ACTIVE' AND deleted = 0 AND effective_at &lt;= #{now}
+        ORDER BY effective_at DESC, id DESC
+        LIMIT 1
+    </select>
+
+    <insert id="insertAddress">
+        INSERT INTO trade_order_address_snapshot (
+            id, order_id, order_no, source_address_id, receiver_name, receiver_phone,
+            province_code, city_code, district_code, detail_address, created_at
+        )
+        VALUES (
+            #{id}, #{orderId}, #{orderNo}, #{address.sourceAddressId}, #{address.receiverName}, #{address.receiverPhone},
+            #{address.provinceCode}, #{address.cityCode}, #{address.districtCode}, #{address.detailAddress}, #{createdAt}
+        )
+    </insert>
+
+    <insert id="insertInitialPrice">
+        INSERT INTO trade_order_price_version (
+            id, order_id, order_no, version_no, source_type, original_amount, discount_rate, adjusted_amount, created_at
+        )
+        VALUES (#{id}, #{orderId}, #{orderNo}, 1, 'SYSTEM_QUOTE', #{goodsAmount}, #{discountRate}, #{payableAmount}, #{createdAt})
+    </insert>
+
+    <insert id="insertItems">
+        INSERT INTO trade_order_item (
+            id, order_id, order_no, listing_id, spu_id, sku_id, sale_product_no, product_code, sku_code, spu_name_snapshot,
+            sku_spec_snapshot, sale_unit, sale_quantity, pieces_per_box, ordered_qty, unit_price, sale_unit_price,
+            line_discount_amount, line_payable_amount, catalog_version, cover_file_snapshot, created_at, updated_at
+        )
+        VALUES
+        <foreach collection="items" item="row" separator=",">
+            (#{row.id}, #{orderId}, #{orderNo}, #{row.snapshot.listingId}, #{row.snapshot.spuId}, #{row.snapshot.skuId},
+             #{row.snapshot.saleProductNo}, #{row.snapshot.productCode}, #{row.snapshot.skuCode}, #{row.snapshot.productName},
+             #{row.snapshot.skuSpec}, #{row.snapshot.saleUnit}, #{row.snapshot.saleQuantity}, #{row.snapshot.packQuantity},
+             #{row.snapshot.quantity}, #{row.baseUnitPrice}, #{row.snapshot.unitPrice}, #{row.snapshot.lineDiscountAmount},
+             #{row.snapshot.linePayableAmount}, #{row.snapshot.catalogVersion}, IF(#{row.snapshot.coverFileKey} IS NULL,
+                 NULL, JSON_OBJECT('file_key', #{row.snapshot.coverFileKey}, 'url', #{row.coverUrl})), #{createdAt},
+             #{createdAt})
+        </foreach>
+    </insert>
+
+    <insert id="insertGifts">
+        INSERT INTO trade_order_gift (
+            id, order_id, order_no, promo_rule_id, gift_sku_id, rule_no, sku_code, gift_name_snapshot, planned_qty, created_at, updated_at
+        )
+        VALUES
+        <foreach collection="gifts" item="row" separator=",">
+            (#{row.id}, #{orderId}, #{orderNo}, #{row.snapshot.ruleId}, #{row.snapshot.skuId}, #{row.snapshot.ruleNo},
+             #{row.snapshot.skuCode}, #{row.snapshot.productName}, #{row.snapshot.quantity}, #{createdAt}, #{createdAt})
+        </foreach>
+    </insert>
+
+    <insert id="insertInitialStatus">
+        INSERT INTO trade_order_status_log (id, order_id, order_no, to_status, operator_type, operator_id, occurred_at)
+        VALUES (#{id}, #{orderId}, #{orderNo}, #{status}, 'CUSTOMER', #{buyerId}, #{createdAt})
+    </insert>
+
+    <update id="bindApproval">
+        UPDATE trade_club_order_verification v
+        JOIN trade_order o ON o.id = #{orderId} AND o.user_id = v.buyer_id AND o.club_id = v.club_id
+        SET v.order_id = o.id, v.order_no = o.order_no, v.buyer_no = o.user_no, v.club_code = o.club_code
+        WHERE v.approval_token_hash = #{approvalTokenHash}
+          AND v.checkout_token_hash = #{quoteTokenHash}
+          AND v.buyer_id = #{buyerId} AND v.club_id = #{clubId} AND v.target_phone = #{ownerPhone}
+          AND v.order_id IS NULL AND v.order_no IS NULL AND v.status = 'VERIFIED'
+          AND v.verified_at &lt;= UTC_TIMESTAMP(6) AND v.expires_at &gt; UTC_TIMESTAMP(6)
+    </update>
+
+    <sql id="cartKeys">
+        <foreach collection="items" item="item" open="(" close=")" separator=" UNION ALL ">
+            SELECT #{item.listingId} AS listing_id, #{item.skuId} AS sku_id,
+                   #{item.skuCode} AS sku_code, #{item.saleProductNo} AS sale_product_no, #{item.quantity} AS ordered_qty
+        </foreach>
+    </sql>
+
+    <sql id="cartJoin">
+        JOIN <include refid="cartKeys"/> AS ordered
+          ON (ordered.sku_code = cart.sku_code OR (cart.sku_code IS NULL AND ordered.sku_id = cart.sku_id))
+         AND (ordered.sale_product_no = cart.sale_product_no OR
+              (cart.sale_product_no IS NULL AND ordered.listing_id = cart.listing_id))
+    </sql>
+
+    <sql id="selectedCartScope">
+        cart.user_id = #{buyerId} AND cart.club_id = #{clubId} AND cart.selected = 1 AND cart.deleted = 0
+    </sql>
+
+    <sql id="eligibleCartRows">
+        <include refid="selectedCartScope"/> AND cart.quantity &gt;= ordered.ordered_qty
+    </sql>
+
+    <select id="countEligibleCartRows" resultType="int">
+        SELECT COUNT(*)
+        FROM trade_cart_item AS cart
+        <include refid="cartJoin"/>
+        WHERE <include refid="eligibleCartRows"/>
+    </select>
+
+    <update id="deductCart">
+        UPDATE trade_cart_item AS cart
+        <include refid="cartJoin"/>
+        SET cart.quantity = cart.quantity - ordered.ordered_qty
+        WHERE <include refid="eligibleCartRows"/>
+    </update>
+
+    <delete id="deleteEmptyCartRows">
+        DELETE cart
+        FROM trade_cart_item AS cart
+        <include refid="cartJoin"/>
+        WHERE <include refid="selectedCartScope"/> AND cart.quantity = 0
+    </delete>
+</mapper>

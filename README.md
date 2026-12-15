@@ -40,7 +40,7 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 前端同事可以使用已配置 COS 的共享开发 API。在管理 Web 仓库将 `MALL_API_TARGET` 设为团队的开发后台地址，再启动 `npm run dev`。在售商品页通过 `POST /api/admin/v1/catalog/listing-images` 上传，须用有在售商品新增或编辑权限的员工账号登录。浏览器无需腾讯云密钥。
 
-后端同事在 `local` 环境可直接预览已有的 `dev/catalog/listings/` 商品图。本地上传、下载和删除需要相应目录的开发凭据。如果需要在本地调试签名请求，请使用个人受限的开发凭据，按[图片和附件配置](docs/architecture/在售商品接口实现.md#图片和附件)注入。请勿复制整份服务器环境文件。
+后端同事在 `local` 环境指定开发公桶图片前缀和 HTTPS 交付域名后可预览已有商品图。本地上传、下载和删除需要相应目录的开发凭据。如果需要在本地调试签名请求，请使用个人受限的开发凭据，按[图片和附件配置](docs/architecture/在售商品接口实现.md#图片和附件)注入。请勿复制整份服务器环境文件。
 
 ## 模块与首条可运行链路
 

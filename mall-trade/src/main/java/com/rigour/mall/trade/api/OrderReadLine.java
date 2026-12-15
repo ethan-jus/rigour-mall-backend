@@ -16,6 +16,10 @@ import java.math.BigDecimal;
  * @param acceptedQty 有效签收件数。
  * @param unitPrice 成交单价，人民币元。
  * @param subtotal 成交行应付小计，人民币元。
+ * @param productCode 成交商品编码，历史单或赠品可为空。
+ * @param skuCode 成交规格编码，无快照时回读目录。
+ * @param coverFileKey 成交首图对象键。
+ * @param lineDiscountAmount 本行成交优惠金额（元）。
  * @param itemKind SALE 销售品或 GIFT 赠品。
  */
 public record OrderReadLine(
@@ -30,4 +34,8 @@ public record OrderReadLine(
         int acceptedQty,
         BigDecimal unitPrice,
         BigDecimal subtotal,
-        String itemKind) {}
+        String itemKind,
+        String productCode,
+        String skuCode,
+        String coverFileKey,
+        BigDecimal lineDiscountAmount) {}

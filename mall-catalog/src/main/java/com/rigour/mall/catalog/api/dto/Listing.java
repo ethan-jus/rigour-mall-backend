@@ -28,7 +28,7 @@ import java.util.List;
  * @param description 货架编辑维护的商品描述。
  * @param coverImage 货架的首张展示图。缺少有效图集时返回空值。
  * @param images 货架当前有效的有序图集，无图时返回空列表。
- * @param version 当前货架乐观锁版本，对应库表的 revision，写操作用其校验并发。
+ * @param version 当前货架乐观锁版本，对应库表的 version，写操作用其校验并发。
  * @param firstPublishedAt 首次成功发布时间，UTC 时间，未发布时为空。
  * @param publishedAt 最近一次成功发布时间，UTC 时间，未发布时为空。
  * @param offShelfAt 最近一次停售时间，UTC 时间，无相应记录时为空。

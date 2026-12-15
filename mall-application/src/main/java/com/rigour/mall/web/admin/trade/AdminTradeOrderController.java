@@ -18,6 +18,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDate;
 import java.util.Map;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -88,10 +89,11 @@ public class AdminTradeOrderController {
     @ApiResponse(responseCode = "404", description = "订单或其聚焦售后不存在",
             content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @GetMapping("/{orderNo}")
-    OrderDetail detail(@RequestAttribute Actor actor, HttpServletRequest request,
+    OrderDetail detail(@RequestAttribute Actor actor, HttpServletRequest request, HttpServletResponse response,
             @Parameter(description = "已保存的订单业务编号，支持按原编号查询历史订单", example = "DD126160017817604097")
             @PathVariable String orderNo,
             @Parameter(description = "可选售后焦点，必须属于当前订单") @RequestParam(required = false) String focusAfterSaleNo) {
+        response.setHeader("Cache-Control", "private, no-store");
         var result = useCase.detail(actor, orderNo, focusAfterSaleNo);
         OrderRequestLogFilter.result(request, Map.of("orderNo", result.order().orderNo(), "version", result.order().version(),
                 "displayStatus", result.order().displayStatus(), "itemCount", result.items().size(),

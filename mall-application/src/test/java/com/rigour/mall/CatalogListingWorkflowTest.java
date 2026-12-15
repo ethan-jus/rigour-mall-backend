@@ -101,9 +101,16 @@ class CatalogListingWorkflowTest {
                 "productCode", "QA-PRODUCT", "skuCode", "QA-SKU-BLUE", "saleUnitMode", "CASE",
                 "boxQty", 6, "description", "测试在售商品",
                 "imageFileKeys", List.of("catalog/qa-blue.png", "catalog/qa-side.png"));
+        String coverUrl = "https://qa-catalog.example.test/catalog/qa-blue.png";
+        doReturn(Optional.of(coverUrl)).when(storage).publicImageUrl("catalog/qa-blue.png");
         JsonNode created = response(201, send("POST", LISTINGS, draft, token, "create-draft"));
         assertThat(created.get("version").asLong()).isEqualTo(1);
         String number = created.get("saleProductNo").asString();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM catalog_listing_image
+                WHERE sale_product_no=? AND is_cover=1 AND JSON_LENGTH(file_ref)=2
+                  AND file_ref->>'$.file_key'='catalog/qa-blue.png' AND file_ref->>'$.url'=?
+                """, Integer.class, number, coverUrl)).isEqualTo(1);
         String detailPath = LISTINGS + "/" + number;
         String miniDetailPath = MINI + "/products/" + number;
         String legacyNumber = "SAL-125866570681401344";
@@ -129,8 +136,6 @@ class CatalogListingWorkflowTest {
         assertThat(response(409, mismatch).get("traceId").asString())
                 .isEqualTo(mismatch.headers().firstValue("X-Trace-Id").orElseThrow());
 
-        String coverUrl = "https://qa-catalog.example.test/catalog/qa-blue.png";
-        doReturn(Optional.of(coverUrl)).when(storage).publicImageUrl("catalog/qa-blue.png");
         JsonNode detail = response(200, send("GET", detailPath, null, token, null));
         assertThat(detail.get("status").asString()).isEqualTo("PENDING");
         assertThat(detail.get("publishingStatus").asString()).isEqualTo("UNPUBLISHED");
@@ -299,6 +304,16 @@ class CatalogListingWorkflowTest {
         assertThat(retained.get("description").asString()).isEqualTo("保留既有图片");
         assertThat(retained.get("images")).hasSize(1);
         assertThat(retained.get("version").asLong()).isEqualTo(5);
+
+        // 已有图集不能被清空。无图历史货架必须允许运营及时停售。
+        var stop = new HashMap<>(addImage);
+        stop.put("imageFileKeys", List.of());
+        stop.put("status", "OFF_SHELF");
+        response(400, send("PUT", redPath, stop, token, "cannot-clear-images"));
+        jdbc.update("UPDATE catalog_listing_image SET deleted=1 WHERE sale_product_no=?", red.get("saleProductNo").asString());
+        jdbc.update("UPDATE catalog_listing SET status='ON_SALE' WHERE sale_product_no=?", red.get("saleProductNo").asString());
+        response(200, send("PUT", redPath, stop, token, "stop-without-image"));
+        assertThat(response(200, send("GET", redPath, null, token, null)).get("status").asString()).isEqualTo("OFF_SHELF");
 
         JsonNode openApi = response(200, send("GET", "/v3/api-docs", null, null, null));
         JsonNode statusOperation = openApi.get("paths").get(LISTINGS + "/{saleProductNo}/status").get("patch");

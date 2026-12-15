@@ -14,7 +14,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
@@ -158,6 +161,26 @@ class CatalogListingImportWorkflowTest {
         assertThat(paths.get(LISTINGS + "/imports").get("post").get("operationId").asString())
                 .isEqualTo("catalogAdminSubmitListingImport");
         assertPrototypeTemplateAndImport(token, template.body());
+        assertCsvImport(token);
+    }
+
+    private void assertCsvImport(String token) throws Exception {
+        String header = "\uFEFF商品名称,品类,售卖价格,成本价,单位,供应商名称,库存,累计销量,商品状态,发布状态\r\n";
+        String row = "PROTOTYPE-SKU-C,台呢,999,299,卷,\"瑞森,纺织\",88,99,待发布,FALSE\r\n";
+        byte[] csv = (header + row + row + "未知商品\r\n").getBytes(StandardCharsets.UTF_8);
+        response(400, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-bad-extension", "test.xls", XLS));
+        var result = response(200, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-import", "test.csv", "text/csv"));
+        assertThat(result.get("createdCount").asInt()).isOne();
+        assertThat(result.get("skippedCount").asInt()).isOne();
+        assertThat(result.get("failedCount").asInt()).isOne();
+        assertThat(result.get("errors").get(0).get("rowNumber").asInt()).isEqualTo(4);
+        assertThat(response(200, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-import", "test.csv", "text/csv")))
+                .isEqualTo(result);
+        String path = LISTINGS + "/" + number("PROTOTYPE-SKU-C");
+        var listing = response(200, send("GET", path, null, token, null));
+        assertThat(listing.get("status").asString()).isEqualTo("PENDING");
+        assertThat(listing.get("baseSalePrice").decimalValue()).isEqualByComparingTo("90.00");
+        assertThat(listing.get("stockQuantity").isNull()).isTrue();
     }
 
     private void assertPrototypeTemplateAndImport(String token, byte[] template) throws Exception {
@@ -183,7 +206,23 @@ class CatalogListingImportWorkflowTest {
             assertThat(java.util.stream.IntStream.range(0, header.getLastCellNum())
                     .mapToObj(index -> header.getCell(index).getStringCellValue()).toList()).containsExactly(
                     "商品名称", "品类", "售卖价格", "成本价", "单位", "供应商名称", "库存", "累计销量", "商品状态", "发布状态");
+            assertThat(sheet.getPhysicalNumberOfRows()).isEqualTo(2);
+            var nameColumn = sheet.getColumnStyle(0);
+            assertThat(nameColumn.getDataFormatString()).isEqualTo("@");
+            assertThat(nameColumn.getBorderBottom()).isEqualTo(BorderStyle.NONE);
+            assertThat(nameColumn.getBorderTop()).isEqualTo(BorderStyle.NONE);
+            assertThat(nameColumn.getBorderLeft()).isEqualTo(BorderStyle.NONE);
+            assertThat(nameColumn.getBorderRight()).isEqualTo(BorderStyle.NONE);
             var example = sheet.getRow(1);
+            for (var cell : header) {
+                var style = cell.getCellStyle();
+                assertThat(style.getAlignment()).isEqualTo(HorizontalAlignment.CENTER);
+                assertThat(style.getFillPattern()).isEqualTo(FillPatternType.NO_FILL);
+                assertThat(workbook.getFontAt(style.getFontIndex()).getBold()).isTrue();
+                assertThat(style.getBorderBottom()).isEqualTo(BorderStyle.THIN);
+                assertThat(example.getCell(cell.getColumnIndex()).getCellStyle().getBorderBottom())
+                        .isEqualTo(BorderStyle.THIN);
+            }
             assertThat(example.getCell(0).getStringCellValue()).isEqualTo("（示例行，导入前请删除）");
             assertThat(example.getCell(1).getStringCellValue()).isEqualTo("台呢 / 台布");
             assertThat(example.getCell(2).getNumericCellValue()).isEqualTo(1280);
@@ -245,6 +284,41 @@ class CatalogListingImportWorkflowTest {
         var rejectedPublish = response(409, send("PATCH", LISTINGS + "/" + listing + "/status",
                 Map.of("status", "ON_SALE", "version", 1), token, "prototype-no-images"));
         assertThat(rejectedPublish.get("detail").asString()).contains("商品描述", "在售商品图片");
+
+        String path = LISTINGS + "/" + listing;
+        var body = Map.of("saleUnitMode", "SINGLE", "boxQty", 1, "casePackQty", 9,
+                "description", "赛事台呢，每箱 9 卷", "imageFileKeys", List.of(), "version", 1);
+        var saved = response(200, send("PUT", path, body, token, "edit-imported-draft"));
+        assertThat(saved.get("version").asLong()).isEqualTo(2);
+        assertThat(response(200, send("PUT", path, body, token, "edit-imported-draft"))).isEqualTo(saved);
+        var reread = response(200, send("GET", path, null, token, null));
+        assertThat(reread.get("casePackQty").asInt()).isEqualTo(9);
+        assertThat(reread.get("description").asString()).isEqualTo("赛事台呢，每箱 9 卷");
+        assertThat(reread.get("images").size()).isZero();
+        response(400, send("PUT", path, Map.of("saleUnitMode", "SINGLE", "boxQty", 1, "status", "ON_SALE",
+                "description", "赛事台呢", "imageFileKeys", List.of(), "version", 2), token, "no-image-publish"));
+        response(409, send("PATCH", path + "/status", Map.of("status", "ON_SALE", "version", 2),
+                token, "no-image-status"));
+        response(400, send("PUT", LISTINGS + "/" + number("IMPORT-SKU-B"), body, token, "reject-empty-gallery"));
+
+        // 无图草稿可覆盖描述和箱规，已有图集不能通过导入清空。
+        byte[] edits = fill(legacyTemplate(), List.of(
+                List.of("PROTOTYPE-SKU-A", "SINGLE", "12", "首行箱规", "", "待发布", "2"),
+                List.of("PROTOTYPE-SKU-A", "SINGLE", "16", "末行箱规", "", "待发布", "2"),
+                List.of("IMPORT-SKU-B", "SINGLE", "1", "已有图片", "", "", "1")));
+        var skip = response(200, upload(token, edits, "CREATE_ONLY", "OVERWRITE", "skip-existing-drafts"));
+        assertThat(skip.get("skippedCount").asInt()).isEqualTo(3);
+        assertThat(skip.get("failedCount").asInt()).isZero();
+        var update = response(200, upload(token, edits, "CREATE_OR_UPDATE", "OVERWRITE", "update-drafts"));
+        assertThat(update.get("updatedCount").asInt()).isEqualTo(1);
+        assertThat(update.get("skippedCount").asInt()).isEqualTo(1);
+        assertThat(update.get("failedCount").asInt()).isEqualTo(1);
+        assertThat(update.get("errors").get(0).get("message").asString()).contains("效果图");
+        var updatedDraft = response(200, send("GET", path, null, token, null));
+        assertThat(updatedDraft.get("casePackQty").asInt()).isEqualTo(16);
+        assertThat(updatedDraft.get("version").asLong()).isEqualTo(3);
+        assertThat(updatedDraft.get("description").asString()).isEqualTo("末行箱规");
+        assertThat(updatedDraft.get("images").size()).isZero();
     }
 
     private static byte[] legacyTemplate() throws Exception {

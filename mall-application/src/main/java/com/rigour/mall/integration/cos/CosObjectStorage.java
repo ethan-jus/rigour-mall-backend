@@ -1,11 +1,12 @@
 package com.rigour.mall.integration.cos;
 
+import com.rigour.mall.foundation.PublicImageUrls;
 import java.io.InputStream;
 import java.util.Optional;
 import java.util.function.Supplier;
 
 /** 在售公开图片和私有附件在商城应用层使用的 COS 边界。 */
-public interface CosObjectStorage {
+public interface CosObjectStorage extends PublicImageUrls {
     /**
      * 为本次公开商品图片上传生成唯一对象键。
      *
@@ -27,6 +28,7 @@ public interface CosObjectStorage {
      * @param objectKey 图片表中的相对对象键
      * @return 链接。未启用 COS 或历史键不在公开命名空间时为空
      */
+    @Override
     Optional<String> publicImageUrl(String objectKey);
 
     /**
