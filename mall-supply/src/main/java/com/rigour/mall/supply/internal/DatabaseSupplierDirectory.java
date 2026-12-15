@@ -165,7 +165,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                 optionalText(cmd.remark(), 500, "备注"),
                 operatorId);
         if (updated != 1) {
-            throw BizException.conflict("供应商档案已被其他同事修改，请刷新后重试");
+            throw BizException.versionConflict("供应商档案已被其他同事修改，请刷新后重试");
         }
         if (cmd.contacts() != null) {
             mapper.softDeleteContacts(id, operatorId);
@@ -202,7 +202,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         int updated = mapper.updateStatusByVersion(
                 id, expectedVersion, enabled, nextStatus.name(), operatorId);
         if (updated != 1) {
-            throw BizException.conflict("供应商档案已被其他同事修改，请刷新后重试");
+            throw BizException.versionConflict("供应商档案已被其他同事修改，请刷新后重试");
         }
         return mapper.selectById(id);
     }
@@ -217,11 +217,11 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
             throw BizException.notFound("供应商不存在或已删除");
         }
         if (mapper.countReferencedDeliveries(id) > 0 || mapper.countActiveOffers(id) > 0) {
-            throw BizException.conflict("该供应商已关联采购发货或可供商品报价，不允许删除，可先停用或终止合作");
+            throw BizException.stateConflict("该供应商已关联采购发货或可供商品报价，不允许删除，可先停用或终止合作");
         }
         int deleted = mapper.softDeleteSupplierByVersion(id, expectedVersion, operatorId);
         if (deleted != 1) {
-            throw BizException.conflict("供应商档案已被其他同事修改，请刷新后重试");
+            throw BizException.versionConflict("供应商档案已被其他同事修改，请刷新后重试");
         }
         mapper.softDeleteContacts(id, operatorId);
         mapper.softDeleteBanks(id, operatorId);

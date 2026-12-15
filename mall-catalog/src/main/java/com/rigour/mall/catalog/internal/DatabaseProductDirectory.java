@@ -151,7 +151,7 @@ class DatabaseProductDirectory implements ProductDirectory {
                 enabled,
                 operatorId);
         if (updated != 1) {
-            throw BizException.conflict("商品主档已被其他同事修改，请刷新后重试");
+            throw BizException.versionConflict("商品主档已被其他同事修改，请刷新后重试");
         }
         if (cmd.attributes() != null) {
             mapper.deleteAttributesBySpu(id);
@@ -184,7 +184,7 @@ class DatabaseProductDirectory implements ProductDirectory {
         MasterStatus nextStatus = masterStatus == null ? existing.masterStatus() : masterStatus;
         int updated = mapper.updateSpuStatusByVersion(id, expectedVersion, enabled, nextStatus.name(), operatorId);
         if (updated != 1) {
-            throw BizException.conflict("商品主档已被其他同事修改，请刷新后重试");
+            throw BizException.versionConflict("商品主档已被其他同事修改，请刷新后重试");
         }
         return mapper.selectById(id);
     }
@@ -199,11 +199,11 @@ class DatabaseProductDirectory implements ProductDirectory {
             throw BizException.notFound("商品主档不存在或已删除");
         }
         if (mapper.countActiveListings(id) > 0) {
-            throw BizException.conflict("该商品已关联在售发布记录，不允许删除，请先下架或停用");
+            throw BizException.stateConflict("该商品已关联在售发布记录，不允许删除，请先下架或停用");
         }
         int deleted = mapper.softDeleteSpuByVersion(id, expectedVersion, operatorId);
         if (deleted != 1) {
-            throw BizException.conflict("商品主档已被其他同事修改，请刷新后重试");
+            throw BizException.versionConflict("商品主档已被其他同事修改，请刷新后重试");
         }
         mapper.disableAllSkusBySpu(id, operatorId);
     }

@@ -118,7 +118,7 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
                 published,
                 operatorId);
         if (updated != 1) {
-            throw BizException.conflict("品类已被其他同事修改，请刷新后重试");
+            throw BizException.versionConflict("品类已被其他同事修改，请刷新后重试");
         }
         return get(id);
     }
@@ -133,7 +133,7 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
         CategoryStatus nextStatus = existing.status();
         if (published) {
             if (existing.status() == CategoryStatus.ARCHIVED) {
-                throw BizException.conflict("已归档品类无法直接发布，请先编辑恢复为启用状态");
+                throw BizException.stateConflict("已归档品类无法直接发布，请先编辑恢复为启用状态");
             }
             nextStatus = CategoryStatus.ENABLED;
         }
@@ -141,7 +141,7 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
         int updated = mapper.updatePublishedByVersion(
                 id, expectedVersion, nextStatus.name(), enabled, published, operatorId);
         if (updated != 1) {
-            throw BizException.conflict("品类已被其他同事修改，请刷新后重试");
+            throw BizException.versionConflict("品类已被其他同事修改，请刷新后重试");
         }
         return get(id);
     }
@@ -154,14 +154,14 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
         }
         get(id);
         if (mapper.countActiveChildren(id) > 0) {
-            throw BizException.conflict("该品类下仍存在子品类，请先移走或删除子品类");
+            throw BizException.stateConflict("该品类下仍存在子品类，请先移走或删除子品类");
         }
         if (mapper.countActiveProducts(id) > 0) {
-            throw BizException.conflict("该品类下仍有关联商品，不允许删除，可先停用或取消发布");
+            throw BizException.stateConflict("该品类下仍有关联商品，不允许删除，可先停用或取消发布");
         }
         int deleted = mapper.softDeleteByVersion(id, expectedVersion, operatorId);
         if (deleted != 1) {
-            throw BizException.conflict("品类已被其他同事修改，请刷新后重试");
+            throw BizException.versionConflict("品类已被其他同事修改，请刷新后重试");
         }
     }
 
