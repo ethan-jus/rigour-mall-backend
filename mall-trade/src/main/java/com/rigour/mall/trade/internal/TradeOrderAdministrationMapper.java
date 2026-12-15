@@ -28,7 +28,7 @@ interface TradeOrderAdministrationMapper extends BaseMapper<AdminOrderPriceVersi
 
     OrderInitialPrice initialPrice(@Param("orderId") long orderId);
 
-    int adjustPrice(@Param("id") long id, @Param("change") OrderSalesAdjustment change);
+    int adjustPrice(@Param("change") OrderSalesAdjustment change);
 
     int updateItems(@Param("change") OrderSalesAdjustment change);
 

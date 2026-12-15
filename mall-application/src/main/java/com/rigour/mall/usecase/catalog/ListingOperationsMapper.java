@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.Param;
 interface ListingOperationsMapper {
     List<ListingSupplierOption> suppliers();
 
-    Long supplierId(@Param("supplierCode") String supplierCode);
+    boolean supplierExists(@Param("supplierCode") String supplierCode);
 
     List<ListingSkuSupplier> suppliersBySku(@Param("skuCodes") List<String> skuCodes);
 

@@ -8,14 +8,10 @@
                 OR user_no IN
                 <foreach collection="userNos" item="code" open="(" close=")" separator=",">#{code}</foreach>
             </if>
-            <if test="!legacyIds.isEmpty()">
-                OR id IN
-                <foreach collection="legacyIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
-            </if>
         )
     </select>
-    <select id="matchBuyerKeys" resultType="com.rigour.mall.identity.api.OrderBuyerKey">
-        SELECT id, user_no FROM identity_user WHERE INSTR(display_name, #{keyword}) &gt; 0 OR user_no = #{keyword}
+    <select id="matchBuyerKeys" resultType="string">
+        SELECT user_no FROM identity_user WHERE INSTR(display_name, #{keyword}) &gt; 0 OR user_no = #{keyword}
     </select>
     <select id="staffNames" resultType="com.rigour.mall.identity.api.OrderDisplayName">
         SELECT id, display_name AS name FROM iam_account WHERE id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>

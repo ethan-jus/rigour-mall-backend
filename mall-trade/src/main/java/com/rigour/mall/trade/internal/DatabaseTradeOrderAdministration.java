@@ -62,10 +62,10 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
     public long adjustPrice(OrderSalesAdjustment change) {
         long id = ids.nextId();
         String source = change.restore() ? "SALES_RESTORE" : "SALES_ADJUST";
-        var row = new AdminOrderPriceVersion(id, change.orderId(), change.orderNo(), change.pricingVersion(), source, change.goodsAmount(),
-                change.rate(), change.payableAmount(), change.ruleId(), change.ruleCode(), change.ruleName(), change.reason(),
+        var row = new AdminOrderPriceVersion(id, change.orderNo(), change.pricingVersion(), source, change.goodsAmount(),
+                change.rate(), change.payableAmount(), change.ruleCode(), change.ruleName(), change.reason(),
                 change.actorId(), change.actorId());
-        if (mapper.insert(row) != 1 || mapper.adjustPrice(id, change) != 1) {
+        if (mapper.insert(row) != 1 || mapper.adjustPrice(change) != 1) {
             throw BizException.versionConflict("订单已变化，请刷新后重试");
         }
         mapper.retireCurrentPrice(change.orderId(), id, change.actorId());

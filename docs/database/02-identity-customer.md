@@ -17,6 +17,7 @@
 
 ```mermaid
 erDiagram
+    identity_user ||--o{ customer_club_order_access_grant : "grantee_user_no 编号关联"
     identity_user ||--o{ identity_wechat_binding : "微信绑定"
     identity_user ||--o{ customer_user_address : "个人地址簿(逻辑)"
     identity_user ||--o{ customer_club_purchase_role : "担任采购角色(逻辑)"
@@ -25,7 +26,7 @@ erDiagram
     customer_club ||--o{ customer_club_attachment : "资质附件"
     customer_club ||--o{ customer_club_level_change : "等级变更轨迹"
     customer_club_level_rule ||--o{ customer_club_level_change : "依据规则版本"
-    customer_club ||--o{ customer_club_order_access_grant : "历史订单专项授权"
+    customer_club ||--o{ customer_club_order_access_grant : "club_code 历史订单专项授权"
 
     identity_user {
         bigint id PK
@@ -138,15 +139,22 @@ erDiagram
     }
 
     customer_club_order_access_grant {
-        bigint id PK
-        bigint club_id FK
-        bigint grantee_user_id
-        varchar grant_scope
-        varchar status
-        datetime effective_at
-        datetime revoked_at
-        varchar reason
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(64) club_code "授权俱乐部编码，逻辑关联 customer_club.club_code"
+        varchar(32) grantee_user_no "被授权用户编号，逻辑关联 identity_user.user_no"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no，可空"
+        varchar(32) grant_scope "授权范围(VIEW_HISTORY/AFTERSALE_PROXY)"
+        varchar(32) status "状态(ACTIVE/REVOKED)"
+        datetime(6) effective_at "生效时间(UTC)"
+        datetime(6) expires_at "授权到期时间(UTC,NULL表示人工撤权前有效)，可空"
+        datetime(6) revoked_at "撤权时间(UTC)，可空"
+        varchar(255) reason "授权/撤权说明，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 ```
 
@@ -223,4 +231,12 @@ erDiagram
 - **`customer_club_attachment`**（策略 B）：俱乐部证照/档案附件，`category`（`LICENSE`/`CONTRACT`/`OTHER`）+ `file_key`。
 - **`customer_club_level_rule`**（策略 A）：等级规则版本表，`uk_club_level_rule (rule_version, level_code)`、`min_completed_amount`、`discount_rate`、`status`（`DRAFT`/`ACTIVE`/`RETIRED`）。
 - **`customer_club_level_change`**（策略 A，只追加）：记录每次等级变化前后、依据 `rule_id` 与当时累计消费快照。
-- **`customer_club_order_access_grant`**（策略 A）：人员离任或跨人代办时的历史订单查阅/售后代办授权，`idx_club_grant_user (grantee_user_id, club_id, status)`。
+- **`customer_club_order_access_grant`**（策略 A）按 `club_code` 与 `grantee_user_no` 限定历史订单查阅及售后代办权限。`order_no` 可空，具体范围同时受 `grant_scope`、有效期和撤销状态约束。
+
+## 业务编号与索引
+
+以下表按 [V202612152000](../../mall-application/src/main/resources/db/migration/V202612152000__use_business_keys_only.sql) 的迁移结果列示。仅对下列各表，图中标注“可空”的字段允许 NULL，其余字段不允许 NULL。箭头表示逻辑关联，括号中的多个字段共同定位同一条记录。
+
+| 表名 | 业务编号关联 | 主键以外的索引 |
+|---|---|---|
+| `customer_club_order_access_grant` | `order_no` → `trade_order.order_no`<br>`club_code` → `customer_club.club_code`<br>`grantee_user_no` → `identity_user.user_no` | `idx_club_grant_order (order_no, status)`<br>`idx_club_grant_user (grantee_user_no, club_code, status)`<br>`idx_customer_club_order_access_grant_club_code (club_code)`<br>`idx_customer_club_order_access_grant_grantee_user_no (grantee_user_no)`<br>`idx_customer_club_order_access_grant_order_no (order_no)` |

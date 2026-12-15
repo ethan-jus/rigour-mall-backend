@@ -15,13 +15,19 @@
 ```mermaid
 erDiagram
     operations_user_browse_event {
-        bigint id PK
-        bigint user_id
-        bigint club_id
-        bigint listing_id
-        bigint spu_id
-        varchar source_page
-        datetime browsed_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        bigint user_id "BIGINT UNSIGNED，商城用户ID"
+        bigint club_id "BIGINT UNSIGNED，当时所选俱乐部ID，可空"
+        varchar(40) sale_product_no "在售商品编号，逻辑关联 catalog_listing.sale_product_no，可空"
+        bigint spu_id "BIGINT UNSIGNED，商品主档ID"
+        varchar(32) source_page "来源页面(HOME/CATEGORY/SEARCH/BANNER)，可空"
+        datetime(6) browsed_at "浏览时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        datetime(6) created_at "创建时间（UTC），未知历史值为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     operations_daily_sales_summary {
@@ -61,12 +67,18 @@ erDiagram
 | `id` | `BIGINT UNSIGNED` | 是 | `PK` |
 | `user_id` | `BIGINT UNSIGNED` | 是 | 逻辑引用 `identity_user.id` |
 | `club_id` | `BIGINT UNSIGNED` | 否 | 浏览时所选俱乐部 ID（逻辑引用 `customer_club.id`） |
-| `listing_id` | `BIGINT UNSIGNED` | 否 | 在售商品发布 ID（逻辑引用 `catalog_listing.id`） |
+| `sale_product_no` | `VARCHAR(40)` | 否 | 在售商品编号，逻辑引用 `catalog_listing.sale_product_no` |
 | `spu_id` | `BIGINT UNSIGNED` | 是 | 商品主档 ID（逻辑引用 `catalog_spu.id`） |
 | `source_page` | `VARCHAR(32)` | 否 | 来源入口（`HOME` / `CATEGORY` / `SEARCH` / `BANNER`） |
 | `browsed_at` | `DATETIME(6)` | 是 | 浏览时间（UTC） |
+| `version` | `BIGINT UNSIGNED` | 是 | 乐观锁版本号 |
+| `created_by` | `BIGINT UNSIGNED` | 否 | 创建人员工ID，未知或无员工时为空 |
+| `created_at` | `DATETIME(6)` | 否 | 创建时间（UTC），未知历史值为空 |
+| `updated_by` | `BIGINT UNSIGNED` | 否 | 更新人员工ID，未知或无员工时为空 |
+| `updated_at` | `DATETIME(6)` | 否 | 更新时间（UTC），未知历史值为空 |
+| `deleted` | `TINYINT(1)` | 是 | 逻辑删除标志，0有效、1已删除 |
 
-- **索引**：`idx_browse_user_time (user_id, browsed_at, id)`（支撑后台 02 用户浏览记录分页）、`idx_browse_spu_time (spu_id, browsed_at)`。
+- 用户浏览记录按用户与时间分页，商品维度可通过 `sale_product_no` 定位货架。
 
 ### 3.2 `operations_daily_sales_summary`（日度经营汇总读模型 · 策略 A）
 
@@ -102,3 +114,11 @@ erDiagram
 | `refreshed_at` | `DATETIME(6)` | 是 | 最近刷新时间（UTC） |
 
 - **索引**：`uk_ops_region_dim (stat_date, province_code, city_code, warehouse_id, club_id)`、`idx_ops_region_prov (province_code, stat_date)`、`idx_ops_region_club (club_id, stat_date)`。
+
+## 业务编号与索引
+
+以下表按 [V202612152000](../../mall-application/src/main/resources/db/migration/V202612152000__use_business_keys_only.sql) 的迁移结果列示。仅对下列各表，图中标注“可空”的字段允许 NULL，其余字段不允许 NULL。箭头表示逻辑关联，括号中的多个字段共同定位同一条记录。
+
+| 表名 | 业务编号关联 | 主键以外的索引 |
+|---|---|---|
+| `operations_user_browse_event` | `sale_product_no` → `catalog_listing.sale_product_no` | `idx_browse_spu_time (spu_id, browsed_at)`<br>`idx_browse_user_time (user_id, browsed_at, id)`<br>`idx_operations_user_browse_event_sale_product_no (sale_product_no)` |

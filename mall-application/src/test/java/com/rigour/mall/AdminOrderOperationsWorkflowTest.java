@@ -122,7 +122,7 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(adjustedDetail.at("/salesDiscount/canRestore").asBoolean()).isTrue();
         assertThat(new BigDecimal(adjustedDetail.at("/salesDiscount/originalPayableAmount").asString())).isEqualByComparingTo("123.00");
         assertThat(body(200, send("POST", SINGLE + "/price-adjustments", token, "apply", apply))).isEqualTo(adjusted);
-        assertThat(jdbc.queryForObject("SELECT SUM(line_payable_amount) FROM trade_order_item WHERE order_id=39511",
+        assertThat(jdbc.queryForObject("SELECT SUM(line_payable_amount) FROM trade_order_item WHERE order_no='QA-ADMIN-EDIT'",
                 BigDecimal.class)).isEqualByComparingTo("142.50");
         assertThat(send("POST", SINGLE + "/price-adjustments", token, "stale", apply).statusCode()).isEqualTo(409);
 
@@ -142,16 +142,16 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(send("DELETE", SINGLE + "?version=3", token, "delete", null).statusCode()).isEqualTo(204);
         assertThat(send("DELETE", SINGLE + "?version=3", token, "delete", null).statusCode()).isEqualTo(204);
         assertThat(send("GET", SINGLE, token, null, null).statusCode()).isEqualTo(404);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_price_version WHERE order_id=39511",
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_price_version WHERE order_no='QA-ADMIN-EDIT'",
                 Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order o
                 JOIN trade_order_price_version p ON p.order_no=o.order_no AND p.version_no=o.current_price_version_no
                 JOIN trade_order_price_version s ON s.order_no=o.order_no AND s.version_no=2
-                JOIN catalog_cash_discount_rule r ON r.rule_code=s.sales_rule_code AND r.id=s.sales_rule_id
+                JOIN catalog_cash_discount_rule r ON r.rule_code=s.sales_rule_code AND r.id=?
                 JOIN trade_order_status_log l ON l.order_no=o.order_no AND l.to_status='CLOSED'
                 WHERE o.id=39511 AND p.version_no=3 AND p.sales_rule_code IS NULL
-                """, Integer.class)).isEqualTo(1);
+                """, Integer.class, Long.parseLong(ruleId))).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT deleted FROM trade_order WHERE id=39511", Integer.class)).isEqualTo(1);
 
         body(200, send("PATCH", RULES + "/" + ruleId + "/status", token, "cash-stop", Map.of("version", 2, "enabled", false)));
@@ -183,32 +183,32 @@ class AdminOrderOperationsWorkflowTest {
     private void seed() {
         jdbc.update("INSERT INTO identity_user (id,user_no,display_name) VALUES (39501,'QA-ADMIN-BUYER','验收订单买家')");
         jdbc.update("""
-                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_id,goods_amount,discount_amount,payable_amount,
-                    status,pay_expire_at,current_price_version_id,freight_amount)
-                VALUES (39511,'QA-ADMIN-EDIT','PERSONAL','CASH',39501,150,30,123,'PENDING_PAY',
-                        UTC_TIMESTAMP(6) + INTERVAL 1 DAY,39531,3),
-                       (39512,'QA-ADMIN-BLOCKED','PERSONAL','CASH',39501,150,30,123,'PENDING_PAY',
-                        UTC_TIMESTAMP(6) + INTERVAL 1 DAY,39532,3)
+                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,payable_amount,
+                    status,pay_expire_at,current_price_version_no,freight_amount)
+                VALUES (39511,'QA-ADMIN-EDIT','PERSONAL','CASH','QA-ADMIN-BUYER',150,30,123,'PENDING_PAY',
+                        UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,3),
+                       (39512,'QA-ADMIN-BLOCKED','PERSONAL','CASH','QA-ADMIN-BUYER',150,30,123,'PENDING_PAY',
+                        UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,3)
                 """);
         jdbc.update("""
-                INSERT INTO trade_order_address_snapshot (id,order_id,receiver_name,receiver_phone,province_code,
+                INSERT INTO trade_order_address_snapshot (id,order_no,receiver_name,receiver_phone,province_code,
                     city_code,district_code,detail_address)
-                VALUES (39521,39511,'验收收件人','13800000000','410000','410300','410303','验收收货地址'),
-                       (39522,39512,'验收收件人','13800000000','410000','410300','410303','验收收货地址')
+                VALUES (39521,'QA-ADMIN-EDIT','验收收件人','13800000000','410000','410300','410303','验收收货地址'),
+                       (39522,'QA-ADMIN-BLOCKED','验收收件人','13800000000','410000','410300','410303','验收收货地址')
                 """);
         jdbc.update("""
-                INSERT INTO trade_order_price_version (id,order_id,version_no,source_type,original_amount,discount_rate,adjusted_amount)
-                VALUES (39531,39511,1,'SYSTEM_QUOTE',150,0.8000,123),(39532,39512,1,'SYSTEM_QUOTE',150,0.8000,123)
+                INSERT INTO trade_order_price_version (id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
+                VALUES (39531,'QA-ADMIN-EDIT',1,'SYSTEM_QUOTE',150,0.8000,123),(39532,'QA-ADMIN-BLOCKED',1,'SYSTEM_QUOTE',150,0.8000,123)
                 """);
         jdbc.update("""
-                INSERT INTO trade_order_item (id,order_id,listing_id,spu_id,sku_id,spu_name_snapshot,sku_spec_snapshot,
+                INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,spu_name_snapshot,sku_spec_snapshot,
                     ordered_qty,unit_price,line_payable_amount,line_discount_amount,sku_code)
-                VALUES (39541,39511,1,1,1,'测试巧粉','测试规格',2,50,80,20,'QA-SKU-1'),
-                       (39542,39511,2,2,2,'测试擦拭布','测试规格',1,50,40,10,'QA-SKU-2')
+                VALUES (39541,'QA-ADMIN-EDIT','SAL39541','QA-SPU-1','测试巧粉','测试规格',2,50,80,20,'QA-SKU-1'),
+                       (39542,'QA-ADMIN-EDIT','SAL39542','QA-SPU-2','测试擦拭布','测试规格',1,50,40,10,'QA-SKU-2')
                 """);
         jdbc.update("""
-                INSERT INTO finance_receivable (id,receivable_no,order_id,club_id,receivable_amount,received_amount,due_date)
-                VALUES (39551,'QA-ADMIN-REC',39512,0,123,0,'2026-12-30')
+                INSERT INTO finance_receivable (id,receivable_no,order_no,club_code,receivable_amount,received_amount,due_date)
+                VALUES (39551,'QA-ADMIN-REC','QA-ADMIN-BLOCKED',NULL,123,0,'2026-12-30')
                 """);
     }
 }

@@ -88,8 +88,8 @@ class DatabaseTemplateManagement implements TemplateManagement {
     }
 
     @Override
-    public OrderContractView agreement(String orderNo, long orderId) {
-        var result = mapper.agreement(orderNo, orderId);
+    public OrderContractView agreement(String orderNo) {
+        var result = mapper.agreement(orderNo);
         if (result == null) {
             throw BizException.notFound("当前订单尚未关联合同");
         }

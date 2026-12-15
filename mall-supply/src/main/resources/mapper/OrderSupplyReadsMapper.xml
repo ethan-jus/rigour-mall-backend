@@ -10,10 +10,10 @@
         )
     </sql>
     <sql id="matchOrder">
-        (f.order_no = o.order_no OR (f.order_no IS NULL AND f.order_id = o.order_id))
+        f.order_no = o.order_no AND f.deleted = 0
     </sql>
     <sql id="shipmentOrder">
-        (s.order_no = #{orderNo} OR (s.order_no IS NULL AND s.order_id = #{orderId}))
+        s.order_no = #{orderNo} AND s.deleted = 0
     </sql>
     <select id="tasks" resultType="com.rigour.mall.supply.api.OrderWarehouseTask">
         <include refid="authorizedOrders"/>
@@ -42,10 +42,6 @@
             <if test="!supplierCodes.isEmpty()">
                 OR supplier_code IN
                 <foreach collection="supplierCodes" item="code" open="(" close=")" separator=",">#{code}</foreach>
-            </if>
-            <if test="!legacyIds.isEmpty()">
-                OR id IN
-                <foreach collection="legacyIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
             </if>
         )
     </select>

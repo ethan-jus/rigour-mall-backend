@@ -10,7 +10,7 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 interface OrderAfterSaleReadsMapper extends OrderAfterSaleReads {
     @Override
-    List<OrderAfterSaleRead> byOrder(@Param("orderId") long orderId, @Param("orderNo") String orderNo);
+    List<OrderAfterSaleRead> byOrder(@Param("orderNo") String orderNo);
 
     @Override
     List<Long> pendingOrders(@Param("orders") Map<Long, String> orders);

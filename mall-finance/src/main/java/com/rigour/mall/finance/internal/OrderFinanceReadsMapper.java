@@ -17,13 +17,13 @@ interface OrderFinanceReadsMapper extends OrderFinanceReads {
     List<OrderInvoiceRead> invoices(@Param("orders") Map<Long, String> orders);
 
     @Override
-    OrderCollectionsRead collections(@Param("orderId") long orderId, @Param("orderNo") String orderNo);
+    OrderCollectionsRead collections(@Param("orderNo") String orderNo);
 
     @Override
-    OrderCashPaymentRead cashPayment(@Param("orderId") long orderId, @Param("orderNo") String orderNo);
+    OrderCashPaymentRead cashPayment(@Param("orderNo") String orderNo);
 
     @Override
-    OrderRefundRead latestRefund(@Param("orderId") long orderId, @Param("orderNo") String orderNo);
+    OrderRefundRead latestRefund(@Param("orderNo") String orderNo);
 
     @Override
     List<Long> settledOrdersOnPage(@Param("orders") Map<Long, String> orders);

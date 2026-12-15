@@ -1,5 +1,6 @@
 // 瑞盖体育商城 · 全景数据库 ER 模型 (DBML)
 // 渲染方式：直接粘贴至 https://dbdiagram.io 或使用 VS Code DBML Preview 插件查看高清图并导出 PNG/PDF
+// 图内 9 张业务编号迁移表已按 V202612152000 同步。Ref 只连到本图包含的表。
 // 规范基准：docs/development/database.md（全库 BIGINT UNSIGNED 主键、DATETIME(6) UTC、严禁跨模块物理 FK）
 
 Project rigour_mall {
@@ -318,21 +319,28 @@ Table customer_club_level_change [headercolor: #0891b2, note: '俱乐部等级�
 }
 
 Table customer_club_order_access_grant [headercolor: #0891b2, note: '俱乐部历史订单专项授权（mall-customer · 策略 A）'] {
-  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
-  club_id bigint [not null, note: '俱乐部 ID']
-  grantee_user_id bigint [not null, note: '逻辑引用 identity_user.id']
-  grant_scope varchar(32) [not null, note: 'VIEW_HISTORY / AFTERSALE_PROXY']
-  status varchar(32) [not null, default: 'ACTIVE', note: 'ACTIVE / REVOKED']
-  effective_at datetime [not null, note: '生效时间(UTC)']
-  revoked_at datetime [note: '撤权时间(UTC)']
-  reason varchar(255) [note: '授权或操作原因']
-  version bigint [not null, default: 1, note: '乐观锁版本号']
-  created_by bigint [note: '创建人员工 ID']
-  updated_by bigint [note: '最后修改人员工 ID']
-  created_at datetime [not null, note: '创建时间(UTC)']
-  updated_at datetime [not null, note: '更新时间(UTC)']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  club_code varchar(64) [not null, note: '授权俱乐部编码，逻辑关联 customer_club.club_code']
+  grantee_user_no varchar(32) [not null, note: '被授权用户编号，逻辑关联 identity_user.user_no']
+  order_no varchar(32) [note: '销售订单号，逻辑关联 trade_order.order_no']
+  grant_scope varchar(32) [not null, note: '授权范围(VIEW_HISTORY/AFTERSALE_PROXY)']
+  status varchar(32) [not null, default: 'ACTIVE', note: '状态(ACTIVE/REVOKED)']
+  effective_at datetime(6) [not null, note: '生效时间(UTC)']
+  expires_at datetime(6) [note: '授权到期时间(UTC,NULL表示人工撤权前有效)']
+  revoked_at datetime(6) [note: '撤权时间(UTC)']
+  reason varchar(255) [note: '授权/撤权说明']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   indexes {
-    (grantee_user_id, club_id, status) [name: 'idx_club_grant_user']
+    (order_no, status) [name: 'idx_club_grant_order']
+    (grantee_user_no, club_code, status) [name: 'idx_club_grant_user']
+    (club_code) [name: 'idx_customer_club_order_access_grant_club_code']
+    (grantee_user_no) [name: 'idx_customer_club_order_access_grant_grantee_user_no']
+    (order_no) [name: 'idx_customer_club_order_access_grant_order_no']
   }
 }
 
@@ -371,28 +379,31 @@ Table support_faq [headercolor: #059669, note: '客服常见问题知识库 FAQ�
 }
 
 Table support_ticket [headercolor: #059669, note: '客服工单主表（mall-support · 策略 A）'] {
-  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
-  ticket_no varchar(32) [not null, unique, note: '客服工单编号']
-  user_id bigint [not null, note: '逻辑引用 identity_user.id']
-  club_id bigint [note: '逻辑引用 customer_club.id']
-  order_id bigint [note: '逻辑引用 trade_order.id']
-  category varchar(40) [not null, note: '业务分类']
-  priority varchar(16) [not null, default: 'NORMAL', note: 'LOW / NORMAL / HIGH / URGENT']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  ticket_no varchar(32) [not null, note: '工单编号']
+  user_id "bigint unsigned" [not null, note: '提交用户ID(逻辑引用identity_user.id)']
+  club_id "bigint unsigned" [note: '所属俱乐部ID(逻辑引用customer_club.id)']
+  order_no varchar(32) [note: '销售订单号，逻辑关联 trade_order.order_no']
+  category varchar(40) [not null, note: '工单分类']
+  priority varchar(16) [not null, default: 'NORMAL', note: '优先级(LOW/NORMAL/HIGH/URGENT)']
   subject varchar(200) [not null, note: '工单标题']
-  status varchar(32) [not null, default: 'OPEN', note: 'OPEN / IN_PROGRESS / PENDING_CONFIRM / RESOLVED / CLOSED']
-  assignee_id bigint [note: '逻辑引用 iam_account.id']
-  resolution_summary text [note: '客服处理结果摘要']
-  resolved_at datetime [note: '解决时间(UTC)']
-  closed_at datetime [note: '关闭时间(UTC)']
-  version bigint [not null, default: 1, note: '乐观锁版本号']
-  created_by bigint [note: '创建人员工 ID']
-  updated_by bigint [note: '最后修改人员工 ID']
-  created_at datetime [not null, note: '创建时间(UTC)']
-  updated_at datetime [not null, note: '更新时间(UTC)']
+  status varchar(32) [not null, default: 'OPEN', note: '状态(OPEN/IN_PROGRESS/PENDING_CONFIRM/RESOLVED/CLOSED)']
+  assignee_id "bigint unsigned" [note: '受理客服员工ID(逻辑引用iam_account.id)']
+  resolution_summary text [note: '处理结果摘要']
+  resolved_at datetime(6) [note: '解决时间(UTC)']
+  closed_at datetime(6) [note: '关闭时间(UTC)']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   indexes {
-    (user_id, status, id) [name: 'idx_support_ticket_user']
+    (ticket_no) [unique, name: 'uk_support_ticket_ticket_no']
     (assignee_id, status, id) [name: 'idx_support_ticket_assignee']
+    (order_no) [name: 'idx_support_ticket_order_no']
     (status, priority, updated_at, id) [name: 'idx_support_ticket_status']
+    (user_id, status, id) [name: 'idx_support_ticket_user']
   }
 }
 
@@ -541,73 +552,93 @@ TableGroup mall_supply_supplier [color: #d97706] {
 // =========================================================
 
 Table catalog_category [headercolor: #ea580c, note: '商品品类（mall-catalog · 策略 B）'] {
-  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
-  code varchar(64) [not null, unique, note: '业务唯一编码']
-  name varchar(80) [not null, note: '名称']
-  parent_id bigint [note: '上级节点 ID']
-  level tinyint [not null, default: 1, note: '分类层级（1/2/3）']
-  sort_order int [not null, default: 0, note: '排序值（越小越靠前）']
-  default_credit_term_code varchar(32) [note: '品类默认账期档位编码']
-  enabled tinyint [not null, default: 1, note: '启用标记（1启用/0停用）']
-  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
-  version bigint [not null, default: 1, note: '乐观锁版本号']
-  created_by bigint [note: '创建人员工 ID']
-  updated_by bigint [note: '最后修改人员工 ID']
-  created_at datetime [not null, note: '创建时间(UTC)']
-  updated_at datetime [not null, note: '更新时间(UTC)']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  code varchar(64) [not null, note: '品类编码(永久唯一)']
+  name varchar(80) [not null, note: '品类名称']
+  parent_code varchar(64) [note: '上级品类编码，逻辑关联 catalog_category.code']
+  level tinyint [not null, default: 1, note: '层级(1/2/3)']
+  sort_order int [not null, default: 0, note: '排序值']
+  default_credit_term_code varchar(32) [note: '默认账期档位编码']
+  enabled tinyint(1) [not null, default: 1, note: '启用标记']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标记(1已删/0未删)']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
   indexes {
-    (deleted, parent_id, sort_order, id) [name: 'idx_category_parent']
+    (code) [unique, name: 'uk_catalog_category_code']
+    (parent_code) [name: 'idx_catalog_category_parent_code']
+    (deleted, parent_code, sort_order, id) [name: 'idx_category_parent']
   }
 }
 
 Table catalog_spu [headercolor: #ea580c, note: '商品主档 SPU（mall-catalog · 策略 B）'] {
-  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
-  code varchar(64) [not null, unique, note: '业务唯一编码']
-  name varchar(160) [not null, note: '名称']
-  category_id bigint [not null, note: '所属品类 ID']
-  supplier_id bigint [note: '逻辑引用 supply_supplier.id']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  code varchar(64) [not null, note: '商品主档编码(永久唯一)']
+  name varchar(160) [not null, note: '商品名称']
+  category_code varchar(64) [not null, note: '品类编码，逻辑关联 catalog_category.code']
+  supplier_code varchar(64) [note: '供应商编码，逻辑关联 supply_supplier.supplier_code']
   brand_name varchar(80) [note: '品牌名称']
-  unit_name varchar(32) [not null, note: '基本计量单位（如件）']
-  master_status varchar(32) [not null, default: 'DRAFT', note: 'DRAFT / ACTIVE / DISCONTINUED']
-  enabled tinyint [not null, default: 1, note: '启用标记（1启用/0停用）']
-  deleted tinyint [not null, default: 0, note: '逻辑删除标记（1已删/0未删）']
-  version bigint [not null, default: 1, note: '乐观锁版本号']
-  created_by bigint [note: '创建人员工 ID']
-  updated_by bigint [note: '最后修改人员工 ID']
-  created_at datetime [not null, note: '创建时间(UTC)']
-  updated_at datetime [not null, note: '更新时间(UTC)']
+  unit_name varchar(32) [not null, default: '件', note: '基本计量单位']
+  master_status varchar(32) [not null, default: 'DRAFT', note: '主档状态(DRAFT/ACTIVE/DISCONTINUED)']
+  enabled tinyint(1) [not null, default: 1, note: '启用标记']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标记(1已删/0未删)']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
   indexes {
-    (deleted, category_id, id) [name: 'idx_spu_category']
-    (deleted, supplier_id, id) [name: 'idx_spu_supplier']
+    (code) [unique, name: 'uk_catalog_spu_code']
+    (category_code) [name: 'idx_catalog_spu_category_code']
+    (supplier_code) [name: 'idx_catalog_spu_supplier_code']
+    (deleted, category_code, id) [name: 'idx_spu_category']
     (deleted, master_status, enabled, id) [name: 'idx_spu_status']
+    (deleted, supplier_code, id) [name: 'idx_spu_supplier']
   }
 }
 
 Table catalog_product_attribute [headercolor: #ea580c, note: '商品规格与参数属性（mall-catalog · 策略 C）'] {
-  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
-  spu_id bigint [not null, note: '商品主档 SPU ID']
-  attr_name varchar(64) [not null, note: '属性名称']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  product_code varchar(64) [not null, note: '商品编码，逻辑关联 catalog_spu.code']
+  attr_name varchar(64) [not null, note: '属性名']
   attr_value varchar(255) [not null, note: '属性值']
-  sort_order int [not null, default: 0, note: '排序值（越小越靠前）']
+  sort_order int [not null, default: 0, note: '排序值']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID，未知或无员工时为空']
+  updated_by "bigint unsigned" [note: '更新人员工ID，未知或无员工时为空']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
+  indexes {
+    (product_code) [name: 'idx_catalog_product_attribute_product_code']
+    (product_code, sort_order) [name: 'idx_prod_attr_spu']
+  }
 }
 
 Table catalog_sku [headercolor: #ea580c, note: '商品销售规格 SKU（mall-catalog · 策略 A）'] {
-  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
-  spu_id bigint [not null, note: '商品主档 SPU ID']
-  sku_code varchar(64) [not null, unique, note: 'SKU 唯一编码']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  product_code varchar(64) [not null, note: '商品编码，逻辑关联 catalog_spu.code']
+  sku_code varchar(64) [not null, note: 'SKU唯一编码']
   spec_summary varchar(255) [not null, note: '规格摘要展示']
-  spec_json json [note: '结构化规格 JSON']
+  spec_json json [note: '结构化规格KV']
   base_price decimal(18,2) [not null, note: '基准售价']
   pieces_per_box int [not null, default: 1, note: '箱规换算件数']
+  sale_uom varchar(16) [not null, default: 'PIECE', note: '销售单位(PIECE件/BOX箱)']
+  min_sale_qty int [not null, default: 1, note: '最小起订数量']
   barcode varchar(64) [note: '商品条形码']
-  status varchar(32) [not null, default: 'ENABLED', note: 'ENABLED / DISABLED']
-  version bigint [not null, default: 1, note: '乐观锁版本号']
-  created_by bigint [note: '创建人员工 ID']
-  updated_by bigint [note: '最后修改人员工 ID']
-  created_at datetime [not null, note: '创建时间(UTC)']
-  updated_at datetime [not null, note: '更新时间(UTC)']
+  status varchar(32) [not null, default: 'ENABLED', note: '状态(ENABLED/DISABLED)']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   indexes {
-    (spu_id, status, id) [name: 'idx_sku_spu']
+    (sku_code) [unique, name: 'uk_catalog_sku_sku_code']
+    (product_code) [name: 'idx_catalog_sku_product_code']
+    (product_code, status, id) [name: 'idx_sku_spu']
   }
 }
 
@@ -623,16 +654,23 @@ TableGroup mall_catalog_master [color: #ea580c] {
 // =========================================================
 
 Table operations_user_browse_event [headercolor: #dc2626, note: '商城用户浏览记录·只追加（mall-operations · 策略 A）'] {
-  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
-  user_id bigint [not null, note: '逻辑引用 identity_user.id']
-  club_id bigint [note: '逻辑引用 customer_club.id']
-  listing_id bigint [note: '逻辑引用 catalog_listing.id']
-  spu_id bigint [not null, note: '逻辑引用 catalog_spu.id']
-  source_page varchar(32) [note: '来源入口页面']
-  browsed_at datetime [not null, note: '浏览时间(UTC)']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  user_id "bigint unsigned" [not null, note: '商城用户ID']
+  club_id "bigint unsigned" [note: '当时所选俱乐部ID']
+  sale_product_no varchar(40) [note: '在售商品编号，逻辑关联 catalog_listing.sale_product_no']
+  spu_id "bigint unsigned" [not null, note: '商品主档ID']
+  source_page varchar(32) [note: '来源页面(HOME/CATEGORY/SEARCH/BANNER)']
+  browsed_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '浏览时间(UTC)']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID，未知或无员工时为空']
+  created_at datetime(6) [default: `CURRENT_TIMESTAMP(6)`, note: '创建时间（UTC），未知历史值为空']
+  updated_by "bigint unsigned" [note: '更新人员工ID，未知或无员工时为空']
+  updated_at datetime(6) [default: `CURRENT_TIMESTAMP(6)`, note: '更新时间（UTC），未知历史值为空']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   indexes {
-    (user_id, browsed_at, id) [name: 'idx_browse_user_time']
     (spu_id, browsed_at) [name: 'idx_browse_spu_time']
+    (user_id, browsed_at, id) [name: 'idx_browse_user_time']
+    (sale_product_no) [name: 'idx_operations_user_browse_event_sale_product_no']
   }
 }
 
@@ -690,17 +728,84 @@ Table supply_warehouse [headercolor: #64748b, note: '仓库主档锚点（mall-s
 }
 
 Table catalog_listing [headercolor: #64748b, note: '小程序在售发布锚点（mall-catalog 在售侧）'] {
-  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
-  sku_id bigint [not null, unique, note: '同模块关联 catalog_sku.id']
-  status varchar(32) [not null, note: '状态枚举']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  sale_product_no varchar(40) [not null, note: '在售商品编号']
+  product_code varchar(64) [not null, note: '商品编码，逻辑关联 catalog_spu.code']
+  sku_code varchar(64) [not null, note: 'SKU 编码，逻辑关联 catalog_sku.sku_code']
+  channel_code varchar(24) [not null, default: 'MINI_PROGRAM', note: '销售渠道编码']
+  display_title varchar(200) [not null, note: '小程序展示标题']
+  sale_price decimal(18,2) [not null, note: '在售标价']
+  sale_unit_mode varchar(12) [not null, default: 'SINGLE', note: '本货架售卖单位(SINGLE单个/CASE整箱)']
+  box_qty int [not null, default: 1, note: '每箱基础件数']
+  case_pack_qty int [note: '货架整箱包含的基础件数，旧记录为空时沿用 SKU 默认箱规']
+  status varchar(32) [not null, default: 'PENDING', note: '货架状态(PENDING/ON_SALE/OFF_SHELF)']
+  description text [not null, note: '在售商品描述']
+  sort_order int [not null, default: 0, note: '排序值']
+  first_published_at datetime(6) [note: '首次发布时间(UTC)']
+  published_at datetime(6) [note: '发布时间(UTC)']
+  off_shelf_at datetime(6) [note: '最近停售时间(UTC)']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
+  deleted tinyint(1) [not null, default: 0, note: '未发布草稿受控删除标记']
+  active_flag tinyint [note: '有效货架唯一键标记，已删除草稿不占用渠道与SKU组合，由数据库自动计算']
+  legacy_sale_product_no varchar(40) [note: '迁移前的在售编号，旧链接及写入重试时兼容']
+  previous_sale_product_no varchar(40) [note: '改为单一毫秒在售编号前使用的带流水后缀编号']
+  indexes {
+    (channel_code, sku_code, active_flag) [unique, name: 'uk_listing_channel_sku']
+    (legacy_sale_product_no) [unique, name: 'uk_listing_legacy_sale_product_no']
+    (previous_sale_product_no) [unique, name: 'uk_listing_previous_sale_product_no']
+    (sale_product_no) [unique, name: 'uk_listing_sale_product_no']
+    (channel_code, deleted, updated_at, id) [name: 'idx_listing_channel_recent']
+    (channel_code, deleted, status, sort_order, id) [name: 'idx_listing_channel_status']
+    (product_code, sku_code) [name: 'idx_listing_product_code']
+  }
 }
 
 Table trade_order [headercolor: #64748b, note: '销售订单锚点（mall-trade）'] {
-  id bigint [pk, note: 'BIGINT UNSIGNED 主键']
-  order_no varchar(64) [not null, unique, note: '订单编号']
-  user_id bigint [not null, note: '逻辑引用 identity_user.id']
-  club_id bigint [note: '逻辑引用 customer_club.id']
-  status varchar(32) [not null, note: '状态枚举']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  order_no varchar(32) [not null, note: '订单号']
+  order_type varchar(24) [not null, note: '主体类型(PERSONAL个人/CLUB俱乐部)']
+  pay_mode varchar(24) [not null, note: '支付方式(CASH现金/CREDIT账期)']
+  user_no varchar(32) [not null, note: '下单用户编号，逻辑关联 identity_user.user_no']
+  club_code varchar(64) [note: '采购俱乐部编码，个人订单为空，逻辑关联 customer_club.club_code']
+  sales_owner_id "bigint unsigned" [note: '归属销售员工ID']
+  policy_version varchar(32) [note: '成交交易策略版本，逻辑关联 trade_policy_version.policy_version']
+  current_price_version_no int [note: '当前报价序号，与订单号共同定位报价，逻辑关联 trade_order_price_version.version_no']
+  goods_amount decimal(18,2) [not null, note: '商品原价总额']
+  discount_amount decimal(18,2) [not null, default: 0.00, note: '优惠折扣总额']
+  payable_amount decimal(18,2) [not null, note: '当前应付总额']
+  status varchar(32) [not null, note: '状态(PENDING_PAY/PENDING_SIGN/TO_SHIP/PARTIAL_SHIPPED/SHIPPED/COMPLETED/CANCELLED/CLOSED)']
+  buyer_remark varchar(500) [note: '买家下单备注']
+  cancel_reason varchar(255) [note: '取消/关闭原因']
+  pay_expire_at datetime(6) [note: '现金单支付截止时间(UTC)']
+  paid_at datetime(6) [note: '支付放行时间(UTC)']
+  completed_at datetime(6) [note: '整单完成时间(UTC)']
+  cancelled_at datetime(6) [note: '取消/关闭时间(UTC)']
+  last_reminded_at datetime(6) [note: '最近提醒发货时间(UTC)']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
+  buyer_phone_snapshot varchar(24) [note: '下单时已核验的买家手机号快照']
+  freight_amount decimal(18,2) [note: '成交运费金额（人民币元）']
+  credit_term_code varchar(64) [note: '建单时冻结的账期档位编码，现金单为空']
+  credit_term_days int [note: '建单时冻结的账期天数，现金单为空']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
+  indexes {
+    (order_no) [unique, name: 'uk_trade_order_order_no']
+    (club_code, status, id) [name: 'idx_order_club']
+    (status, pay_expire_at) [name: 'idx_order_expire']
+    (sales_owner_id, status, id) [name: 'idx_order_sales']
+    (user_no, status, id) [name: 'idx_order_user']
+    (club_code, created_at) [name: 'idx_trade_order_club_code']
+    (created_at [desc], id [desc]) [name: 'idx_trade_order_created_id', note: 'MySQL 降序索引 (created_at DESC, id DESC)']
+    (policy_version) [name: 'idx_trade_order_policy_version']
+    (user_no, created_at) [name: 'idx_trade_order_user_no']
+  }
 }
 
 Table hawk_club_mapping [headercolor: #64748b, note: '鹰眼俱乐部外部映射锚点（mall-hawk）'] {
@@ -745,13 +850,13 @@ Ref: customer_club_address.club_id > customer_club.id
 Ref: customer_club_attachment.club_id > customer_club.id
 Ref: customer_club_level_change.club_id > customer_club.id
 Ref: customer_club_level_change.rule_id > customer_club_level_rule.id
-Ref: customer_club_order_access_grant.club_id > customer_club.id
-Ref: customer_club_order_access_grant.grantee_user_id > identity_user.id
+Ref: customer_club_order_access_grant.club_code > customer_club.club_code
+Ref: customer_club_order_access_grant.grantee_user_no > identity_user.user_no
 
 // 客服模块内 + 跨模块逻辑引用
 Ref: support_ticket.user_id > identity_user.id
 Ref: support_ticket.club_id > customer_club.id
-Ref: support_ticket.order_id > trade_order.id
+Ref: support_ticket.order_no > trade_order.order_no
 Ref: support_ticket.assignee_id > iam_account.id
 Ref: support_ticket_message.ticket_id > support_ticket.id
 Ref: support_ticket_attachment.ticket_id > support_ticket.id
@@ -763,18 +868,23 @@ Ref: supply_supplier_bank_account.supplier_id > supply_supplier.id
 Ref: supply_supplier_certificate.supplier_id > supply_supplier.id
 Ref: supply_supplier_offer.supplier_id > supply_supplier.id
 Ref: supply_supplier_offer.spu_id > catalog_spu.id
-Ref: catalog_category.parent_id > catalog_category.id
-Ref: catalog_spu.category_id > catalog_category.id
-Ref: catalog_spu.supplier_id > supply_supplier.id
-Ref: catalog_product_attribute.spu_id > catalog_spu.id
-Ref: catalog_sku.spu_id > catalog_spu.id
-Ref: catalog_listing.sku_id - catalog_sku.id
+Ref: catalog_category.parent_code > catalog_category.code
+Ref: catalog_spu.category_code > catalog_category.code
+Ref: catalog_spu.supplier_code > supply_supplier.supplier_code
+Ref: catalog_product_attribute.product_code > catalog_spu.code
+Ref: catalog_sku.product_code > catalog_spu.code
+Ref: catalog_listing.sku_code > catalog_sku.sku_code
 
 // 运营看板与外部锚点逻辑引用
 Ref: operations_user_browse_event.user_id > identity_user.id
 Ref: operations_user_browse_event.club_id > customer_club.id
 Ref: operations_user_browse_event.spu_id > catalog_spu.id
 Ref: supply_warehouse.iam_unit_id - iam_unit.id
-Ref: trade_order.user_id > identity_user.id
-Ref: trade_order.club_id > customer_club.id
+Ref: trade_order.user_no > identity_user.user_no
+Ref: trade_order.club_code > customer_club.club_code
 Ref: hawk_club_mapping.club_id - customer_club.id
+
+// 图内补充的业务编号关联。
+Ref: customer_club_order_access_grant.order_no > trade_order.order_no
+Ref: operations_user_browse_event.sale_product_no > catalog_listing.sale_product_no
+Ref: catalog_listing.product_code > catalog_spu.code

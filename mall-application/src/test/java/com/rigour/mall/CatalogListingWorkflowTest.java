@@ -103,6 +103,16 @@ class CatalogListingWorkflowTest {
                 "imageFileKeys", List.of("catalog/qa-blue.png", "catalog/qa-side.png"));
         String coverUrl = "https://qa-catalog.example.test/catalog/qa-blue.png";
         doReturn(Optional.of(coverUrl)).when(storage).publicImageUrl("catalog/qa-blue.png");
+        // 选品必须提交同属一个有效商品的两个编号，货架编号由后端在校验通过后分配。
+        for (String required : List.of("productCode", "skuCode")) {
+            var incomplete = new HashMap<>(draft);
+            incomplete.remove(required);
+            response(400, send("POST", LISTINGS, incomplete, token, "missing-" + required));
+        }
+        var mismatched = new HashMap<>(draft);
+        mismatched.put("productCode", "QA-PRODUCT-HIDDEN");
+        assertThat(response(409, send("POST", LISTINGS, mismatched, token, "wrong-product"))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
         JsonNode created = response(201, send("POST", LISTINGS, draft, token, "create-draft"));
         assertThat(created.get("version").asLong()).isEqualTo(1);
         String number = created.get("saleProductNo").asString();
@@ -137,6 +147,9 @@ class CatalogListingWorkflowTest {
                 .isEqualTo(mismatch.headers().firstValue("X-Trace-Id").orElseThrow());
 
         JsonNode detail = response(200, send("GET", detailPath, null, token, null));
+        assertThat(detail.get("saleProductNo").asString()).isEqualTo(number);
+        assertThat(detail.get("productCode").asString()).isEqualTo("QA-PRODUCT");
+        assertThat(detail.get("skuCode").asString()).isEqualTo("QA-SKU-BLUE");
         assertThat(detail.get("status").asString()).isEqualTo("PENDING");
         assertThat(detail.get("publishingStatus").asString()).isEqualTo("UNPUBLISHED");
         assertThat(detail.get("productStatus").asString()).isEqualTo("PENDING");
@@ -316,6 +329,8 @@ class CatalogListingWorkflowTest {
         assertThat(response(200, send("GET", redPath, null, token, null)).get("status").asString()).isEqualTo("OFF_SHELF");
 
         JsonNode openApi = response(200, send("GET", "/v3/api-docs", null, null, null));
+        JsonNode createFields = openApi.at("/components/schemas/CatalogListingCreateRequest/properties");
+        assertThat(createFields.propertyNames()).contains("productCode", "skuCode").doesNotContain("saleProductNo");
         JsonNode statusOperation = openApi.get("paths").get(LISTINGS + "/{saleProductNo}/status").get("patch");
         assertThat(statusOperation.get("operationId").asString()).isEqualTo("catalogAdminChangeListingStatus");
         assertThat(statusOperation.get("requestBody").get("content").get("application/json")
@@ -410,17 +425,17 @@ class CatalogListingWorkflowTest {
                     (901, 'QA-CATEGORY', '测试品类', 1), (902, 'QA-DISABLED', '停用品类', 0)
                 """);
         jdbc.update("""
-                INSERT INTO catalog_spu (id, code, name, category_id, master_status) VALUES
-                    (911, 'QA-PRODUCT', '测试蓝球', 901, 'ACTIVE'),
-                    (912, 'QA-PRODUCT-HIDDEN', '不可售商品', 902, 'ACTIVE')
+                INSERT INTO catalog_spu (id, code, name, category_code, master_status) VALUES
+                    (911, 'QA-PRODUCT', '测试蓝球', 'QA-CATEGORY', 'ACTIVE'),
+                    (912, 'QA-PRODUCT-HIDDEN', '不可售商品', 'QA-DISABLED', 'ACTIVE')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_sku
-                    (id, spu_id, sku_code, spec_summary, base_price, pieces_per_box, sale_uom, min_sale_qty)
+                    (id, product_code, sku_code, spec_summary, base_price, pieces_per_box, sale_uom, min_sale_qty)
                 VALUES
-                    (921, 911, 'QA-SKU-BLUE', '蓝色', 10.25, 6, 'BOX', 2),
-                    (922, 911, 'QA-SKU-RED', '红色', 12.50, 6, 'BOX', 1),
-                    (923, 912, 'QA-SKU-HIDDEN', '黑色', 18.50, 1, 'PIECE', 1)
+                    (921, 'QA-PRODUCT', 'QA-SKU-BLUE', '蓝色', 10.25, 6, 'BOX', 2),
+                    (922, 'QA-PRODUCT', 'QA-SKU-RED', '红色', 12.50, 6, 'BOX', 1),
+                    (923, 'QA-PRODUCT-HIDDEN', 'QA-SKU-HIDDEN', '黑色', 18.50, 1, 'PIECE', 1)
                 """);
     }
 
@@ -429,7 +444,7 @@ class CatalogListingWorkflowTest {
                 INSERT INTO supply_supplier (id, supplier_code, name)
                 VALUES (931, 'QA-SUPPLY-01', '联调台球器材供应商')
                 """);
-        jdbc.update("UPDATE catalog_spu SET supplier_id = 931 WHERE id = 911");
+        jdbc.update("UPDATE catalog_spu SET supplier_code = 'QA-SUPPLY-01' WHERE code = 'QA-PRODUCT'");
         jdbc.update("""
                 INSERT INTO supply_supplier_offer (id, supplier_id, spu_id, sku_id, supply_price, quote_unit, valid_to)
                 VALUES (932, 931, 911, NULL, 7.50, '件', NULL), (933, 931, 911, 921, 6.35, '件', NULL),
@@ -447,17 +462,17 @@ class CatalogListingWorkflowTest {
                 """);
         jdbc.update("""
                 INSERT INTO trade_order
-                    (id, order_no, order_type, pay_mode, user_id, goods_amount, payable_amount, status)
-                VALUES (939, 'QA-ORD-DONE', 'PERSONAL', 'CASH', 1, 276.75, 276.75, 'COMPLETED'),
-                       (940, 'QA-ORD-WAIT', 'PERSONAL', 'CASH', 1, 92.25, 92.25, 'PENDING_PAY')
+                    (id, order_no, order_type, pay_mode, user_no, goods_amount, payable_amount, status)
+                VALUES (939, 'QA-ORD-DONE', 'PERSONAL', 'CASH', 'QA-MEMBER-01', 276.75, 276.75, 'COMPLETED'),
+                       (940, 'QA-ORD-WAIT', 'PERSONAL', 'CASH', 'QA-MEMBER-01', 92.25, 92.25, 'PENDING_PAY')
                 """);
         jdbc.update("""
-                INSERT INTO trade_order_item (id, order_id, listing_id, spu_id, sku_id, spu_name_snapshot,
+                INSERT INTO trade_order_item (id, order_no, sale_product_no, product_code, sku_code, spu_name_snapshot,
                     sku_spec_snapshot, ordered_qty, unit_price, line_payable_amount)
-                SELECT 941, 939, id, spu_id, sku_id, '测试蓝球', '蓝色', 27, 10.25, 276.75
+                SELECT 941, 'QA-ORD-DONE', sale_product_no, product_code, sku_code, '测试蓝球', '蓝色', 27, 10.25, 276.75
                 FROM catalog_listing WHERE sale_product_no = ?
                 UNION ALL
-                SELECT 942, 940, id, spu_id, sku_id, '测试蓝球', '蓝色', 9, 10.25, 92.25
+                SELECT 942, 'QA-ORD-WAIT', sale_product_no, product_code, sku_code, '测试蓝球', '蓝色', 9, 10.25, 92.25
                 FROM catalog_listing WHERE sale_product_no = ?
                 """, saleProductNo, saleProductNo);
     }

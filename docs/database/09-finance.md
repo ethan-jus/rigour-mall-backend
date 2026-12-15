@@ -4,202 +4,359 @@
 
 ## 1. 核心设计要点
 
-- **在线支付幂等防重**：`finance_payment_txn` 绑定订单号与报价版本（`price_version_id`），渠道流水号唯一防重；旧价/关单后/重复扣款留痕交财务核对与原路退回。
-- **客户应收与核销**：`finance_receivable` 与 `finance_receivable_part`（分批到期）记录应收；`finance_receipt` + `finance_receipt_allocation` 记录线下/线上收款及逐单核销，支持全额冲回留痕。
+- `finance_payment_txn` 通过 `biz_type` 区分销售订单和鹰眼续约。销售订单存在报价版本时，用 `order_no` 与 `price_version_no` 共同定位该次报价。渠道流水号唯一防重，旧价扣款、关单后扣款或重复扣款需留痕供财务核对并原路退回。
+- **客户应收与核销**：`finance_receivable` 与 `finance_receivable_part` 记录应收及到期明细，账期单按当单金额一次付清；`finance_receipt` + `finance_receipt_allocation` 记录线下/线上收款及逐单核销，支持全额冲回留痕。
 - **补齐供应商应付闭环（1207 原型 16 供应商账款）**：`finance_supplier_payable`（应付主单）+ `finance_supplier_payment`（分批/全额付款）+ `finance_supplier_payment_voucher`（付款凭证）+ `finance_supplier_invoice`（进项发票原件）。
 - **销项发票管理（1207 原型 17/18 待开票/已开票）**：支持同一俱乐部多单合开，逐单锁定可开余额（订单已完成 + 财务确认全额收款 + 可开余额充足）。
 
-## 2. 分域 ER 图（16 张表）
+## 2. 分域 ER 图（18 张表）
 
 ```mermaid
 erDiagram
-    finance_receivable ||--o{ finance_receivable_part : "分批到期明细"
-    finance_receivable ||--o{ finance_receipt_allocation : "核销分配"
-    finance_receipt ||--o{ finance_receipt_allocation : "收款分配到应收"
-    finance_receipt ||--o{ finance_receipt_attachment : "收款凭证附件"
-    finance_supplier_payable ||--o{ finance_supplier_payment : "供应商付款记录"
-    finance_supplier_payment ||--o{ finance_supplier_payment_voucher : "付款凭证附件"
-    finance_supplier_payable ||--o{ finance_supplier_invoice : "供应商进项发票"
-    finance_invoice_request ||--o{ finance_invoice_order : "申请关联订单"
-    finance_invoice_request ||--o{ finance_invoice_document : "开具蓝字/红字票"
-    finance_invoice_document ||--o{ finance_invoice_document_order : "票额逐单分摊"
-    finance_invoice_document ||--o{ finance_invoice_file_version : "发票原件版本"
+    finance_receivable |o--o{ finance_after_sale_adjustment : "receivable_no 售后调额"
+    finance_refund_txn |o--o{ finance_after_sale_adjustment : "refund_no 售后调额"
+    finance_invoice_document |o--o{ finance_invoice_document : "red_for_invoice_no 关联发票"
+    finance_payment_txn ||--o{ finance_refund_txn : "payment_txn_no 原路退款"
+    finance_invoice_request ||--o{ finance_invoice_request_event : "request_no 申请事件"
+    finance_receivable ||--o{ finance_receivable_part : "receivable_no 分批到期明细"
+    finance_receivable ||--o{ finance_receipt_allocation : "receivable_no 核销分配"
+    finance_receipt ||--o{ finance_receipt_allocation : "receipt_no 收款分配到应收"
+    finance_receipt ||--o{ finance_receipt_attachment : "receipt_no 收款凭证附件"
+    finance_supplier_payable ||--o{ finance_supplier_payment : "payable_no 供应商付款记录"
+    finance_supplier_payment ||--o{ finance_supplier_payment_voucher : "payment_no 付款凭证附件"
+    finance_supplier_payable ||--o{ finance_supplier_invoice : "payable_no 供应商进项发票"
+    finance_invoice_request ||--o{ finance_invoice_order : "request_no 申请关联订单"
+    finance_invoice_request ||--o{ finance_invoice_document : "request_no 开具蓝字/红字票"
+    finance_invoice_document ||--o{ finance_invoice_document_order : "invoice_no 票额逐单分摊"
+    finance_invoice_document ||--o{ finance_invoice_file_version : "invoice_no 发票原件版本"
 
     finance_payment_txn {
-        bigint id PK
-        varchar txn_no UK
-        varchar biz_type
-        bigint order_id
-        bigint price_version_id
-        varchar channel
-        varchar channel_txn_no UK
-        decimal amount
-        varchar status
-        datetime paid_at
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) txn_no UK "商户支付流水号"
+        varchar(24) biz_type "业务类型(SALES_ORDER商城单/HAWK_RENEWAL鹰眼续约)"
+        varchar(32) order_no "业务单号，SALES_ORDER 关联 trade_order.order_no，HAWK_RENEWAL 关联 hawk_renewal_order.renewal_no"
+        int price_version_no "支付绑定的报价序号，与订单号共同定位报价，逻辑关联 trade_order_price_version.version_no，可空"
+        varchar(24) channel "支付渠道(WECHAT/ALIPAY/BANK_TRANSFER)"
+        varchar(128) channel_txn_no "第三方渠道流水号，可空"
+        varchar(8) currency "币种"
+        decimal amount "DECIMAL(18,2)，支付金额"
+        varchar(32) status "状态(PENDING/SUCCEEDED/CLOSED/FAILED/RECONCILE_NEEDED)"
+        datetime(6) paid_at "渠道到账时间(UTC)，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_receivable {
-        bigint id PK
-        varchar receivable_no UK
-        bigint order_id UK
-        bigint club_id
-        decimal receivable_amount
-        decimal adjusted_amount
-        decimal received_amount
-        date due_date
-        varchar status
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) receivable_no UK "应收单号"
+        varchar(32) order_no UK "销售订单号，逻辑关联 trade_order.order_no"
+        varchar(64) club_code "俱乐部编码，逻辑关联 customer_club.club_code，可空"
+        decimal receivable_amount "DECIMAL(18,2)，原始应收金额"
+        decimal adjusted_amount "DECIMAL(18,2)，售后/少交累计调减金额"
+        decimal received_amount "DECIMAL(18,2)，已核销实收金额"
+        date due_date "应收到期日，可空"
+        varchar(32) status "状态(OPEN/PARTIAL_PAID/PAID/CLOSED)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_receivable_part {
-        bigint id PK
-        bigint receivable_id FK
-        bigint acceptance_id
-        decimal part_amount
-        decimal paid_amount
-        date due_date
-        varchar status
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) receivable_no "应收单号，逻辑关联 finance_receivable.receivable_no"
+        bigint acceptance_id "BIGINT UNSIGNED，关联客户签收批次ID，可空"
+        decimal part_amount "DECIMAL(18,2)，本批应收金额"
+        decimal paid_amount "DECIMAL(18,2)，本批已付金额"
+        date due_date "本批到期日"
+        varchar(32) status "状态(OPEN/PAID/CLOSED)"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_receipt {
-        bigint id PK
-        varchar receipt_no UK
-        bigint club_id
-        varchar pay_channel
-        varchar bank_serial_no
-        decimal amount
-        decimal unallocated_amount
-        varchar status
-        datetime received_at
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) receipt_no UK "收款单号"
+        varchar(64) club_code "俱乐部编码，逻辑关联 customer_club.club_code，可空"
+        varchar(24) pay_channel "收款方式(WECHAT/BANK_TRANSFER/CASH)"
+        varchar(128) bank_serial_no "银行/财务流水号，可空"
+        decimal amount "DECIMAL(18,2)，实收金额"
+        decimal unallocated_amount "DECIMAL(18,2)，待核销余额"
+        varchar(32) status "状态(CONFIRMED/REVERSED)"
+        datetime(6) received_at "到账时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_receipt_allocation {
-        bigint id PK
-        bigint receipt_id FK
-        bigint receivable_id FK
-        decimal allocated_amount
-        varchar alloc_type
-        bigint reversed_from_id
-        datetime allocated_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) receipt_no "收款单号，逻辑关联 finance_receipt.receipt_no"
+        varchar(32) receivable_no "应收单号，逻辑关联 finance_receivable.receivable_no"
+        decimal allocated_amount "DECIMAL(18,2)，本次核销金额(冲回为负)"
+        varchar(24) alloc_type "类型(ALLOCATE正向核销/REVERSE全额冲回)"
+        bigint reversed_from_id UK "BIGINT UNSIGNED，被冲回的原正向分配ID(至多冲回一次)，可空"
+        datetime(6) allocated_at "核销时间(UTC)"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_receipt_attachment {
-        bigint id PK
-        bigint receipt_id FK
-        varchar file_name
-        varchar file_key
-        datetime created_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) receipt_no "收款单号，逻辑关联 finance_receipt.receipt_no"
+        varchar(200) file_name "原始文件名"
+        json file_ref "收款凭证引用，file_key 为私桶对象键，url 固定为空串，读取时按权限签发"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_after_sale_adjustment {
-        bigint id PK
-        bigint aftersale_id
-        bigint order_id
-        bigint receivable_id
-        varchar adjust_type
-        decimal amount
-        varchar refund_txn_no
-        varchar status
-        datetime processed_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) aftersale_no "售后单号，逻辑关联 aftersale_request.aftersale_no"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
+        varchar(32) receivable_no "应收单号，逻辑关联 finance_receivable.receivable_no，可空"
+        varchar(32) adjust_type "处理方式(REDUCE_RECEIVABLE调减应收/REFUND_CASH原路退款)"
+        decimal amount "DECIMAL(18,2)，处理金额"
+        varchar(32) refund_no "退款单号，逻辑关联 finance_refund_txn.refund_no，可空"
+        varchar(32) status "状态(PENDING/COMPLETED)"
+        datetime(6) processed_at "完成时间(UTC)，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_supplier_payable {
-        bigint id PK
-        varchar payable_no UK
-        bigint supplier_id
-        bigint purchase_receipt_id
-        decimal payable_amount
-        decimal paid_amount
-        date due_date
-        varchar status
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) payable_no UK "应付单号"
+        varchar(64) supplier_code "供应商编码，逻辑关联 supply_supplier.supplier_code"
+        varchar(32) purchase_receipt_no "采购验收单号，逻辑关联 supply_purchase_receipt.receipt_no，可空"
+        decimal payable_amount "DECIMAL(18,2)，应付总额"
+        decimal paid_amount "DECIMAL(18,2)，已付金额"
+        date due_date "应付到期日，可空"
+        varchar(32) status "状态(OPEN/PARTIAL_PAID/PAID/CLOSED)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_supplier_payment {
-        bigint id PK
-        varchar payment_no UK
-        bigint payable_id FK
-        bigint supplier_id
-        decimal amount
-        varchar bank_serial_no
-        bigint operator_id
-        datetime paid_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) payment_no UK "付款单号"
+        varchar(32) payable_no "应付单号，逻辑关联 finance_supplier_payable.payable_no"
+        varchar(64) supplier_code "供应商编码，逻辑关联 supply_supplier.supplier_code"
+        decimal amount "DECIMAL(18,2)，本次付款金额"
+        varchar(128) bank_serial_no "银行打款流水号，可空"
+        bigint operator_id "BIGINT UNSIGNED，财务经办员工ID"
+        datetime(6) paid_at "付款时间(UTC)"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_supplier_payment_voucher {
-        bigint id PK
-        bigint payment_id FK
-        varchar file_name
-        varchar file_key
-        datetime created_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) payment_no "供应商付款单号，逻辑关联 finance_supplier_payment.payment_no"
+        varchar(200) file_name "原始文件名"
+        json file_ref "供应商付款凭证引用，file_key 为私桶对象键，url 固定为空串，读取时按权限签发"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_supplier_invoice {
-        bigint id PK
-        bigint payable_id FK
-        bigint supplier_id
-        varchar invoice_no
-        decimal invoice_amount
-        varchar file_key
-        varchar status
-        datetime uploaded_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) payable_no "应付单号，逻辑关联 finance_supplier_payable.payable_no"
+        varchar(64) supplier_code "供应商编码，逻辑关联 supply_supplier.supplier_code"
+        varchar(64) invoice_no UK "进项发票号码"
+        decimal invoice_amount "DECIMAL(18,2)，发票金额"
+        json file_ref "供应商发票文件引用，file_key 为私桶对象键，url 固定为空串，读取时按权限签发"
+        varchar(32) status "状态(UPLOADED/VERIFIED)"
+        datetime(6) uploaded_at "上传时间(UTC)"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_invoice_request {
-        bigint id PK
-        varchar request_no UK
-        bigint user_id
-        bigint club_id
-        varchar invoice_type
-        varchar title
-        varchar tax_no
-        varchar receive_email
-        decimal total_amount
-        varchar status
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) request_no UK "开票申请单号"
+        varchar(32) user_no "用户编号，逻辑关联 identity_user.user_no"
+        varchar(64) club_code "俱乐部编码，逻辑关联 customer_club.club_code，可空"
+        varchar(24) invoice_type "票种(VAT_NORMAL普票/VAT_SPECIAL专票)"
+        varchar(128) title "发票抬头"
+        varchar(64) tax_no "纳税人识别号，可空"
+        varchar(128) receive_email "电子票接收邮箱，可空"
+        decimal total_amount "DECIMAL(18,2)，申请开票总额"
+        varchar(32) status "状态(PENDING/NEED_SUPPLEMENT/ISSUED/REJECTED/CANCELLED)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_invoice_order {
-        bigint id PK
-        bigint request_id FK
-        bigint order_id
-        decimal applied_amount
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) request_no "开票申请单号，逻辑关联 finance_invoice_request.request_no"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
+        decimal applied_amount "DECIMAL(18,2)，本单申请占用开票额"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_invoice_document {
-        bigint id PK
-        bigint request_id FK
-        varchar doc_type
-        varchar invoice_no UK
-        decimal amount
-        bigint red_for_doc_id
-        varchar status
-        datetime issued_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) request_no "开票申请单号，逻辑关联 finance_invoice_request.request_no"
+        varchar(16) doc_type "票据方向(BLUE蓝字/RED红字冲销)"
+        varchar(64) invoice_no UK "正式发票号码"
+        decimal amount "DECIMAL(18,2)，票面含税金额"
+        varchar(64) red_for_invoice_no "被红冲的蓝字发票号，逻辑关联 finance_invoice_document.invoice_no，可空"
+        varchar(32) status "状态(ISSUED/RED_REVERSED)"
+        datetime(6) issued_at "开票时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_invoice_document_order {
-        bigint id PK
-        bigint document_id FK
-        bigint order_id
-        decimal allocated_amount
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(64) invoice_no "发票号码，逻辑关联 finance_invoice_document.invoice_no"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
+        decimal allocated_amount "DECIMAL(18,2)，分摊到本单的开票额"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     finance_invoice_file_version {
-        bigint id PK
-        bigint document_id FK
-        int version_no
-        varchar file_name
-        varchar file_key
-        tinyint is_current
-        datetime uploaded_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(64) invoice_no "发票号码，逻辑关联 finance_invoice_document.invoice_no"
+        int version_no "文件版本号"
+        varchar(200) file_name "原始文件名"
+        json file_ref "开票文件版本引用，file_key 为私桶对象键，url 固定为空串，读取时按权限签发"
+        tinyint(1) is_current "是否当前有效原件"
+        datetime(6) uploaded_at "上传时间(UTC)"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
+    }
+
+    finance_refund_txn {
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) refund_no UK "商户退款单号"
+        varchar(32) payment_txn_no "商户支付流水号，逻辑关联 finance_payment_txn.txn_no"
+        varchar(32) order_no "原支付业务单号，按 payment_txn_no 关联的支付类型区分销售订单与鹰眼续约"
+        varchar(32) aftersale_no "售后单号，逻辑关联 aftersale_request.aftersale_no，可空"
+        varchar(24) channel "退款渠道"
+        varchar(128) channel_refund_no "第三方渠道退款单号，可空"
+        varchar(8) currency "币种"
+        decimal refund_amount "DECIMAL(18,2)，退款金额"
+        varchar(255) reason "退款原因，可空"
+        varchar(32) status "状态(PENDING/SUCCEEDED/FAILED)"
+        datetime(6) refunded_at "退款到账时间(UTC)，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
+    }
+
+    finance_invoice_request_event {
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) request_no "开票申请单号，逻辑关联 finance_invoice_request.request_no"
+        varchar(32) event_type "事件(SUBMIT/RETURN_FOR_INFO/RESUBMIT/ISSUE/REJECT/CANCEL)"
+        bigint operator_id "BIGINT UNSIGNED，经办人ID，可空"
+        varchar(500) remark "审批/退补说明，可空"
+        datetime(6) occurred_at "发生时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        datetime(6) created_at "创建时间（UTC），未知历史值为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 ```
 
 ## 3. 关键索引与删除策略（全为策略 A：财务票据严禁删除）
 
-- `finance_payment_txn`：`uk_pay_txn_no (txn_no)`、`uk_pay_channel_no (channel, channel_txn_no)`、`idx_pay_order (order_id, status)`。
-- `finance_receivable`：`uk_receivable_order (order_id)`、`idx_receivable_club (club_id, status, due_date)`。
-- `finance_supplier_payable`：`uk_payable_no (payable_no)`、`idx_payable_supplier (supplier_id, status, id)`。
-- `finance_invoice_request`：`uk_inv_req_no (request_no)`、`idx_inv_req_club (club_id, status, id)`。
+- `finance_payment_txn` 以 `txn_no` 标识支付流水。`finance_refund_txn.payment_txn_no` 指向原支付流水，按其 `biz_type` 判断 `order_no` 所属业务。销售订单的退款按原订单折扣核算。
+- `finance_receivable` 以 `order_no` 关联订单，以 `receivable_no` 串联到期明细、收款分摊和售后调额。
+- `finance_supplier_payable` 以 `supplier_code` 定位供应商，通过 `payable_no` 串联付款单和进项发票。付款凭证按 `payment_no` 归属付款单。
+- `finance_invoice_request` 以 `request_no` 关联申请事件、订单分配和发票。票据文件版本按 `invoice_no` 归档。
+- `finance_invoice_document` 和 `finance_supplier_invoice` 的 `invoice_no` 各自在表内唯一且必填。`chk_issued_invoice_number` 和 `chk_supplier_invoice_number` 拒绝空串、纯空格及首尾带空格的号码。
+
+## 业务编号与索引
+
+以下表按 [V202612152000](../../mall-application/src/main/resources/db/migration/V202612152000__use_business_keys_only.sql) 的迁移结果列示。仅对下列各表，图中标注“可空”的字段允许 NULL，其余字段不允许 NULL。箭头表示逻辑关联，括号中的多个字段共同定位同一条记录。
+
+| 表名 | 业务编号关联 | 主键以外的索引 |
+|---|---|---|
+| `finance_payment_txn` | `SALES_ORDER` 下 `order_no` → `trade_order.order_no`<br>`HAWK_RENEWAL` 下 `order_no` → `hawk_renewal_order.renewal_no`<br>销售单有报价时 `(order_no, price_version_no)` → `trade_order_price_version.(order_no, version_no)` | 唯一 `uk_finance_payment_txn_txn_no (txn_no)`<br>唯一 `uk_pay_channel_txn (channel, channel_txn_no)`<br>`idx_finance_payment_txn_order_no (order_no, price_version_no)`<br>`idx_pay_order (biz_type, order_no, status)` |
+| `finance_receivable` | `order_no` → `trade_order.order_no`<br>`club_code` → `customer_club.club_code` | 唯一 `uk_finance_receivable_order_no (order_no)`<br>唯一 `uk_finance_receivable_receivable_no (receivable_no)`<br>`idx_finance_receivable_club_code (club_code)`<br>`idx_receivable_club (club_code, status, due_date)` |
+| `finance_receivable_part` | `receivable_no` → `finance_receivable.receivable_no` | `idx_finance_receivable_part_receivable_no (receivable_no)`<br>`idx_recv_part_recv (receivable_no, due_date)` |
+| `finance_receipt` | `club_code` → `customer_club.club_code` | 唯一 `uk_finance_receipt_receipt_no (receipt_no)`<br>`idx_finance_receipt_club_code (club_code)`<br>`idx_receipt_club (club_code, received_at)` |
+| `finance_receipt_allocation` | `receipt_no` → `finance_receipt.receipt_no`<br>`receivable_no` → `finance_receivable.receivable_no` | 唯一 `uk_finance_receipt_allocation_reversed_from_id (reversed_from_id)`<br>`idx_finance_receipt_allocation_receipt_no (receipt_no)`<br>`idx_finance_receipt_allocation_receivable_no (receivable_no)` |
+| `finance_receipt_attachment` | `receipt_no` → `finance_receipt.receipt_no` | `idx_finance_receipt_attachment_receipt_no (receipt_no)` |
+| `finance_after_sale_adjustment` | `aftersale_no` → `aftersale_request.aftersale_no`<br>`order_no` → `trade_order.order_no`<br>`receivable_no` → `finance_receivable.receivable_no`<br>`refund_no` → `finance_refund_txn.refund_no` | `idx_finance_after_sale_adjustment_aftersale_no (aftersale_no)`<br>`idx_finance_after_sale_adjustment_order_no (order_no)`<br>`idx_finance_after_sale_adjustment_receivable_no (receivable_no)`<br>`idx_finance_after_sale_adjustment_refund_no (refund_no)` |
+| `finance_supplier_payable` | `supplier_code` → `supply_supplier.supplier_code`<br>`purchase_receipt_no` → `supply_purchase_receipt.receipt_no` | 唯一 `uk_finance_supplier_payable_payable_no (payable_no)`<br>`idx_finance_supplier_payable_purchase_receipt_no (purchase_receipt_no)`<br>`idx_finance_supplier_payable_supplier_code (supplier_code)`<br>`idx_payable_supplier (supplier_code, status, id)` |
+| `finance_supplier_payment` | `payable_no` → `finance_supplier_payable.payable_no`<br>`supplier_code` → `supply_supplier.supplier_code` | 唯一 `uk_finance_supplier_payment_payment_no (payment_no)`<br>`idx_finance_supplier_payment_payable_no (payable_no)`<br>`idx_finance_supplier_payment_supplier_code (supplier_code)` |
+| `finance_supplier_payment_voucher` | `payment_no` → `finance_supplier_payment.payment_no` | `idx_finance_supplier_payment_voucher_payment_no (payment_no)` |
+| `finance_supplier_invoice` | `payable_no` → `finance_supplier_payable.payable_no`<br>`supplier_code` → `supply_supplier.supplier_code` | 唯一 `uk_finance_supplier_invoice_invoice_no (invoice_no)`<br>`idx_finance_supplier_invoice_payable_no (payable_no)`<br>`idx_finance_supplier_invoice_supplier_code (supplier_code)` |
+| `finance_invoice_request` | `user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code` | 唯一 `uk_finance_invoice_request_request_no (request_no)`<br>`idx_finance_invoice_request_club_code (club_code)`<br>`idx_finance_invoice_request_user_no (user_no)`<br>`idx_inv_req_club (club_code, status, id)`<br>`idx_inv_req_user (user_no, status, id)` |
+| `finance_invoice_order` | `request_no` → `finance_invoice_request.request_no`<br>`order_no` → `trade_order.order_no` | 唯一 `uk_inv_req_ord (request_no, order_no)`<br>`idx_finance_invoice_order_order_no (order_no)`<br>`idx_finance_invoice_order_request_no (request_no)` |
+| `finance_invoice_document` | `request_no` → `finance_invoice_request.request_no`<br>`red_for_invoice_no` → `finance_invoice_document.invoice_no` | 唯一 `uk_finance_invoice_document_invoice_no (invoice_no)`<br>`idx_finance_invoice_document_red_for_invoice_no (red_for_invoice_no)`<br>`idx_finance_invoice_document_request_no (request_no)` |
+| `finance_invoice_document_order` | `invoice_no` → `finance_invoice_document.invoice_no`<br>`order_no` → `trade_order.order_no` | `idx_finance_invoice_document_order_invoice_no (invoice_no)`<br>`idx_finance_invoice_document_order_order_no (order_no)` |
+| `finance_invoice_file_version` | `invoice_no` → `finance_invoice_document.invoice_no` | `idx_finance_invoice_file_version_invoice_no (invoice_no)`<br>`idx_inv_file_doc (invoice_no, is_current)` |
+| `finance_refund_txn` | `payment_txn_no` → `finance_payment_txn.txn_no`<br>`order_no` 按原支付的 `biz_type` 关联 `trade_order.order_no` 或 `hawk_renewal_order.renewal_no`<br>`aftersale_no` → `aftersale_request.aftersale_no` | 唯一 `uk_finance_refund_txn_refund_no (refund_no)`<br>唯一 `uk_refund_channel_no (channel, channel_refund_no)`<br>`idx_finance_refund_txn_aftersale_no (aftersale_no)`<br>`idx_finance_refund_txn_order_no (order_no)`<br>`idx_finance_refund_txn_payment_txn_no (payment_txn_no)`<br>`idx_refund_order (order_no, status)` |
+| `finance_invoice_request_event` | `request_no` → `finance_invoice_request.request_no` | `idx_finance_invoice_request_event_request_no (request_no)`<br>`idx_inv_req_ev_req (request_no, id)` |

@@ -42,7 +42,7 @@ public class ManageOrderSettings {
         if (order == null) {
             throw BizException.notFound("订单不存在");
         }
-        var row = contracts.agreement(order.orderNo(), order.id());
+        var row = contracts.agreement(order.orderNo());
         return new OrderContractDetail(row.orderNo(), row.contractNo(), row.templateCode(), row.versionNo(),
                 row.title(), row.content(), row.status(), row.creditDays(), row.dueDate(), row.amount(), row.signedAt(),
                 files.signedContract(row.status(), row.signedPdfKey()));

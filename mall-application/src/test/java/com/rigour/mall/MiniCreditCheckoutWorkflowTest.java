@@ -176,30 +176,30 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isEqualTo(1);
         assertThat(count("""
                 SELECT COUNT(*) FROM trade_order o
-                JOIN identity_user u ON u.user_no=o.user_no AND u.id=o.user_id
-                JOIN customer_club c ON c.club_code=o.club_code AND c.id=o.club_id
+                JOIN identity_user u ON u.user_no=o.user_no AND u.id=39701
+                JOIN customer_club c ON c.club_code=o.club_code AND c.id=39710
                 JOIN trade_club_order_verification v ON v.order_no=o.order_no AND v.buyer_no=u.user_no AND v.club_code=c.club_code
                 JOIN contract_order_agreement a ON a.order_no=o.order_no AND a.club_code=c.club_code
                 JOIN contract_template_version t ON t.template_code=a.template_code AND t.version_no=a.template_version_no
                 JOIN credit_reservation r ON r.order_no=o.order_no
                 JOIN credit_movement m ON m.order_no=o.order_no
-                WHERE a.signer_user_no IS NULL AND a.template_version_id=t.id
+                WHERE a.signer_user_no IS NULL AND t.id=39753
                 """)).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM credit_movement")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM contract_order_agreement")).isEqualTo(1);
         assertThat(usedCredit()).isEqualByComparingTo("50.00");
         assertThat(cartQuantity()).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT order_id FROM trade_club_order_verification WHERE id=39754", Long.class))
-                .isEqualTo(orderId);
-        assertThat(jdbc.queryForObject("SELECT reserved_amount FROM credit_reservation WHERE order_id=? AND status='RESERVED'",
-                BigDecimal.class, orderId)).isEqualByComparingTo("40.00");
+        assertThat(jdbc.queryForObject("SELECT order_no FROM trade_club_order_verification WHERE id=39754", String.class))
+                .isEqualTo(orderNo);
+        assertThat(jdbc.queryForObject("SELECT reserved_amount FROM credit_reservation WHERE order_no=? AND status='RESERVED'",
+                BigDecimal.class, orderNo)).isEqualByComparingTo("40.00");
         assertThat(jdbc.queryForObject("SELECT after_used_amount FROM credit_movement WHERE biz_type='RESERVE' AND biz_no=?",
                 BigDecimal.class, orderNo)).isEqualByComparingTo("50.00");
-        assertThat(jdbc.queryForObject("SELECT status FROM contract_order_agreement WHERE order_id=?", String.class, orderId))
+        assertThat(jdbc.queryForObject("SELECT status FROM contract_order_agreement WHERE order_no=?", String.class, orderNo))
                 .isEqualTo("PENDING_SIGN");
         var createdAt = jdbc.queryForObject("SELECT created_at FROM trade_order WHERE id=?", LocalDateTime.class, orderId);
-        var dueDate = jdbc.queryForObject("SELECT due_date FROM contract_order_agreement WHERE order_id=?", LocalDate.class, orderId);
+        var dueDate = jdbc.queryForObject("SELECT due_date FROM contract_order_agreement WHERE order_no=?", LocalDate.class, orderNo);
         assertThat(dueDate).isEqualTo(createdAt.atOffset(ZoneOffset.UTC)
                 .atZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate().plusDays(30));
     }
@@ -238,7 +238,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
         assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isZero();
         assertThat(count("SELECT COUNT(*) FROM contract_order_agreement")).isZero();
-        assertThat(jdbc.queryForObject("SELECT order_id FROM trade_club_order_verification WHERE id=39754", Long.class)).isNull();
+        assertThat(jdbc.queryForObject("SELECT order_no FROM trade_club_order_verification WHERE id=39754", String.class)).isNull();
     }
 
     private long count(String sql) {
@@ -258,10 +258,10 @@ class MiniCreditCheckoutWorkflowTest {
         var hex = HexFormat.of();
         jdbc.update("""
                 INSERT INTO trade_club_order_verification
-                    (id,club_id,target_phone,challenge_no,code_hash,status,verified_at,expires_at,
-                     buyer_id,checkout_token_hash,approval_token_hash)
-                VALUES (39754,39710,?,'QA-CREDIT-CHALLENGE','only-test-fixture','VERIFIED',
-                        UTC_TIMESTAMP(6) - INTERVAL 5 MINUTE,UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE,39701,?,?)
+                    (id,club_code,target_phone,challenge_no,code_hash,status,verified_at,expires_at,
+                     buyer_no,checkout_token_hash,approval_token_hash)
+                VALUES (39754,'QA-CREDIT-CLUB',?,'QA-CREDIT-CHALLENGE','only-test-fixture','VERIFIED',
+                        UTC_TIMESTAMP(6) - INTERVAL 5 MINUTE,UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE,'QA-CREDIT-BUYER',?,?)
                 """, OWNER_PHONE, hex.formatHex(sha256.digest(quoteToken.getBytes(StandardCharsets.UTF_8))),
                 hex.formatHex(sha256.digest(approvalToken.getBytes(StandardCharsets.UTF_8))));
     }
@@ -285,23 +285,29 @@ class MiniCreditCheckoutWorkflowTest {
                 """);
         jdbc.update("INSERT INTO catalog_category (id,code,name) VALUES (39720,'QA-CREDIT-CAT','测试台球耗材')");
         jdbc.update("""
-                INSERT INTO catalog_spu (id,code,name,category_id,master_status)
-                VALUES (39721,'QA-CREDIT-SPU','测试止滑巧粉',39720,'ACTIVE')
+                INSERT INTO catalog_spu (id,code,name,category_code,master_status)
+                VALUES (39721,'QA-CREDIT-SPU','测试止滑巧粉','QA-CREDIT-CAT','ACTIVE')
                 """);
         jdbc.update("""
-                INSERT INTO catalog_sku (id,spu_id,sku_code,spec_summary,base_price,pieces_per_box,sale_uom,min_sale_qty)
-                VALUES (39731,39721,'QA-CREDIT-SKU','绿色单粒',20.00,1,'PIECE',1)
+                INSERT INTO catalog_sku (id,product_code,sku_code,spec_summary,base_price,pieces_per_box,sale_uom,min_sale_qty)
+                VALUES (39731,'QA-CREDIT-SPU','QA-CREDIT-SKU','绿色单粒',20.00,1,'PIECE',1)
                 """);
         jdbc.update("""
                 INSERT INTO catalog_listing
-                    (id,sale_product_no,channel_code,sku_id,spu_id,product_code,sku_code,display_title,sale_price,
+                    (id,sale_product_no,channel_code,product_code,sku_code,display_title,sale_price,
                      status,sale_unit_mode,box_qty,case_pack_qty,description,first_published_at,published_at)
-                VALUES (39741,?,'MINI_PROGRAM',39731,39721,'QA-CREDIT-SPU','QA-CREDIT-SKU',
+                VALUES (39741,?,'MINI_PROGRAM','QA-CREDIT-SPU','QA-CREDIT-SKU',
                         '测试止滑巧粉',20.00,'ON_SALE','SINGLE',1,1,'测试单个售卖',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                 """, OFFER);
-        jdbc.update("INSERT INTO trade_cart_item (id,user_id,club_id,listing_id,sku_id,quantity) VALUES (39745,39701,39710,39741,39731,3)");
+        jdbc.update("""
+                INSERT INTO trade_cart_item (id,user_no,club_code,sale_product_no,sku_code,quantity)
+                VALUES (39745,'QA-CREDIT-BUYER','QA-CREDIT-CLUB',?,'QA-CREDIT-SKU',3)
+                """, OFFER);
         jdbc.update("INSERT INTO credit_payment_term_option (id,term_code,term_name,credit_days) VALUES (39751,'QA-NET30','测试30天账期',30)");
-        jdbc.update("INSERT INTO credit_account (id,club_id,credit_limit,used_amount,frozen_amount) VALUES (39752,39710,150,10,20)");
+        jdbc.update("""
+                INSERT INTO credit_account (id,club_code,credit_limit,used_amount,frozen_amount)
+                VALUES (39752,'QA-CREDIT-CLUB',150,10,20)
+                """);
         jdbc.update("""
                 INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status,activated_at)
                 VALUES (39753,'QA-CREDIT-TEMPLATE',1,'验收账期合同','<p>验收合同</p>','ACTIVE',UTC_TIMESTAMP(6) - INTERVAL 1 DAY)

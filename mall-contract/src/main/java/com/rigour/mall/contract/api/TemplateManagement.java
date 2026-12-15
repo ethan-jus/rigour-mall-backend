@@ -20,5 +20,5 @@ public interface TemplateManagement {
     TemplateProfile publish(String code, int version, long id, long actor);
 
     /** 根据已授权订单查签约资料，不接受客户端传入的内部主键。 */
-    OrderContractView agreement(String orderNo, long orderId);
+    OrderContractView agreement(String orderNo);
 }

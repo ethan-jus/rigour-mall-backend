@@ -32,7 +32,7 @@ public interface Inventory {
     record Receipt(String receiptNo, Instant receivedAt, List<String> photoKeys, List<Inspection> items) {}
     record Transfer(@JsonUnwrapped TransferHeader header, List<String> photoKeys,
                     List<Line> items, List<Receipt> receipts) {}
-    record Fulfillment(Long orderId, Long shipmentId, String status, String no, String skuId, Integer qty,
+    record Fulfillment(String orderNo, String shipmentNo, String status, String no, String skuId, Integer qty,
                        String trackingNo, Instant occurredAt) {}
     record Source(String sourceNo, String sourceType, String planNo, String deliveryNo, String receiptNo,
                   String transferNo, String sourceLotId, String fromName, String toName, String address,

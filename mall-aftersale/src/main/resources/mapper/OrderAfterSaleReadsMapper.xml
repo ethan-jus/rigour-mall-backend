@@ -10,15 +10,15 @@
         )
     </sql>
     <sql id="matchOrder">
-        (f.order_no = o.order_no OR (f.order_no IS NULL AND f.order_id = o.order_id))
+        f.order_no = o.order_no AND f.deleted = 0
     </sql>
     <select id="byOrder" resultType="com.rigour.mall.aftersale.api.OrderAfterSaleRead">
         SELECT a.id, a.aftersale_no AS after_sale_no, a.aftersale_type AS requested_type, a.status,
                i.order_item_id, i.applied_qty AS quantity, a.return_tracking_no AS tracking_no, a.created_at, a.updated_at
         FROM aftersale_request a
         LEFT JOIN aftersale_request_item i ON i.aftersale_no = a.aftersale_no
-            OR (i.aftersale_no IS NULL AND i.aftersale_id = a.id)
-        WHERE a.order_no = #{orderNo} OR (a.order_no IS NULL AND a.order_id = #{orderId})
+            AND i.deleted = 0
+        WHERE a.order_no = #{orderNo} AND a.deleted = 0
         ORDER BY a.created_at DESC, a.id DESC, i.id
     </select>
     <select id="pendingOrders" resultType="long">
