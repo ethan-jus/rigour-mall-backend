@@ -18,7 +18,7 @@ public record SubmittedOrder(
         OrderFulfillmentStatus orderStatus,
         @Schema(description = "兼容字段，与 orderStatus 一致，首次提交尚未放行时为空。", nullable = true)
         OrderFulfillmentStatus displayStatus,
-        @Schema(description = "实际支付状态，提交时为未支付。")
+        @Schema(description = "实际支付状态，提交时为待支付。")
         OrderPaymentStatus paymentStatus,
         @Schema(description = "初始应付金额（人民币元，两位小数）。")
         BigDecimal payableAmount,

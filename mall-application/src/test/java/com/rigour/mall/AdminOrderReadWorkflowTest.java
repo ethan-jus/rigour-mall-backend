@@ -182,6 +182,51 @@ class AdminOrderReadWorkflowTest {
         assertOrderNumber(api.at("/components/schemas/OrderListRow/properties/orderNo/example"), NEW_ORDER_NO);
         assertOrderNumber(api.at("/components/schemas/OrderOverview/properties/orderNo/example"), NEW_ORDER_NO);
 
+        // 取消退出履约，已收款事实仍然有效。未收款即取消才计入已取消。
+        jdbc.update("UPDATE trade_order SET status='CANCELLED' WHERE order_no IN (?, 'QA-ORDER-WAITING')", HISTORICAL_ORDER_NO);
+        var canceledPaid = body(200, get(ORDERS + "/" + HISTORICAL_ORDER_NO, token));
+        assertThat(canceledPaid.at("/order/orderStatus").isNull()).isTrue();
+        assertThat(canceledPaid.at("/payment/paymentStatus").asString()).isEqualTo("PAID");
+        var canceledUnpaid = body(200, get(ORDERS + "?paymentStatus=CANCELED", token));
+        assertThat(canceledUnpaid.get("total").asLong()).isEqualTo(1);
+        assertOrderNumber(canceledUnpaid.at("/items/0/orderNo"), "QA-ORDER-WAITING");
+        assertThat(canceledUnpaid.at("/items/0/orderStatus").isNull()).isTrue();
+
+        // 仓配赠品行未绑定实购明细，不能根据已发数量或同主键的退货记录推断状态。
+        jdbc.update("""
+                INSERT INTO trade_order_gift (id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty,delivered_qty)
+                VALUES (36301,?,'QA-RULE','QA-GIFT','随单赠品巧粉袋',1,1)
+                """, NEW_ORDER_NO);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id,shipment_id,order_item_id,sku_id,is_gift,shipped_qty)
+                VALUES (36329,36312,NULL,36005,1,1)
+                """);
+        var withGift = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token));
+        assertThat(withGift.at("/items/0/itemStatus").asString()).isEqualTo("AFTER_SALE_COMPLETED");
+        assertThat(withGift.at("/items/1/itemKind").asString()).isEqualTo("GIFT");
+        assertThat(withGift.at("/items/1/itemStatus").isNull()).isTrue();
+
+        // 同一秒建单，首批全部被支付条件排除，下一批仍应命中且不重复计数。
+        jdbc.update("""
+                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
+                        payable_amount,status,created_at)
+                WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 201)
+                SELECT 37000+n, CONCAT('QA-BATCH-', n), 'PERSONAL','CASH','QA-BUYER',28.00,0,28.00,
+                       'PENDING_PAY','2026-12-15 03:00:00' FROM seq
+                """);
+        jdbc.update("""
+                INSERT INTO finance_payment_txn (id,txn_no,order_no,channel,amount,status,paid_at)
+                VALUES (37999,'QA-BATCH-PAY','QA-BATCH-1','WECHAT',28.00,'SUCCEEDED','2026-12-15 03:00:10')
+                """);
+        var finalBatch = body(200, get(ORDERS + "?keyword=QA-BATCH-&paymentStatus=PAID", token));
+        assertThat(finalBatch.get("total").asLong()).isEqualTo(1);
+        assertOrderNumber(finalBatch.at("/items/0/orderNo"), "QA-BATCH-1");
+        var lastPage = body(200, get(ORDERS + "?keyword=QA-BATCH-&page=201&size=1", token));
+        assertThat(lastPage.get("total").asLong()).isEqualTo(201);
+        assertThat(lastPage.at("/stats/pendingPaymentOrderCount").asLong()).isEqualTo(200);
+        assertThat(lastPage.at("/stats/releasedCashOrderCount").asLong()).isEqualTo(1);
+        assertOrderNumber(lastPage.at("/items/0/orderNo"), "QA-BATCH-1");
+
         // 业务编号不匹配时，不能读取其他用户、俱乐部、收货人或应收单的信息。
         jdbc.update("UPDATE trade_order SET user_no='UNKNOWN-USER',club_code='UNKNOWN-CLUB' WHERE order_no=?", NEW_ORDER_NO);
         jdbc.update("UPDATE trade_order_address_snapshot SET order_no='UNKNOWN-ORDER' WHERE order_no=?", NEW_ORDER_NO);

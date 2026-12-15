@@ -5,14 +5,11 @@ import java.util.List;
 
 /** 所属领域向订单查询开放的只读数据。 */
 public interface TradeOrderReads {
-    /** 按相同条件与稳定顺序分页。 */
-    List<OrderHead> page(OrderReadFilters filters, long offset, int size);
+    /** 按授权范围内的非空订单号批量查询，使用下单时间和主键稳定倒序。 */
+    List<OrderHead> heads(List<String> orderNos);
 
-    /** 统计分页之前的全部匹配订单。 */
-    OrderReadStats stats(OrderReadFilters filters);
-
-    /** 以日期和内部主键游标分批读订单，给应用层做有边界的跨领域筛选。 */
-    List<OrderHead> scan(OrderReadFilters filters, LocalDateTime before, long beforeId, int size);
+    /** 只读批次内的订单结算依据，按下单时间和主键推进游标。 */
+    List<OrderPaymentCandidate> paymentCandidates(OrderReadFilters filters, LocalDateTime before, long beforeId, int size);
 
     /** 按正式订单号查询，无订单时返回 null。 */
     OrderHead find(String orderNo);

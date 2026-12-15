@@ -14,7 +14,6 @@ import java.time.LocalDateTime;
  * @param settlementMode 订单结算方式。
  * @param workflowStatus 交易内部流程节点，用于操作权限及时间线。
  * @param displayStatus 订单履约状态，未放行或取消时为空。
- * @param paymentStatus 现金实际支付或账期实际结清状态。
  * @param paymentStage 支付或放行分组，取消或关闭订单为空。
  * @param goodsAmount 赠品以外的商品原价总计，人民币元。
  * @param discountAmount 订单优惠金额，人民币元。
@@ -46,7 +45,6 @@ public record OrderHead(
         OrderSettlementMode settlementMode,
         OrderWorkflowStatus workflowStatus,
         OrderFulfillmentStatus displayStatus,
-        OrderPaymentStatus paymentStatus,
         OrderPaymentStage paymentStage,
         BigDecimal goodsAmount,
         BigDecimal discountAmount,

@@ -16,7 +16,7 @@ import java.util.List;
  * @param settlementMode CASH 现金或 CREDIT 账期结算。
  * @param allowedActions 当前可执行的操作。
  * @param version 订单当前并发版本。
- * @param orderStatus 订单履约四态，待付款、待授权、取消和关闭时为空。
+ * @param orderStatus 订单履约四态，未放行、取消和关闭时为空。
  * @param closedAt 取消或关闭时间，UTC。
  * @param paymentStatus 实际还款或现金支付状态。
  * @param paymentStage 现金结算或账期授权放行的订单分组。
@@ -32,7 +32,7 @@ public record OrderOverview(
         @Schema(description = "CASH 现金或 CREDIT 账期结算。") String settlementMode,
         @Schema(description = "当前可执行的操作。") List<String> allowedActions,
         @Schema(description = "订单当前并发版本。") long version,
-        @Schema(description = "订单履约四态，待付款、待授权、取消和关闭时为空。", nullable = true)
+        @Schema(description = "订单履约四态，未放行、取消和关闭时为空。", nullable = true)
         OrderFulfillmentStatus orderStatus,
         @Schema(description = "取消或关闭时间，UTC。") Instant closedAt,
         @Schema(description = "支付字典状态，账期签约不等于结清。",

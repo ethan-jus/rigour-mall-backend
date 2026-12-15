@@ -16,23 +16,6 @@
             WHEN 'COMPLETED' THEN 'COMPLETED'
         END
     </sql>
-    <sql id="settledCredit">
-        EXISTS (SELECT 1 FROM finance_receivable r
-                WHERE r.order_no = o.order_no AND r.deleted = 0 AND r.status = 'PAID'
-                  AND r.received_amount &gt;= r.receivable_amount - r.adjusted_amount)
-    </sql>
-    <!-- 按订单编号只读核验。现金历史关闭单可能已有成功收款，账期的 paid_at 仅代表放行。 -->
-    <sql id="paymentStatus">
-        CASE WHEN o.status = 'CANCELLED' THEN 'CANCELED'
-             WHEN o.pay_mode = 'CREDIT' AND <include refid="settledCredit"/> THEN 'PAID'
-             WHEN o.pay_mode = 'CASH' AND (<include refid="released"/> OR EXISTS (
-                 SELECT 1 FROM finance_payment_txn t
-                 WHERE t.order_no = o.order_no AND t.deleted = 0 AND t.biz_type = 'SALES_ORDER'
-                   AND t.status = 'SUCCEEDED' AND t.currency = 'CNY'
-             )) THEN 'PAID'
-             WHEN <include refid="closed"/> THEN 'CANCELED'
-             ELSE 'UNPAID' END
-    </sql>
     <sql id="paymentStage">
         CASE WHEN <include refid="closed"/> THEN NULL
              WHEN <include refid="released"/> THEN 'RELEASED'
@@ -41,7 +24,6 @@
     <sql id="headColumns">
         o.id, o.order_no, o.user_no, o.club_code, o.order_type, o.pay_mode AS settlement_mode,
         o.status AS workflow_status, <include refid="displayStatus"/> AS display_status,
-        <include refid="paymentStatus"/> AS payment_status,
         <include refid="paymentStage"/> AS payment_stage,
         o.goods_amount, o.discount_amount, o.payable_amount,
         p.discount_rate, p.source_type AS discount_version_source,
@@ -65,22 +47,7 @@
             </if>
             <if test="filters.settlementMode != null">AND o.pay_mode = #{filters.settlementMode}</if>
             <if test="filters.displayStatus != null">AND <include refid="displayStatus"/> = #{filters.displayStatus}</if>
-            <if test="filters.paymentStatus != null">
-                AND <include refid="paymentStatus"/> = #{filters.paymentStatus}
-            </if>
-            <if test="filters.collectionGroup != null">
-                AND o.pay_mode = 'CREDIT'
-                <choose>
-                    <when test="filters.collectionGroup.name() == 'SETTLED'">
-                        AND <include refid="settledCredit"/>
-                    </when>
-                    <otherwise>
-                        AND EXISTS (SELECT 1 FROM finance_receivable r
-                                    WHERE r.order_no = o.order_no AND r.deleted = 0
-                                      AND r.status IN ('OPEN', 'PARTIAL_PAID'))
-                    </otherwise>
-                </choose>
-            </if>
+            <if test="filters.collectionGroup != null">AND o.pay_mode = 'CREDIT'</if>
             <if test="filters.paymentStage != null">AND <include refid="paymentStage"/> = #{filters.paymentStage}</if>
             <if test="filters.from != null">AND o.created_at &gt;= #{filters.from}</if>
             <if test="filters.until != null">AND o.created_at &lt; #{filters.until}</if>
@@ -98,35 +65,19 @@
         <include refid="orderLink"/>
         WHERE o.id = #{orderId} AND o.deleted = 0 AND d.deleted = 0
     </sql>
-    <select id="page" resultType="com.rigour.mall.trade.api.OrderHead">
+    <!-- 仅加载授权批次的订单。跨模块财务筛选在应用层完成。 -->
+    <select id="heads" resultType="com.rigour.mall.trade.api.OrderHead">
         SELECT <include refid="headColumns"/>
         FROM trade_order o
         <include refid="priceAndAddress"/>
-        <where><include refid="filterConditions"/></where>
+        WHERE o.deleted = 0 AND o.order_no IN
+        <foreach collection="orderNos" item="no" open="(" close=")" separator=",">#{no}</foreach>
         ORDER BY o.created_at DESC, o.id DESC
-        LIMIT #{size} OFFSET #{offset}
     </select>
-    <select id="stats" resultType="com.rigour.mall.trade.api.OrderReadStats">
-        <!-- 先按方式和支付状态聚合，避免按后台页签反复扫描或逐单查询财务。 -->
-        SELECT COALESCE(SUM(n), 0) AS order_count, COALESCE(SUM(amount), 0) AS total_payable_amount,
-               COALESCE(SUM(IF(pay_state = 'UNPAID', n, 0)), 0) AS pending_payment_order_count,
-               COALESCE(SUM(IF(pay_state = 'PAID', n, 0)), 0) AS paid_order_count,
-               COALESCE(SUM(IF(pay_mode = 'CASH' AND pay_state = 'UNPAID', n, 0)), 0) AS waiting_cash_order_count,
-               COALESCE(SUM(IF(pay_mode = 'CREDIT' AND pay_state = 'UNPAID', n, 0)), 0) AS waiting_credit_order_count,
-               COALESCE(SUM(IF(pay_mode = 'CASH' AND pay_state = 'PAID', n, 0)), 0) AS released_cash_order_count,
-               COALESCE(SUM(IF(pay_mode = 'CREDIT' AND pay_state = 'PAID', n, 0)), 0) AS released_credit_order_count
-        FROM (
-            SELECT o.pay_mode, <include refid="paymentStatus"/> AS pay_state,
-                   COUNT(*) AS n, SUM(o.payable_amount) AS amount
-            FROM trade_order o
-            <where><include refid="filterConditions"/></where>
-            GROUP BY o.pay_mode, pay_state
-        ) totals
-    </select>
-    <select id="scan" resultType="com.rigour.mall.trade.api.OrderHead">
-        SELECT <include refid="headColumns"/>
+    <select id="paymentCandidates" resultType="com.rigour.mall.trade.api.OrderPaymentCandidate">
+        SELECT o.id, o.order_no, o.pay_mode AS settlement_mode, o.payable_amount,
+               <include refid="paymentStage"/> AS payment_stage, o.paid_at, o.created_at
         FROM trade_order o
-        <include refid="priceAndAddress"/>
         <where>
             <include refid="filterConditions"/>
             <if test="before != null">
