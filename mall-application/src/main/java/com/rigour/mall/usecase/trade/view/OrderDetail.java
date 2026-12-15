@@ -1,0 +1,36 @@
+package com.rigour.mall.usecase.trade.view;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
+
+/**
+ * 后台订单详情。
+ *
+ * @param order 订单概要。
+ * @param salesDiscount 折扣能力。
+ * @param statusNodes 交易及服务状态节点。
+ * @param buyerAndShipping 下单人及收货快照。
+ * @param items 成交商品及赠品。
+ * @param amounts 成交和财务金额。
+ * @param logistics 有事实支撑的配送和签收。
+ * @param payment 支付和退款事实。
+ * @param invoice 发票状态及开具时间。
+ * @param afterSales 该订单售后摘要。
+ * @param logs 已写入的状态流转日志。
+ * @param afterSaleItems 售后登记入口尚未接入时为空。
+ * @param contractFile 本订单授权读取的已签合同。
+ */
+public record OrderDetail(
+        @Schema(description = "订单概要。") OrderOverview order,
+        @Schema(description = "折扣能力。") OrderDiscountInfo salesDiscount,
+        @Schema(description = "交易及服务状态节点。") OrderStatusNodes statusNodes,
+        @Schema(description = "下单人及收货快照。") OrderParty buyerAndShipping,
+        @Schema(description = "成交商品及赠品。") List<OrderItemView> items,
+        @Schema(description = "成交和财务金额。") OrderAmounts amounts,
+        @Schema(description = "有事实支撑的配送和签收。") OrderLogistics logistics,
+        @Schema(description = "支付和退款事实。") OrderPayment payment,
+        @Schema(description = "发票状态及开具时间。") OrderInvoice invoice,
+        @Schema(description = "该订单售后摘要。") List<OrderAfterSale> afterSales,
+        @Schema(description = "已写入的状态流转日志。") List<OrderTimelineNode> logs,
+        @Schema(description = "售后登记入口尚未接入时为空。") List<String> afterSaleItems,
+        @Schema(description = "本订单授权读取的已签合同。") OrderFileReference contractFile) {}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.identity.internal.OrderIdentityReadsMapper">
+    <select id="buyers" resultType="com.rigour.mall.identity.api.OrderBuyerIdentity">
+        SELECT id, display_name, verified_phone AS phone FROM identity_user WHERE id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
+    <select id="matchBuyerIds" resultType="long">
+        SELECT id FROM identity_user WHERE INSTR(display_name, #{keyword}) &gt; 0 OR user_no = #{keyword}
+    </select>
+    <select id="staffNames" resultType="com.rigour.mall.identity.api.OrderDisplayName">
+        SELECT id, display_name AS name FROM iam_account WHERE id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
+</mapper>

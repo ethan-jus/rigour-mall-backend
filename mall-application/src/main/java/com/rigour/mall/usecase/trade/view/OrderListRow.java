@@ -1,0 +1,52 @@
+package com.rigour.mall.usecase.trade.view;
+
+import com.rigour.mall.trade.api.OrderFulfillmentStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+/**
+ * 订单列表行。
+ *
+ * @param orderNo 订单业务编号。
+ * @param createdAt 下单时间，UTC。
+ * @param clubName 俱乐部当前名称，个人单为空。
+ * @param buyerName 商城用户当前昵称。
+ * @param goods 首件商品以及销售行的件数和行数。
+ * @param goodsAmount 商品未优惠总额，人民币元。
+ * @param settlementMode CASH 现金或 CREDIT 账期结算。
+ * @param discountRateBps 当前优惠倍率基点。
+ * @param discountSource NONE 无折扣、CASH_DEFAULT 系统现金折扣、SALES_OVERRIDE 销售调整。
+ * @param payableAmount 订单应付金额，人民币元。
+ * @param warehouseNames 关联有效履约任务的发货仓名称。
+ * @param displayStatus 交易状态对应的前端展示编码。
+ * @param invoiceStatus 按实际开票申请及票据判断的状态。
+ * @param allowedActions 当前接口支持的动作。
+ * @param version 订单当前并发版本。
+ * @param orderStatus 订单履约四态，待付款、待授权、取消和关闭时为空。
+ * @param closedAt 取消或关闭时间，UTC。
+ * @param paymentStatus 实际还款或现金支付状态。
+ * @param paymentStage 现金结算或账期授权放行的订单分组。
+ */
+public record OrderListRow(
+        @Schema(description = "订单业务编号。") String orderNo,
+        @Schema(description = "下单时间，UTC。") Instant createdAt,
+        @Schema(description = "俱乐部当前名称，个人单为空。") String clubName,
+        @Schema(description = "商城用户当前昵称。") String buyerName,
+        @Schema(description = "首件商品以及销售行的件数和行数。") OrderGoods goods,
+        @Schema(description = "商品未优惠总额，人民币元。") BigDecimal goodsAmount,
+        @Schema(description = "CASH 现金或 CREDIT 账期结算。") String settlementMode,
+        @Schema(description = "当前优惠倍率基点。") Integer discountRateBps,
+        @Schema(description = "NONE 无折扣、CASH_DEFAULT 系统现金折扣、SALES_OVERRIDE 销售调整。") String discountSource,
+        @Schema(description = "订单应付金额，人民币元。") BigDecimal payableAmount,
+        @Schema(description = "关联有效履约任务的发货仓名称。") List<String> warehouseNames,
+        @Schema(description = "交易状态对应的前端展示编码。") String displayStatus,
+        @Schema(description = "按实际开票申请及票据判断的状态。") String invoiceStatus,
+        @Schema(description = "当前接口支持的动作。") List<String> allowedActions,
+        @Schema(description = "订单当前并发版本。") long version,
+        @Schema(description = "订单履约四态，待付款、待授权、取消和关闭时为空。", nullable = true)
+        OrderFulfillmentStatus orderStatus,
+        @Schema(description = "取消或关闭时间，UTC。") Instant closedAt,
+        @Schema(description = "实际还款或现金支付状态。") String paymentStatus,
+        @Schema(description = "现金结算或账期授权放行的订单分组。") String paymentStage) {}

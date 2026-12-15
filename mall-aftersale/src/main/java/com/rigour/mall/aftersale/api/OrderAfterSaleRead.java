@@ -1,0 +1,27 @@
+package com.rigour.mall.aftersale.api;
+
+import java.time.LocalDateTime;
+
+/**
+ * 同一订单关联的售后主单及按商品行拆分的申请。
+ *
+ * @param id 售后申请内部 ID。
+ * @param afterSaleNo 售后单业务编号。
+ * @param requestedType 退货退款或换货原始类型。
+ * @param status 售后当前原始状态。
+ * @param orderItemId 关联订单商品行 ID。
+ * @param quantity 对应订单商品实际申请件数。
+ * @param trackingNo 已记录的退回运单号。
+ * @param createdAt 申请时间，UTC。
+ * @param updatedAt 最近处理时间，UTC。
+ */
+public record OrderAfterSaleRead(
+        long id,
+        String afterSaleNo,
+        String requestedType,
+        String status,
+        Long orderItemId,
+        Integer quantity,
+        String trackingNo,
+        LocalDateTime createdAt,
+        LocalDateTime updatedAt) {}
