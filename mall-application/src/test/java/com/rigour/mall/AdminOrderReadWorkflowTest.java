@@ -45,6 +45,8 @@ class AdminOrderReadWorkflowTest {
     @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
     @Container static final GenericContainer<?> redis = new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
     private static final String ORDERS = "/api/admin/v1/trade/orders";
+    private static final String NEW_ORDER_NO = "DD126160017817604097";
+    private static final String HISTORICAL_ORDER_NO = "RG2026111401001";
     private static final String PASSWORD = UUID.randomUUID().toString();
 
     @DynamicPropertySource
@@ -74,7 +76,7 @@ class AdminOrderReadWorkflowTest {
         var empty = new OrderListCriteria(null, null, null, null, null, null, null, 1, 20);
         assertThatThrownBy(() -> queries.list(limited, empty)).isInstanceOfSatisfying(BizException.class,
                 failure -> assertThat(failure.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
-        assertThatThrownBy(() -> queries.detail(limited, "QA-ORDER-CASH", null)).isInstanceOfSatisfying(BizException.class,
+        assertThatThrownBy(() -> queries.detail(limited, HISTORICAL_ORDER_NO, null)).isInstanceOfSatisfying(BizException.class,
                 failure -> assertThat(failure.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
 
         var credentials = json.writeValueAsString(Map.of("username", "qa-order-reader", "password", PASSWORD));
@@ -82,12 +84,18 @@ class AdminOrderReadWorkflowTest {
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(credentials)).build();
         String token = body(200, client.send(login, HttpResponse.BodyHandlers.ofString())).get("accessToken").asString();
         var first = body(200, get(ORDERS + "?page=1&size=1", token));
-        assertThat(first.at("/items/0/orderNo").asString()).isEqualTo("QA-ORDER-CREDIT-PAID");
+        assertOrderNumber(first.at("/items/0/orderNo"), NEW_ORDER_NO);
+        var newOrder = body(200, get(ORDERS + "?keyword=" + NEW_ORDER_NO, token));
+        assertThat(newOrder.get("total").asLong()).isEqualTo(1);
+        assertOrderNumber(newOrder.at("/items/0/orderNo"), NEW_ORDER_NO);
         assertThat(first.get("size").asInt()).isEqualTo(1);
         assertThat(first.at("/stats/orderCount").asLong()).isEqualTo(4);
         assertThat(new BigDecimal(first.at("/stats/totalPayableAmount").asString())).isEqualByComparingTo("961.20");
 
-        var personal = body(200, get(ORDERS + "?keyword=QA-ORDER-CASH", token));
+        var personal = body(200, get(ORDERS + "?keyword=" + HISTORICAL_ORDER_NO, token));
+        assertOrderNumber(personal.at("/items/0/orderNo"), HISTORICAL_ORDER_NO);
+        var historicalOrder = body(200, get(ORDERS + "/" + HISTORICAL_ORDER_NO, token));
+        assertOrderNumber(historicalOrder.at("/order/orderNo"), HISTORICAL_ORDER_NO);
         assertThat(personal.get("total").asLong()).isEqualTo(1);
         assertThat(personal.at("/items/0/clubName").isNull()).isTrue();
         assertThat(personal.at("/items/0/orderStatus").isNull()).isTrue();
@@ -103,11 +111,12 @@ class AdminOrderReadWorkflowTest {
         assertThat(pendingCredit.at("/items/0/goods/quantity").asLong()).isEqualTo(3);
         var paid = body(200, get(ORDERS + "?paymentStatus=PAID", token));
         assertThat(paid.get("total").asLong()).isEqualTo(2);
-        assertThat(paid.at("/items/1/orderNo").asString()).isEqualTo("QA-ORDER-CASH");
+        assertOrderNumber(paid.at("/items/1/orderNo"), HISTORICAL_ORDER_NO);
         assertThat(paid.at("/items/1/displayStatus").asString()).isEqualTo("CLOSED");
         assertThat(paid.at("/items/1/paymentStatus").asString()).isEqualTo("PAID");
 
         var waiting = body(200, get(ORDERS + "/QA-ORDER-WAITING", token));
+        assertOrderNumber(waiting.at("/order/orderNo"), "QA-ORDER-WAITING");
         var paymentNode = assertCurrentNode(waiting, "待付款");
         assertThat(paymentNode.get("occurredAt").asString()).isEqualTo("2026-12-14T15:58:00Z");
         assertThat(paymentNode.get("summary").asString()).isEqualTo("再次等待付款");
@@ -118,9 +127,10 @@ class AdminOrderReadWorkflowTest {
         assertThat(assertCurrentNode(body(200, get(ORDERS + "/QA-ORDER-CREDIT-OPEN", token)), "待出库")
                 .get("occurredAt").isNull()).isTrue();
 
-        var response = get(ORDERS + "/QA-ORDER-CREDIT-PAID?focusAfterSaleNo=QA-AS-ONE", token);
+        var response = get(ORDERS + "/" + NEW_ORDER_NO + "?focusAfterSaleNo=QA-AS-ONE", token);
         assertThat(response.headers().firstValue("X-Trace-Id")).isPresent();
         var detail = body(200, response);
+        assertOrderNumber(detail.at("/order/orderNo"), NEW_ORDER_NO);
         assertThat(detail.at("/order/settlementMode").asString()).isEqualTo("CREDIT");
         assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("COMPLETED");
         assertThat(detail.at("/buyerAndShipping/receiverPhone").asString()).isEqualTo("138****0000");
@@ -144,17 +154,29 @@ class AdminOrderReadWorkflowTest {
         assertThat(detail.at("/logs/1/title").asString()).isEqualTo("已完成");
         assertThat(detail.at("/logs/1/status").asString()).isEqualTo("DONE");
         assertThat(detail.at("/contractFile/url").isNull()).isTrue();
-        assertThat(get(ORDERS + "/QA-ORDER-CASH?focusAfterSaleNo=QA-AS-ONE", token).statusCode()).isEqualTo(404);
+        assertThat(get(ORDERS + "/" + HISTORICAL_ORDER_NO + "?focusAfterSaleNo=QA-AS-ONE", token).statusCode()).isEqualTo(404);
         assertThat(get(ORDERS + "/MISSING", token).statusCode()).isEqualTo(404);
         assertThat(get(ORDERS + "?size=101", token).statusCode()).isEqualTo(400);
         var api = body(200, get("/v3/api-docs", null));
         assertThat(api.get("paths").get(ORDERS).at("/get/responses/200/content/application~1json/schema/$ref").asString())
                 .isEqualTo("#/components/schemas/OrderListPage");
-        assertThat(api.get("paths").get(ORDERS + "/{orderNo}").at("/get/responses/200/content/application~1json/schema/$ref")
-                .asString()).isEqualTo("#/components/schemas/OrderDetail");
+        var detailOperation = api.get("paths").get(ORDERS + "/{orderNo}").get("get");
+        assertThat(detailOperation.at("/responses/200/content/application~1json/schema/$ref").asString())
+                .isEqualTo("#/components/schemas/OrderDetail");
+        var orderNoParameters = detailOperation.get("parameters").valueStream()
+                .filter(parameter -> "orderNo".equals(parameter.get("name").asString())).toList();
+        assertThat(orderNoParameters).singleElement().satisfies(parameter ->
+                assertOrderNumber(parameter.get("example"), NEW_ORDER_NO));
+        assertOrderNumber(api.at("/components/schemas/OrderListRow/properties/orderNo/example"), NEW_ORDER_NO);
+        assertOrderNumber(api.at("/components/schemas/OrderOverview/properties/orderNo/example"), NEW_ORDER_NO);
 
-        assertThat(output.getOut()).contains("operation=订单列表", "operation=订单详情", "orderNo=QA-ORDER-CREDIT-PAID")
+        assertThat(output.getOut()).contains("operation=订单列表", "operation=订单详情", "orderNo=" + NEW_ORDER_NO)
                 .doesNotContain("13800000000", "街道测试门牌", token);
+    }
+
+    private static void assertOrderNumber(JsonNode number, String expected) {
+        assertThat(number.isString()).isTrue();
+        assertThat(number.asString()).isEqualTo(expected);
     }
 
     private static JsonNode assertCurrentNode(JsonNode detail, String title) {
@@ -186,15 +208,15 @@ class AdminOrderReadWorkflowTest {
                 INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_id,club_id,goods_amount,discount_amount,
                     payable_amount,status,created_at,paid_at,cancelled_at,completed_at)
                 VALUES
-                    (36201,'QA-ORDER-CASH','PERSONAL','CASH',36101,NULL,130.00,0,130.00,'CLOSED',
+                    (36201,?,'PERSONAL','CASH',36101,NULL,130.00,0,130.00,'CLOSED',
                      '2026-12-14 15:59:59',NULL,'2026-12-14 16:03:00',NULL),
                     (36202,'QA-ORDER-CREDIT-OPEN','CLUB','CREDIT',36101,36102,380.70,0,380.70,'TO_SHIP',
                      '2026-12-14 16:00:00','2026-12-14 16:02:00',NULL,NULL),
-                    (36203,'QA-ORDER-CREDIT-PAID','CLUB','CREDIT',36101,36102,450.50,50.00,400.50,'COMPLETED',
+                    (36203,?,'CLUB','CREDIT',36101,36102,450.50,50.00,400.50,'COMPLETED',
                      '2026-12-15 01:00:00','2026-12-15 01:03:00',NULL,'2026-12-15 04:00:00'),
                     (36204,'QA-ORDER-WAITING','PERSONAL','CASH',36101,NULL,50.00,0,50.00,'PENDING_PAY',
                      '2026-12-14 15:57:00',NULL,NULL,NULL)
-                """);
+                """, HISTORICAL_ORDER_NO, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO finance_receivable (id,receivable_no,order_id,club_id,receivable_amount,received_amount,due_date,status)
                 VALUES (36221,'QA-REC-OPEN',36202,36102,380.70,0,'2026-12-31','OPEN'),
