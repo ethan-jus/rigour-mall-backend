@@ -1,11 +1,6 @@
 -- 第二阶段。仅在应用已切换到独立提交记录后执行，旧下单服务不得继续写入。
 -- 遇到未迁移、内容不一致或已使用的旧收退款请求键时停止，须先核对历史凭据。
-CREATE TEMPORARY TABLE trade_request_retirement_guard (
-    verified TINYINT NOT NULL COMMENT '旧请求凭据均已无损迁移时为1',
-    CONSTRAINT ck_request_history_migrated CHECK (verified = 1)
-);
-
-INSERT INTO trade_request_retirement_guard (verified)
+SET @request_history_migrated = (
 SELECT NOT EXISTS (
     SELECT 1 FROM trade_order o
     LEFT JOIN trade_order_submission r ON r.order_no = o.order_no
@@ -15,9 +10,16 @@ SELECT NOT EXISTS (
            OR NOT (r.request_hash <=> o.create_request_hash) OR NOT (r.quote_hash <=> o.checkout_token_hash)
            OR NOT (r.original_deadline <=> o.create_pay_expire_at))
 ) AND NOT EXISTS (SELECT 1 FROM finance_payment_txn WHERE idempotency_key IS NOT NULL)
-  AND NOT EXISTS (SELECT 1 FROM finance_refund_txn WHERE idempotency_key IS NOT NULL);
+  AND NOT EXISTS (SELECT 1 FROM finance_refund_txn WHERE idempotency_key IS NOT NULL)
+);
 
-DROP TEMPORARY TABLE trade_request_retirement_guard;
+-- DEV 迁移账号无建临时表权限。仅校验通过时标量子查询返回一行。
+-- 任一凭据未迁移时返回两行，MySQL 抛出 1242，在第一条 ALTER 前停止。
+SET @request_history_verified = (
+    SELECT 1
+    UNION ALL
+    SELECT 0 WHERE NOT (@request_history_migrated <=> 1)
+);
 
 ALTER TABLE trade_order
     DROP INDEX uk_trade_order_idempotency_key,
