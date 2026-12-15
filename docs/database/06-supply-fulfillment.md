@@ -2,6 +2,10 @@
 
 基于 1207 后台原型（`warehouse-detail.js`、`stock-procurement-model.js`、`bulk-transfer.js`、`inbound-checklist.js`、`hq-flow.js`）重构，**纠偏 12月11日旧 HTML 缺失通用库存流水账、缺失批量调拨转出单的问题**。
 
+## 当前实现与基线的差异
+
+以下图表描述最初 122 表基线。[V202612141330](../../mall-application/src/main/resources/db/migration/V202612141330__supply_warehouse_and_procurement_refinements.sql) 追加仓库档案和覆盖范围、逐行收货仓址、审批修订与签收差异等数据，允许采购发货的供应商和参考价为空。V202612151100 追加误建仓逻辑删除标记、来源批次、库存人工操作、受控凭证及单据快照。调拨收货地址、签收凭证和差异原因复用 receiver_address、proof_keys_json 和 exception_note。仅无业务引用的误建仓允许置 `deleted = 1`，仓库编号及授权单元唯一约束保留。库存更正新增流水，原单据保留。实际字段、索引、默认值和历史数据处理以[增量迁移](../../mall-application/src/main/resources/db/migration/V202612151100__supply_warehouse_and_planning.sql)及[仓库与备货说明](../architecture/仓库与备货.md)为准。订单预占、配送和售后延续原设计边界。
+
 ## 1. 核心纠偏与设计原则
 
 1. **补齐通用库存流水账 `supply_inventory_ledger`**：所有采购验收、手工入库、调拨出入库、订单占用/实扣/释放、售后退货入库均同事务写入流水，支持按单据号防重与库存核对。

@@ -4,6 +4,7 @@ import com.rigour.mall.config.RedisTokenService;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.supply.api.WarehouseDirectory;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.SessionView;
 import io.swagger.v3.oas.annotations.Operation;
@@ -40,14 +41,17 @@ public class AdminAuthController {
             SessionView user) {}
 
     private final StaffPlatform staff;
+    private final WarehouseDirectory warehouses;
     private final PasswordEncoder passwordEncoder;
     private final RedisTokenService tokenService;
 
     public AdminAuthController(
             StaffPlatform staff,
+            WarehouseDirectory warehouses,
             PasswordEncoder passwordEncoder,
             RedisTokenService tokenService) {
         this.staff = staff;
+        this.warehouses = warehouses;
         this.passwordEncoder = passwordEncoder;
         this.tokenService = tokenService;
     }
@@ -80,13 +84,13 @@ public class AdminAuthController {
                 issued.accessToken(),
                 issued.tokenType(),
                 issued.expiresInSeconds(),
-                staff.session(access));
+                staff.session(access, warehouses.mappedUnits(true)));
     }
 
     @Operation(summary = "查询当前登录员工与动态菜单")
     @GetMapping("/me")
     public SessionView me(@RequestAttribute("actor") Actor actor) {
-        return staff.session(actor.access());
+        return staff.session(actor.access(), warehouses.mappedUnits(true));
     }
 
     @Operation(summary = "退出登录", description = "立即删除当前 Redis Bearer Token")

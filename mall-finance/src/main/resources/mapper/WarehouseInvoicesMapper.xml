@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.finance.internal.WarehouseInvoicesMapper">
+    <select id="pending" resultType="com.rigour.mall.finance.api.WarehouseInvoices$Request">
+        SELECT r.request_no, r.created_at
+        FROM finance_invoice_request r
+        WHERE r.status IN ('PENDING','NEED_SUPPLEMENT') AND EXISTS (
+            SELECT 1 FROM finance_invoice_order o
+            WHERE o.request_id = r.id AND o.order_id IN
+            <foreach collection="collection" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ) ORDER BY r.id DESC
+    </select>
+</mapper>

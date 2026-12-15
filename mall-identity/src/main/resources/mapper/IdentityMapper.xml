@@ -224,6 +224,15 @@
         ORDER BY kind, name
     </select>
 
+    <select id="enabledWarehouseUnits" resultType="long">
+        SELECT id FROM iam_unit WHERE kind = 'WAREHOUSE' AND enabled = 1
+    </select>
+
+    <update id="renameWarehouseUnit">
+        UPDATE iam_unit SET name = #{name}, version = version + 1
+        WHERE id = #{id} AND kind = 'WAREHOUSE' AND enabled = 1
+    </update>
+
     <insert id="insertUnit">
         INSERT INTO iam_unit (id, code, name, kind, enabled)
         VALUES (#{id}, #{code}, #{name}, #{kind}, 1)
@@ -288,4 +297,8 @@
         WHERE r.code = #{role} AND r.deleted = 0
     </insert>
 
+    <select id="displayNames" resultType="com.rigour.mall.identity.internal.IdentityMapper$DisplayName">
+        SELECT id, display_name FROM iam_account WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
 </mapper>

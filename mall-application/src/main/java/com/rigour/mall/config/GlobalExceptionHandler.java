@@ -104,10 +104,15 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ProblemDetail> handleUploadSize(HttpServletRequest req) {
-        String importsPath = req.getContextPath() + "/api/admin/v1/catalog/listings/imports";
-        String detail = importsPath.equals(req.getRequestURI())
-                ? "导入文件不得超过 8 MiB"
-                : "每张图片不得超过 8 MiB，整次请求不得超过 81 MiB";
+        String path = req.getRequestURI().substring(req.getContextPath().length());
+        String detail;
+        if (path.startsWith("/api/admin/v1/supply/")) {
+            detail = "入库文件或凭证图片不得超过 1 MiB";
+        } else if (path.equals("/api/admin/v1/catalog/listings/imports")) {
+            detail = "导入文件不得超过 8 MiB";
+        } else {
+            detail = "每张图片不得超过 8 MiB，整次请求不得超过 81 MiB";
+        }
         return problem(HttpStatus.PAYLOAD_TOO_LARGE.value(), ErrorCode.PAYLOAD_TOO_LARGE.name(),
                 detail, null);
     }
