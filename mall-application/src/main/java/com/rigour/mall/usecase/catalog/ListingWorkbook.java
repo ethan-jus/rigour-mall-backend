@@ -1,6 +1,7 @@
 package com.rigour.mall.usecase.catalog;
 
 import com.rigour.mall.catalog.api.dto.ListingImportDraft;
+import com.rigour.mall.catalog.api.dto.ListingImportPatch;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.foundation.BizException;
@@ -124,7 +125,7 @@ final class ListingWorkbook {
                 try {
                     validateCells(row, prototype ? TEMPLATE_COLUMNS.size() : LEGACY_COLUMNS.size());
                     var parsed = prototype
-                            ? new ListingWorkbookRow(rowNumber, null, productReference(row), null)
+                            ? new ListingWorkbookRow(rowNumber, null, patch(row), null)
                             : new ListingWorkbookRow(rowNumber, legacyDraft(row), null, null);
                     result.add(parsed);
                 } catch (BizException invalidRow) {
@@ -230,35 +231,42 @@ final class ListingWorkbook {
         }
     }
 
-    private static String productReference(Row row) {
+    private static ListingImportPatch patch(Row row) {
         Cell publication = row.getCell(9);
         String published = blank(publication) ? "" : publication.getCellType() == CellType.BOOLEAN
                 ? Boolean.toString(publication.getBooleanCellValue())
                 : text(row, 9, "发布状态");
-        return productReference(text(row, 0, "商品名称或 SKU 编码"), text(row, 8, "商品状态"), published);
+        return patch(text(row, 0, "商品名称或 SKU 编码"), text(row, 4, "单位"), text(row, 8, "商品状态"), published);
     }
 
-    // 十列模板仅登记待发布的商品，Excel 和 CSV 共用校验，防止通过转换文件格式绕过发布条件。
-    static String productReference(String reference, String status, String published) {
+    // Excel 与 CSV 共用状态校验。是否可发布须在锁定真实货架后，按员工权限、有效主档及图文复核。
+    static ListingImportPatch patch(String reference, String unit, String status, String published) {
         if (reference.isEmpty() || reference.length() > 160) {
             throw BizException.badRequest("商品名称须填写商品主档准确名称或 SKU 编码");
         }
-        switch (status.toUpperCase(Locale.ROOT)) {
-            case "", "PENDING", "待发布" -> {
-            }
-            case "ON_SALE", "在售" -> throw publishAfterImport();
-            case "OFF_SHELF", "停售" -> throw BizException.badRequest("新模板只能登记待发布货架，请在在售清单中办理停售");
-            default -> throw BizException.badRequest("商品状态留空或填写「待发布」");
-        }
-        return switch (published.toLowerCase(Locale.ROOT)) {
-            case "", "否", "false", "待发布", "未发布" -> reference;
-            case "是", "true", "已发布" -> throw publishAfterImport();
-            default -> throw BizException.badRequest("发布状态留空或填写「否」「false」");
+        // 卷、盒等基础单位只作展示，不得将已有整箱货架隐式改成单个。
+        SaleUnitMode mode = switch (unit.toUpperCase(Locale.ROOT)) {
+            case "单个", "SINGLE" -> SaleUnitMode.SINGLE;
+            case "整箱", "CASE" -> SaleUnitMode.CASE;
+            default -> null;
         };
-    }
-
-    private static BizException publishAfterImport() {
-        return BizException.badRequest("请填写待发布或留空，导入后补齐图片和描述再发布");
+        ListingStatus target = switch (status.toUpperCase(Locale.ROOT)) {
+            case "" -> null;
+            case "PENDING", "待发布" -> ListingStatus.PENDING;
+            case "ON_SALE", "在售" -> ListingStatus.ON_SALE;
+            case "OFF_SHELF", "停售" -> ListingStatus.OFF_SHELF;
+            default -> throw BizException.badRequest("商品状态请填写待发布、在售、停售或留空");
+        };
+        Boolean publish = switch (published.toLowerCase(Locale.ROOT)) {
+            case "" -> null;
+            case "否", "false", "待发布", "未发布" -> false;
+            case "是", "true", "已发布" -> true;
+            default -> throw BizException.badRequest("发布状态请填写是、否、TRUE、FALSE 或留空");
+        };
+        if (target != null && publish != null && publish != (target == ListingStatus.ON_SALE)) {
+            throw BizException.badRequest("商品状态与发布状态不一致，仅在售商品为已发布");
+        }
+        return new ListingImportPatch(reference, mode, target, publish);
     }
 
     private static boolean sample(Cell cell) {

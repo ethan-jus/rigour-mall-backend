@@ -33,6 +33,7 @@ import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderGoodsSummary;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPaymentStage;
+import com.rigour.mall.trade.api.OrderPriceEvent;
 import com.rigour.mall.trade.api.OrderReadEvent;
 import com.rigour.mall.trade.api.OrderReadFilters;
 import com.rigour.mall.trade.api.OrderReadLine;
@@ -42,6 +43,7 @@ import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.trade.view.OrderAfterSale;
 import com.rigour.mall.usecase.trade.view.OrderAmounts;
 import com.rigour.mall.usecase.trade.view.OrderDetail;
+import com.rigour.mall.usecase.trade.view.OrderDiscountChange;
 import com.rigour.mall.usecase.trade.view.OrderDiscountInfo;
 import com.rigour.mall.usecase.trade.view.OrderFileReference;
 import com.rigour.mall.usecase.trade.view.OrderGoods;
@@ -336,12 +338,12 @@ public class ManageOrderQueries {
         boolean related = operations.blocked(actor, orderKey).contains(id);
         Instant now = Instant.now();
         var discount = operations.discount(actor, order, related, operations.activeRules(actor, now, false), now);
-        if (discount.canRestore()) {
-            var original = administration.initialPrice(id);
-            discount = new OrderDiscountInfo(discount.eligible(), original != null,
-                    original == null && !discount.eligible() ? "缺少可恢复的初始报价" : discount.reason(),
-                    discount.options(), original == null ? null : original.payableAmount());
-        }
+        var events = trade.events(id);
+        // 无销售调价授权的查看者不读取内部调整原因、确认人和规则快照。
+        var prices = AdminOrderPermissions.allowed(actor, AdminOrderPermissions.ADJUST)
+                ? administration.priceEvents(id) : List.<OrderPriceEvent>of();
+        var staff = eventStaff(events, prices);
+        discount = discountDetail(order, discount, prices, staff);
         var receivable = finance.receivablesOnPage(orderKey).stream().findFirst().orElse(null);
         var receivableView = receivable == null ? null : new OrderReceivableView(receivable.receivableNo(), receivable.status(),
                 receivable.receivableAmount(), receivable.receivedAmount(),
@@ -352,13 +354,13 @@ public class ManageOrderQueries {
                 fulfillmentStatus(order.displayStatus()),
                 utc(order.closedAt()),
                 paymentStatus, enumName(order.paymentStage()));
-        var logs = timelineLogs(trade.events(id), party);
+        var logs = timelineLogs(events, party, staff);
         var nodes = workflow(order, logs, requests, invoiceView, logistics,
                 cash == null ? null : utc(cash.paidAt()), agreement == null ? null : utc(agreement.signedAt()));
         var allLogs = new ArrayList<>(logs);
-        for (var event : administration.priceEvents(id)) {
+        for (var event : prices) {
             allLogs.add(new OrderTimelineNode("SALES_RESTORE".equals(event.source()) ? "恢复原订单折扣" : "设置销售折扣",
-                    "DONE", utc(event.createdAt()), event.reason(), null));
+                    "DONE", utc(event.createdAt()), event.reason(), employeeName(staff, event.actorId())));
         }
         allLogs.sort(Comparator.comparing(OrderTimelineNode::occurredAt, Comparator.nullsLast(Comparator.naturalOrder())));
         return new OrderDetail(summary, discount,
@@ -486,11 +488,42 @@ public class ManageOrderQueries {
                 taskNumbers.size() == 1 ? taskNumbers.getFirst() : null, warehouseNames, null, null);
     }
 
-    private List<OrderTimelineNode> timelineLogs(List<OrderReadEvent> events, OrderParty party) {
-        var staffIds = events.stream().filter(row -> row.operatorType().equals("STAFF"))
-                .map(OrderReadEvent::operatorId).filter(Objects::nonNull).distinct().toList();
-        var staff = staffIds.isEmpty() ? Map.<Long, OrderDisplayName>of()
-                : index(identity.staffNames(staffIds), OrderDisplayName::id);
+    private Map<Long, OrderDisplayName> eventStaff(List<OrderReadEvent> events, List<OrderPriceEvent> prices) {
+        var staffIds = java.util.stream.Stream.concat(
+                events.stream().filter(row -> "STAFF".equals(row.operatorType())).map(OrderReadEvent::operatorId),
+                prices.stream().map(OrderPriceEvent::actorId)).filter(Objects::nonNull).distinct().toList();
+        return staffIds.isEmpty() ? Map.of() : index(identity.staffNames(staffIds), OrderDisplayName::id);
+    }
+
+    private static String employeeName(Map<Long, OrderDisplayName> staff, Long id) {
+        var employee = id == null ? null : staff.get(id);
+        return employee == null ? null : employee.name();
+    }
+
+    private OrderDiscountInfo discountDetail(OrderHead order, OrderDiscountInfo permission, List<OrderPriceEvent> prices,
+                                             Map<Long, OrderDisplayName> staff) {
+        var original = permission.canRestore() ? administration.initialPrice(order.id()) : null;
+        String reason = permission.canRestore() && original == null && !permission.eligible()
+                ? "缺少可恢复的初始报价" : permission.reason();
+        // 只用订单当前计价版本的快照，规则被修改或停用后也不会改写原确认信息。
+        var current = prices.stream().filter(p -> Objects.equals(order.pricingVersion(), p.versionNo())
+                && "SALES_ADJUST".equals(p.source())).findFirst().orElse(null);
+        var history = prices.reversed().stream().limit(5).map(p -> new OrderDiscountChange(
+                employeeName(staff, p.actorId()), p.source(), utc(p.createdAt()), rateBps(p.beforeRate()),
+                rateBps(p.afterRate()), p.beforePayableAmount(), p.afterPayableAmount())).toList();
+        Integer currentRate = discountBps(order);
+        if (currentRate == null && order.discountAmount().signum() == 0) {
+            currentRate = 10000;
+        }
+        return new OrderDiscountInfo(permission.eligible(), original != null, reason, permission.options(),
+                original == null ? null : original.payableAmount(), currentRate,
+                current == null ? null : current.ruleCode(), current == null ? null : current.ruleName(),
+                current == null ? null : employeeName(staff, current.actorId()),
+                current == null ? null : utc(current.createdAt()), history);
+    }
+
+    private List<OrderTimelineNode> timelineLogs(List<OrderReadEvent> events, OrderParty party,
+                                                 Map<Long, OrderDisplayName> staff) {
         return events.stream().map(event -> {
             var employee = event.operatorId() == null ? null : staff.get(event.operatorId());
             String name = switch (event.operatorType()) {
@@ -579,7 +612,10 @@ public class ManageOrderQueries {
     }
 
     private static Integer discountBps(OrderHead order) {
-        var rate = order.discountRate();
+        return rateBps(order.discountRate());
+    }
+
+    private static Integer rateBps(BigDecimal rate) {
         return rate == null || rate.signum() < 0 || rate.compareTo(BigDecimal.ONE) > 0
                 ? null : rate.movePointRight(4).intValue();
     }

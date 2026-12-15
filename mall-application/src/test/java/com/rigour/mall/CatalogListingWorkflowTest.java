@@ -188,6 +188,10 @@ class CatalogListingWorkflowTest {
 
         String statusPath = detailPath + "/status";
         var publish = Map.of("status", "ON_SALE", "version", 1);
+        setCategoryPublished(token, 901, 1, false);
+        assertThat(response(409, send("PATCH", statusPath, publish, token, "unpublished-category"))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
+        setCategoryPublished(token, 901, 2, true);
         JsonNode published = response(200, send("PATCH", previousDetailPath + "/status", publish, token, "publish"));
         assertThat(published.get("version").asLong()).isEqualTo(2);
         assertThat(response(200, send("GET", detailPath, null, token, null)).get("publishingStatus").asString())
@@ -214,6 +218,8 @@ class CatalogListingWorkflowTest {
                 .isEqualTo(publicDetail);
         assertThat(response(200, send("GET", MINI + "/products/" + previousNumber, null, null, null)))
                 .isEqualTo(publicDetail);
+
+        verifyCategoryVisibility(token, number, previousNumber);
 
         // 禁用主档后，即使货架还是在售也不能从公开目录读取。
         jdbc.update("UPDATE catalog_sku SET status = 'DISABLED' WHERE sku_code = 'QA-SKU-BLUE'");
@@ -419,10 +425,49 @@ class CatalogListingWorkflowTest {
         return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
+    private void setCategoryPublished(String token, long id, long version, boolean published) throws Exception {
+        var result = response(200, send("PUT", ADMIN + "/categories/" + id + "/publish",
+                Map.of("version", version, "published", published), token, null));
+        assertThat(result.get("published").asBoolean()).isEqualTo(published);
+        assertThat(result.get("enabled").asBoolean()).isTrue();
+    }
+
+    private void verifyCategoryVisibility(String token, String number, String alias) throws Exception {
+        String detail = MINI + "/products/" + number;
+        setCategoryPublished(token, 901, 3, false);
+        assertThat(response(200, send("GET", MINI + "/categories", null, null, null))).isEmpty();
+        var page = response(200, send("GET", MINI + "/products?categoryCode=QA-CATEGORY", null, null, null));
+        assertThat(page.get("items")).isEmpty();
+        assertThat(page.get("total").asLong()).isZero();
+        response(404, send("GET", detail, null, null, null));
+        response(404, send("GET", MINI + "/products/" + alias, null, null, null));
+        assertThat(response(200, send("GET", LISTINGS + "/" + number, null, token, null))
+                .get("status").asString()).isEqualTo("ON_SALE");
+        setCategoryPublished(token, 901, 4, true);
+        response(200, send("GET", detail, null, null, null));
+
+        jdbc.update("""
+                INSERT INTO catalog_category (id, code, name, parent_code, level, status, published) VALUES
+                    (903, 'QA-ROOT', '台球', NULL, 1, 'ENABLED', 1),
+                    (904, 'QA-PARENT', '球具', 'QA-ROOT', 2, 'ENABLED', 1)
+                """);
+        jdbc.update("UPDATE catalog_category SET parent_code='QA-PARENT', level=3 WHERE id=901");
+        response(200, send("GET", detail, null, null, null));
+        setCategoryPublished(token, 903, 1, false);
+        assertThat(response(200, send("GET", MINI + "/categories", null, null, null))).isEmpty();
+        response(404, send("GET", detail, null, null, null));
+        setCategoryPublished(token, 903, 2, true);
+        jdbc.update("UPDATE catalog_category SET status='DISABLED', enabled=0, published=0 WHERE id=904");
+        response(404, send("GET", detail, null, null, null));
+        jdbc.update("UPDATE catalog_category SET status='ENABLED', enabled=1, published=1 WHERE id=904");
+        response(200, send("GET", detail, null, null, null));
+    }
+
     private void seedCatalog() {
         jdbc.update("""
-                INSERT INTO catalog_category (id, code, name, enabled) VALUES
-                    (901, 'QA-CATEGORY', '测试品类', 1), (902, 'QA-DISABLED', '停用品类', 0)
+                INSERT INTO catalog_category (id, code, name, enabled, status, published) VALUES
+                    (901, 'QA-CATEGORY', '测试品类', 1, 'ENABLED', 1),
+                    (902, 'QA-DISABLED', '停用品类', 0, 'DISABLED', 0)
                 """);
         jdbc.update("""
                 INSERT INTO catalog_spu (id, code, name, category_code, master_status) VALUES

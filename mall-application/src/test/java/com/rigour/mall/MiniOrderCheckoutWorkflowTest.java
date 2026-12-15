@@ -90,6 +90,19 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(tokens.delete("rigour:mall:trade:quote:" + removedQuote.substring(0, 43))).isTrue();
         body(409, send("POST", ORDERS, submission(purchase, removedQuote, null), buyerToken, "qa-expired"));
 
+        String beforeWithdrawal = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
+        jdbc.update("UPDATE catalog_category SET published=0, version=version+1 WHERE code='QA-CHECKOUT-PARENT'");
+        assertThat(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(body(409, send("POST", ORDERS, submission(purchase, beforeWithdrawal, null),
+                buyerToken, "qa-category-withdrawn")).get("code").asString()).isEqualTo("QUOTE_CHANGED");
+        assertThat(countOrders()).isZero();
+        jdbc.update("UPDATE catalog_category SET published=1, version=version+1 WHERE code='QA-CHECKOUT-PARENT'");
+        jdbc.update("UPDATE catalog_category SET published=0, version=version+1 WHERE code='QA-GIFT-CATEGORY'");
+        assertThat(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
+        jdbc.update("UPDATE catalog_category SET published=1, version=version+1 WHERE code='QA-GIFT-CATEGORY'");
+
         String staleQuote = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
         jdbc.update("UPDATE catalog_sku SET base_price=13.75,version=version+1 WHERE sku_code='QA-SKU-CASE'");
         body(409, send("POST", ORDERS, submission(purchase, staleQuote, null), buyerToken, "qa-stale"));
@@ -365,12 +378,17 @@ class MiniOrderCheckoutWorkflowTest {
                     (id,user_id,receiver_name,receiver_phone,province_code,city_code,district_code,detail_address)
                 VALUES (39611,39601,'结算验收收件人','13800000053','410000','410300','410311','结算验收测试地址')
                 """);
-        jdbc.update("INSERT INTO catalog_category (id,code,name) VALUES (39620,'QA-CHECKOUT-CATEGORY','结算验收品类')");
+        jdbc.update("""
+                INSERT INTO catalog_category (id,code,name,parent_code,level,status,published)
+                VALUES (39618,'QA-CHECKOUT-PARENT','台球用品',NULL,1,'ENABLED',1),
+                       (39619,'QA-GIFT-CATEGORY','清洁耗材',NULL,1,'ENABLED',1),
+                       (39620,'QA-CHECKOUT-CATEGORY','结算验收品类','QA-CHECKOUT-PARENT',2,'ENABLED',1)
+                """);
         jdbc.update("""
                 INSERT INTO catalog_spu (id,code,name,category_code,master_status)
                 VALUES (39621,'QA-SPU-CASE','验收整箱巧粉','QA-CHECKOUT-CATEGORY','ACTIVE'),
                        (39622,'QA-SPU-PIECE','验收单件球套','QA-CHECKOUT-CATEGORY','ACTIVE'),
-                       (39623,'QA-SPU-GIFT','验收买赠清洁布','QA-CHECKOUT-CATEGORY','ACTIVE')
+                       (39623,'QA-SPU-GIFT','验收买赠清洁布','QA-GIFT-CATEGORY','ACTIVE')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_sku

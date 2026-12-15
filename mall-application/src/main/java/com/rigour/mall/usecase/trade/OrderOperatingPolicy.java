@@ -69,24 +69,25 @@ class OrderOperatingPolicy {
 
     OrderDiscountInfo discount(Actor actor, OrderHead order, boolean related, List<CashOrderRule> activeRules, Instant now) {
         if (!AdminOrderPermissions.allowed(actor, AdminOrderPermissions.ADJUST)) {
-            return new OrderDiscountInfo(false, false, "缺少订单销售折扣权限", List.of(), null);
+            return new OrderDiscountInfo(false, false, "缺少订单销售折扣权限", List.of());
         }
         String invalid = priceBlock(order, related, now);
         if (invalid != null) {
-            return new OrderDiscountInfo(false, false, invalid, List.of(), null);
+            return new OrderDiscountInfo(false, false, invalid, List.of());
         }
         var options = new ArrayList<OrderDiscountOption>();
         for (int rate = MIN_SALES_RATE; rate <= MAX_SALES_RATE; rate += SALES_STEP) {
             for (var rule : activeRules) {
                 if (matches(order, rule, rate)) {
-                    options.add(new OrderDiscountOption(rate, rule.id(), rule.ruleName(), payable(order, rate)));
+                    options.add(new OrderDiscountOption(rate, rule.id(), rule.ruleName(), payable(order, rate),
+                            rule.ruleCode(), rule.minOrderAmount()));
                     break;
                 }
             }
         }
         boolean restore = "SALES_ADJUST".equals(order.discountVersionSource());
         return new OrderDiscountInfo(!options.isEmpty(), restore,
-                options.isEmpty() ? "暂无适用于本单金额和收货地区的有效销售折扣规则" : null, List.copyOf(options), null);
+                options.isEmpty() ? "暂无适用于本单金额和收货地区的有效销售折扣规则" : null, List.copyOf(options));
     }
 
     List<String> actions(Actor actor, OrderHead order, boolean related, OrderDiscountInfo discount) {

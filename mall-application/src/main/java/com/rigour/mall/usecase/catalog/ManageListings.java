@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ManageListings {
     public static final String PAGE = "onSale";
     private static final String CREATE = "onSale.create";
+    private static final String IMPORT = "onSale.import";
     private static final String EDIT = "onSale.edit";
     private static final String STATUS = "onSale.status";
     private static final String DELETE = "onSale.delete";
@@ -99,6 +100,7 @@ public class ManageListings {
     void requireImport(Actor actor, ListingImportMode mode, ListingDuplicateStrategy duplicateStrategy) {
         requireAll(actor, PAGE);
         requireAll(actor, CREATE);
+        requireAll(actor, IMPORT);
         if (mode == ListingImportMode.CREATE_OR_UPDATE && duplicateStrategy == ListingDuplicateStrategy.OVERWRITE) {
             requireAll(actor, EDIT);
         }

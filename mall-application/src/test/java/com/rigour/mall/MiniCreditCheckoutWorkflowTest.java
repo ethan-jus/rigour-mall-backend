@@ -283,7 +283,10 @@ class MiniCreditCheckoutWorkflowTest {
                     (id,club_id,receiver_name,receiver_phone,province_code,city_code,district_code,detail_address)
                 VALUES (39713,39710,'测试收货人','13800000063','410000','410300','410311','俱乐部测试地址')
                 """);
-        jdbc.update("INSERT INTO catalog_category (id,code,name) VALUES (39720,'QA-CREDIT-CAT','测试台球耗材')");
+        jdbc.update("""
+                INSERT INTO catalog_category (id, code, name, status, published)
+                VALUES (39720, 'QA-CREDIT-CAT', '测试台球耗材', 'ENABLED', 1)
+                """);
         jdbc.update("""
                 INSERT INTO catalog_spu (id,code,name,category_code,master_status)
                 VALUES (39721,'QA-CREDIT-SPU','测试止滑巧粉','QA-CREDIT-CAT','ACTIVE')

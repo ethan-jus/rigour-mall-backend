@@ -206,7 +206,10 @@ public class AdminCatalogController {
 
     @Operation(operationId = "catalogAdminSubmitListingImport", summary = "批量导入在售商品",
             description = "支持十列 XLSX、XLS、CSV（UTF-8 或 GB18030）和原 SKU 编码工作簿。最多处理 500 个非空数据行，文件最大 8 MiB。"
-                    + "同文件重复 SKU 跳过保留首行，覆盖保留末行。十列模板只新增待发布草稿，已有货架跳过。原 SKU 模板须有编辑权限并提供当前版本才能覆盖。")
+                    + "同文件重复 SKU 跳过保留首行，覆盖保留末行。仅 CREATE_OR_UPDATE + OVERWRITE 且具备 onSale.edit 才更新已有货架。"
+                    + "十列模板按商品名称或 SKU 匹配，新增只建待发布草稿。已有货架仅更新显式填写的单个/整箱和商品或发布状态。"
+                    + "变更状态需 onSale.status，发布须满足主档、品类及图文要求。其他列不写入，无变更跳过，状态冲突或版本变化按行失败。"
+                    + "原 SKU 模板覆盖仍须提供当前版本。")
     @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.import') and hasAuthority('onSale.create')")
     @PostMapping(path = "/listings/imports", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     CatalogListingImportResponse importListings(

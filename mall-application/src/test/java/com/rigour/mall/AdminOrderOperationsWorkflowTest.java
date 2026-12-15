@@ -110,6 +110,9 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/eligible").asBoolean()).isFalse();
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/receivable/receivableNo").asString())
                 .isEqualTo("QA-ADMIN-REC");
+        assertThat(editable.at("/salesDiscount/currentRateBps").asInt()).isEqualTo(8000);
+        assertThat(editable.at("/salesDiscount/options/0/minOrderAmount").asInt()).isEqualTo(100);
+        assertThat(editable.at("/salesDiscount/history").size()).isZero();
         var apply = Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9500, "reason", "测试销售调整");
         assertThat(send("POST", BLOCKED + "/price-adjustments", token, "blocked-adjust", apply).statusCode()).isEqualTo(409);
         assertThat(send("DELETE", BLOCKED + "?version=1", token, "blocked-delete", null).statusCode()).isEqualTo(409);
@@ -119,6 +122,13 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(adjusted.get("pricingVersion").asInt()).isEqualTo(2);
         assertThat(new BigDecimal(adjusted.get("payableAmount").asString())).isEqualByComparingTo("145.50");
         var adjustedDetail = body(200, send("GET", SINGLE, token, null, null));
+        var discount = adjustedDetail.get("salesDiscount");
+        assertThat(discount.get("currentRateBps").asInt()).isEqualTo(9500);
+        assertThat(discount.get("savedRuleCode")).isEqualTo(editable.at("/salesDiscount/options/0/ruleCode"));
+        assertThat(discount.get("savedRuleName").asString()).isEqualTo("验收·洛阳折扣");
+        assertThat(discount.get("savedBy").asString()).isNotBlank();
+        assertThat(discount.at("/history/0/beforeRateBps").asInt()).isEqualTo(8000);
+        assertThat(discount.at("/history/0/afterRateBps").asInt()).isEqualTo(9500);
         assertThat(adjustedDetail.at("/salesDiscount/canRestore").asBoolean()).isTrue();
         assertThat(new BigDecimal(adjustedDetail.at("/salesDiscount/originalPayableAmount").asString())).isEqualByComparingTo("123.00");
         assertThat(body(200, send("POST", SINGLE + "/price-adjustments", token, "apply", apply))).isEqualTo(adjusted);
@@ -139,6 +149,12 @@ class AdminOrderOperationsWorkflowTest {
         var restored = body(200, send("POST", SINGLE + "/price-adjustments", token, "restore", Map.of("version", 2, "action", "RESTORE")));
         assertThat(restored.get("discountSource").asString()).isEqualTo("CASH_DEFAULT");
         assertThat(new BigDecimal(restored.get("payableAmount").asString())).isEqualByComparingTo("123.00");
+        var history = body(200, send("GET", SINGLE, token, null, null)).get("salesDiscount");
+        assertThat(history.get("savedRuleCode").isNull()).isTrue();
+        assertThat(history.at("/history/0/action").asString()).isEqualTo("SALES_RESTORE");
+        assertThat(history.at("/history/1/action").asString()).isEqualTo("SALES_ADJUST");
+        assertThat(history.at("/history/0/beforePayableAmount").asDouble()).isEqualTo(145.5);
+        assertThat(history.at("/history/0/afterPayableAmount").asDouble()).isEqualTo(123.0);
         assertThat(send("DELETE", SINGLE + "?version=3", token, "delete", null).statusCode()).isEqualTo(204);
         assertThat(send("DELETE", SINGLE + "?version=3", token, "delete", null).statusCode()).isEqualTo(204);
         assertThat(send("GET", SINGLE, token, null, null).statusCode()).isEqualTo(404);

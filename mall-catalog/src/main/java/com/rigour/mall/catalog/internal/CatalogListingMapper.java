@@ -40,7 +40,12 @@ interface CatalogListingMapper extends BaseMapper<ListingInsert> {
 
     List<ListingImportSkuRow> importSkuCodes(@Param("productReferences") List<String> productReferences);
 
-    SkuRow lockAvailableSku(@Param("productCode") String productCode, @Param("skuCode") String skuCode);
+    SkuRow lockAvailableSku(@Param("productCode") String productCode, @Param("skuCode") String skuCode,
+                            @Param("requirePublished") boolean requirePublished);
+
+    int updateImportedFields(@Param("saleProductNo") String saleProductNo, @Param("version") long version,
+                             @Param("saleUnit") SaleUnitMode saleUnit, @Param("casePackQty") int casePackQty,
+                             @Param("status") ListingStatus status, @Param("staffId") long staffId);
 
     int updateContent(@Param("id") long id, @Param("version") long version, @Param("saleUnit") SaleUnitMode saleUnit,
                       @Param("boxQty") int boxQty, @Param("casePackQty") int casePackQty,

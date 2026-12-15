@@ -81,9 +81,15 @@
         SELECT o.id FROM trade_club_order_verification d <include refid="activityScope"/>
     </select>
     <select id="priceEvents" resultType="com.rigour.mall.trade.api.OrderPriceEvent">
-        SELECT source_type AS source, operator_id AS actor_id, reason, created_at
-        FROM trade_order_price_version
-        WHERE <include refid="orderScope"/> AND source_type IN ('SALES_ADJUST','SALES_RESTORE')
-        ORDER BY created_at,id
+        SELECT p.source_type AS source, p.operator_id AS actor_id, p.reason, p.created_at, p.version_no,
+               p.sales_rule_code AS rule_code, p.sales_rule_name AS rule_name,
+               prior_price.discount_rate AS before_rate, p.discount_rate AS after_rate,
+               prior_price.adjusted_amount AS before_payable_amount, p.adjusted_amount AS after_payable_amount
+        FROM trade_order o
+        JOIN trade_order_price_version p ON p.order_no = o.order_no AND p.deleted = 0
+        LEFT JOIN trade_order_price_version prior_price ON prior_price.order_no = p.order_no
+            AND prior_price.version_no = p.version_no - 1 AND prior_price.deleted = 0
+        WHERE o.id = #{orderId} AND o.deleted = 0 AND p.source_type IN ('SALES_ADJUST','SALES_RESTORE')
+        ORDER BY p.version_no
     </select>
 </mapper>

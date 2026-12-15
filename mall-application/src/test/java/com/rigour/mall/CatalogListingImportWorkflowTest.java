@@ -1,6 +1,13 @@
 package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.rigour.mall.catalog.api.ListingCatalog;
+import com.rigour.mall.catalog.api.dto.Actions;
+import com.rigour.mall.catalog.api.dto.ListingImportPatch;
+import com.rigour.mall.catalog.api.enums.SaleUnitMode;
+import com.rigour.mall.foundation.BizException;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -67,6 +74,7 @@ class CatalogListingImportWorkflowTest {
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ListingCatalog catalog;
     private final HttpClient client = HttpClient.newHttpClient();
 
     @Test
@@ -162,6 +170,7 @@ class CatalogListingImportWorkflowTest {
                 .isEqualTo("catalogAdminSubmitListingImport");
         assertPrototypeTemplateAndImport(token, template.body());
         assertCsvImport(token);
+        assertTenColumnOverwrite(token);
     }
 
     private void assertCsvImport(String token) throws Exception {
@@ -321,6 +330,114 @@ class CatalogListingImportWorkflowTest {
         assertThat(updatedDraft.get("images").size()).isZero();
     }
 
+    private void assertTenColumnOverwrite(String token) throws Exception {
+        String path = LISTINGS + "/" + number("IMPORT-SKU-B");
+        var before = response(200, send("GET", path, null, token, null));
+        var snapshot = catalog.resolveImportSkus(List.of("IMPORT-SKU-B")).get("IMPORT-SKU-B");
+        assertThat(snapshot.saleProductNo()).isEqualTo(before.get("saleProductNo").asString());
+        assertThat(snapshot.version()).isEqualTo(before.get("version").asLong());
+        byte[] changes = csv("IMPORT-SKU-B,,,,单个,,,,,",
+                "IMPORT-SKU-B,假品类,999,321,整箱,假供应商,200,101,在售,TRUE",
+                "PROTOTYPE-SKU-A,,,,整箱,,,,在售,TRUE",
+                "PROTOTYPE-SKU-B,,,,整箱,,,,待发布,FALSE");
+        assertThat(importCsv(token, changes, "CREATE_ONLY", "OVERWRITE", "ten-create-only")
+                .get("skippedCount").asInt()).isEqualTo(4);
+        assertThat(importCsv(token, changes, "CREATE_OR_UPDATE", "SKIP", "ten-skip")
+                .get("skippedCount").asInt()).isEqualTo(4);
+
+        // 能编辑并导入的员工仍须单独取得发布权限，单位与状态必须同时被拒绝。
+        String editor = loginImportEditor();
+        var denied = importCsv(editor, csv("IMPORT-SKU-B,,,,整箱,,,,在售,TRUE"),
+                "CREATE_OR_UPDATE", "OVERWRITE", "ten-denied");
+        assertThat(denied.get("failedCount").asInt()).isOne();
+        assertThat(denied.at("/errors/0/message").asString()).contains("权限");
+        assertThat(response(200, send("GET", path, null, token, null))).isEqualTo(before);
+
+        var result = importCsv(token, changes, "CREATE_OR_UPDATE", "OVERWRITE", "ten-overwrite");
+        assertThat(result.get("updatedCount").asInt()).isEqualTo(2);
+        assertThat(result.get("skippedCount").asInt()).isOne();
+        assertThat(result.get("failedCount").asInt()).isOne();
+        assertThat(result.at("/errors/0/rowNumber").asInt()).isEqualTo(4);
+        assertThat(result.at("/errors/0/message").asString()).contains("在售商品图片");
+        assertThat(importCsv(token, changes, "CREATE_OR_UPDATE", "OVERWRITE", "ten-overwrite")).isEqualTo(result);
+        var updated = response(200, send("GET", path, null, token, null));
+        assertThat(updated.get("version").asLong()).isEqualTo(snapshot.version() + 1);
+        assertThat(updated.get("saleUnitMode").asString()).isEqualTo("CASE");
+        assertThat(updated.get("boxQty").asInt()).isEqualTo(6);
+        assertThat(updated.get("status").asString()).isEqualTo("ON_SALE");
+        assertThat(updated.get("firstPublishedAt").isNull()).isFalse();
+        for (String field : List.of("saleProductNo", "productCode", "skuCode", "categoryName", "baseSalePrice",
+                "supplierName", "costPrice", "stockQuantity", "totalSalesQuantity", "description", "images",
+                "baseUnit", "casePackQty")) {
+            assertThat(updated.get(field)).as(field).isEqualTo(before.get(field));
+        }
+        // 保留批量匹配时的旧版本模拟另一操作员抢先提交，禁止覆盖新版本及其图集。
+        assertThatThrownBy(() -> catalog.importPrototypeRow(1, snapshot,
+                new ListingImportPatch("IMPORT-SKU-B", SaleUnitMode.SINGLE, null, null),
+                new Actions(true, true, false), 0)).isInstanceOf(BizException.class).hasMessageContaining("已被更新");
+        var noChange = importCsv(token, csv("IMPORT-SKU-B,,,,件,,,,,"), "CREATE_OR_UPDATE", "OVERWRITE", "ten-same");
+        assertThat(noChange.get("skippedCount").asInt()).isOne();
+        assertThat(response(200, send("GET", path, null, token, null))).isEqualTo(updated);
+        String draftPath = LISTINGS + "/" + number("PROTOTYPE-SKU-A");
+        var draft = response(200, send("GET", draftPath, null, token, null));
+        assertThat(draft.get("version").asLong()).isEqualTo(3);
+        assertThat(draft.get("saleUnitMode").asString()).isEqualTo("SINGLE");
+        assertThat(draft.get("casePackQty").asInt()).isEqualTo(16);
+        assertThat(draft.get("status").asString()).isEqualTo("PENDING");
+
+        // 同一解析逻辑覆盖 XLSX 的布尔发布状态、已有货架按商品名定位、独立箱规和停售时间。
+        try (var book = new XSSFWorkbook(); var bytes = new ByteArrayOutputStream()) {
+            var sheet = book.createSheet("在售商品-导入模板");
+            var header = sheet.createRow(0);
+            int column = 0;
+            for (String label : "商品名称,品类,售卖价格,成本价,单位,供应商名称,库存,累计销量,商品状态,发布状态".split(",")) {
+                header.createCell(column++).setCellValue(label);
+            }
+            var stop = sheet.createRow(1);
+            stop.createCell(0).setCellValue("IMPORT-SKU-B");
+            stop.createCell(8).setCellValue("停售");
+            stop.createCell(9).setCellValue(false);
+            var box = sheet.createRow(2);
+            box.createCell(0).setCellValue("唯一导入名称");
+            box.createCell(4).setCellValue("整箱");
+            book.write(bytes);
+            var saved = response(200, upload(token, bytes.toByteArray(), "CREATE_OR_UPDATE", "OVERWRITE", "ten-xlsx"));
+            assertThat(saved.get("updatedCount").asInt()).isEqualTo(2);
+        }
+        var stopped = response(200, send("GET", path, null, token, null));
+        assertThat(stopped.get("status").asString()).isEqualTo("OFF_SHELF");
+        assertThat(stopped.get("offShelfAt").isNull()).isFalse();
+        assertThat(stopped.get("saleUnitMode").asString()).isEqualTo("CASE");
+        var boxed = response(200, send("GET", draftPath, null, token, null));
+        assertThat(boxed.get("boxQty").asInt()).isEqualTo(16);
+        assertThat(boxed.get("description")).isEqualTo(draft.get("description"));
+    }
+
+    private String loginImportEditor() throws Exception {
+        jdbc.update("""
+                INSERT INTO iam_account(id, username, display_name, password_hash)
+                SELECT 8921, 'import-editor', '货架导入专员', password_hash FROM iam_account WHERE username='import-tester'
+                """);
+        jdbc.update("INSERT INTO iam_role(id, code, name) VALUES (8922, 'IMPORT_EDITOR', '仅编辑导入')");
+        jdbc.update("""
+                INSERT INTO iam_role_grant(role_id, permission_id, data_scope)
+                SELECT 8922, id, 'ALL' FROM iam_permission
+                WHERE code IN ('onSale','onSale.create','onSale.import','onSale.edit') AND deleted=0
+                """);
+        jdbc.update("INSERT INTO iam_account_role(account_id, role_id) VALUES (8921, 8922)");
+        return response(200, send("POST", "/api/admin/v1/auth/login",
+                Map.of("username", "import-editor", "password", PASSWORD), null, null)).get("accessToken").asString();
+    }
+
+    private static byte[] csv(String... rows) {
+        String header = "商品名称,品类,售卖价格,成本价,单位,供应商名称,库存,累计销量,商品状态,发布状态";
+        return (header + "\r\n" + String.join("\r\n", rows)).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private JsonNode importCsv(String token, byte[] file, String mode, String strategy, String key) throws Exception {
+        return response(200, upload(token, file, mode, strategy, key, "test.csv", "text/csv"));
+    }
+
     private static byte[] legacyTemplate() throws Exception {
         try (var book = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
             var header = book.createSheet("在售商品").createRow(0);
@@ -334,7 +451,10 @@ class CatalogListingImportWorkflowTest {
     }
 
     private void seedCatalog() {
-        jdbc.update("INSERT INTO catalog_category (id, code, name) VALUES (801, 'IMPORT-CAT', '导入品类')");
+        jdbc.update("""
+                INSERT INTO catalog_category (id, code, name, status, published)
+                VALUES (801, 'IMPORT-CAT', '导入品类', 'ENABLED', 1)
+                """);
         jdbc.update("""
                 INSERT INTO catalog_spu (id, code, name, category_code, master_status)
                 VALUES (811, 'IMPORT-SPU', '导入商品', 'IMPORT-CAT', 'ACTIVE')
