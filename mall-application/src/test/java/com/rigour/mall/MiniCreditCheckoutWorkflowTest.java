@@ -95,7 +95,7 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("INSERT INTO customer_club (id,club_code,name) VALUES (39760,'QA-SECOND-CREDIT-CLUB','验收第二俱乐部')");
         jdbc.update("""
                 INSERT INTO customer_club_purchase_role (id,club_id,user_id,role_type,member_name,member_phone,effective_at)
-                VALUES (39761,39760,39701,'MANAGER','测试采购员','13800000061',UTC_TIMESTAMP(6))
+                VALUES (39761,39760,39701,'MANAGER','测试采购员','13800000061',UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
                 """);
         var two = get(200, subjects, token);
         assertThat(two.get("items").size()).isEqualTo(2);
@@ -119,7 +119,17 @@ class MiniCreditCheckoutWorkflowTest {
         String quoteToken = quote.get("quoteToken").asString();
         var submission = new LinkedHashMap<>(checkout);
         submission.put("quoteToken", quoteToken);
-        assertThat(post(403, ORDERS, submission, token, ORDER_KEY).get("code").asString())
+        // 提交时必须重查成员资格。区分资格未生效和已具资格但未完成负责人验证。
+        jdbc.update("UPDATE customer_club_purchase_role SET effective_at=UTC_TIMESTAMP(6) + INTERVAL 1 DAY WHERE id=39711");
+        var notEffective = post(403, ORDERS, submission, token, ORDER_KEY);
+        assertThat(notEffective.get("code").asString()).isEqualTo("FORBIDDEN");
+        assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM trade_order_submission")).isZero();
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
+        jdbc.update("UPDATE customer_club_purchase_role SET effective_at=UTC_TIMESTAMP(6) - INTERVAL 1 DAY WHERE id=39711");
+        var missingApproval = post(403, ORDERS, submission, token, ORDER_KEY);
+        assertThat(missingApproval.get("code").asString())
+                .as("有效采购人缺少负责人验证，响应详情 %s，追踪号 %s", missingApproval.path("detail"), missingApproval.path("traceId"))
                 .isEqualTo("ORDER_APPROVAL_TOKEN_INVALID");
 
         String approval = UUID.randomUUID().toString();
@@ -265,8 +275,8 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("INSERT INTO customer_club (id,club_code,name) VALUES (39710,'QA-CREDIT-CLUB','验收台球俱乐部')");
         jdbc.update("""
                 INSERT INTO customer_club_purchase_role (id,club_id,user_id,role_type,member_name,member_phone,effective_at)
-                VALUES (39711,39710,39701,'MANAGER','测试采购员','13800000061',UTC_TIMESTAMP(6)),
-                       (39712,39710,39702,'OWNER','测试负责人',?,UTC_TIMESTAMP(6))
+                VALUES (39711,39710,39701,'MANAGER','测试采购员','13800000061',UTC_TIMESTAMP(6) - INTERVAL 1 DAY),
+                       (39712,39710,39702,'OWNER','测试负责人',?,UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
                 """, OWNER_PHONE);
         jdbc.update("""
                 INSERT INTO customer_club_address
@@ -294,7 +304,7 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("INSERT INTO credit_account (id,club_id,credit_limit,used_amount,frozen_amount) VALUES (39752,39710,150,10,20)");
         jdbc.update("""
                 INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status,activated_at)
-                VALUES (39753,'QA-CREDIT-TEMPLATE',1,'验收账期合同','<p>验收合同</p>','ACTIVE',UTC_TIMESTAMP(6))
+                VALUES (39753,'QA-CREDIT-TEMPLATE',1,'验收账期合同','<p>验收合同</p>','ACTIVE',UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
                 """);
     }
 }
