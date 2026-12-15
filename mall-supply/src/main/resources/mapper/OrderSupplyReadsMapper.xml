@@ -23,4 +23,14 @@
     <select id="supplierLabels" resultType="com.rigour.mall.supply.api.OrderSupplierLabel">
         SELECT id, name FROM supply_supplier WHERE id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
     </select>
+    <sql id="activityIds">
+        <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </sql>
+    <select id="operationalOrders" resultType="long">
+        SELECT order_id FROM supply_fulfillment_task WHERE order_id IN <include refid="activityIds"/>
+        UNION
+        SELECT order_id FROM supply_shipment WHERE order_id IN <include refid="activityIds"/>
+        UNION
+        SELECT order_id FROM supply_delivery_exception WHERE order_id IN <include refid="activityIds"/>
+    </select>
 </mapper>

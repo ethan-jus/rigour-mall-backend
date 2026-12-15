@@ -18,37 +18,79 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/** 记录后台查询和小程序成交的经过范围约束的入参和结果摘要，避免输出个人资料或签名地址。 */
+/** 记录订单操作、账期、合同和小程序成交的经过范围约束的入参和结果摘要，避免输出个人资料或签名地址。 */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 21)
 public class OrderRequestLogFilter extends OncePerRequestFilter {
     static final String TRACE_KEY = "orderTraceId";
     private static final String RESULT = OrderRequestLogFilter.class.getName() + ".result";
     private static final String BASE = "/api/admin/v1/trade/orders";
+    private static final String RULES = "/api/admin/v1/trade/order-cash-discount-rules";
+    private static final String CREDIT = "/api/admin/v1/credit/account-rules";
+    private static final String TEMPLATES = "/api/admin/v1/contract/templates";
     private static final String MINI = "/api/mini/v1/trade/orders";
+    private static final String CLUBS = "/api/mini/v1/trade/order-club-options";
+    private static final String ADDRESSES = "/api/mini/v1/trade/order-address-options";
     private static final Pattern BUSINESS_NUMBER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,31}");
     private static final Pattern QUERY_VALUE = Pattern.compile("[A-Z_0-9-]{1,24}");
     private static final Logger LOG = LoggerFactory.getLogger(OrderRequestLogFilter.class);
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        if ("POST".equals(request.getMethod())) {
-            return !MINI.equals(request.getServletPath()) && !(MINI + "/quote").equals(request.getServletPath());
+        String path = request.getServletPath();
+        return !(path.equals(MINI) || path.equals(MINI + "/quote") || path.equals(CREDIT)
+                || path.equals(CLUBS) || path.equals(ADDRESSES)
+                || resource(path, BASE) || resource(path, RULES) || resource(path, TEMPLATES));
+    }
+
+    private static boolean resource(String path, String root) {
+        return path.equals(root) || path.startsWith(root + "/");
+    }
+
+    private static String operation(String path, String method) {
+        if (resource(path, RULES)) {
+            if (path.equals(RULES + "/regions")) {
+                return "查询折扣省市范围";
+            }
+            return switch (method) {
+                case "POST" -> "新增现金折扣规则";
+                case "PUT" -> "编辑现金折扣规则";
+                case "PATCH" -> "切换现金折扣状态";
+                case "DELETE" -> "删除现金折扣规则";
+                default -> path.equals(RULES) ? "现金折扣列表" : "现金折扣详情";
+            };
         }
-        return !request.getMethod().equals("GET") || !(request.getServletPath().equals(BASE)
-                || request.getServletPath().startsWith(BASE + "/"));
+        if (resource(path, TEMPLATES)) {
+            if ("POST".equals(method)) {
+                return path.endsWith("/publication") ? "生效合同版本" : "确认合同正文";
+            }
+            return path.equals(TEMPLATES) ? "合同模板列表" : "合同模板与版本";
+        }
+        return switch (path) {
+            case CLUBS -> "查询下单俱乐部";
+            case ADDRESSES -> "查询可用收货地址";
+            case MINI -> "提交订单";
+            case MINI + "/quote" -> "订单预结算";
+            case CREDIT -> "PUT".equals(method) ? "保存账期预警" : "查询账期预警";
+            case BASE -> "订单列表";
+            case BASE + "/export" -> "导出订单";
+            default -> {
+                if (path.endsWith("/contract")) {
+                    yield "查询订单合同";
+                }
+                if (path.endsWith("/price-adjustments")) {
+                    yield "订单销售折扣";
+                }
+                yield "DELETE".equals(method) ? "删除订单" : "订单详情";
+            }
+        };
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String traceId = UUID.randomUUID().toString();
-        String operation = switch (request.getServletPath()) {
-            case MINI -> "提交订单";
-            case MINI + "/quote" -> "订单预结算";
-            case BASE -> "订单列表";
-            default -> "订单详情";
-        };
+        String operation = operation(request.getServletPath(), request.getMethod());
         long start = System.nanoTime();
         response.setHeader("X-Trace-Id", traceId);
         try (var ignored = MDC.putCloseable(TRACE_KEY, traceId)) {
@@ -57,10 +99,15 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
                 chain.doFilter(request, response);
             } finally {
                 LOG.info("订单接口响应 traceId={} operation={} result={} httpStatus={} durationMs={}",
-                        traceId, operation, request.getAttribute(RESULT), response.getStatus(),
+                        traceId, operation, summary(request, response), response.getStatus(),
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             }
         }
+    }
+
+    private static Object summary(HttpServletRequest request, HttpServletResponse response) {
+        var value = request.getAttribute(RESULT);
+        return value == null ? Map.of("响应状态码", response.getStatus()) : value;
     }
 
     /** 记录 Controller 给出的已脱敏响应摘要。 */
@@ -74,10 +121,17 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
         if (path.startsWith(MINI)) {
             return Map.of("提供请求号", request.getHeader("Idempotency-Key") != null);
         }
-        if (path.length() > BASE.length() + 1) {
-            String number = path.substring(BASE.length() + 1);
-            if (BUSINESS_NUMBER.matcher(number).matches()) {
-                fields.put("orderNo", number);
+        fields.put("请求方法", request.getMethod());
+        fields.put("提供请求号", request.getHeader("Idempotency-Key") != null);
+        for (String root : new String[]{BASE, RULES, TEMPLATES}) {
+            if (path.startsWith(root + "/") && !path.equals(BASE + "/export")) {
+                String[] parts = path.substring(root.length() + 1).split("/");
+                if (parts.length > 0 && BUSINESS_NUMBER.matcher(parts[0]).matches()) {
+                    fields.put(root.equals(BASE) ? "orderNo" : root.equals(RULES) ? "ruleId" : "templateCode", parts[0]);
+                }
+                if (parts.length > 2 && BUSINESS_NUMBER.matcher(parts[2]).matches()) {
+                    fields.put("versionId", parts[2]);
+                }
             }
         }
         if (request.getParameter("keyword") != null) {
@@ -87,7 +141,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             fields.put("focusAfterSaleNoPresent", true);
         }
         for (String name : new String[]{"settlementMode", "displayStatus", "paymentStatus", "orderDate",
-                "paymentStage", "collectionGroup", "page", "size"}) {
+                "paymentStage", "collectionGroup", "page", "size", "version", "status"}) {
             String value = request.getParameter(name);
             if (value != null && QUERY_VALUE.matcher(value).matches()) {
                 fields.put(name, value);

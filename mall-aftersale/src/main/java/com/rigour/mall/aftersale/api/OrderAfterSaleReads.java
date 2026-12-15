@@ -9,4 +9,8 @@ public interface OrderAfterSaleReads {
 
     /** 批量查询仍有生效待处理售后的订单。 */
     List<Long> pendingOrders(List<Long> orderIds);
+
+    /** 批查所有已关联售后单的订单，供后台成交资料保护。 */
+    List<Long> activityOrders(List<Long> orderIds);
+
 }

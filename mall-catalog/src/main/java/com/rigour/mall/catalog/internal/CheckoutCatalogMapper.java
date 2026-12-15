@@ -23,7 +23,7 @@ interface CheckoutCatalogMapper {
     List<CheckoutGiftItemRow> giftItems(@Param("ruleNos") List<String> ruleNos, @Param("lock") boolean lock);
 
     /** 读取结算时间内适用当前省份的现金折扣条款。 */
-    List<CheckoutCashDiscountRule> cashDiscountRules(@Param("provinceCode") String provinceCode,
+    List<CheckoutCashDiscountRule> cashDiscountRules(@Param("provinceCode") String provinceCode, @Param("cityCode") String cityCode,
                                                      @Param("nowUtc") LocalDateTime nowUtc,
                                                      @Param("lock") boolean lock);
 }

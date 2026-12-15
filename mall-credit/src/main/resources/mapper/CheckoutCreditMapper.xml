@@ -8,7 +8,7 @@
         FROM credit_account a
         JOIN credit_payment_term_option t ON t.term_code = #{termCode}
         WHERE a.club_id = #{clubId} AND a.status = 'ACTIVE'
-          AND t.enabled = 1 AND t.credit_days &gt; 0
+          AND a.deleted = 0 AND t.deleted = 0 AND t.enabled = 1 AND t.credit_days &gt; 0
           AND t.contract_template_code IS NOT NULL AND TRIM(t.contract_template_code) &lt;&gt; ''
         <if test="lock">
             FOR SHARE OF t
@@ -19,7 +19,7 @@
     <update id="reserve">
         UPDATE credit_account
         SET used_amount = used_amount + #{amount}, version = version + 1
-        WHERE id = #{accountId} AND status = 'ACTIVE'
+        WHERE id = #{accountId} AND deleted = 0 AND status = 'ACTIVE'
           AND credit_limit - used_amount - frozen_amount &gt;= #{amount}
     </update>
 
@@ -27,6 +27,6 @@
         INSERT INTO credit_movement (id, account_id, order_id, biz_type, biz_no, delta_amount, after_used_amount)
         SELECT #{id}, id, #{orderId}, 'RESERVE', #{orderNo}, #{amount}, used_amount
         FROM credit_account
-        WHERE id = #{accountId}
+        WHERE id = #{accountId} AND deleted = 0
     </insert>
 </mapper>

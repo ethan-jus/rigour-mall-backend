@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.trade.internal.TradeCheckoutOrderMapper">
     <select id="lockReplay" resultType="com.rigour.mall.trade.internal.model.CheckoutOrderReplayRow">
-        SELECT o.create_request_hash AS request_hash, o.id AS order_id, o.order_no, p.version_no AS pricing_version,
+        SELECT o.create_request_hash AS request_hash, o.club_id, o.id AS order_id, o.order_no, p.version_no AS pricing_version,
                o.pay_mode AS settlement_mode, p.adjusted_amount AS payable_amount,
                o.create_pay_expire_at AS payment_deadline_at, o.credit_term_code AS term_code
         FROM trade_order o

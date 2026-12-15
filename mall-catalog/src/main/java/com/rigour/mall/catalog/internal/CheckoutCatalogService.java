@@ -57,9 +57,9 @@ final class CheckoutCatalogService implements CheckoutCatalog {
     }
 
     @Override
-    public List<CheckoutCashDiscountRule> cashDiscountRules(String provinceCode, LocalDateTime nowUtc, boolean lock) {
+    public List<CheckoutCashDiscountRule> cashDiscountRules(String provinceCode, String cityCode, LocalDateTime nowUtc, boolean lock) {
         requireWriteTransaction(lock);
-        return List.copyOf(mapper.cashDiscountRules(provinceCode, nowUtc, lock));
+        return List.copyOf(mapper.cashDiscountRules(provinceCode, cityCode, nowUtc, lock));
     }
 
     private static void requireWriteTransaction(boolean lock) {

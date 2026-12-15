@@ -1,0 +1,96 @@
+package com.rigour.mall.trade.internal;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.trade.api.AdminOrderRequestFact;
+import com.rigour.mall.trade.api.OrderInitialPrice;
+import com.rigour.mall.trade.api.OrderPriceBaseLine;
+import com.rigour.mall.trade.api.OrderPriceEvent;
+import com.rigour.mall.trade.api.OrderSalesAdjustment;
+import com.rigour.mall.trade.api.TradeOrderAdministration;
+import com.rigour.mall.trade.internal.model.AdminOrderPriceVersion;
+import java.util.List;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 保留每个成交版本，并以订单行锁及并发版本保护后台写操作。 */
+@Service
+class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
+    private final TradeOrderAdministrationMapper mapper;
+    private final IdGenerator ids;
+
+    DatabaseTradeOrderAdministration(TradeOrderAdministrationMapper mapper, IdGenerator ids) {
+        this.mapper = mapper;
+        this.ids = ids;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public AdminOrderRequestFact reserveRequest(long actorId, String action, String key, String hash) {
+        mapper.reserveRequest(ids.nextId(), actorId, action, key, hash);
+        return mapper.request(actorId, action, key);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeRequest(long actorId, String action, String key, String response) {
+        if (mapper.completeRequest(actorId, action, key, response) != 1) {
+            throw new IllegalStateException("后台订单请求结果保存失败");
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Long lockOrder(String orderNo) {
+        return mapper.lockOrder(orderNo);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<OrderPriceBaseLine> lockPriceLines(long orderId) {
+        return mapper.lockPriceLines(orderId);
+    }
+
+    @Override
+    public OrderInitialPrice initialPrice(long orderId) {
+        return mapper.initialPrice(orderId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public long adjustPrice(OrderSalesAdjustment change) {
+        long id = ids.nextId();
+        String source = change.restore() ? "SALES_RESTORE" : "SALES_ADJUST";
+        var row = new AdminOrderPriceVersion(id, change.orderId(), change.pricingVersion(), source, change.goodsAmount(),
+                change.rate(), change.payableAmount(), change.ruleId(), change.ruleName(), change.reason(),
+                change.actorId(), change.actorId());
+        if (mapper.insert(row) != 1 || mapper.adjustPrice(id, change) != 1) {
+            throw BizException.versionConflict("订单已变化，请刷新后重试");
+        }
+        mapper.retireCurrentPrice(change.orderId(), id, change.actorId());
+        if (mapper.updateItems(change) != change.lines().size()) {
+            throw BizException.versionConflict("订单明细已变化，请刷新后重试");
+        }
+        return id;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void delete(long orderId, long version, long actorId) {
+        if (mapper.deleteOrder(orderId, version, actorId) != 1) {
+            throw BizException.versionConflict("订单已变化，请刷新后重试");
+        }
+        mapper.recordRemoval(ids.nextId(), orderId, actorId);
+    }
+
+    @Override
+    public List<Long> activityOrders(List<Long> orderIds) {
+        return mapper.activityOrders(orderIds);
+    }
+
+    @Override
+    public List<OrderPriceEvent> priceEvents(long orderId) {
+        return mapper.priceEvents(orderId);
+    }
+}

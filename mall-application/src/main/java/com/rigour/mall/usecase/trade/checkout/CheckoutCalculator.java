@@ -31,7 +31,7 @@ final class CheckoutCalculator {
         this.catalog = catalog;
     }
 
-    CheckoutPricing calculate(OrderIntention intent, String province, BigDecimal levelRate,
+    CheckoutPricing calculate(OrderIntention intent, String province, String city, BigDecimal levelRate,
             String choice, LocalDateTime now, boolean lock) {
         var requested = intent.items();
         var offers = catalog.offers(requested.stream().map(PurchaseLine::offerId).toList(), lock)
@@ -42,7 +42,7 @@ final class CheckoutCalculator {
             throw BizException.badRequest("商品总金额超出允许范围");
         }
         BigDecimal rate = intent.settlementMode() == OrderSettlementMode.CASH
-                ? bestRate(goods, levelRate, catalog.cashDiscountRules(province, now, lock)) : BigDecimal.ONE;
+                ? bestRate(goods, levelRate, catalog.cashDiscountRules(province, city, now, lock)) : BigDecimal.ONE;
         BigDecimal payable = money(goods.multiply(rate));
         if (payable.signum() <= 0) {
             throw BizException.stateConflict("优惠后金额不足一分，请核对折扣规则");

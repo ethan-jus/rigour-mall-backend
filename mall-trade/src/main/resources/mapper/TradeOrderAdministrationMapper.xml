@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.trade.internal.TradeOrderAdministrationMapper">
+    <insert id="reserveRequest">
+        INSERT INTO trade_order_admin_request (id, actor_id, action_code, request_key, request_hash, created_by, updated_by)
+        VALUES (#{id}, #{actorId}, #{action}, #{key}, #{hash}, #{actorId}, #{actorId})
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+    <select id="request" resultType="com.rigour.mall.trade.api.AdminOrderRequestFact">
+        SELECT request_hash, CAST(result_json AS CHAR) AS result_json FROM trade_order_admin_request
+        WHERE actor_id=#{actorId} AND action_code=#{action} AND request_key=#{key} AND deleted=0
+        FOR UPDATE
+    </select>
+    <update id="completeRequest">
+        UPDATE trade_order_admin_request SET result_json=#{response}, version=version+1, updated_by=#{actorId}
+        WHERE actor_id=#{actorId} AND action_code=#{action} AND request_key=#{key} AND result_json IS NULL AND deleted=0
+    </update>
+    <select id="lockOrder" resultType="long">
+        SELECT id FROM trade_order WHERE order_no=#{orderNo} AND deleted=0 FOR UPDATE
+    </select>
+    <select id="lockPriceLines" resultType="com.rigour.mall.trade.api.OrderPriceBaseLine">
+        SELECT id, CASE WHEN line_discount_amount IS NOT NULL THEN line_payable_amount + line_discount_amount
+                        WHEN sale_unit_price IS NOT NULL THEN sale_unit_price * sale_quantity
+                        ELSE unit_price * ordered_qty END AS gross_amount
+        FROM trade_order_item WHERE order_id=#{orderId} AND deleted=0 ORDER BY id FOR UPDATE
+    </select>
+    <select id="initialPrice" resultType="com.rigour.mall.trade.api.OrderInitialPrice">
+        SELECT discount_rate AS rate, adjusted_amount AS payable_amount FROM trade_order_price_version
+        WHERE order_id=#{orderId} AND deleted=0 AND version_no=1 AND source_type='SYSTEM_QUOTE'
+    </select>
+    <update id="adjustPrice">
+        UPDATE trade_order
+        SET current_price_version_id=#{id}, payable_amount=#{change.payableAmount},
+            discount_amount=#{change.discountAmount}, version=version+1, updated_by=#{change.actorId}
+        WHERE id=#{change.orderId} AND version=#{change.version} AND deleted=0 AND status='PENDING_PAY'
+          AND paid_at IS NULL AND cancelled_at IS NULL
+    </update>
+    <update id="updateItems">
+        UPDATE trade_order_item item
+        JOIN
+        <foreach collection="change.lines" item="line" open="(" close=")" separator=" UNION ALL ">
+            SELECT #{line.id} AS id, #{line.amount} AS payable, #{line.discount} AS discount
+        </foreach>
+        AS price ON price.id = item.id
+        SET item.line_payable_amount=price.payable, item.line_discount_amount=price.discount,
+            item.version=item.version+1, item.updated_by=#{change.actorId}, item.updated_at=UTC_TIMESTAMP(6)
+        WHERE item.order_id=#{change.orderId} AND item.deleted=0
+    </update>
+    <update id="retireCurrentPrice">
+        UPDATE trade_order_price_version SET is_active=0, version=version+1, updated_by=#{actorId}, updated_at=UTC_TIMESTAMP(6)
+        WHERE order_id=#{orderId} AND id&lt;&gt;#{newId} AND is_active=1 AND deleted=0
+    </update>
+    <update id="deleteOrder">
+        UPDATE trade_order
+        SET status='CLOSED', cancelled_at=COALESCE(cancelled_at,UTC_TIMESTAMP(6)), deleted=1, version=version+1,
+            updated_by=#{actorId}
+        WHERE id=#{orderId} AND version=#{version} AND deleted=0 AND pay_mode='CASH'
+          AND status IN ('PENDING_PAY','CLOSED','CANCELLED') AND paid_at IS NULL AND completed_at IS NULL
+    </update>
+    <insert id="recordRemoval">
+        INSERT INTO trade_order_status_log (id,order_id,to_status,operator_type,operator_id,remark,occurred_at,created_by)
+        VALUES (#{id},#{orderId},'CLOSED','STAFF',#{actorId},'后台删除未成交订单',UTC_TIMESTAMP(6),#{actorId})
+    </insert>
+    <sql id="activityIds">
+        <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </sql>
+    <select id="activityOrders" resultType="long">
+        SELECT order_id FROM trade_order_item
+        WHERE (shipped_qty &gt; 0 OR accepted_qty &gt; 0) AND order_id IN <include refid="activityIds"/>
+        UNION
+        SELECT order_id FROM trade_order_gift WHERE delivered_qty &gt; 0 AND order_id IN <include refid="activityIds"/>
+        UNION
+        SELECT order_id FROM trade_delivery_acceptance WHERE order_id IN <include refid="activityIds"/>
+        UNION
+        SELECT order_id FROM trade_club_order_verification WHERE order_id IN <include refid="activityIds"/>
+    </select>
+    <select id="priceEvents" resultType="com.rigour.mall.trade.api.OrderPriceEvent">
+        SELECT source_type AS source, operator_id AS actor_id, reason, created_at
+        FROM trade_order_price_version
+        WHERE order_id=#{orderId} AND source_type IN ('SALES_ADJUST','SALES_RESTORE')
+        ORDER BY created_at,id
+    </select>
+</mapper>

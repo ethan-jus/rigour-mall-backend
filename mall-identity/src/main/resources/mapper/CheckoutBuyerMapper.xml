@@ -4,7 +4,7 @@
     <select id="activeBuyer" resultType="com.rigour.mall.identity.api.CheckoutBuyer">
         SELECT id AS user_id, verified_phone, phone_verified_at, version
         FROM identity_user
-        WHERE id = #{userId} AND status = 'ACTIVE'
+        WHERE id = #{userId} AND status = 'ACTIVE' AND deleted = 0
         <if test="lock">FOR UPDATE</if>
     </select>
 </mapper>

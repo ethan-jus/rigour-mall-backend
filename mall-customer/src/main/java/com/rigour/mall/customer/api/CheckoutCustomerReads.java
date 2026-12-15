@@ -1,5 +1,7 @@
 package com.rigour.mall.customer.api;
 
+import java.util.List;
+
 /** 小程序下单使用的俱乐部采购资格和收货地址读取。 */
 public interface CheckoutCustomerReads {
     /**
@@ -34,4 +36,13 @@ public interface CheckoutCustomerReads {
      * @return 有权使用的指定俱乐部地址，越界或无有效地址时返回 null。
      */
     CheckoutAddress clubAddress(long userId, String verifiedPhone, long clubId, long addressId, boolean lock);
+
+    /** 读取已核验会员当前可用的采购俱乐部，同一俱乐部有多个角色时仅保留优先角色。 */
+    List<CheckoutClubOption> purchaseClubs(long userId, String verifiedPhone);
+
+    /** 读取当前会员本人有效收货地址，默认地址优先。 */
+    List<CheckoutAddressOption> personalAddresses(long userId);
+
+    /** 读取会员在所选俱乐部中有权使用的有效收货地址，默认地址优先。 */
+    List<CheckoutAddressOption> clubAddresses(long userId, String verifiedPhone, long clubId);
 }

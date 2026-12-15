@@ -71,6 +71,14 @@ class MiniOrderCheckoutWorkflowTest {
         String buyerToken = tokenFor(BUYER);
         String otherToken = tokenFor(OTHER_BUYER);
         var purchase = purchase(2, 2);
+        var subjects = body(200, send("GET", "/api/mini/v1/trade/order-club-options", null, buyerToken, null));
+        assertThat(subjects.get("items").isEmpty()).isTrue();
+        assertThat(subjects.at("/allowedSettlementModes/0").asString()).isEqualTo("CASH");
+        var addresses = body(200, send("GET", "/api/mini/v1/trade/order-address-options", null, buyerToken, null));
+        assertThat(addresses.get("clubId").isNull()).isTrue();
+        assertThat(addresses.get("items").size()).isEqualTo(1);
+        assertThat(addresses.at("/items/0/addressId").asString()).isEqualTo(Long.toString(ADDRESS));
+        assertThat(addresses.at("/items/0/receiverPhone").asString()).isEqualTo("138****0053");
         body(401, send("POST", ORDERS + "/quote", purchase, null, null));
         body(404, send("POST", ORDERS + "/quote", purchase, otherToken, null));
         var fractional = new LinkedHashMap<>(purchase);
@@ -193,6 +201,12 @@ class MiniOrderCheckoutWorkflowTest {
         var create = api.get("paths").get(ORDERS).get("post");
         assertThat(quote.get("operationId").asString()).isEqualTo("orderShopQuote");
         assertThat(create.get("operationId").asString()).isEqualTo("orderShopCreate");
+        var clubs = api.get("paths").get("/api/mini/v1/trade/order-club-options").get("get");
+        assertThat(clubs.get("operationId").asString()).isEqualTo("orderShopClubOptions");
+        assertThat(clubs.at("/security/0/miniBearer").isArray()).isTrue();
+        var addresses = api.get("paths").get("/api/mini/v1/trade/order-address-options").get("get");
+        assertThat(addresses.get("operationId").asString()).isEqualTo("orderShopAddressOptions");
+        assertThat(addresses.at("/security/0/miniBearer").isArray()).isTrue();
         assertThat(quote.at("/responses/200/content/application~1json/schema/$ref").asString())
                 .isEqualTo("#/components/schemas/OrderQuote");
         assertThat(create.at("/responses/201/content/application~1json/schema/$ref").asString())
@@ -372,11 +386,12 @@ class MiniOrderCheckoutWorkflowTest {
                 """, GIFT_RULE, GIFT_RULE);
         jdbc.update("""
                 INSERT INTO catalog_cash_discount_rule
-                    (id,rule_code,name,province_codes_json,min_order_amount,discount_rate,valid_from,valid_to)
-                VALUES (39661,'QA-CASH-NATIONAL','全国九折',NULL,0,0.9000,'2025-01-01',NULL),
-                       (39662,'QA-CASH-HENAN','河南八折',JSON_ARRAY('410000'),0,0.8000,'2025-01-01',NULL),
-                       (39663,'QA-CASH-OTHER','仅外省五折',JSON_ARRAY('440000'),0,0.5000,'2025-01-01',NULL),
-                       (39664,'QA-CASH-EXPIRED','已过期折扣',NULL,0,0.1000,'2025-01-01','2025-02-01')
+                    (id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,discount_rate,valid_from,valid_to)
+                VALUES (39661,'QA-CASH-NATIONAL','全国九折',NULL,NULL,0,0.9000,'2025-01-01',NULL),
+                       (39662,'QA-CASH-HENAN','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),0,0.8000,'2025-01-01',NULL),
+                       (39663,'QA-CASH-OTHER','仅外省五折',JSON_ARRAY('440000'),NULL,0,0.5000,'2025-01-01',NULL),
+                       (39664,'QA-CASH-EXPIRED','已过期折扣',NULL,NULL,0,0.1000,'2025-01-01','2025-02-01'),
+                       (39665,'QA-CASH-OTHER-CITY','同省其他市五折',JSON_ARRAY('410000'),JSON_ARRAY('410100'),0,0.5000,'2025-01-01',NULL)
                 """);
         jdbc.update("""
                 INSERT INTO trade_policy_version (id,policy_version,pay_timeout_minutes,effective_at)

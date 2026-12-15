@@ -138,7 +138,7 @@ class CatalogListingService implements ListingCatalog {
     @Transactional
     public Mutation<Saved> update(long staffId, String saleProductNo, long version, Edit input, boolean mayChangeStatus,
                                   String requestKey, Consumer<String> verifyNewImageKey) {
-        Edit edit = normalize(input);
+        Edit edit = normalize(input, true);
         RequestRow request = reserveForNumber(staffId, "UPDATE", requestKey, saleProductNo,
                 number -> digest(body(edit, number, Long.toString(version), edit.productCode(),
                         edit.skuCode(), Objects.toString(edit.status(), ""))));
@@ -155,6 +155,11 @@ class CatalogListingService implements ListingCatalog {
         }
         var currentImageKeys = mapper.images(List.of(row.saleProductNo())).stream()
                 .map(ImageRow::fileKey).collect(Collectors.toSet());
+        // 十列模板导入的空图草稿可分次补齐资料，不能借编辑清空图集或绕过发布校验。
+        if (edit.imageFileKeys().isEmpty() && (row.firstPublishedAt() != null || !currentImageKeys.isEmpty()
+                || row.status() != ListingStatus.PENDING || target != null)) {
+            throw BizException.badRequest("发布或编辑已有图片的商品须保留至少一张效果图");
+        }
         edit.imageFileKeys().stream().filter(key -> !currentImageKeys.contains(key)).forEach(verifyNewImageKey);
         row = updateListing(staffId, row, edit, target);
         complete(staffId, "UPDATE", requestKey, row);
@@ -511,6 +516,10 @@ class CatalogListingService implements ListingCatalog {
     }
 
     private static Edit normalize(Edit value) {
+        return normalize(value, false);
+    }
+
+    private static Edit normalize(Edit value, boolean editing) {
         if (value.saleUnitMode() == null || value.boxQty() < 1
                 || (value.saleUnitMode() == SaleUnitMode.SINGLE && value.boxQty() != 1)) {
             throw BizException.badRequest("售卖单位换算量无效，按件销售时每个售卖单位须折合 1 件");
@@ -520,7 +529,8 @@ class CatalogListingService implements ListingCatalog {
                 || (value.saleUnitMode() == SaleUnitMode.CASE && casePackQty != value.boxQty()))) {
             throw BizException.badRequest("整箱数量须为正整数，按箱销售时须与售卖单位换算量一致");
         }
-        if (value.imageFileKeys() == null || value.imageFileKeys().isEmpty() || value.imageFileKeys().size() > 10) {
+        if (value.imageFileKeys() == null || (!editing && value.imageFileKeys().isEmpty())
+                || value.imageFileKeys().size() > 10) {
             throw BizException.badRequest("请填写 1 至 10 个在售商品图片文件键");
         }
         List<String> keys = value.imageFileKeys().stream().map(CatalogListingService::clean).toList();

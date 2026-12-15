@@ -6,13 +6,13 @@
         a.city_code, a.district_code, a.detail_address, a.version
     </sql>
     <sql id="currentRoleConditions">
-        r.status = 'ACTIVE'
+        r.status = 'ACTIVE' AND r.deleted = 0
         AND r.effective_at &lt;= UTC_TIMESTAMP(6)
         AND (r.revoked_at IS NULL OR r.revoked_at &gt; UTC_TIMESTAMP(6))
     </sql>
     <sql id="currentClubMembership">
         JOIN customer_club_purchase_role r ON r.club_id = c.id
-        WHERE c.id = #{clubId} AND c.status = 'ENABLED'
+        WHERE c.id = #{clubId} AND c.status = 'ENABLED' AND c.deleted = 0
           AND r.role_type IN ('OWNER', 'MANAGER')
           AND (r.user_id = #{userId} OR r.user_id IS NULL)
           AND r.member_phone = #{verifiedPhone}
@@ -25,7 +25,7 @@
     <select id="personalAddress" resultType="com.rigour.mall.customer.api.CheckoutAddress">
         SELECT <include refid="addressFields"/>
         FROM customer_user_address a
-        WHERE a.id = #{addressId} AND a.user_id = #{userId}
+        WHERE a.id = #{addressId} AND a.user_id = #{userId} AND a.deleted = 0
         <if test="lock">FOR SHARE</if>
     </select>
     <select id="club" resultType="com.rigour.mall.customer.api.CheckoutClub">
@@ -33,14 +33,14 @@
                c.owner_sales_id AS sales_owner_id,
                (SELECT rule.discount_rate
                 FROM customer_club_level_rule rule
-                WHERE rule.level_code = c.level_code AND rule.status = 'ACTIVE'
+                WHERE rule.level_code = c.level_code AND rule.status = 'ACTIVE' AND rule.deleted = 0
                   AND rule.effective_at &lt;= UTC_TIMESTAMP(6)
                 ORDER BY rule.effective_at DESC, rule.id DESC
                 LIMIT 1 <if test="lock">FOR SHARE</if>) AS level_discount_rate,
                TRUE AS credit_allowed, TRUE AS owner_approval_required,
                (SELECT owner.member_phone
                 FROM customer_club_purchase_role owner
-                WHERE owner.club_id = c.id AND owner.role_type = 'OWNER' AND owner.status = 'ACTIVE'
+                WHERE owner.club_id = c.id AND owner.role_type = 'OWNER' AND owner.status = 'ACTIVE' AND owner.deleted = 0 AND r.deleted = 0
                   AND owner.effective_at &lt;= UTC_TIMESTAMP(6)
                   AND (owner.revoked_at IS NULL OR owner.revoked_at &gt; UTC_TIMESTAMP(6))
                   AND owner.member_phone != ''
@@ -59,5 +59,37 @@
           AND a.id = #{addressId} AND a.deleted = 0
         <include refid="preferredRole"/>
         <if test="lock">FOR SHARE</if>
+    </select>
+    <select id="purchaseClubs" resultType="com.rigour.mall.customer.api.CheckoutClubOption">
+        SELECT c.id AS club_id, c.club_code, c.name AS club_name,
+               IF(MAX(r.role_type = 'OWNER') = 1, 'OWNER', 'MANAGER') AS purchase_role
+        FROM customer_club_purchase_role r
+        JOIN customer_club c ON c.id = r.club_id AND c.status = 'ENABLED' AND c.deleted = 0
+        WHERE (r.user_id = #{userId} OR r.user_id IS NULL) AND r.member_phone = #{verifiedPhone}
+          AND r.role_type IN ('OWNER', 'MANAGER') AND <include refid="currentRoleConditions"/>
+        GROUP BY c.id, c.club_code, c.name
+        ORDER BY c.id
+    </select>
+    <sql id="addressOptionFields">
+        a.id AS address_id, a.receiver_name, a.receiver_phone, a.province_code,
+        a.city_code, a.district_code, a.detail_address, a.is_default AS default_address
+    </sql>
+    <select id="personalAddresses" resultType="com.rigour.mall.customer.api.CheckoutAddressOption">
+        SELECT <include refid="addressOptionFields"/>
+        FROM customer_user_address a
+        WHERE a.user_id = #{userId} AND a.deleted = 0
+        ORDER BY a.is_default DESC, a.id DESC
+    </select>
+    <select id="clubAddresses" resultType="com.rigour.mall.customer.api.CheckoutAddressOption">
+        SELECT <include refid="addressOptionFields"/>
+        FROM customer_club_address a
+        JOIN customer_club c ON c.id = a.club_id AND c.status = 'ENABLED' AND c.deleted = 0
+        WHERE c.id = #{clubId} AND a.deleted = 0 AND EXISTS (
+            SELECT 1 FROM customer_club_purchase_role r
+            WHERE r.club_id = c.id AND r.role_type IN ('OWNER', 'MANAGER')
+              AND (r.user_id = #{userId} OR r.user_id IS NULL) AND r.member_phone = #{verifiedPhone}
+              AND <include refid="currentRoleConditions"/>
+        )
+        ORDER BY a.is_default DESC, a.id DESC
     </select>
 </mapper>

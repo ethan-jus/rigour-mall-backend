@@ -25,4 +25,11 @@ public interface OrderFinanceReads {
 
     /** 按订单 ID 批量查询已生成应收且未结清的账期订单。 */
     List<Long> outstandingOrdersOnPage(List<Long> orderIds);
+
+    /** 按当前授权订单批查真实应收记录。 */
+    List<OrderReceivableFact> receivablesOnPage(List<Long> orderIds);
+
+    /** 批查已有款项、支付尝试、发票或退款事实的订单，供后台保护成交资料。 */
+    List<Long> financialActivityOrders(List<Long> orderIds);
+
 }

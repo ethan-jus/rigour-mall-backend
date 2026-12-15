@@ -10,9 +10,9 @@
              ELSE COALESCE(l.case_pack_qty, GREATEST(s.pieces_per_box, 1), 1)
         END AS case_pack_qty,
         s.pieces_per_box AS default_pack_qty, s.min_sale_qty,
-        l.status, l.description, l.revision AS version,
+        l.status, l.description, l.version,
         s.version AS sku_version, p.version AS spu_version, c.version AS category_version,
-        l.first_published_at, l.published_at, l.off_shelf_at, l.updated_time AS updated_at
+        l.first_published_at, l.published_at, l.off_shelf_at, l.updated_at
     </sql>
     <sql id="listingTables">
         FROM catalog_listing l
@@ -91,7 +91,7 @@
         SELECT <include refid="listingColumns"/>
         <include refid="listingTables"/>
         <include refid="adminFilters"/>
-        ORDER BY l.updated_time DESC, l.id DESC
+        ORDER BY l.updated_at DESC, l.id DESC
         LIMIT #{filters.size} OFFSET #{offset}
     </select>
     <select id="count" resultType="long">
@@ -136,8 +136,8 @@
     </select>
     <update id="deleteDraft">
         UPDATE catalog_listing
-        SET deleted = 1, revision = revision + 1, updated_by = #{staffId}
-        WHERE id = #{id} AND revision = #{version} AND deleted = 0
+        SET deleted = 1, version = version + 1, updated_by = #{staffId}
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
           AND status = 'PENDING' AND first_published_at IS NULL
     </update>
     <select id="importSkuCodes" resultType="com.rigour.mall.catalog.internal.model.ListingImportSkuRow">
@@ -193,8 +193,8 @@
         SET sale_unit_mode = #{saleUnit}, box_qty = #{boxQty}, case_pack_qty = #{casePackQty},
             description = #{description},
             <if test="status != null"><include refid="listingStateChanges"/></if>
-            revision = revision + 1, updated_by = #{staffId}
-        WHERE id = #{id} AND revision = #{version} AND deleted = 0
+            version = version + 1, updated_by = #{staffId}
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
     </update>
     <sql id="listingStateChanges">
         status = #{status},
@@ -207,12 +207,12 @@
     <update id="updateStatus">
         UPDATE catalog_listing
         SET <include refid="listingStateChanges"/>
-            revision = revision + 1, updated_by = #{staffId}
-        WHERE id = #{id} AND revision = #{version} AND deleted = 0
+            version = version + 1, updated_by = #{staffId}
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
     </update>
     <update id="retireImages">
         UPDATE catalog_listing_image
-        SET deleted = 1, revision = revision + 1, updated_by = #{staffId}
+        SET deleted = 1, version = version + 1, updated_by = #{staffId}
         WHERE sale_product_no = #{saleProductNo} AND deleted = 0
     </update>
     <insert id="insertImages">
@@ -311,7 +311,7 @@
     </select>
     <update id="completeImportRequest">
         UPDATE catalog_listing_request
-        SET result_json = CAST(#{resultJson} AS JSON), revision = revision + 1, updated_by = #{actorId}
+        SET result_json = CAST(#{resultJson} AS JSON), version = version + 1, updated_by = #{actorId}
         WHERE actor_id = #{actorId} AND action = 'IMPORT' AND request_key = #{requestKey} AND deleted = 0
           AND result_json IS NULL
     </update>
@@ -319,7 +319,7 @@
         UPDATE catalog_listing_request
         SET result_json = JSON_OBJECT('saleProductNo', #{saleProductNo}, 'version', #{resultVersion},
             'status', #{resultStatus}, 'changedAt', CAST(#{changedAt} AS CHAR)),
-            revision = revision + 1, updated_by = #{actorId}
+            version = version + 1, updated_by = #{actorId}
         WHERE actor_id = #{actorId} AND action = #{action} AND request_key = #{requestKey} AND deleted = 0
     </update>
 </mapper>

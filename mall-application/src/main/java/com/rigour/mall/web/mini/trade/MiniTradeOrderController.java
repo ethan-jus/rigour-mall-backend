@@ -61,7 +61,7 @@ class MiniTradeOrderController {
 
     @PostMapping("/quote")
     @Operation(operationId = "orderShopQuote", summary = "订单预结算",
-            description = "已核验手机号的会员按在售规格询价。赠品按折前金额判断，现金优惠择优。报价有效期 10 分钟，不生成订单。")
+            description = "已核验手机号的会员按在售规格询价。唯一俱乐部可默认使用，多俱乐部必须明确选择。报价 10 分钟有效，不生成订单。")
     @ApiResponse(responseCode = "200", description = "本次有效确认报价",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = OrderQuote.class)))
     OrderQuote quote(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @Valid @RequestBody QuoteOrderRequest body,

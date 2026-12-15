@@ -13,4 +13,8 @@
         WHERE status IN ('PENDING_REVIEW','APPROVED','RETURNING','INSPECTING') AND order_id IN
         <foreach collection="orderIds" item="orderId" open="(" close=")" separator=",">#{orderId}</foreach>
     </select>
+    <select id="activityOrders" resultType="long">
+        SELECT DISTINCT order_id FROM aftersale_request
+        WHERE order_id IN <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
 </mapper>

@@ -1,8 +1,11 @@
 package com.rigour.mall.customer.internal;
 
 import com.rigour.mall.customer.api.CheckoutAddress;
+import com.rigour.mall.customer.api.CheckoutAddressOption;
 import com.rigour.mall.customer.api.CheckoutClub;
+import com.rigour.mall.customer.api.CheckoutClubOption;
 import com.rigour.mall.customer.api.CheckoutCustomerReads;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -33,6 +36,23 @@ class DatabaseCheckoutCustomers implements CheckoutCustomerReads {
         requireWriteTransaction(lock);
         return verifiedPhone == null || verifiedPhone.isBlank() ? null
                 : customers.clubAddress(userId, verifiedPhone, clubId, addressId, lock);
+    }
+
+    @Override
+    public List<CheckoutClubOption> purchaseClubs(long userId, String verifiedPhone) {
+        return verifiedPhone == null || verifiedPhone.isBlank() ? List.of()
+                : customers.purchaseClubs(userId, verifiedPhone);
+    }
+
+    @Override
+    public List<CheckoutAddressOption> personalAddresses(long userId) {
+        return customers.personalAddresses(userId);
+    }
+
+    @Override
+    public List<CheckoutAddressOption> clubAddresses(long userId, String verifiedPhone, long clubId) {
+        return verifiedPhone == null || verifiedPhone.isBlank() ? List.of()
+                : customers.clubAddresses(userId, verifiedPhone, clubId);
     }
 
     private static void requireWriteTransaction(boolean lock) {

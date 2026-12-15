@@ -3,6 +3,11 @@
 <mapper namespace="com.rigour.mall.contract.internal.OrderContractReadsMapper">
     <select id="agreement" resultType="com.rigour.mall.contract.api.OrderAgreementRead">
         SELECT contract_no, status, signed_at, signed_pdf_key, due_date
-        FROM contract_order_agreement WHERE order_id = #{orderId} AND status != 'VOID'
+        FROM contract_order_agreement WHERE order_id = #{orderId} AND deleted=0 AND status != 'VOID'
+    </select>
+    <select id="agreementsOnPage" resultType="com.rigour.mall.contract.api.OrderAgreementFact">
+        SELECT order_id, status, due_date
+        FROM contract_order_agreement
+        WHERE order_id IN <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
     </select>
 </mapper>

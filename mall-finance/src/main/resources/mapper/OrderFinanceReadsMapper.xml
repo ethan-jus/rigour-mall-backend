@@ -41,4 +41,22 @@
         SELECT order_id FROM finance_receivable WHERE status IN ('OPEN','PARTIAL_PAID') AND order_id IN
         <foreach collection="orderIds" item="orderId" open="(" close=")" separator=",">#{orderId}</foreach>
     </select>
+    <sql id="activityIds">
+        <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </sql>
+    <select id="receivablesOnPage" resultType="com.rigour.mall.finance.api.OrderReceivableFact">
+        SELECT order_id, receivable_no, status, receivable_amount, adjusted_amount, received_amount, due_date
+        FROM finance_receivable WHERE order_id IN <include refid="activityIds"/>
+    </select>
+    <select id="financialActivityOrders" resultType="long">
+        SELECT order_id FROM finance_receivable WHERE order_id IN <include refid="activityIds"/>
+        UNION
+        SELECT order_id FROM finance_payment_txn WHERE biz_type='SALES_ORDER' AND order_id IN <include refid="activityIds"/>
+        UNION
+        SELECT order_id FROM finance_refund_txn WHERE order_id IN <include refid="activityIds"/>
+        UNION
+        SELECT order_id FROM finance_invoice_order WHERE order_id IN <include refid="activityIds"/>
+        UNION
+        SELECT order_id FROM finance_invoice_document_order WHERE order_id IN <include refid="activityIds"/>
+    </select>
 </mapper>

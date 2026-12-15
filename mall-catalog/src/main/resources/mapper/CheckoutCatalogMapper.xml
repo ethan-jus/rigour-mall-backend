@@ -11,7 +11,7 @@
                     ELSE COALESCE(l.case_pack_qty, GREATEST(s.pieces_per_box, 1)) END AS case_pack_qty,
                UPPER(s.sale_uom) AS sku_sale_uom, s.pieces_per_box AS sku_pack_qty, s.min_sale_qty,
                s.base_price AS base_unit_price,
-               CONCAT_WS('.', l.revision, s.version, p.version, c.version) AS catalog_version,
+               CONCAT_WS('.', l.version, s.version, p.version, c.version) AS catalog_version,
                (SELECT image.file_key
                 FROM catalog_listing_image image
                 WHERE image.sale_product_no = l.sale_product_no AND image.deleted = 0
@@ -30,7 +30,7 @@
 
     <!-- 先取得规则，再批量取其规格，和管理端先操作规则主体、再更新明细的顺序一致。 -->
     <select id="giftHeads" resultType="com.rigour.mall.catalog.internal.model.CheckoutGiftRuleHead">
-        SELECT r.id AS rule_id, r.rule_no, r.rule_name, r.rule_type, r.min_order_amount, r.revision AS version
+        SELECT r.id AS rule_id, r.rule_no, r.rule_name, r.rule_type, r.min_order_amount, r.version AS version
         FROM catalog_promo_gift_rule r
         WHERE r.channel_code = 'MINI_PROGRAM' AND r.deleted = 0 AND r.enabled = 1
           AND r.rule_status = 'ACTIVE' AND r.activated_time &lt;= #{nowUtc}
@@ -71,7 +71,7 @@
     <select id="cashDiscountRules" resultType="com.rigour.mall.catalog.api.checkout.CheckoutCashDiscountRule">
         SELECT r.id AS rule_id, r.rule_code, r.name AS rule_name, r.min_order_amount, r.discount_rate, r.version
         FROM catalog_cash_discount_rule r
-        WHERE r.enabled = 1 AND r.valid_from &lt;= #{nowUtc}
+        WHERE r.enabled = 1 AND r.deleted = 0 AND r.valid_from &lt;= #{nowUtc}
           AND (r.valid_to IS NULL OR r.valid_to &gt; #{nowUtc})
           AND r.min_order_amount &gt;= 0 AND r.discount_rate &gt; 0 AND r.discount_rate &lt;= 1
           AND (r.province_codes_json IS NULL OR (
@@ -79,6 +79,14 @@
                   JSON_LENGTH(r.province_codes_json) = 0
                   <if test="provinceCode != null">
                       OR JSON_CONTAINS(r.province_codes_json, JSON_QUOTE(#{provinceCode})) = 1
+                  </if>
+              )
+          ))
+          AND (r.city_codes_json IS NULL OR (
+              JSON_TYPE(r.city_codes_json) = 'ARRAY' AND (
+                  JSON_LENGTH(r.city_codes_json) = 0
+                  <if test="cityCode != null">
+                      OR JSON_CONTAINS(r.city_codes_json, JSON_QUOTE(#{cityCode})) = 1
                   </if>
               )
           ))

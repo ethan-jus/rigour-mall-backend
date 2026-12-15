@@ -35,5 +35,5 @@ public interface CheckoutCatalog {
      * @param lock 提交订单时在调用方的写事务内对折扣配置加共享锁。
      * @return 生效且适用所选省份的条款，是否达到金额门槛及能否叠加由结算用例判断。
      */
-    List<CheckoutCashDiscountRule> cashDiscountRules(String provinceCode, LocalDateTime nowUtc, boolean lock);
+    List<CheckoutCashDiscountRule> cashDiscountRules(String provinceCode, String cityCode, LocalDateTime nowUtc, boolean lock);
 }

@@ -36,9 +36,11 @@
         o.goods_amount, o.discount_amount, o.payable_amount,
         p.discount_rate, p.source_type AS discount_version_source,
         o.version, o.created_at, o.paid_at, o.completed_at, o.cancelled_at AS closed_at, o.pay_expire_at,
-        o.buyer_remark, o.cancel_reason, o.buyer_phone_snapshot, o.freight_amount
+        o.buyer_remark, o.cancel_reason, o.buyer_phone_snapshot, o.freight_amount,
+        o.credit_term_code AS term_code, o.credit_term_days AS credit_days, a.province_code, a.city_code, p.version_no AS pricing_version
     </sql>
     <sql id="filterConditions">
+            AND o.deleted = 0
             <if test="filters.keyword != null">
                 AND (INSTR(o.order_no, #{filters.keyword}) &gt; 0
                     <if test="!filters.buyerIds.isEmpty()">
@@ -60,7 +62,8 @@
     <select id="page" resultType="com.rigour.mall.trade.api.OrderHead">
         SELECT <include refid="headColumns"/>
         FROM trade_order o
-        LEFT JOIN trade_order_price_version p ON p.id = o.current_price_version_id AND p.order_id = o.id
+        LEFT JOIN trade_order_price_version p ON p.id = o.current_price_version_id AND p.order_id = o.id AND p.deleted = 0
+        LEFT JOIN trade_order_address_snapshot a ON a.order_id = o.id AND a.deleted = 0
         <where><include refid="filterConditions"/></where>
         ORDER BY o.created_at DESC, o.id DESC
         LIMIT #{size} OFFSET #{offset}
@@ -68,14 +71,23 @@
     <select id="stats" resultType="com.rigour.mall.trade.api.OrderReadStats">
         SELECT COUNT(*) AS order_count, COALESCE(SUM(o.payable_amount), 0) AS total_payable_amount,
                COUNT(CASE WHEN (<include refid="paymentStage"/>) = 'WAITING' THEN 1 END) AS pending_payment_order_count,
-               COUNT(CASE WHEN (<include refid="paymentStage"/>) = 'RELEASED' THEN 1 END) AS paid_order_count
+               COUNT(CASE WHEN (<include refid="paymentStage"/>) = 'RELEASED' THEN 1 END) AS paid_order_count,
+               COUNT(CASE WHEN o.pay_mode = 'CASH' AND (<include refid="paymentStage"/>) = 'WAITING' THEN 1 END)
+                   AS waiting_cash_order_count,
+               COUNT(CASE WHEN o.pay_mode = 'CREDIT' AND (<include refid="paymentStage"/>) = 'WAITING' THEN 1 END)
+                   AS waiting_credit_order_count,
+               COUNT(CASE WHEN o.pay_mode = 'CASH' AND (<include refid="paymentStage"/>) = 'RELEASED' THEN 1 END)
+                   AS released_cash_order_count,
+               COUNT(CASE WHEN o.pay_mode = 'CREDIT' AND (<include refid="paymentStage"/>) = 'RELEASED' THEN 1 END)
+                   AS released_credit_order_count
         FROM trade_order o
         <where><include refid="filterConditions"/></where>
     </select>
     <select id="scan" resultType="com.rigour.mall.trade.api.OrderHead">
         SELECT <include refid="headColumns"/>
         FROM trade_order o
-        LEFT JOIN trade_order_price_version p ON p.id = o.current_price_version_id AND p.order_id = o.id
+        LEFT JOIN trade_order_price_version p ON p.id = o.current_price_version_id AND p.order_id = o.id AND p.deleted = 0
+        LEFT JOIN trade_order_address_snapshot a ON a.order_id = o.id AND a.deleted = 0
         <where>
             <include refid="filterConditions"/>
             <if test="before != null">
@@ -88,8 +100,9 @@
     <select id="find" resultType="com.rigour.mall.trade.api.OrderHead">
         SELECT <include refid="headColumns"/>
         FROM trade_order o
-        LEFT JOIN trade_order_price_version p ON p.id = o.current_price_version_id AND p.order_id = o.id
-        WHERE o.order_no = #{orderNo}
+        LEFT JOIN trade_order_price_version p ON p.id = o.current_price_version_id AND p.order_id = o.id AND p.deleted = 0
+        LEFT JOIN trade_order_address_snapshot a ON a.order_id = o.id AND a.deleted = 0
+        WHERE o.order_no = #{orderNo} AND o.deleted = 0
     </select>
     <select id="goods" resultType="com.rigour.mall.trade.api.OrderGoodsSummary">
         WITH amounts AS (
@@ -98,7 +111,7 @@
                    COUNT(*) OVER (PARTITION BY order_id) AS line_count,
                    ROW_NUMBER() OVER(PARTITION BY order_id ORDER BY id) AS position
             FROM trade_order_item
-            WHERE order_id IN
+            WHERE deleted = 0 AND order_id IN
             <foreach collection="orderIds" item="orderId" open="(" close=")" separator=",">#{orderId}</foreach>
         )
         SELECT order_id, spu_id AS product_id, sku_id, spu_name_snapshot AS product_name, quantity, line_count
@@ -108,27 +121,27 @@
         SELECT order_id, id, spu_id AS product_id, sku_id, spu_name_snapshot AS product_name, sku_spec_snapshot AS sku_spec,
                ordered_qty AS quantity, shipped_qty, accepted_qty, unit_price, line_payable_amount AS subtotal, 'SALE' AS item_kind,
                product_code, sku_code, cover_file_key_snapshot AS cover_file_key, line_discount_amount
-        FROM trade_order_item WHERE order_id = #{orderId}
+        FROM trade_order_item WHERE deleted = 0 AND order_id = #{orderId}
         UNION ALL
         SELECT order_id, id, NULL, gift_sku_id, gift_name_snapshot, NULL, planned_qty, delivered_qty, 0, 0, 0, 'GIFT',
                NULL, sku_code, NULL, NULL
-        FROM trade_order_gift WHERE order_id = #{orderId}
+        FROM trade_order_gift WHERE deleted = 0 AND order_id = #{orderId}
         ORDER BY item_kind DESC, id
     </select>
     <select id="address" resultType="com.rigour.mall.trade.api.OrderAddress">
         SELECT receiver_name, receiver_phone, province_code, city_code, district_code, detail_address
-        FROM trade_order_address_snapshot WHERE order_id = #{orderId}
+        FROM trade_order_address_snapshot WHERE deleted = 0 AND order_id = #{orderId}
     </select>
     <select id="events" resultType="com.rigour.mall.trade.api.OrderReadEvent">
         SELECT to_status, operator_type, operator_id, remark, occurred_at
-        FROM trade_order_status_log WHERE order_id = #{orderId}
+        FROM trade_order_status_log WHERE deleted = 0 AND order_id = #{orderId}
         ORDER BY occurred_at, id
     </select>
     <select id="acceptances" resultType="com.rigour.mall.trade.api.OrderAcceptance">
-        SELECT shipment_id, accepted_at FROM trade_delivery_acceptance WHERE order_id = #{orderId}
+        SELECT shipment_id, accepted_at FROM trade_delivery_acceptance WHERE deleted = 0 AND order_id = #{orderId}
         ORDER BY accepted_at, id
     </select>
     <select id="buyerOrderCount" resultType="long">
-        SELECT COUNT(*) FROM trade_order WHERE user_id = #{buyerId}
+        SELECT COUNT(*) FROM trade_order WHERE user_id = #{buyerId} AND deleted = 0
     </select>
 </mapper>

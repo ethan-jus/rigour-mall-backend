@@ -245,6 +245,22 @@ class CatalogListingImportWorkflowTest {
         var rejectedPublish = response(409, send("PATCH", LISTINGS + "/" + listing + "/status",
                 Map.of("status", "ON_SALE", "version", 1), token, "prototype-no-images"));
         assertThat(rejectedPublish.get("detail").asString()).contains("商品描述", "在售商品图片");
+
+        String path = LISTINGS + "/" + listing;
+        var body = Map.of("saleUnitMode", "SINGLE", "boxQty", 1, "casePackQty", 9,
+                "description", "赛事台呢，每箱 9 卷", "imageFileKeys", List.of(), "version", 1);
+        var saved = response(200, send("PUT", path, body, token, "edit-imported-draft"));
+        assertThat(saved.get("version").asLong()).isEqualTo(2);
+        assertThat(response(200, send("PUT", path, body, token, "edit-imported-draft"))).isEqualTo(saved);
+        var reread = response(200, send("GET", path, null, token, null));
+        assertThat(reread.get("casePackQty").asInt()).isEqualTo(9);
+        assertThat(reread.get("description").asString()).isEqualTo("赛事台呢，每箱 9 卷");
+        assertThat(reread.get("images").size()).isZero();
+        response(400, send("PUT", path, Map.of("saleUnitMode", "SINGLE", "boxQty", 1, "status", "ON_SALE",
+                "description", "赛事台呢", "imageFileKeys", List.of(), "version", 2), token, "no-image-publish"));
+        response(409, send("PATCH", path + "/status", Map.of("status", "ON_SALE", "version", 2),
+                token, "no-image-status"));
+        response(400, send("PUT", LISTINGS + "/" + number("IMPORT-SKU-B"), body, token, "reject-empty-gallery"));
     }
 
     private static byte[] legacyTemplate() throws Exception {

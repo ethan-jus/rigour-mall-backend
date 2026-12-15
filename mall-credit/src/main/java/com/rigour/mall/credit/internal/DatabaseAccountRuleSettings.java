@@ -1,0 +1,103 @@
+package com.rigour.mall.credit.internal;
+
+import com.rigour.mall.credit.api.AccountRule;
+import com.rigour.mall.credit.api.AccountRuleSettings;
+import com.rigour.mall.credit.api.AccountSettings;
+import com.rigour.mall.credit.api.WarningTier;
+import com.rigour.mall.credit.internal.model.AccountTierRow;
+import com.rigour.mall.foundation.BizException;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 账期和预警作为一个配置单元修改，不追溯修改已签合同、历史授信及订单的到期日。 */
+@Service
+class DatabaseAccountRuleSettings implements AccountRuleSettings {
+    private final AccountRuleMapper mapper;
+
+    DatabaseAccountRuleSettings(AccountRuleMapper mapper) {
+        this.mapper = mapper;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AccountSettings read() {
+        var policy = mapper.policy();
+        var rows = mapper.tiers();
+        if (policy == null || rows.size() != 6) {
+            throw BizException.stateConflict("账期预警主档或档位不完整");
+        }
+        var rules = new ArrayList<AccountRule>();
+        for (String code : List.of("A", "B")) {
+            var tiers = rows.stream().filter(row -> code.equals(row.code())).toList();
+            if (tiers.size() != 3) {
+                throw BizException.stateConflict("每条规则须有三档预警");
+            }
+            var result = new ArrayList<WarningTier>();
+            for (int i = 0; i < 3; i++) {
+                var tier = tiers.get(i);
+                int min = i == 2 ? 0 : tiers.get(i + 1).upperDays();
+                result.add(new WarningTier(tier.tierName(), min, tier.upperDays(), tier.color()));
+            }
+            rules.add(new AccountRule(code, tiers.getFirst().days(), result));
+        }
+        return new AccountSettings(policy.version(), policy.cashDiscount(), policy.accountLimit(), policy.remindDays(), rules);
+    }
+
+    @Override
+    @Transactional
+    public AccountSettings save(AccountSettings settings, long actorId) {
+        var rows = validate(settings);
+        // 整组先争用同一版本，校验影响行数以阻止部分规则落库。
+        if (mapper.changePolicy(settings, actorId) != 1) {
+            throw BizException.versionConflict("账期配置已更新，请刷新后重试");
+        }
+        if (mapper.changeTerms(settings, actorId) != 2 || mapper.changeTiers(rows, actorId) != 6) {
+            throw BizException.stateConflict("账期规则缺失，本次保存已回滚");
+        }
+        return read();
+    }
+
+    private static List<AccountTierRow> validate(AccountSettings value) {
+        if (value == null || value.version() == null || value.version() < 1
+                || value.cashDiscount() == null || value.cashDiscount().signum() <= 0
+                || value.cashDiscount().compareTo(BigDecimal.TEN) > 0 || value.cashDiscount().stripTrailingZeros().scale() > 1
+                || value.accountLimit() == null || value.accountLimit().signum() <= 0
+                || value.accountLimit().compareTo(BigDecimal.TEN.pow(16)) >= 0 || value.accountLimit().stripTrailingZeros().scale() > 2
+                || value.remindDays() == null || !Set.of(0, 3, 7).contains(value.remindDays())
+                || value.rules() == null || value.rules().size() != 2) {
+            throw BizException.badRequest("请检查版本、现金折数、额度、提醒天数及两条账期规则");
+        }
+        var codes = new HashSet<String>();
+        var rows = new ArrayList<AccountTierRow>();
+        for (var rule : value.rules()) {
+            if (rule == null || rule.code() == null || !Set.of("A", "B").contains(rule.code()) || !codes.add(rule.code())
+                    || rule.days() == null || rule.days() < 3 || rule.days() > 365000
+                    || rule.tiers() == null || rule.tiers().size() != 3) {
+                throw BizException.badRequest("A、B 各需三档完整预警和有效的自然日账期");
+            }
+            var colors = new HashSet<String>();
+            int bound = rule.days();
+            for (int i = 0; i < 3; i++) {
+                var tier = rule.tiers().get(i);
+                if (tier == null || tier.name() == null || tier.name().isBlank() || tier.name().length() > 40
+                        || tier.max() == null || tier.max() != bound || tier.min() == null
+                        || tier.min() < 0 || tier.min() >= bound || tier.color() == null
+                        || !tier.color().matches("#[0-9a-fA-F]{6}") || !colors.add(tier.color().toUpperCase(Locale.ROOT))) {
+                    throw BizException.badRequest("预警需连续覆盖账期，档位名称必填，三档颜色必须有效且不同");
+                }
+                rows.add(new AccountTierRow(rule.code(), rule.days(), i + 1, tier.name().strip(), bound, tier.color()));
+                bound = tier.min();
+            }
+            if (bound != 0) {
+                throw BizException.badRequest("末档下界必须为零");
+            }
+        }
+        return rows;
+    }
+}

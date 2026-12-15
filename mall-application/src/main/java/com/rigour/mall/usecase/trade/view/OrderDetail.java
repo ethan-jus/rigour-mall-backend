@@ -19,6 +19,7 @@ import java.util.List;
  * @param logs 已写入的状态流转日志。
  * @param afterSaleItems 售后登记入口尚未接入时为空。
  * @param contractFile 本订单授权读取的已签合同。
+ * @param receivable 该订单关联的真实财务应收，无应收时为空。
  */
 public record OrderDetail(
         @Schema(description = "订单概要。") OrderOverview order,
@@ -33,4 +34,5 @@ public record OrderDetail(
         @Schema(description = "该订单售后摘要。") List<OrderAfterSale> afterSales,
         @Schema(description = "已写入的状态流转日志。") List<OrderTimelineNode> logs,
         @Schema(description = "售后登记入口尚未接入时为空。") List<String> afterSaleItems,
-        @Schema(description = "本订单授权读取的已签合同。") OrderFileReference contractFile) {}
+        @Schema(description = "本订单授权读取的已签合同。") OrderFileReference contractFile,
+        @Schema(description = "该订单关联的真实财务应收，无记录时为空。") OrderReceivableView receivable) {}

@@ -4,7 +4,7 @@
     <select id="active" resultType="com.rigour.mall.contract.api.ContractTemplate">
         SELECT id, template_code, version
         FROM contract_template_version
-        WHERE template_code = #{templateCode} AND status = 'ACTIVE'
+        WHERE template_code = #{templateCode} AND deleted=0 AND status = 'ACTIVE'
           AND activated_at &lt;= UTC_TIMESTAMP(6)
         ORDER BY version_no DESC, id DESC
         LIMIT 1

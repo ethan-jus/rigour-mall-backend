@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "后台在售商品")
 @RestController
 @RequestMapping("/api/admin/v1/catalog/listings")
-@PreAuthorize("hasAuthority('onSale')")
+@PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.export')")
 public class AdminListingExportController {
     private static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");

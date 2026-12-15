@@ -30,7 +30,7 @@ erDiagram
         varchar status
         int sort_order
         datetime published_at
-        bigint revision
+        bigint version
     }
 
     catalog_listing_image {
@@ -62,11 +62,11 @@ erDiagram
         varchar request_key
         char request_hash
         json result_json
-        bigint revision
+        bigint version
         bigint created_by
-        datetime created_time
+        datetime created_at
         bigint updated_by
-        datetime updated_time
+        datetime updated_at
         tinyint deleted
     }
 
@@ -87,11 +87,11 @@ erDiagram
         datetime valid_from
         datetime valid_to
         tinyint enabled
-        bigint revision
+        bigint version
         bigint created_by
-        datetime created_time
+        datetime created_at
         bigint updated_by
-        datetime updated_time
+        datetime updated_at
         tinyint deleted
         tinyint default_slot
     }
@@ -104,11 +104,11 @@ erDiagram
         int quantity
         varchar unit_mode
         int pack_qty
-        bigint revision
+        bigint version
         bigint created_by
-        datetime created_time
+        datetime created_at
         bigint updated_by
-        datetime updated_time
+        datetime updated_at
         tinyint deleted
         tinyint active_slot
     }
@@ -120,11 +120,11 @@ erDiagram
         varchar request_key
         char request_hash
         json result_json
-        bigint revision
+        bigint version
         bigint created_by
-        datetime created_time
+        datetime created_at
         bigint updated_by
-        datetime updated_time
+        datetime updated_at
         tinyint deleted
     }
 
@@ -256,11 +256,11 @@ erDiagram
         bigint id PK
         varchar sequence_code UK
         bigint last_value
-        bigint revision
+        bigint version
         bigint created_by
-        datetime created_time
+        datetime created_at
         bigint updated_by
-        datetime updated_time
+        datetime updated_at
         tinyint deleted
     }
 
@@ -279,7 +279,7 @@ erDiagram
 
 ## 2. 买赠规则的物理模型
 
-`V202612141646__catalog_promotion_rules.sql` 原地升级规则主表。`V202612141725__catalog_prototype_business_numbers.sql` 按原型调整在售及买赠编号，明细、已保存幂等回执同步更新。旧编号保留在各自的唯一别名列，历史订单赠品继续通过内部规则 ID 指向原记录。相关表统一使用 `revision`、`created_by`、`created_time`、`updated_by`、`updated_time`、`deleted`。
+`V202612141646__catalog_promotion_rules.sql` 原地升级规则主表。`V202612141725__catalog_prototype_business_numbers.sql` 按原型调整在售及买赠编号，明细、已保存幂等回执同步更新。旧编号保留在各自的唯一别名列，历史订单赠品继续通过内部规则 ID 指向原记录。`V202612151600` 原位将旧审计字段改为 `version`、`created_by`、`created_at`、`updated_by`、`updated_at`、`deleted`，保留原值。
 
 | 表 | 约束和业务粒度 |
 |---|---|

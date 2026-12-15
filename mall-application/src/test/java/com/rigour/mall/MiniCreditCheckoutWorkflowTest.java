@@ -73,12 +73,42 @@ class MiniCreditCheckoutWorkflowTest {
     void bindsOnlyValidApprovalAndRollsBackCreditAndCartUntilOrderIsCreated() throws Exception {
         seed();
         String token = issueMiniToken();
-        var checkout = Map.of("addressId", "39713", "clubId", "39710", "settlementMode", "CREDIT", "termCode", "QA-NET30",
+        var checkout = Map.of("addressId", "39713", "settlementMode", "CREDIT", "termCode", "QA-NET30",
                 "source", "CART", "items", List.of(Map.of("offerId", OFFER, "skuCode", "QA-CREDIT-SKU", "quantity", 2)));
+        var explicit = new LinkedHashMap<>(checkout);
+        explicit.put("clubId", "39710");
+        String subjects = "/api/mini/v1/trade/order-club-options";
+        String addresses = "/api/mini/v1/trade/order-address-options";
+        get(401, subjects, null);
+        var one = get(200, subjects, token);
+        assertThat(one.get("items").size()).isEqualTo(1);
+        assertThat(one.get("defaultClubId").asString()).isEqualTo("39710");
+        assertThat(one.get("choiceRequired").asBoolean()).isFalse();
+        var selectedAddresses = get(200, addresses, token);
+        assertThat(selectedAddresses.get("clubId").asString()).isEqualTo("39710");
+        assertThat(selectedAddresses.at("/items/0/addressId").asString()).isEqualTo("39713");
+        assertThat(selectedAddresses.at("/items/0/receiverPhone").asString()).isEqualTo("138****0063");
+        get(404, addresses + "?clubId=39799", token);
 
         post(409, ORDERS + "/quote", checkout, token, null);
         jdbc.update("UPDATE credit_payment_term_option SET contract_template_code='QA-CREDIT-TEMPLATE' WHERE id=39751");
+        jdbc.update("INSERT INTO customer_club (id,club_code,name) VALUES (39760,'QA-SECOND-CREDIT-CLUB','验收第二俱乐部')");
+        jdbc.update("""
+                INSERT INTO customer_club_purchase_role (id,club_id,user_id,role_type,member_name,member_phone,effective_at)
+                VALUES (39761,39760,39701,'MANAGER','测试采购员','13800000061',UTC_TIMESTAMP(6))
+                """);
+        var two = get(200, subjects, token);
+        assertThat(two.get("items").size()).isEqualTo(2);
+        assertThat(two.get("defaultClubId").isNull()).isTrue();
+        assertThat(two.get("choiceRequired").asBoolean()).isTrue();
+        get(400, addresses, token);
+        post(400, ORDERS + "/quote", checkout, token, null);
+        assertThat(post(200, ORDERS + "/quote", explicit, token, null).get("clubId").asString()).isEqualTo("39710");
+        post(404, ORDERS + "/quote", Map.of("addressId", "39713", "clubId", "39799", "settlementMode", "CREDIT",
+                "termCode", "QA-NET30", "items", checkout.get("items")), token, null);
+        jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE id=39761");
         var quote = post(200, ORDERS + "/quote", checkout, token, null);
+        assertThat(quote.get("clubId").asString()).isEqualTo("39710");
         assertThat(quote.get("approvalRequired").asBoolean()).isTrue();
         assertThat(quote.get("creditTermDays").asInt()).isEqualTo(30);
         assertThat(new BigDecimal(quote.get("payableAmount").asString())).isEqualByComparingTo("40.00");
@@ -119,6 +149,13 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(created.at("/orderStatus").isNull()).isTrue();
         assertThat(created.at("/paymentDeadlineAt").isNull()).isTrue();
         assertThat(post(200, ORDERS, submission, token, ORDER_KEY)).isEqualTo(created);
+        var confirmedClub = new LinkedHashMap<>(submission);
+        confirmedClub.put("clubId", "39710");
+        jdbc.update("UPDATE customer_club_purchase_role SET status='REVOKED', revoked_at=UTC_TIMESTAMP(6) WHERE id=39711");
+        assertThat(post(200, ORDERS, confirmedClub, token, ORDER_KEY)).isEqualTo(created);
+        assertThat(post(200, ORDERS, submission, token, ORDER_KEY)).isEqualTo(created);
+        assertThat(get(200, subjects, token).get("items").isEmpty()).isTrue();
+        post(403, ORDERS + "/quote", checkout, token, null);
         post(409, ORDERS, submission, token, "qa-credit-new-key");
 
         String orderNo = created.get("orderNo").asString();
@@ -151,6 +188,16 @@ class MiniCreditCheckoutWorkflowTest {
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(opaque);
         tokens.opsForValue().set("rigour:mall:auth:mini:token:" + token, BUYER + "|1", Duration.ofMinutes(20));
         return token;
+    }
+
+    private JsonNode get(int expected, String path, String token) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(20));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        var response = http.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as("HTTP trace %s", response.headers().firstValue("X-Trace-Id")).isEqualTo(expected);
+        return json.readTree(response.body());
     }
 
     private JsonNode post(int expected, String path, Map<String, ?> body, String token, String key) throws Exception {

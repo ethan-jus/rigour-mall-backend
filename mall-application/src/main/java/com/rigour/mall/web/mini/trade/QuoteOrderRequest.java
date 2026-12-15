@@ -13,7 +13,7 @@ import java.util.List;
 
 /** 确认订单页的预结算入参。 */
 public record QuoteOrderRequest(
-        @Schema(description = "所选俱乐部 ID，个人订单省略。")
+        @Schema(description = "所选俱乐部ID。仅一个俱乐部时可省略，多个必须明确选择。")
         @Pattern(regexp = "[1-9][0-9]{0,18}") String clubId,
         @Schema(description = "本人的收货地址 ID，俱乐部采购传该俱乐部的地址 ID。")
         @NotNull @Pattern(regexp = "[1-9][0-9]{0,18}") String addressId,

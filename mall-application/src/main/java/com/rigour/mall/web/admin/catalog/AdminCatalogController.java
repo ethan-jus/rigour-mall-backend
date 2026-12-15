@@ -12,6 +12,7 @@ import com.rigour.mall.config.CatalogRequestLogFilter;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.usecase.catalog.ListingImageLinks;
 import com.rigour.mall.usecase.catalog.ListingImageUploads;
 import com.rigour.mall.usecase.catalog.ListingImports;
@@ -192,6 +193,7 @@ public class AdminCatalogController {
     @ApiResponse(responseCode = "200", description = "在售商品-导入模板.xls",
             headers = @Header(name = "Content-Disposition", description = "UTF-8 下载文件名"),
             content = @Content(mediaType = XLS, schema = @Schema(type = "string", format = "binary")))
+    @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.import') and hasAuthority('onSale.create')")
     @GetMapping(path = "/listings/import-template", produces = XLS)
     ResponseEntity<byte[]> importTemplate(@RequestAttribute Actor actor) {
         byte[] file = imports.template(actor);
@@ -204,6 +206,7 @@ public class AdminCatalogController {
     @Operation(operationId = "catalogAdminSubmitListingImport", summary = "批量导入在售商品",
             description = "支持十列 XLS/XLSX 模板和旧 SKU 编码工作簿。最多处理 500 个非空数据行，文件最大 8 MiB。"
                     + "十列模板按唯一 SKU 登记待发布草稿并跳过已存在货架，旧模板可按当前版本覆盖。")
+    @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.import') and hasAuthority('onSale.create')")
     @PostMapping(path = "/listings/imports", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     CatalogListingImportResponse importListings(
             @RequestAttribute Actor actor, @RequestPart("file") MultipartFile file,
@@ -256,6 +259,9 @@ public class AdminCatalogController {
         }
         limit(keyword, 100, "选品关键词");
         boolean promotion = "PROMOTION".equals(scene);
+        if (promotion && actor.access().permissions().get("onSale.promotions") != Scope.ALL) {
+            throw BizException.forbidden("没有促销选品权限");
+        }
         if (!promotion) {
             limit(saleProductNo, 40, "在售商品编号");
         }

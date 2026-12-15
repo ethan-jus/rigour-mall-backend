@@ -43,7 +43,7 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
         if (saved == null) {
             return null;
         }
-        return new OrderSubmissionClaim(saved.requestHash(), new OrderSubmissionReceipt(saved.orderId(), saved.orderNo(),
+        return new OrderSubmissionClaim(saved.requestHash(), saved.clubId(), new OrderSubmissionReceipt(saved.orderId(), saved.orderNo(),
                 1L, saved.pricingVersion(), saved.settlementMode(), saved.payableAmount(), saved.paymentDeadlineAt(),
                 saved.termCode()));
     }

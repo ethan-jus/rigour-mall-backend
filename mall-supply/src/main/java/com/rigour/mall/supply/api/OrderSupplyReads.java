@@ -15,4 +15,8 @@ public interface OrderSupplyReads {
 
     /** 批量查找供应商展示名。 */
     List<OrderSupplierLabel> supplierLabels(List<Long> ids);
+
+    /** 批查出现过仓配任务、发运或仓配异常事实的订单。 */
+    List<Long> operationalOrders(List<Long> orderIds);
+
 }

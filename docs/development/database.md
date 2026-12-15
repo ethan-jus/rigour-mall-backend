@@ -30,7 +30,7 @@
 ### 1.2 字符集与存储引擎
 
 - 强制指定 `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`。
-- 表与关键业务字段必须附带简明中文 `COMMENT`。
+- 每张业务表和每个业务字段都必须附带简明中文 `COMMENT`。
 
 ## 2. 主键与字段类型规范
 
@@ -59,17 +59,21 @@
 
 ## 3. 公共字段规范
 
-除纯流水/只追加事件表外，核心业务主表统一包含以下尾部字段：
+商城业务表统一包含以下六个公共字段，Flyway 的迁移元数据表按框架定义维护。
 
 ```sql
 version     BIGINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '乐观锁版本号',
-created_by  BIGINT UNSIGNED NULL COMMENT '创建人员工 ID（系统或客户触发时可空）',
-updated_by  BIGINT UNSIGNED NULL COMMENT '最后修改人员工 ID',
-created_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间(UTC)',
-updated_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间(UTC)'
+created_by  BIGINT UNSIGNED NULL COMMENT '创建人员工ID，未知或无员工时为空',
+created_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间（UTC）',
+updated_by  BIGINT UNSIGNED NULL COMMENT '更新人员工ID，未知或无员工时为空',
+updated_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间（UTC）',
+deleted     TINYINT(1)      NOT NULL DEFAULT 0 COMMENT '逻辑删除标志，0有效、1已删除'
 ```
 
-- 只追加的日志/事件/快照表（如 `iam_audit`、`trade_order_status_log`、`operations_user_browse_event`）不需要 `version` 与 `updated_at`。
+- 只追加的日志、事件和快照同样保留六字段。记录创建后保持固定版本，初始 `updated_at` 取插入时间，后续禁止更新该记录。
+- 货架、图片、促销规则、促销明细、写入幂等记录和商品编号流水的旧同义列通过 `V202612151600` 原位更名并保留原值。`supply_stock_plan.revision` 与 `supply_stock_plan_review.revision` 分别表示备货提交轮次和对应审批轮次，公共并发版本使用各自的 `version`。
+- 给存量表补时间时，仅根据已有创建、事件、处理或刷新时间回填可确认的数据。缺少时间依据的旧行保留 `NULL`。业务时间如 `occurred_at`、`processed_at` 仍作为独立事实使用。
+- `deleted` 的字段存在性与删除能力分别由本节和第 5 节定义。
 
 ## 4. 外键与跨模块引用（架构红线）
 
@@ -79,7 +83,7 @@ updated_at  DATETIME(6)     NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURR
 
 ## 5. 删除与历史保留策略
 
-严禁为所有表一刀切加 `deleted` 或一律开放物理删除。每张表建表时必须归入以下三类之一，并与接口 `DELETE` 行为对齐：
+每张表必须归入以下三类之一，并与接口 `DELETE` 行为对齐。只有允许逻辑删除的表才能通过业务操作更改 `deleted`。
 
 | 策略 | 适用场景 | 规范要求 |
 |---|---|---|
