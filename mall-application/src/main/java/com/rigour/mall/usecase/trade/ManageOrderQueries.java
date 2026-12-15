@@ -418,9 +418,18 @@ public class ManageOrderQueries {
 
     private static OrderStatusNodes workflow(OrderHead order, List<OrderTimelineNode> logs, List<OrderAfterSale> requests,
                                              OrderInvoice invoice, OrderLogistics logistics, Instant cashAt, Instant signedAt) {
+        String current = statusLabel(order.displayStatus().name());
+        var currentStep = new OrderTimelineNode(current, "CURRENT", null, null, null);
         var steps = new ArrayList<OrderTimelineNode>();
         steps.add(new OrderTimelineNode("已下单", "DONE", utc(order.createdAt()), null, null));
-        steps.addAll(logs);
+        // 状态日志按发生时间、主键升序读取。同一状态取最近一条记录补充当前节点。
+        for (var log : logs) {
+            if (current.equals(log.title())) {
+                currentStep = new OrderTimelineNode(current, "CURRENT", log.occurredAt(), log.summary(), log.actorName());
+            } else {
+                steps.add(log);
+            }
+        }
         if (cashAt != null) {
             steps.add(new OrderTimelineNode("现金已到账", "DONE", cashAt, null, null));
         }
@@ -431,8 +440,7 @@ public class ManageOrderQueries {
             steps.add(new OrderTimelineNode("客户已签收", "DONE", logistics.signedAt(), null, null));
         }
         steps.sort(Comparator.comparing(OrderTimelineNode::occurredAt, Comparator.nullsLast(Comparator.naturalOrder())));
-        String current = statusLabel(order.displayStatus().name());
-        steps.add(new OrderTimelineNode(current, "CURRENT", null, null, null));
+        steps.add(currentStep);
         var services = new ArrayList<OrderTimelineNode>();
         if (invoice.issuedAt() != null || invoice.appliedAt() != null) {
             services.add(new OrderTimelineNode(invoice.issuedAt() == null ? "已申请开票" : "已开票", "DONE",

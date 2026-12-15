@@ -84,8 +84,8 @@ class AdminOrderReadWorkflowTest {
         var first = body(200, get(ORDERS + "?page=1&size=1", token));
         assertThat(first.at("/items/0/orderNo").asString()).isEqualTo("QA-ORDER-CREDIT-PAID");
         assertThat(first.get("size").asInt()).isEqualTo(1);
-        assertThat(first.at("/stats/orderCount").asLong()).isEqualTo(3);
-        assertThat(new BigDecimal(first.at("/stats/totalPayableAmount").asString())).isEqualByComparingTo("911.20");
+        assertThat(first.at("/stats/orderCount").asLong()).isEqualTo(4);
+        assertThat(new BigDecimal(first.at("/stats/totalPayableAmount").asString())).isEqualByComparingTo("961.20");
 
         var personal = body(200, get(ORDERS + "?keyword=QA-ORDER-CASH", token));
         assertThat(personal.get("total").asLong()).isEqualTo(1);
@@ -107,6 +107,17 @@ class AdminOrderReadWorkflowTest {
         assertThat(paid.at("/items/1/displayStatus").asString()).isEqualTo("CLOSED");
         assertThat(paid.at("/items/1/paymentStatus").asString()).isEqualTo("PAID");
 
+        var waiting = body(200, get(ORDERS + "/QA-ORDER-WAITING", token));
+        var paymentNode = assertCurrentNode(waiting, "待付款");
+        assertThat(paymentNode.get("occurredAt").asString()).isEqualTo("2026-12-14T15:58:00Z");
+        assertThat(paymentNode.get("summary").asString()).isEqualTo("再次等待付款");
+        assertThat(paymentNode.get("actorName").asString()).isEqualTo("系统");
+        assertThat(waiting.at("/logs/0/summary").asString()).isEqualTo("创建待付款订单");
+        assertThat(waiting.at("/logs/0/status").asString()).isEqualTo("DONE");
+        assertThat(waiting.at("/logs/1/summary").asString()).isEqualTo("再次等待付款");
+        assertThat(assertCurrentNode(body(200, get(ORDERS + "/QA-ORDER-CREDIT-OPEN", token)), "待出库")
+                .get("occurredAt").isNull()).isTrue();
+
         var response = get(ORDERS + "/QA-ORDER-CREDIT-PAID?focusAfterSaleNo=QA-AS-ONE", token);
         assertThat(response.headers().firstValue("X-Trace-Id")).isPresent();
         var detail = body(200, response);
@@ -123,7 +134,15 @@ class AdminOrderReadWorkflowTest {
         assertThat(new BigDecimal(detail.at("/amounts/receivedAmount").asString())).isEqualByComparingTo("400.50");
         assertThat(detail.at("/invoice/status").asString()).isEqualTo("ISSUED");
         assertThat(detail.at("/afterSales/0/status").asString()).isEqualTo("RETURNED");
-        assertThat(detail.at("/logs/0/title").asString()).isEqualTo("已完成");
+        var completedNode = assertCurrentNode(detail, "已完成");
+        assertThat(completedNode.get("occurredAt").asString()).isEqualTo("2026-12-15T04:00:00Z");
+        assertThat(completedNode.get("summary").asString()).isEqualTo("完成签收");
+        var shippedSteps = detail.at("/statusNodes/orderSteps").valueStream()
+                .filter(node -> "待签收".equals(node.get("title").asString())).toList();
+        assertThat(shippedSteps).singleElement().satisfies(step ->
+                assertThat(step.get("status").asString()).isEqualTo("DONE"));
+        assertThat(detail.at("/logs/1/title").asString()).isEqualTo("已完成");
+        assertThat(detail.at("/logs/1/status").asString()).isEqualTo("DONE");
         assertThat(detail.at("/contractFile/url").isNull()).isTrue();
         assertThat(get(ORDERS + "/QA-ORDER-CASH?focusAfterSaleNo=QA-AS-ONE", token).statusCode()).isEqualTo(404);
         assertThat(get(ORDERS + "/MISSING", token).statusCode()).isEqualTo(404);
@@ -136,6 +155,15 @@ class AdminOrderReadWorkflowTest {
 
         assertThat(output.getOut()).contains("operation=订单列表", "operation=订单详情", "orderNo=QA-ORDER-CREDIT-PAID")
                 .doesNotContain("13800000000", "街道测试门牌", token);
+    }
+
+    private static JsonNode assertCurrentNode(JsonNode detail, String title) {
+        var steps = detail.at("/statusNodes/orderSteps");
+        var matches = steps.valueStream().filter(node -> title.equals(node.get("title").asString())).toList();
+        assertThat(matches).hasSize(1);
+        assertThat(steps.valueStream().filter(node -> "CURRENT".equals(node.get("status").asString())).toList())
+                .containsExactly(matches.getFirst());
+        return matches.getFirst();
     }
 
     private HttpResponse<String> get(String path, String token) throws Exception {
@@ -163,7 +191,9 @@ class AdminOrderReadWorkflowTest {
                     (36202,'QA-ORDER-CREDIT-OPEN','CLUB','CREDIT',36101,36102,380.70,0,380.70,'TO_SHIP',
                      '2026-12-14 16:00:00','2026-12-14 16:02:00',NULL,NULL),
                     (36203,'QA-ORDER-CREDIT-PAID','CLUB','CREDIT',36101,36102,450.50,50.00,400.50,'COMPLETED',
-                     '2026-12-15 01:00:00','2026-12-15 01:03:00',NULL,'2026-12-15 04:00:00')
+                     '2026-12-15 01:00:00','2026-12-15 01:03:00',NULL,'2026-12-15 04:00:00'),
+                    (36204,'QA-ORDER-WAITING','PERSONAL','CASH',36101,NULL,50.00,0,50.00,'PENDING_PAY',
+                     '2026-12-14 15:57:00',NULL,NULL,NULL)
                 """);
         jdbc.update("""
                 INSERT INTO finance_receivable (id,receivable_no,order_id,club_id,receivable_amount,received_amount,due_date,status)
@@ -206,8 +236,11 @@ class AdminOrderReadWorkflowTest {
                 VALUES (36314,36203,36312,'BUYER_CONFIRM','2026-12-15 04:00:00')
                 """);
         jdbc.update("""
-                INSERT INTO trade_order_status_log (id,order_id,from_status,to_status,operator_type,occurred_at)
-                VALUES (36315,36203,'SHIPPED','COMPLETED','SYSTEM','2026-12-15 04:00:00')
+                INSERT INTO trade_order_status_log (id,order_id,from_status,to_status,operator_type,occurred_at,remark)
+                VALUES (36315,36203,'SHIPPED','COMPLETED','SYSTEM','2026-12-15 04:00:00','完成签收'),
+                       (36325,36203,'TO_SHIP','SHIPPED','SYSTEM','2026-12-15 03:00:00','已出库'),
+                       (36326,36204,NULL,'PENDING_PAY','CUSTOMER','2026-12-14 15:57:00','创建待付款订单'),
+                       (36327,36204,'PENDING_PAY','PENDING_PAY','SYSTEM','2026-12-14 15:58:00','再次等待付款')
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request (id,aftersale_no,order_id,user_id,club_id,aftersale_type,status,reason_code)
