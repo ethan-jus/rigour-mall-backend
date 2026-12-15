@@ -17,9 +17,62 @@ import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.StandardEnvironment;
 
 class CosRestObjectStorageTest {
+    @ParameterizedTest
+    @CsvSource({"local,dev", "dev,dev", "prod,prod"})
+    void resolvesSharedBucketsAndEnvironmentPrefixes(String profile, String prefix) {
+        new ApplicationContextRunner()
+                .withPropertyValues("spring.config.location=classpath:/application.yml")
+                .withInitializer(context -> {
+                    var env = context.getEnvironment();
+                    env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+                    env.setActiveProfiles(profile);
+                    new ConfigDataApplicationContextInitializer().initialize(context);
+                })
+                .run(context -> {
+                    var cos = Binder.get(context.getEnvironment()).bind("mall.cos", CosProperties.class).get();
+                    assertThat(cos.publicBucket().bucket()).isEqualTo("rigour-mall-public-1361731487");
+                    assertThat(cos.privateBucket().bucket()).isEqualTo("rigour-mall-private-1361731487");
+                    assertThat(cos.publicBucket().deliveryBaseUrl())
+                            .isEqualTo("https://rigour-mall-public-1361731487.cos.ap-beijing.myqcloud.com");
+                    assertThat(cos.publicBucket().keyPrefix()).isEqualTo(prefix + "/catalog/listings");
+                    assertThat(cos.privateBucket().keyPrefix()).isEqualTo(prefix + "/mall/private");
+                    assertThat(cos.allowFixtureReferences()).isEqualTo("local".equals(profile));
+                    assertThat(cos.publicBucket().enabled()).isFalse();
+                    assertThat(cos.privateBucket().enabled()).isFalse();
+                });
+    }
+
+    @Test
+    void localPreviewNeedsNoCredentialsAndCannotSignOrUpload() {
+        var http = mock(HttpClient.class);
+        var images = new CosBucketProperties(false, "mall-public-1234567890", "ap-beijing",
+                "", "", "", "dev/catalog/listings", "https://media.example.test");
+        var files = new CosBucketProperties(false, "mall-private-1234567890", "ap-beijing",
+                "", "", "", "dev/mall/private", null);
+        var local = new CosRestObjectStorage(new CosProperties(images, files, true), http, Clock.systemUTC());
+        String key = "dev/catalog/listings/example.png";
+        assertThat(local.publicImageUrl(key)).contains("https://media.example.test/" + key);
+        assertThat(local.publicImageUrl("prod/catalog/listings/example.png")).isEmpty();
+        assertThat(local.publicImageUrl("dev/mall/private/example.png")).isEmpty();
+        assertThat(local.publicImageUrl("dev/catalog/listings/../private.png")).isEmpty();
+        assertThatThrownBy(() -> local.newPublicImageKey("png")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> local.putPublicImage(key, "image/png", 1, () -> new ByteArrayInputStream(new byte[1])))
+                .isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> local.signPrivateGet("dev/mall/private/a.pdf")).isInstanceOf(BizException.class);
+        var disabled = new CosRestObjectStorage(new CosProperties(images, files, false), http, Clock.systemUTC());
+        assertThat(disabled.publicImageUrl(key)).isEmpty();
+        verifyNoInteractions(http);
+    }
+
     @Test
     void signsPublicPutAndRecomputesPrivateGetWithoutUsingPublicDeliveryHost() throws Exception {
         var http = mock(HttpClient.class);
