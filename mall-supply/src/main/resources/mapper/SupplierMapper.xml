@@ -1,0 +1,265 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.supply.internal.SupplierMapper">
+
+    <sql id="supplierColumns">
+        s.id,
+        s.supplier_code AS supplierCode,
+        s.name,
+        s.short_name AS shortName,
+        s.supplier_type AS supplierType,
+        s.supplier_level AS supplierLevel,
+        s.industry,
+        s.main_category_name AS mainCategoryName,
+        s.source_channel AS sourceChannel,
+        s.cooperation_status AS cooperationStatus,
+        s.enabled,
+        s.credit_code AS creditCode,
+        s.registered_address AS registeredAddress,
+        s.province_code AS provinceCode,
+        s.city_code AS cityCode,
+        s.detail_address AS detailAddress,
+        s.legal_person AS legalPerson,
+        s.legal_phone AS legalPhone,
+        s.settlement_mode AS settlementMode,
+        s.settlement_days AS settlementDays,
+        s.invoice_type AS invoiceType,
+        s.tax_rate AS taxRate,
+        s.delivery_mode AS deliveryMode,
+        s.lead_time_days AS leadTimeDays,
+        s.nda_signed AS ndaSigned,
+        s.qa_signed AS qaSigned,
+        s.remark,
+        (SELECT COUNT(*) FROM supply_supplier_offer o WHERE o.supplier_id = s.id AND o.deleted = 0) AS offerCount,
+        s.version,
+        s.created_at AS createdAt,
+        s.updated_at AS updatedAt
+    </sql>
+
+    <sql id="supplierFilter">
+        FROM supply_supplier s
+        WHERE s.deleted = 0
+        <if test="keyword != null and keyword != ''">
+          AND (
+              s.name LIKE CONCAT('%', #{keyword}, '%')
+              OR COALESCE(s.short_name, '') LIKE CONCAT('%', #{keyword}, '%')
+              OR s.supplier_code LIKE CONCAT('%', #{keyword}, '%')
+              OR COALESCE(s.legal_person, '') LIKE CONCAT('%', #{keyword}, '%')
+          )
+        </if>
+        <if test="supplierType != null and supplierType != ''">
+          AND s.supplier_type = #{supplierType}
+        </if>
+        <if test="cooperationStatus != null and cooperationStatus != ''">
+          AND s.cooperation_status = #{cooperationStatus}
+        </if>
+        <if test="supplierLevel != null and supplierLevel != ''">
+          AND s.supplier_level = #{supplierLevel}
+        </if>
+        <if test="enabled != null">
+          AND s.enabled = #{enabled}
+        </if>
+    </sql>
+
+    <select id="selectPage" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierItem">
+        SELECT <include refid="supplierColumns"/>
+        <include refid="supplierFilter"/>
+        ORDER BY s.updated_at DESC, s.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countPage" resultType="long">
+        SELECT COUNT(*)
+        <include refid="supplierFilter"/>
+    </select>
+
+    <select id="selectSummary" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierSummary">
+        SELECT COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN cooperation_status = 'COOPERATING' AND enabled = 1 THEN 1 ELSE 0 END), 0) AS cooperating,
+               COALESCE(SUM(CASE WHEN cooperation_status IN ('PAUSED', 'TERMINATED') OR enabled = 0 THEN 1 ELSE 0 END), 0) AS stopped
+        FROM supply_supplier
+        WHERE deleted = 0
+    </select>
+
+    <select id="selectActiveOptions" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierOption">
+        SELECT id, supplier_code AS supplierCode, name, short_name AS shortName
+        FROM supply_supplier
+        WHERE deleted = 0 AND enabled = 1 AND cooperation_status = 'COOPERATING'
+        ORDER BY name ASC, id ASC
+    </select>
+
+    <select id="selectById" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierItem">
+        SELECT <include refid="supplierColumns"/>
+        FROM supply_supplier s
+        WHERE s.id = #{id} AND s.deleted = 0
+    </select>
+
+    <select id="existsByCode" resultType="boolean">
+        SELECT COUNT(*) &gt; 0 FROM supply_supplier WHERE supplier_code = #{supplierCode}
+    </select>
+
+    <insert id="insertSupplier">
+        INSERT INTO supply_supplier (
+            id, supplier_code, name, short_name, supplier_type, supplier_level,
+            industry, main_category_name, source_channel, cooperation_status, enabled,
+            credit_code, registered_address, province_code, city_code, detail_address,
+            legal_person, legal_phone, settlement_mode, settlement_days, invoice_type,
+            tax_rate, delivery_mode, lead_time_days, nda_signed, qa_signed, remark,
+            created_by, updated_by
+        ) VALUES (
+            #{id}, #{supplierCode}, #{name}, #{shortName}, #{supplierType}, #{supplierLevel},
+            #{industry}, #{mainCategoryName}, #{sourceChannel}, #{cooperationStatus}, #{enabled},
+            #{creditCode}, #{registeredAddress}, #{provinceCode}, #{cityCode}, #{detailAddress},
+            #{legalPerson}, #{legalPhone}, #{settlementMode}, #{settlementDays}, #{invoiceType},
+            #{taxRate}, #{deliveryMode}, #{leadTimeDays}, #{ndaSigned}, #{qaSigned}, #{remark},
+            #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+    <update id="updateSupplierByVersion">
+        UPDATE supply_supplier
+        SET name = #{name},
+            short_name = #{shortName},
+            supplier_type = #{supplierType},
+            supplier_level = #{supplierLevel},
+            industry = #{industry},
+            main_category_name = #{mainCategoryName},
+            source_channel = #{sourceChannel},
+            cooperation_status = #{cooperationStatus},
+            enabled = #{enabled},
+            credit_code = #{creditCode},
+            registered_address = #{registeredAddress},
+            province_code = #{provinceCode},
+            city_code = #{cityCode},
+            detail_address = #{detailAddress},
+            legal_person = #{legalPerson},
+            legal_phone = #{legalPhone},
+            settlement_mode = #{settlementMode},
+            settlement_days = #{settlementDays},
+            invoice_type = #{invoiceType},
+            tax_rate = #{taxRate},
+            delivery_mode = #{deliveryMode},
+            lead_time_days = #{leadTimeDays},
+            nda_signed = #{ndaSigned},
+            qa_signed = #{qaSigned},
+            remark = #{remark},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <update id="updateStatusByVersion">
+        UPDATE supply_supplier
+        SET enabled = #{enabled},
+            cooperation_status = #{cooperationStatus},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <select id="countReferencedDeliveries" resultType="long">
+        SELECT COUNT(*) FROM supply_purchase_delivery WHERE supplier_id = #{supplierId}
+    </select>
+
+    <select id="countActiveOffers" resultType="long">
+        SELECT COUNT(*) FROM supply_supplier_offer WHERE supplier_id = #{supplierId} AND deleted = 0
+    </select>
+
+    <update id="softDeleteSupplierByVersion">
+        UPDATE supply_supplier
+        SET deleted = 1,
+            enabled = 0,
+            cooperation_status = 'TERMINATED',
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <select id="selectContacts" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierContactItem">
+        SELECT id,
+               contact_name AS contactName,
+               contact_type AS contactType,
+               phone,
+               email,
+               position,
+               is_default AS isDefault
+        FROM supply_supplier_contact
+        WHERE supplier_id = #{supplierId} AND deleted = 0
+        ORDER BY is_default DESC, id ASC
+    </select>
+
+    <select id="selectBankAccounts" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierBankItem">
+        SELECT id,
+               account_name AS accountName,
+               bank_name AS bankName,
+               account_no AS accountNo,
+               branch_name AS branchName,
+               cnaps_code AS cnapsCode,
+               is_default AS isDefault
+        FROM supply_supplier_bank_account
+        WHERE supplier_id = #{supplierId} AND deleted = 0
+        ORDER BY is_default DESC, id ASC
+    </select>
+
+    <select id="selectCertificates" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierCertItem">
+        SELECT id,
+               cert_type AS certType,
+               cert_name AS certName,
+               cert_no AS certNo,
+               file_key AS fileKey,
+               expires_on AS expiresOn
+        FROM supply_supplier_certificate
+        WHERE supplier_id = #{supplierId} AND deleted = 0
+        ORDER BY id ASC
+    </select>
+
+    <update id="softDeleteContacts">
+        UPDATE supply_supplier_contact
+        SET deleted = 1, version = version + 1, updated_by = #{operatorId}
+        WHERE supplier_id = #{supplierId} AND deleted = 0
+    </update>
+
+    <update id="softDeleteBanks">
+        UPDATE supply_supplier_bank_account
+        SET deleted = 1, version = version + 1, updated_by = #{operatorId}
+        WHERE supplier_id = #{supplierId} AND deleted = 0
+    </update>
+
+    <update id="softDeleteCerts">
+        UPDATE supply_supplier_certificate
+        SET deleted = 1, version = version + 1, updated_by = #{operatorId}
+        WHERE supplier_id = #{supplierId} AND deleted = 0
+    </update>
+
+    <insert id="insertContact">
+        INSERT INTO supply_supplier_contact (
+            id, supplier_id, contact_name, contact_type, phone, email, position, is_default,
+            created_by, updated_by
+        ) VALUES (
+            #{id}, #{supplierId}, #{contactName}, #{contactType}, #{phone}, #{email}, #{position}, #{isDefault},
+            #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+    <insert id="insertBankAccount">
+        INSERT INTO supply_supplier_bank_account (
+            id, supplier_id, account_name, bank_name, account_no, branch_name, cnaps_code, is_default,
+            created_by, updated_by
+        ) VALUES (
+            #{id}, #{supplierId}, #{accountName}, #{bankName}, #{accountNo}, #{branchName}, #{cnapsCode}, #{isDefault},
+            #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+    <insert id="insertCertificate">
+        INSERT INTO supply_supplier_certificate (
+            id, supplier_id, cert_type, cert_name, cert_no, file_key, expires_on,
+            created_by, updated_by
+        ) VALUES (
+            #{id}, #{supplierId}, #{certType}, #{certName}, #{certNo}, #{fileKey}, #{expiresOn},
+            #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+</mapper>

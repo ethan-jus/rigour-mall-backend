@@ -1,0 +1,240 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.catalog.internal.ProductMapper">
+
+    <sql id="spuColumns">
+        p.id,
+        p.code,
+        p.name,
+        p.short_name AS shortName,
+        p.category_id AS categoryId,
+        c.name AS categoryName,
+        p.supplier_id AS supplierId,
+        p.brand_name AS brandName,
+        p.description,
+        p.image_key AS imageKey,
+        p.unit_name AS unitName,
+        p.aux_unit_name AS auxUnitName,
+        p.box_ratio AS boxRatio,
+        p.tax_rate AS taxRate,
+        p.need_cert AS needCert,
+        p.lead_time_days AS leadTimeDays,
+        p.tags,
+        p.remark,
+        p.master_status AS masterStatus,
+        p.enabled,
+        (SELECT COUNT(*) FROM catalog_sku s WHERE s.spu_id = p.id AND s.status = 'ENABLED') AS skuCount,
+        (SELECT MIN(s.base_price) FROM catalog_sku s WHERE s.spu_id = p.id AND s.status = 'ENABLED') AS minBasePrice,
+        (SELECT MIN(s.cost_price) FROM catalog_sku s WHERE s.spu_id = p.id AND s.status = 'ENABLED') AS minCostPrice,
+        p.version,
+        p.created_at AS createdAt,
+        p.updated_at AS updatedAt
+    </sql>
+
+    <sql id="spuFilter">
+        FROM catalog_spu p
+        JOIN catalog_category c ON c.id = p.category_id
+        WHERE p.deleted = 0
+        <if test="keyword != null and keyword != ''">
+          AND (
+              p.name LIKE CONCAT('%', #{keyword}, '%')
+              OR COALESCE(p.short_name, '') LIKE CONCAT('%', #{keyword}, '%')
+              OR p.code LIKE CONCAT('%', #{keyword}, '%')
+              OR COALESCE(p.brand_name, '') LIKE CONCAT('%', #{keyword}, '%')
+              OR EXISTS (
+                  SELECT 1 FROM catalog_sku s
+                  WHERE s.spu_id = p.id AND s.sku_code LIKE CONCAT('%', #{keyword}, '%')
+              )
+          )
+        </if>
+        <if test="categoryId != null">
+          AND p.category_id = #{categoryId}
+        </if>
+        <if test="masterStatus != null and masterStatus != ''">
+          AND p.master_status = #{masterStatus}
+        </if>
+        <if test="supplierId != null">
+          AND p.supplier_id = #{supplierId}
+        </if>
+        <if test="enabled != null">
+          AND p.enabled = #{enabled}
+        </if>
+    </sql>
+
+    <select id="selectPage" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductItem">
+        SELECT <include refid="spuColumns"/>
+        <include refid="spuFilter"/>
+        ORDER BY p.updated_at DESC, p.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countPage" resultType="long">
+        SELECT COUNT(*)
+        <include refid="spuFilter"/>
+    </select>
+
+    <select id="selectSummary" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductSummary">
+        SELECT COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN master_status = 'ACTIVE' AND enabled = 1 THEN 1 ELSE 0 END), 0) AS active,
+               COALESCE(SUM(CASE WHEN master_status != 'ACTIVE' OR enabled = 0 THEN 1 ELSE 0 END), 0) AS inactive
+        FROM catalog_spu
+        WHERE deleted = 0
+    </select>
+
+    <select id="selectById" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductItem">
+        SELECT <include refid="spuColumns"/>
+        FROM catalog_spu p
+        JOIN catalog_category c ON c.id = p.category_id
+        WHERE p.id = #{id} AND p.deleted = 0
+    </select>
+
+    <select id="existsCategory" resultType="boolean">
+        SELECT COUNT(*) &gt; 0 FROM catalog_category WHERE id = #{categoryId} AND deleted = 0
+    </select>
+
+    <select id="existsByCode" resultType="boolean">
+        SELECT COUNT(*) &gt; 0 FROM catalog_spu WHERE code = #{code}
+    </select>
+
+    <select id="existsSkuCode" resultType="boolean">
+        SELECT COUNT(*) &gt; 0 FROM catalog_sku
+        WHERE sku_code = #{skuCode}
+        <if test="excludeSkuId != null">
+          AND id != #{excludeSkuId}
+        </if>
+    </select>
+
+    <insert id="insertSpu">
+        INSERT INTO catalog_spu (
+            id, code, name, short_name, category_id, supplier_id, brand_name, description,
+            image_key, unit_name, aux_unit_name, box_ratio, tax_rate, need_cert,
+            lead_time_days, tags, remark, master_status, enabled, created_by, updated_by
+        ) VALUES (
+            #{id}, #{code}, #{name}, #{shortName}, #{categoryId}, #{supplierId}, #{brandName}, #{description},
+            #{imageKey}, #{unitName}, #{auxUnitName}, #{boxRatio}, #{taxRate}, #{needCert},
+            #{leadTimeDays}, #{tags}, #{remark}, #{masterStatus}, #{enabled}, #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+    <update id="updateSpuByVersion">
+        UPDATE catalog_spu
+        SET name = #{name},
+            short_name = #{shortName},
+            category_id = #{categoryId},
+            supplier_id = #{supplierId},
+            brand_name = #{brandName},
+            description = #{description},
+            image_key = #{imageKey},
+            unit_name = #{unitName},
+            aux_unit_name = #{auxUnitName},
+            box_ratio = #{boxRatio},
+            tax_rate = #{taxRate},
+            need_cert = #{needCert},
+            lead_time_days = #{leadTimeDays},
+            tags = #{tags},
+            remark = #{remark},
+            master_status = #{masterStatus},
+            enabled = #{enabled},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <update id="updateSpuStatusByVersion">
+        UPDATE catalog_spu
+        SET enabled = #{enabled},
+            master_status = #{masterStatus},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <select id="countActiveListings" resultType="long">
+        SELECT COUNT(*) FROM catalog_listing WHERE spu_id = #{spuId} AND deleted = 0
+    </select>
+
+    <update id="softDeleteSpuByVersion">
+        UPDATE catalog_spu
+        SET deleted = 1,
+            enabled = 0,
+            master_status = 'DISCONTINUED',
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <select id="selectAttributes" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductAttributeItem">
+        SELECT id, attr_name AS attrName, attr_value AS attrValue, show_front AS showFront, sort_order AS sortOrder
+        FROM catalog_product_attribute
+        WHERE spu_id = #{spuId}
+        ORDER BY sort_order ASC, id ASC
+    </select>
+
+    <delete id="deleteAttributesBySpu">
+        DELETE FROM catalog_product_attribute WHERE spu_id = #{spuId}
+    </delete>
+
+    <insert id="insertAttribute">
+        INSERT INTO catalog_product_attribute (id, spu_id, attr_name, attr_value, show_front, sort_order)
+        VALUES (#{id}, #{spuId}, #{attrName}, #{attrValue}, #{showFront}, #{sortOrder})
+    </insert>
+
+    <select id="selectSkus" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductSkuItem">
+        SELECT id,
+               sku_code AS skuCode,
+               spec_summary AS specSummary,
+               base_price AS basePrice,
+               cost_price AS costPrice,
+               pieces_per_box AS piecesPerBox,
+               sale_uom AS saleUom,
+               min_sale_qty AS minSaleQty,
+               barcode,
+               status,
+               version
+        FROM catalog_sku
+        WHERE spu_id = #{spuId}
+        ORDER BY id ASC
+    </select>
+
+    <insert id="insertSku">
+        INSERT INTO catalog_sku (
+            id, spu_id, sku_code, spec_summary, base_price, cost_price,
+            pieces_per_box, sale_uom, min_sale_qty, barcode, status, created_by, updated_by
+        ) VALUES (
+            #{id}, #{spuId}, #{skuCode}, #{specSummary}, #{basePrice}, #{costPrice},
+            #{piecesPerBox}, #{saleUom}, #{minSaleQty}, #{barcode}, #{status}, #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+    <update id="updateSku">
+        UPDATE catalog_sku
+        SET spec_summary = #{specSummary},
+            base_price = #{basePrice},
+            cost_price = #{costPrice},
+            pieces_per_box = #{piecesPerBox},
+            sale_uom = #{saleUom},
+            min_sale_qty = #{minSaleQty},
+            barcode = #{barcode},
+            status = #{status},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND spu_id = #{spuId}
+    </update>
+
+    <update id="disableMissingSkus">
+        UPDATE catalog_sku
+        SET status = 'DISABLED', version = version + 1, updated_by = #{operatorId}
+        WHERE spu_id = #{spuId}
+          AND status = 'ENABLED'
+          AND id NOT IN
+          <foreach collection="keepIds" item="keepId" open="(" separator="," close=")">#{keepId}</foreach>
+    </update>
+
+    <update id="disableAllSkusBySpu">
+        UPDATE catalog_sku
+        SET status = 'DISABLED', version = version + 1, updated_by = #{operatorId}
+        WHERE spu_id = #{spuId} AND status = 'ENABLED'
+    </update>
+
+</mapper>

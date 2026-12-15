@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.catalog.internal.CategoryMapper">
+
+    <sql id="categoryColumns">
+        c.id,
+        c.code,
+        c.name,
+        c.short_name AS shortName,
+        c.alias,
+        c.icon_key AS iconKey,
+        c.description,
+        c.parent_id AS parentId,
+        c.level,
+        c.sort_order AS sortOrder,
+        c.default_credit_term_code AS defaultCreditTermCode,
+        c.default_supplier_id AS defaultSupplierId,
+        c.status,
+        c.enabled,
+        c.published,
+        (SELECT COUNT(*) FROM catalog_spu s WHERE s.category_id = c.id AND s.deleted = 0) AS productCount,
+        c.version,
+        c.created_at AS createdAt,
+        c.updated_at AS updatedAt
+    </sql>
+
+    <sql id="categoryFilter">
+        FROM catalog_category c
+        WHERE c.deleted = 0
+        <if test="keyword != null and keyword != ''">
+          AND (
+              c.name LIKE CONCAT('%', #{keyword}, '%')
+              OR c.code LIKE CONCAT('%', #{keyword}, '%')
+              OR COALESCE(c.short_name, '') LIKE CONCAT('%', #{keyword}, '%')
+              OR COALESCE(c.alias, '') LIKE CONCAT('%', #{keyword}, '%')
+          )
+        </if>
+        <if test="status != null and status != ''">
+          AND c.status = #{status}
+        </if>
+        <if test="published != null">
+          AND c.published = #{published}
+        </if>
+    </sql>
+
+    <select id="selectPage" resultType="com.rigour.mall.catalog.api.CategoryDirectory$CategoryItem">
+        SELECT <include refid="categoryColumns"/>
+        <include refid="categoryFilter"/>
+        ORDER BY c.sort_order ASC, c.updated_at DESC, c.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countPage" resultType="long">
+        SELECT COUNT(*)
+        <include refid="categoryFilter"/>
+    </select>
+
+    <select id="selectSummary" resultType="com.rigour.mall.catalog.api.CategoryDirectory$CategorySummary">
+        SELECT COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN published = 1 THEN 1 ELSE 0 END), 0) AS published,
+               COALESCE(SUM(CASE WHEN published = 0 THEN 1 ELSE 0 END), 0) AS unpublished
+        FROM catalog_category
+        WHERE deleted = 0
+    </select>
+
+    <select id="selectById" resultType="com.rigour.mall.catalog.api.CategoryDirectory$CategoryItem">
+        SELECT <include refid="categoryColumns"/>
+        FROM catalog_category c
+        WHERE c.id = #{id} AND c.deleted = 0
+    </select>
+
+    <select id="existsByCode" resultType="boolean">
+        SELECT COUNT(*) &gt; 0 FROM catalog_category WHERE code = #{code}
+    </select>
+
+    <insert id="insert">
+        INSERT INTO catalog_category (
+            id, code, name, short_name, alias, icon_key, description,
+            parent_id, level, sort_order, default_credit_term_code, default_supplier_id,
+            status, enabled, published, created_by, updated_by
+        ) VALUES (
+            #{id}, #{code}, #{name}, #{shortName}, #{alias}, #{iconKey}, #{description},
+            #{parentId}, #{level}, #{sortOrder}, #{defaultCreditTermCode}, #{defaultSupplierId},
+            #{status}, #{enabled}, #{published}, #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+    <update id="updateByVersion">
+        UPDATE catalog_category
+        SET name = #{name},
+            short_name = #{shortName},
+            alias = #{alias},
+            icon_key = #{iconKey},
+            description = #{description},
+            parent_id = #{parentId},
+            level = #{level},
+            sort_order = #{sortOrder},
+            default_credit_term_code = #{defaultCreditTermCode},
+            default_supplier_id = #{defaultSupplierId},
+            status = #{status},
+            enabled = #{enabled},
+            published = #{published},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <update id="updatePublishedByVersion">
+        UPDATE catalog_category
+        SET status = #{status},
+            enabled = #{enabled},
+            published = #{published},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <select id="countActiveProducts" resultType="long">
+        SELECT COUNT(*) FROM catalog_spu WHERE category_id = #{categoryId} AND deleted = 0
+    </select>
+
+    <select id="countActiveChildren" resultType="long">
+        SELECT COUNT(*) FROM catalog_category WHERE parent_id = #{categoryId} AND deleted = 0
+    </select>
+
+    <update id="softDeleteByVersion">
+        UPDATE catalog_category
+        SET deleted = 1,
+            enabled = 0,
+            published = 0,
+            status = 'ARCHIVED',
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+</mapper>
