@@ -60,8 +60,9 @@ class WarehouseController {
                 List<String> actions, String creatorName, String updaterName) {}
 
     @Schema(description = "新建可选绑定未关联的 IAM 仓库单元，编辑须传版本。全国覆盖会清空省市明细。")
-    record SaveWarehouse(@Schema(type = "string") @Min(1) Long iamUnitId, @Min(1) Long version, @Size(max = 64) String warehouseCode,
-                         @NotBlank @Size(max = 80) String name, @NotBlank @Pattern(regexp = "HQ|REGIONAL") String warehouseType,
+    record SaveWarehouse(@Schema(type = "string") @Min(1) Long iamUnitId, @Min(1) Long version,
+                         @Size(max = 64) String warehouseCode, @NotBlank @Size(max = 80) String name,
+                         @NotBlank @Pattern(regexp = "HQ|REGIONAL") String warehouseType,
                          @NotBlank @Size(max = 80) String ownerName, @NotBlank @Size(max = 24) String contactPhone,
                          @NotBlank String provinceCode, @NotBlank String cityCode, @NotBlank String districtCode,
                          @NotBlank @Size(max = 255) String address,
@@ -137,16 +138,26 @@ class WarehouseController {
     }
 
     private Map<Long, String> operators(List<Profile> profiles) {
-        return staff.displayNames(profiles.stream().flatMap(p -> java.util.stream.Stream.of(
-                p.warehouse().createdBy(), p.warehouse().updatedBy())).filter(Objects::nonNull).collect(Collectors.toSet()));
+        var ids = profiles.stream()
+                .map(Profile::warehouse)
+                .flatMap(warehouse -> java.util.stream.Stream.of(warehouse.createdBy(), warehouse.updatedBy()))
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return staff.displayNames(ids);
     }
 
     private View view(Actor actor, Profile p, Map<Long, String> categories, Map<Long, String> names) {
         var actions = actor.access().permissions().keySet().stream()
                 .filter(code -> code.startsWith("warehouses.") || code.startsWith("warehouseDetail."))
                 .filter(code -> SupplyAccess.optionalUnits(actor, code.substring(0, code.indexOf('.')), code)
-                        .contains(Long.valueOf(p.warehouse().iamUnitId()))).sorted().toList();
-        long count = p.stockedSkus().stream().map(categories::get).filter(Objects::nonNull).distinct().count();
+                        .contains(Long.valueOf(p.warehouse().iamUnitId())))
+                .sorted()
+                .toList();
+        long count = p.stockedSkus().stream()
+                .map(categories::get)
+                .filter(Objects::nonNull)
+                .distinct()
+                .count();
         return new View(p.warehouse(), p.coverageCodes(), count, actions,
                 p.warehouse().createdBy() == null ? null : names.get(p.warehouse().createdBy()),
                 p.warehouse().updatedBy() == null ? null : names.get(p.warehouse().updatedBy()));

@@ -81,9 +81,10 @@ class InventoryService implements Inventory {
         // 一次读取本仓的单头、明细和签收，避免为每张历史调拨单重复查询。
         var lines = db.lines(null, warehouseId).stream().collect(Collectors.groupingBy(Line::orderId));
         var results = db.results(warehouseId).stream().collect(Collectors.groupingBy(Inspection::receiptId));
-        var receipts = db.receipts(warehouseId).stream().collect(Collectors.groupingBy(
-                InventoryMapper.ReceiptRow::orderId, Collectors.mapping(r -> new Receipt(r.no(), r.receivedAt(),
-                        keys(r.photosJson()), results.getOrDefault(r.id(), List.of())), Collectors.toList())));
+        var receipts = db.receipts(warehouseId).stream()
+                .collect(Collectors.groupingBy(InventoryMapper.ReceiptRow::orderId,
+                        Collectors.mapping(r -> new Receipt(r.no(), r.receivedAt(), keys(r.photosJson()),
+                                results.getOrDefault(r.id(), List.of())), Collectors.toList())));
         var transfers = db.transfers(warehouseId).stream().map(header -> {
             long id = Long.parseLong(header.id());
             return new Transfer(header, keys(header.photosJson()), lines.getOrDefault(id, List.of()),

@@ -13,19 +13,21 @@ public interface Inventory {
     record Balance(String skuId, int availableQty, int reservedQty, int inTransitQty,
                    int safetyStockQty, long version) {}
     record Lot(String id, String skuId, String sourceType, String sourceNo, Instant receivedAt,
-               String inputUnit, int inputQty, int packQty, int originalQty, int remainingQty, long version, String sourceItemId) {}
+               String inputUnit, int inputQty, int packQty, int originalQty, int remainingQty,
+               long version, String sourceItemId) {}
     record Entry(String skuId, String lotId, String bizType, String bizNo, int deltaAvailable,
                  int deltaReserved, int deltaInTransit, int afterAvailable, Integer afterReserved,
                  Integer afterInTransit, Instant occurredAt, String reason, @JsonIgnore Long operatorId) {}
     record Input(long skuId, String inputUnit, int inputQty, int packQty) {}
     record Dispatch(long lotId, long version, int qty) {}
-    record Inspection(@JsonIgnore Long receiptId, String itemId, int qualifiedQty, int damagedQty, int rejectedQty, int shortQty, String reason) {}
+    record Inspection(@JsonIgnore Long receiptId, String itemId, int qualifiedQty, int damagedQty,
+                      int rejectedQty, int shortQty, String reason) {}
     record TransferHeader(String id, String transferNo, String fromWarehouseId, String fromName,
                           String toWarehouseId, String toName, String address, String carrierName,
                           String trackingNo, Instant dispatchedAt, String status, long version,
                           @JsonIgnore String photosJson) {}
-    record Line(@JsonIgnore long orderId, String id, String lotId, String skuId, int shippedQty, Integer packQty, int qualifiedQty,
-                int damagedQty, int rejectedQty, int shortQty) {
+    record Line(@JsonIgnore long orderId, String id, String lotId, String skuId, int shippedQty,
+                Integer packQty, int qualifiedQty, int damagedQty, int rejectedQty, int shortQty) {
         public int pending() {
             return shippedQty - qualifiedQty - damagedQty - rejectedQty - shortQty;
         }

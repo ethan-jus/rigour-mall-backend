@@ -61,17 +61,21 @@ class InventoryController {
     record InventoryView(List<Inventory.Balance> balances, List<Inventory.Lot> lots,
                          List<Inventory.Transfer> transfers, List<EntryView> ledger,
                          List<Product> skus, List<WarehouseActivity.Row> activities) {}
-    record Input(@NotNull @Schema(type = "string") @Min(1) Long skuId, @NotBlank @Pattern(regexp = "PIECE|BOX") String inputUnit,
+    record Input(@NotNull @Schema(type = "string") @Min(1) Long skuId,
+                 @NotBlank @Pattern(regexp = "PIECE|BOX") String inputUnit,
                  @NotNull @Min(1) Integer inputQty, @Min(1) Integer packQty) {}
     record Receive(@NotBlank @Pattern(regexp = KEY) String requestKey,
                    @NotNull @Size(min = 1, max = 500) List<@NotNull @Valid Input> items,
                    @Size(max = 500) String reason) {}
-    record Adjustment(@NotBlank @Pattern(regexp = KEY) String requestKey, @NotNull @Schema(type = "string") @Min(1) Long lotId,
+    record Adjustment(@NotBlank @Pattern(regexp = KEY) String requestKey,
+                      @NotNull @Schema(type = "string") @Min(1) Long lotId,
                       @NotNull @Min(1) Long version, @NotNull Integer deltaQty,
                       @NotBlank @Size(max = 500) String reason) {}
-    record DispatchLine(@NotNull @Schema(type = "string") @Min(1) Long lotId, @NotNull @Min(1) Long version, @NotNull @Min(1) Integer qty) {}
+    record DispatchLine(@NotNull @Schema(type = "string") @Min(1) Long lotId,
+                        @NotNull @Min(1) Long version, @NotNull @Min(1) Integer qty) {}
     @Schema(name = "TransferRequest", description = "批次转出，以件计量")
-    record Transfer(@NotBlank @Pattern(regexp = KEY) String requestKey, @NotNull @Schema(type = "string") @Min(1) Long targetWarehouseId,
+    record Transfer(@NotBlank @Pattern(regexp = KEY) String requestKey,
+                    @NotNull @Schema(type = "string") @Min(1) Long targetWarehouseId,
                     @NotBlank @Size(max = 80) String carrierName, @NotBlank @Size(max = 64) String trackingNo,
                     @Size(max = 10) List<@NotBlank String> photoKeys,
                     @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid DispatchLine> items) {}
@@ -128,13 +132,21 @@ class InventoryController {
         var units = SupplyAccess.units(actor, "warehouseDetail");
         var stock = inventory.snapshot(units, id);
         var rows = activity.list(units, id);
-        var keys = java.util.stream.Stream.concat(stock.balances().stream().map(Inventory.Balance::skuId),
+        var keys = java.util.stream.Stream.concat(
+                        stock.balances().stream().map(Inventory.Balance::skuId),
                         rows.stream().map(WarehouseActivity.Row::skuId))
-                .filter(Objects::nonNull).distinct().map(Long::valueOf).toList();
-        var names = staff.displayNames(stock.ledger().stream().map(Inventory.Entry::operatorId)
-                .filter(Objects::nonNull).collect(Collectors.toSet()));
-        var entries = stock.ledger().stream().map(e ->
-                new EntryView(e, e.operatorId() == null ? null : names.get(e.operatorId()))).toList();
+                .filter(Objects::nonNull)
+                .distinct()
+                .map(Long::valueOf)
+                .toList();
+        var operators = stock.ledger().stream()
+                .map(Inventory.Entry::operatorId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        var names = staff.displayNames(operators);
+        var entries = stock.ledger().stream()
+                .map(e -> new EntryView(e, e.operatorId() == null ? null : names.get(e.operatorId())))
+                .toList();
         return new InventoryView(stock.balances(), stock.lots(), stock.transfers(), entries,
                 products.describe(skus.inventory(keys)), rows);
     }
@@ -155,7 +167,8 @@ class InventoryController {
     private boolean canViewDelivery(Actor actor, long id) {
         var allowed = new java.util.HashSet<>(SupplyAccess.optionalUnits(actor, "arrivals"));
         allowed.addAll(SupplyAccess.optionalUnits(actor, "stockPlans", "stockPlans.purchase"));
-        return allowed.contains(Long.parseLong(warehouses.get(SupplyAccess.units(actor, "warehouseDetail"), id).iamUnitId()));
+        var warehouse = warehouses.get(SupplyAccess.units(actor, "warehouseDetail"), id);
+        return allowed.contains(Long.parseLong(warehouse.iamUnitId()));
     }
 
     private Map<String, Product> exportProducts(List<Long> keys) {
@@ -169,7 +182,8 @@ class InventoryController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('warehouseDetail.receive')")
     @Transactional
-    Map<String, String> receive(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody Receive body) {
+    Map<String, String> receive(@RequestAttribute Actor actor, @PathVariable long id,
+                                @Valid @RequestBody Receive body) {
         var op = operator(actor, body.requestKey(), "warehouseDetail.receive");
         var products = skus.active(body.items().stream().map(Input::skuId).toList()).stream()
                 .collect(Collectors.toMap(Sku::id, Function.identity()));
@@ -191,9 +205,11 @@ class InventoryController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('warehouseDetail.adjust')")
     @Transactional
-    Map<String, String> adjust(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody Adjustment body) {
+    Map<String, String> adjust(@RequestAttribute Actor actor, @PathVariable long id,
+                               @Valid @RequestBody Adjustment body) {
         var op = operator(actor, body.requestKey(), "warehouseDetail.adjust");
-        return audit(actor, "库存更正", inventory.adjust(op, id, body.lotId(), body.version(), body.deltaQty(), body.reason()));
+        String no = inventory.adjust(op, id, body.lotId(), body.version(), body.deltaQty(), body.reason());
+        return audit(actor, "库存更正", no);
     }
 
     @Operation(summary = "按库存批次转出并记目标仓在途")
@@ -201,9 +217,12 @@ class InventoryController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('warehouseDetail.transfer')")
     @Transactional
-    Map<String, String> transfer(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody Transfer body) {
+    Map<String, String> transfer(@RequestAttribute Actor actor, @PathVariable long id,
+                                 @Valid @RequestBody Transfer body) {
         var op = operator(actor, body.requestKey(), "warehouseDetail.transfer");
-        var items = body.items().stream().map(i -> new Inventory.Dispatch(i.lotId(), i.version(), i.qty())).toList();
+        var items = body.items().stream()
+                .map(i -> new Inventory.Dispatch(i.lotId(), i.version(), i.qty()))
+                .toList();
         var shipment = new Inventory.Shipment(body.targetWarehouseId(), body.carrierName().strip(),
                 body.trackingNo().strip(), Objects.requireNonNullElse(body.photoKeys(), List.of()), items);
         return audit(actor, "跨仓转出", inventory.dispatch(op, id, shipment));
@@ -225,9 +244,12 @@ class InventoryController {
         }
         var units = SupplyAccess.units(actor, permissions.toArray(String[]::new));
         var op = new Operator(actor.access().id(), units, body.requestKey());
-        var rows = body.items().stream().map(i -> new Inspection(null, i.itemId(), i.qualifiedQty(), i.damagedQty(),
-                i.rejectedQty(), i.shortQty(), i.reason())).toList();
-        String no = inventory.inspect(op, id, body.version(), rows, Objects.requireNonNullElse(body.photoKeys(), List.of()));
+        var rows = body.items().stream()
+                .map(i -> new Inspection(null, i.itemId(), i.qualifiedQty(), i.damagedQty(),
+                        i.rejectedQty(), i.shortQty(), i.reason()))
+                .toList();
+        String no = inventory.inspect(op, id, body.version(), rows,
+                Objects.requireNonNullElse(body.photoKeys(), List.of()));
         return audit(actor, permissions.contains("warehouseDetail.shortage") ? "调拨短少确认" : "调拨签收", no);
     }
 
