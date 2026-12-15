@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.integration.cos.FileObjectMapper">
+    <insert id="insert">
+        INSERT INTO sys_file_object
+            (id, file_key, biz_domain, biz_id, original_name, mime_type, file_size, sha256,
+             uploader_type, uploader_id, created_by, created_at)
+        VALUES
+            (#{file.id}, #{file.objectKey}, #{owner.domain}, #{owner.businessId},
+             #{file.originalName}, #{file.mimeType}, #{file.size}, #{file.sha256},
+             #{file.uploader}, #{file.uploaderId},
+             CASE WHEN #{file.uploader} = 'STAFF' THEN #{file.uploaderId} END, #{file.createdAt})
+    </insert>
+
+    <sql id="owned">
+        biz_domain = #{owner.domain} AND biz_id = #{owner.businessId}
+    </sql>
+
+    <sql id="selectFiles">
+        SELECT id, file_key AS object_key, original_name, mime_type, file_size AS size,
+               sha256, uploader_type AS uploader, uploader_id, created_at, deleted
+        FROM sys_file_object WHERE <include refid="owned"/>
+    </sql>
+
+    <select id="find" resultType="com.rigour.mall.integration.cos.FileObjectMapper$Row">
+        <include refid="selectFiles"/> AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id
+    </select>
+
+    <select id="list" resultType="com.rigour.mall.integration.cos.FileObjectMapper$Row">
+        <include refid="selectFiles"/> AND deleted = 0 ORDER BY created_at, id
+    </select>
+
+    <update id="markDeleted">
+        UPDATE sys_file_object SET deleted = 1
+        WHERE <include refid="owned"/> AND id = #{id} AND deleted = 0
+    </update>
+</mapper>

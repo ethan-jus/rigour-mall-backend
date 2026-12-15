@@ -36,9 +36,11 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 ## 商城文件联调
 
+后端业务模块通过构造器注入 [`FileStorage`](mall-foundation/src/main/java/com/rigour/mall/foundation/FileStorage.java)，用业务域、单据 ID 和文件 ID 操作公有或私有文件。支持上传、查元数据、列附件、生成下载地址、流式下载、单个和批量删除。[接入示例与权限说明](docs/development/file-storage.md)包含配置、迁移和失败重试方式。
+
 前端同事可以使用已配置 COS 的共享开发 API。在管理 Web 仓库将 `MALL_API_TARGET` 设为团队的开发后台地址，再启动 `npm run dev`。在售商品页通过 `POST /api/admin/v1/catalog/listing-images` 上传，须用有在售商品新增或编辑权限的员工账号登录。浏览器无需腾讯云密钥。
 
-后端同事在 `local` 环境可直接预览已有的 `dev/catalog/listings/` 商品图。上传和私有附件签名在共享开发 API 上执行。如果需要在本地调试签名请求，请使用个人受限的开发凭据，按[图片和附件配置](docs/architecture/在售商品接口实现.md#图片和附件)注入。请勿复制整份服务器环境文件。
+后端同事在 `local` 环境可直接预览已有的 `dev/catalog/listings/` 商品图。本地上传、下载和删除需要相应目录的开发凭据。如果需要在本地调试签名请求，请使用个人受限的开发凭据，按[图片和附件配置](docs/architecture/在售商品接口实现.md#图片和附件)注入。请勿复制整份服务器环境文件。
 
 ## 模块与首条可运行链路
 
@@ -141,7 +143,7 @@ docker compose --env-file ../../config/dev.env -f compose.dev.yaml up -d --wait
 
 独立验证工程已通过 Java 25 打包启动、Flyway 迁移、MyBatis-Plus 分页与事务回滚、Redis 读写和 OpenAPI 文档生成。同一会话先访问 A 实例再访问 B 实例，B 能读到 A 写入的状态。真实支付回调、生产网关和滚动发布留待业务环境验收。
 
-支付、对象存储、电子签约与物流的 SDK 版本在渠道接入时锁定。
+对象存储通过 JDK 25 HttpClient 调用腾讯云 COS REST API。支付、电子签约与物流的 SDK 版本在渠道接入时锁定。
 
 ## 开发协作
 

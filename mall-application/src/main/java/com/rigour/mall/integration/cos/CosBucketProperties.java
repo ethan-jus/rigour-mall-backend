@@ -12,7 +12,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param secretKey 用于 COS 请求签名的敏感密钥
  * @param sessionToken 使用临时凭证时随请求携带的安全令牌
  * @param keyPrefix 商城可访问的对象键命名空间，采用相对路径
- * @param deliveryBaseUrl 公开图片的 HTTPS 交付地址，私有桶留空
+ * @param deliveryBaseUrl 公有文件的 HTTPS 交付地址，私有桶留空
  */
 public record CosBucketProperties(
         @DefaultValue("false") boolean enabled,

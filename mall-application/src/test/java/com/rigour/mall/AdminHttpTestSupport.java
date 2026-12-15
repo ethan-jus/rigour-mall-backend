@@ -31,7 +31,7 @@ import tools.jackson.databind.ObjectMapper;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Sql("/supply-fixtures.sql")
-abstract class AdminHttpTestSupport {
+public abstract class AdminHttpTestSupport {
     @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
     @Container static final GenericContainer<?> redis =
             new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);

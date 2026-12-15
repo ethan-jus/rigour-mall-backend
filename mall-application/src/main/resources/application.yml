@@ -21,6 +21,7 @@ spring:
     enabled: ${MALL_RUN_MIGRATIONS:false}
 mall:
   cos:
+    public-file-prefix: ${MALL_COS_PUBLIC_FILE_PREFIX:dev/public}
     allow-fixture-references: ${MALL_COS_ALLOW_FIXTURE_REFERENCES:false}
     public-bucket:
       enabled: ${MALL_COS_PUBLIC_ENABLED:false}
