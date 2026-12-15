@@ -1,6 +1,7 @@
 package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.usecase.trade.view.OrderItemView;
 import com.rigour.mall.usecase.trade.view.OrderListRow;
 import java.io.IOException;
@@ -10,6 +11,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Row;
@@ -27,11 +29,14 @@ public class OrderExports {
             "首件商品", "商品数（基础件）", "支付方式", "商品原额", "应付金额", "发货仓", "订单状态", "支付状态",
             "发票状态", "账期到期日");
     private static final List<String> ITEM_HEADERS = List.of("订单编号", "商品名称", "品类", "SKU编码", "成交规格",
-            "类型", "单价", "订购数量（基础件）", "单位", "优惠金额", "应付小计", "发货仓");
+            "类型", "单价", "订购数量（基础件）", "单位", "优惠金额", "应付小计", "发货仓", "商品状态");
 
     private final ManageOrderQueries orders;
 
-    OrderExports(ManageOrderQueries orders) {
+    private final SystemDictionaries dictionaries;
+
+    OrderExports(ManageOrderQueries orders, SystemDictionaries dictionaries) {
+        this.dictionaries = dictionaries;
         this.orders = orders;
     }
 
@@ -43,7 +48,10 @@ public class OrderExports {
         try {
             var money = workbook.createCellStyle();
             money.setDataFormat(workbook.createDataFormat().getFormat("0.00"));
-            long count = orderNo == null ? list(workbook, money, actor, criteria) : detail(workbook, money, actor, orderNo);
+            // 整个工作簿共用一次字典读取，分页导出时标签保持一致。
+            var labels = dictionaries.orderLabels();
+            long count = orderNo == null ? list(workbook, money, actor, criteria, labels)
+                    : detail(workbook, money, actor, orderNo, labels);
             return new OrderExportFile(workbook, count);
         } catch (RuntimeException | Error failure) {
             try (workbook) {
@@ -52,7 +60,8 @@ public class OrderExports {
         }
     }
 
-    private long list(SXSSFWorkbook workbook, CellStyle money, Actor actor, OrderListCriteria criteria) {
+    private long list(SXSSFWorkbook workbook, CellStyle money, Actor actor, OrderListCriteria criteria,
+                      Map<String, Map<String, String>> labels) {
         var filters = orders.filters(criteria);
         Sheet sheet = sheet(workbook, "订单", ORDER_HEADERS);
         int sheetNo = 1;
@@ -62,7 +71,7 @@ public class OrderExports {
         long beforeId = 0;
         OrderExportBatch batch;
         do {
-            batch = orders.exportBatch(actor, criteria, filters, before, beforeId);
+            batch = orders.exportBatch(actor, filters, before, beforeId);
             before = batch.before();
             beforeId = batch.beforeId();
             for (var row : batch.rows()) {
@@ -70,14 +79,15 @@ public class OrderExports {
                     sheet = sheet(workbook, "订单" + ++sheetNo, ORDER_HEADERS);
                     index = 1;
                 }
-                listed(sheet.createRow(index++), row, money);
+                listed(sheet.createRow(index++), row, money, labels);
                 total++;
             }
         } while (batch.hasMore());
         return total;
     }
 
-    private long detail(SXSSFWorkbook workbook, CellStyle money, Actor actor, String number) {
+    private long detail(SXSSFWorkbook workbook, CellStyle money, Actor actor, String number,
+                        Map<String, Map<String, String>> labels) {
         var detail = orders.detail(actor, number, null);
         Sheet sheet = sheet(workbook, "订单商品", ITEM_HEADERS);
         int index = 1;
@@ -87,7 +97,7 @@ public class OrderExports {
                 sheet = sheet(workbook, "订单商品" + ++sheets, ITEM_HEADERS);
                 index = 1;
             }
-            item(sheet.createRow(index++), detail.order().orderNo(), item, money);
+            item(sheet.createRow(index++), detail.order().orderNo(), item, money, labels);
         }
         return detail.items().size();
     }
@@ -108,23 +118,20 @@ public class OrderExports {
         return sheet;
     }
 
-    private static void listed(Row row, OrderListRow item, CellStyle money) {
+    private static void listed(Row row, OrderListRow item, CellStyle money,
+                               Map<String, Map<String, String>> labels) {
         text(row, 0, item.orderNo());
         text(row, 1, time(item.createdAt()));
         text(row, 2, item.clubName());
         text(row, 3, item.buyerName());
         text(row, 4, item.goods().productName());
         row.createCell(5).setCellValue(item.goods().quantity());
-        text(row, 6, "CREDIT".equals(item.settlementMode()) ? "账期支付" : "现金支付");
+        text(row, 6, label(labels, "trade_order_pay_mode", item.settlementMode()));
         amount(row, 7, item.goodsAmount(), money);
         amount(row, 8, item.payableAmount(), money);
         text(row, 9, String.join("、", item.warehouseNames()));
-        text(row, 10, displayStatus(item.displayStatus()));
-        text(row, 11, switch (item.paymentStatus()) {
-            case "PAID" -> "已支付";
-            case "CANCELED" -> "已取消";
-            default -> "未支付";
-        });
+        text(row, 10, label(labels, "trade_order_status", item.displayStatus()));
+        text(row, 11, label(labels, "trade_order_payment_status", item.paymentStatus()));
         text(row, 12, switch (item.invoiceStatus()) {
             case "ISSUED" -> "已开票";
             case "PENDING" -> "开票中";
@@ -134,7 +141,8 @@ public class OrderExports {
         text(row, 13, item.dueDate() == null ? null : item.dueDate().toString());
     }
 
-    private static void item(Row row, String number, OrderItemView item, CellStyle money) {
+    private static void item(Row row, String number, OrderItemView item, CellStyle money,
+                             Map<String, Map<String, String>> labels) {
         text(row, 0, number);
         text(row, 1, item.productName());
         text(row, 2, item.categoryName());
@@ -147,20 +155,12 @@ public class OrderExports {
         amount(row, 9, item.discountAmount(), money);
         amount(row, 10, item.subtotal(), money);
         text(row, 11, String.join("、", item.warehouseNames()));
+        text(row, 12, label(labels, "trade_order_item_status",
+                item.itemStatus() == null ? null : item.itemStatus().name()));
     }
 
-    private static String displayStatus(String status) {
-        return switch (status) {
-            case "PENDING_PAYMENT" -> "待支付";
-            case "PENDING_AUTHORIZATION" -> "待签约";
-            case "PENDING_OUTBOUND" -> "待出库";
-            case "PARTIAL_OUTBOUND" -> "部分出库";
-            case "PENDING_SIGN" -> "待签收";
-            case "COMPLETED" -> "已完成";
-            case "CANCELED" -> "已取消";
-            case "CLOSED" -> "已关闭";
-            default -> status;
-        };
+    private static String label(Map<String, Map<String, String>> labels, String dictionary, String code) {
+        return code == null ? "—" : labels.get(dictionary).getOrDefault(code, "—");
     }
 
     private static String time(Instant dateTime) {

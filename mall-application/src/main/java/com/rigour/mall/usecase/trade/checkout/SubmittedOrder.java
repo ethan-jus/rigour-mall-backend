@@ -1,6 +1,5 @@
 package com.rigour.mall.usecase.trade.checkout;
 
-import com.rigour.mall.trade.api.OrderDisplayStatus;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -17,8 +16,8 @@ public record SubmittedOrder(
         int pricingVersion,
         @Schema(description = "尚未放行时履约状态为空。", nullable = true)
         OrderFulfillmentStatus orderStatus,
-        @Schema(description = "现金待支付，账期待签约授权。")
-        OrderDisplayStatus displayStatus,
+        @Schema(description = "兼容字段，与 orderStatus 一致，首次提交尚未放行时为空。", nullable = true)
+        OrderFulfillmentStatus displayStatus,
         @Schema(description = "实际支付状态，提交时为未支付。")
         OrderPaymentStatus paymentStatus,
         @Schema(description = "初始应付金额（人民币元，两位小数）。")

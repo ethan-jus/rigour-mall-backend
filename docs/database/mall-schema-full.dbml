@@ -1,6 +1,6 @@
 // 瑞盖体育商城 · 全系统架构总控版 ER 模型 (DBML · 122 张生产级表)
 // 渲染方式：复制全文粘贴至 https://dbdiagram.io/d 查看高清彩色分组图并导出 PNG/PDF
-// 图内 51 张业务编号迁移表已按 V202612152000 同步。其余表保留 122 表基线，完整物理结构以 Flyway 迁移结果为准。
+// 图内 51 张业务编号迁移表已按 V202612152000 同步，购物车索引和报价注释同步至 V202612152060。其余表保留 122 表基线，完整物理结构以 Flyway 迁移结果为准。
 
 Project rigour_mall_full {
   database_type: 'MySQL'
@@ -1332,7 +1332,6 @@ Table trade_cart_item [headercolor: #0284c7, note: '采购单明细(购物车)�
     (club_code) [name: 'idx_trade_cart_item_club_code']
     (sale_product_no) [name: 'idx_trade_cart_item_sale_product_no']
     (sku_code) [name: 'idx_trade_cart_item_sku_code']
-    (user_no, club_code, sku_code) [name: 'idx_trade_cart_item_user_no']
   }
 }
 
@@ -1438,7 +1437,7 @@ Table trade_order_price_version [headercolor: #0284c7, note: '订单报价与销
   order_no varchar(32) [not null, note: '销售订单号，逻辑关联 trade_order.order_no']
   version_no int [not null, note: '版本号(1起递增)']
   source_type varchar(32) [not null, note: '来源(SYSTEM_QUOTE/SALES_ADJUST/SALES_RESTORE)']
-  original_amount decimal(18,2) [not null, note: '调前金额']
+  original_amount decimal(18,2) [not null, note: '商品折前总额（不含运费）']
   discount_rate decimal(10,4) [note: '适用折扣率']
   adjusted_amount decimal(18,2) [not null, note: '本版应付金额']
   reason varchar(255) [note: '调价说明']

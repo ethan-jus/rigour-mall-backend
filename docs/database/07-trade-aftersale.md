@@ -128,7 +128,7 @@ erDiagram
         varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
         int version_no "版本号(1起递增)"
         varchar(32) source_type "来源(SYSTEM_QUOTE/SALES_ADJUST/SALES_RESTORE)"
-        decimal original_amount "DECIMAL(18,2)，调前金额"
+        decimal original_amount "DECIMAL(18,2)，商品折前总额（不含运费）"
         decimal discount_rate "DECIMAL(10,4)，适用折扣率，可空"
         decimal adjusted_amount "DECIMAL(18,2)，本版应付金额"
         varchar(255) reason "调价说明，可空"
@@ -302,14 +302,28 @@ erDiagram
 - `trade_cart_item` 按 `user_no`、`club_code` 和 `sku_code` 判重。个人采购的 `club_code` 为非空字符串字段，默认值是空串。
 - `trade_order` 按 `user_no` 关联下单会员，按 `club_code` 关联采购俱乐部，个人订单的俱乐部编码为空。`policy_version` 冻结交易策略版本。`order_no` 与 `current_price_version_no` 共同定位当前报价版本。
 - `aftersale_request` 通过 `order_no` 追溯销售订单。申请明细、附件和事件均以 `aftersale_no` 关联申请。
+- [V202612152060](../../mall-application/src/main/resources/db/migration/V202612152060__trade_price_comment_and_cart_index.sql) 先核对购物车普通索引和唯一索引的列、次序、类型与可见性，再移除重复的普通索引。报价 `original_amount` 保存商品折前总额，不含运费。还原调价前应付金额时按订单号取上一版 `adjusted_amount`。
+
+## 4. 订单展示字典
+
+[V202612152050](../../mall-application/src/main/resources/db/migration/V202612152050__order_status_dictionaries.sql) 在同一事务新增四组字典，主键或唯一键冲突时停止，避免覆盖已有设置。字典只提供展示顺序和文案。履约进度、支付结果和商品状态由业务代码根据单据事实分别判定，订单不重复保存展示文字。
+
+| 字典编码 | 选项（按显示顺序） |
+|---|---|
+| `trade_order_status` | `PENDING_OUTBOUND` 待出库、`PARTIAL_OUTBOUND` 部分出库、`PENDING_SIGN` 待签收、`COMPLETED` 已完成 |
+| `trade_order_pay_mode` | `CASH` 现金支付、`CREDIT` 账期支付 |
+| `trade_order_payment_status` | `UNPAID` 待支付、`PAID` 已支付、`CANCELED` 已取消 |
+| `trade_order_item_status` | `PENDING_OUTBOUND` 待出库、`PENDING_SIGN` 待签收、`SIGNED` 已签收、`PENDING_AFTER_SALE` 待售后、`AFTER_SALE_COMPLETED` 已售后 |
+
+管理端通过 `GET /api/admin/v1/system/dicts?codes=trade_order_status,trade_order_pay_mode,trade_order_payment_status,trade_order_item_status` 一次读取。订单字典要求 `orders` 全局权限，混合请求同样校验。类型与条目均须启用且未删除，按 `dict_code` 和类型 ID 同时匹配。每组按 `sort_order`、`id` 升序排列，缺失或停用的类型返回空数组。导出使用同一查询生成编码到名称的映射。
 
 ## 业务编号与索引
 
-以下表按 [V202612152000](../../mall-application/src/main/resources/db/migration/V202612152000__use_business_keys_only.sql) 的迁移结果列示。仅对下列各表，图中标注“可空”的字段允许 NULL，其余字段不允许 NULL。箭头表示逻辑关联，括号中的多个字段共同定位同一条记录。
+以下表按 [V202612152000](../../mall-application/src/main/resources/db/migration/V202612152000__use_business_keys_only.sql) 的迁移结果列示，购物车索引和报价注释同步至 `V202612152060`。仅对下列各表，图中标注“可空”的字段允许 NULL，其余字段不允许 NULL。箭头表示逻辑关联，括号中的多个字段共同定位同一条记录。
 
 | 表名 | 业务编号关联 | 主键以外的索引 |
 |---|---|---|
-| `trade_cart_item` | `user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code`<br>`sale_product_no` → `catalog_listing.sale_product_no`<br>`sku_code` → `catalog_sku.sku_code` | 唯一 `uk_cart_user_club_sku (user_no, club_code, sku_code)`<br>`idx_trade_cart_item_club_code (club_code)`<br>`idx_trade_cart_item_sale_product_no (sale_product_no)`<br>`idx_trade_cart_item_sku_code (sku_code)`<br>`idx_trade_cart_item_user_no (user_no, club_code, sku_code)` |
+| `trade_cart_item` | `user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code`<br>`sale_product_no` → `catalog_listing.sale_product_no`<br>`sku_code` → `catalog_sku.sku_code` | 唯一 `uk_cart_user_club_sku (user_no, club_code, sku_code)`<br>`idx_trade_cart_item_club_code (club_code)`<br>`idx_trade_cart_item_sale_product_no (sale_product_no)`<br>`idx_trade_cart_item_sku_code (sku_code)` |
 | `trade_order` | `user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code`<br>`policy_version` → `trade_policy_version.policy_version`<br>`(order_no, current_price_version_no)` → `trade_order_price_version.(order_no, version_no)`<br>`credit_term_code` → `credit_payment_term_option.term_code` | 唯一 `uk_trade_order_order_no (order_no)`<br>`idx_order_club (club_code, status, id)`<br>`idx_order_expire (status, pay_expire_at)`<br>`idx_order_sales (sales_owner_id, status, id)`<br>`idx_order_user (user_no, status, id)`<br>`idx_trade_order_club_code (club_code, created_at)`<br>`idx_trade_order_created_id (created_at DESC, id DESC)`<br>`idx_trade_order_policy_version (policy_version)`<br>`idx_trade_order_user_no (user_no, created_at)` |
 | `trade_order_item` | `order_no` → `trade_order.order_no`<br>`sale_product_no` → `catalog_listing.sale_product_no`<br>`product_code` → `catalog_spu.code`<br>`sku_code` → `catalog_sku.sku_code` | `idx_trade_order_item_order_no (order_no)`<br>`idx_trade_order_item_sku_order (sku_code, order_no)` |
 | `trade_order_address_snapshot` | `order_no` → `trade_order.order_no` | 唯一 `uk_trade_order_address_snapshot_order_no (order_no)` |

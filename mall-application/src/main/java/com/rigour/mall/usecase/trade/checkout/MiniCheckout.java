@@ -13,7 +13,6 @@ import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.CheckoutBuyer;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.integration.cos.CosObjectStorage;
-import com.rigour.mall.trade.api.OrderDisplayStatus;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderSubmissionAddress;
@@ -211,7 +210,7 @@ public class MiniCheckout {
     private static CheckoutResult result(OrderSubmissionReceipt receipt, boolean replayed) {
         boolean cash = receipt.settlementMode() == OrderSettlementMode.CASH;
         return new CheckoutResult(new SubmittedOrder(receipt.orderNo(), receipt.version(), receipt.pricingVersion(),
-                null, cash ? OrderDisplayStatus.PENDING_PAYMENT : OrderDisplayStatus.PENDING_AUTHORIZATION,
+                null, null,
                 OrderPaymentStatus.UNPAID, receipt.payableAmount(),
                 cash ? receipt.paymentDeadlineAt().toInstant(ZoneOffset.UTC) : null, receipt.termCode(),
                 cash ? null : contractNumber(receipt), cash ? CheckoutNextAction.PAY : CheckoutNextAction.SIGN_CONTRACT,

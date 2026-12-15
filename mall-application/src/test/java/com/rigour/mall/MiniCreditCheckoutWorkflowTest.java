@@ -153,7 +153,7 @@ class MiniCreditCheckoutWorkflowTest {
 
         jdbc.update("UPDATE credit_account SET used_amount=10.00 WHERE id=39752");
         var created = post(201, ORDERS, submission, token, ORDER_KEY);
-        assertThat(created.get("displayStatus").asString()).isEqualTo("PENDING_AUTHORIZATION");
+        assertThat(created.get("displayStatus").isNull()).isTrue();
         assertThat(created.get("paymentStatus").asString()).isEqualTo("UNPAID");
         assertThat(created.get("settlementAuthorizationStatus").asString()).isEqualTo("PENDING");
         assertThat(created.get("nextAction").asString()).isEqualTo("SIGN_CONTRACT");

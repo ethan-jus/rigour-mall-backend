@@ -7,7 +7,7 @@ import com.rigour.mall.contract.api.OrderContractReads;
 import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.supply.api.OrderSupplyReads;
-import com.rigour.mall.trade.api.OrderDisplayStatus;
+import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
@@ -108,8 +108,8 @@ class OrderOperatingPolicy {
     boolean mayDelete(Actor actor, OrderHead order, boolean related) {
         return AdminOrderPermissions.allowed(actor, AdminOrderPermissions.DELETE) && !related
                 && order.settlementMode() == OrderSettlementMode.CASH && order.paidAt() == null
-                && (order.displayStatus() == OrderDisplayStatus.PENDING_PAYMENT
-                    || order.displayStatus() == OrderDisplayStatus.CLOSED || order.displayStatus() == OrderDisplayStatus.CANCELED);
+                && (order.workflowStatus() == OrderWorkflowStatus.PENDING_PAY
+                    || order.workflowStatus() == OrderWorkflowStatus.CLOSED || order.workflowStatus() == OrderWorkflowStatus.CANCELLED);
     }
 
     CashOrderRule selectedRule(OrderHead order, List<CashOrderRule> activeRules, String ruleId, int rate) {
@@ -138,7 +138,7 @@ class OrderOperatingPolicy {
 
     private static String priceBlock(OrderHead order, boolean related, Instant now) {
         if (related || order.settlementMode() != OrderSettlementMode.CASH
-                || order.displayStatus() != OrderDisplayStatus.PENDING_PAYMENT || order.paidAt() != null) {
+                || order.workflowStatus() != OrderWorkflowStatus.PENDING_PAY || order.paidAt() != null) {
             return "仅无支付、账款、合同、仓配、开票或售后关联的待支付现金单可改价";
         }
         if (order.payExpireAt() != null && !order.payExpireAt().toInstant(ZoneOffset.UTC).isAfter(now)) {

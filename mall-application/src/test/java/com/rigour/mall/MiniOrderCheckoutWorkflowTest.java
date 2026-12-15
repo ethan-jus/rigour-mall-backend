@@ -161,7 +161,7 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(created.get("orderNo").isString()).isTrue();
         String orderNo = created.get("orderNo").asString();
         assertThat(orderNo).matches("DD[1-9][0-9]{0,18}");
-        assertThat(created.get("displayStatus").asString()).isEqualTo("PENDING_PAYMENT");
+        assertThat(created.get("displayStatus").isNull()).isTrue();
         assertThat(created.get("paymentStatus").asString()).isEqualTo("UNPAID");
         assertThat(created.get("nextAction").asString()).isEqualTo("PAY");
         assertMoney(created, "/payableAmount", "152.00");

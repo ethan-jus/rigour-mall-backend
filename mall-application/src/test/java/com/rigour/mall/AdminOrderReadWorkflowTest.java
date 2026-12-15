@@ -92,6 +92,14 @@ class AdminOrderReadWorkflowTest {
         assertThat(first.at("/stats/orderCount").asLong()).isEqualTo(4);
         assertThat(new BigDecimal(first.at("/stats/totalPayableAmount").asString())).isEqualByComparingTo("961.20");
 
+        assertThat(first.at("/stats/pendingPaymentOrderCount").asLong()).isEqualTo(2);
+        assertThat(first.at("/stats/waitingCreditOrderCount").asLong()).isEqualTo(1);
+        assertThat(first.at("/stats/paidOrderCount").asLong()).isEqualTo(2);
+        assertThat(first.at("/stats/releasedCreditOrderCount").asLong()).isEqualTo(1);
+        var waitingOutbound = body(200, get(ORDERS + "?displayStatus=PENDING_OUTBOUND&paymentStatus=UNPAID", token));
+        assertThat(waitingOutbound.get("total").asLong()).isEqualTo(1);
+        assertThat(waitingOutbound.at("/items/0/orderNo").asString()).isEqualTo("QA-ORDER-CREDIT-OPEN");
+        assertThat(get(ORDERS + "?displayStatus=PENDING_PAYMENT", token).statusCode()).isEqualTo(400);
         var personal = body(200, get(ORDERS + "?keyword=" + HISTORICAL_ORDER_NO, token));
         assertOrderNumber(personal.at("/items/0/orderNo"), HISTORICAL_ORDER_NO);
         var historicalOrder = body(200, get(ORDERS + "/" + HISTORICAL_ORDER_NO, token));
@@ -112,13 +120,15 @@ class AdminOrderReadWorkflowTest {
         var paid = body(200, get(ORDERS + "?paymentStatus=PAID", token));
         assertThat(paid.get("total").asLong()).isEqualTo(2);
         assertOrderNumber(paid.at("/items/1/orderNo"), HISTORICAL_ORDER_NO);
-        assertThat(paid.at("/items/1/displayStatus").asString()).isEqualTo("CLOSED");
+        assertThat(paid.at("/items/1/displayStatus").isNull()).isTrue();
         assertThat(paid.at("/items/1/paymentStatus").asString()).isEqualTo("PAID");
 
         var waiting = body(200, get(ORDERS + "/QA-ORDER-WAITING", token));
         assertOrderNumber(waiting.at("/order/orderNo"), "QA-ORDER-WAITING");
         assertThat(waiting.at("/payment/refundStatus").asString()).isEqualTo("NOT_REQUIRED");
-        var paymentNode = assertCurrentNode(waiting, "待付款");
+        assertThat(waiting.at("/order/displayStatus").isNull()).isTrue();
+        assertThat(waiting.at("/order/paymentStatus").asString()).isEqualTo("UNPAID");
+        var paymentNode = assertCurrentNode(waiting, "待支付");
         assertThat(paymentNode.get("occurredAt").asString()).isEqualTo("2026-12-14T15:58:00Z");
         assertThat(paymentNode.get("summary").asString()).isEqualTo("再次等待付款");
         assertThat(paymentNode.get("actorName").asString()).isEqualTo("系统");
@@ -137,6 +147,7 @@ class AdminOrderReadWorkflowTest {
         assertThat(detail.at("/buyerAndShipping/receiverPhone").asString()).isEqualTo("138****0000");
         assertThat(detail.at("/items/0/productName").asString()).isEqualTo("成交台球巧粉");
         assertThat(detail.at("/items/0/orderItemId").isString()).isTrue();
+        assertThat(detail.at("/items/0/itemStatus").asString()).isEqualTo("AFTER_SALE_COMPLETED");
         assertThat(detail.at("/items/0/afterSaleNo").asString()).isEqualTo("QA-AS-ONE");
         assertThat(detail.at("/items/0/warehouseNames/0").asString()).isEqualTo("联调发货仓");
         assertThat(detail.at("/logistics/legs/0/shipmentNo").asString()).isEqualTo("QA-SHIP-ONE");
