@@ -4,6 +4,7 @@ import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.enums.ListingDuplicateStrategy;
 import com.rigour.mall.catalog.api.enums.ListingImportMode;
 import com.rigour.mall.catalog.api.enums.ListingImportRowAction;
+import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.StaffPlatform;
@@ -83,14 +84,15 @@ public final class ListingImports {
     private ListingImportOutcome apply(Actor actor, List<ListingWorkbookRow> rows,
                                        ListingImportMode mode, ListingDuplicateStrategy strategy) {
         long staffId = actor.access().id();
-        boolean publishAllowed = management.actions(actor).changeStatus();
+        var actions = management.actions(actor);
+        boolean overwrite = mode == ListingImportMode.CREATE_OR_UPDATE && strategy == ListingDuplicateStrategy.OVERWRITE;
         var errors = new ArrayList<ListingImportRowError>();
         // 按统一 SKU 次序写入，降低跨文件同时覆盖相同货架时的交叉加锁。
         var candidates = new TreeMap<String, ListingWorkbookRow>(String.CASE_INSENSITIVE_ORDER);
         List<String> references = rows.stream().map(ListingWorkbookRow::productReference)
                 .filter(Objects::nonNull).distinct().toList();
         var resolved = catalog.resolveImportSkus(references);
-        int duplicated = 0;
+        int skipped = 0;
         for (ListingWorkbookRow row : rows) {
             if (row.error() != null) {
                 errors.add(new ListingImportRowError(row.rowNumber(), row.error()));
@@ -107,27 +109,40 @@ public final class ListingImports {
                     errors.add(new ListingImportRowError(row.rowNumber(), reason));
                     continue;
                 }
+                if (match.saleProductNo() != null && !overwrite) {
+                    skipped++;
+                    continue;
+                }
+                // 先剔除无法创建的行，避免同文件里的错误发布请求挤掉该 SKU 的有效草稿。
+                if (match.saleProductNo() == null && row.patch().targetStatus(ListingStatus.PENDING) != ListingStatus.PENDING) {
+                    errors.add(new ListingImportRowError(row.rowNumber(), "新增货架只能待发布，导入后补齐图片和描述再发布"));
+                    continue;
+                }
                 sku = match.skuCode();
             }
             var repeated = strategy == ListingDuplicateStrategy.OVERWRITE
                     ? candidates.put(sku, row)
                     : candidates.putIfAbsent(sku, row);
             if (repeated != null) {
-                duplicated++;
+                skipped++;
             }
         }
 
         var counters = new EnumMap<ListingImportRowAction, Integer>(ListingImportRowAction.class);
-        long listingNumber = candidates.isEmpty() ? 0 : catalog.reserveImportNumbers(staffId, candidates.size());
+        int numberCount = (int) candidates.values().stream()
+                .filter(row -> row.draft() != null || resolved.get(row.productReference()).saleProductNo() == null)
+                .count();
+        long listingNumber = numberCount == 0 ? 0 : catalog.reserveImportNumbers(staffId, numberCount);
         for (var entry : candidates.entrySet()) {
             ListingWorkbookRow row = entry.getValue();
             try {
                 ListingImportRowAction action;
                 if (row.draft() == null) {
-                    action = catalog.importPrototypeRow(staffId, entry.getKey(), listingNumber);
+                    action = catalog.importPrototypeRow(staffId, resolved.get(row.productReference()), row.patch(),
+                            actions, listingNumber);
                 } else {
                     row.draft().imageFileKeys().forEach(storage::requirePublicImageReference);
-                    action = catalog.importRow(staffId, row.draft(), mode, strategy, publishAllowed, listingNumber);
+                    action = catalog.importRow(staffId, row.draft(), mode, strategy, actions.changeStatus(), listingNumber);
                 }
                 if (action == ListingImportRowAction.CREATED) {
                     listingNumber++;
@@ -140,7 +155,7 @@ public final class ListingImports {
         errors.sort(Comparator.comparingInt(ListingImportRowError::rowNumber));
         return new ListingImportOutcome(counters.getOrDefault(ListingImportRowAction.CREATED, 0),
                 counters.getOrDefault(ListingImportRowAction.UPDATED, 0),
-                counters.getOrDefault(ListingImportRowAction.SKIPPED, 0) + duplicated, errors.size(),
+                counters.getOrDefault(ListingImportRowAction.SKIPPED, 0) + skipped, errors.size(),
                 List.copyOf(errors));
     }
 

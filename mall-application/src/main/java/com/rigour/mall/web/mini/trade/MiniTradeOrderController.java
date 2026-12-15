@@ -95,7 +95,7 @@ class MiniTradeOrderController {
         var result = checkout.submit(scope, key, body.quoteToken(), body.buyerNote(), body.approvalToken());
         var order = result.order();
         OrderRequestLogFilter.result(request, Map.of("订单号", order.orderNo(), "应付", order.payableAmount(),
-                "状态", order.displayStatus(), "幂等重放", result.replayed(), "下一步", order.nextAction()));
+                "支付状态", order.paymentStatus(), "幂等重放", result.replayed(), "下一步", order.nextAction()));
         return ResponseEntity.status(result.replayed() ? 200 : 201).body(order);
     }
 

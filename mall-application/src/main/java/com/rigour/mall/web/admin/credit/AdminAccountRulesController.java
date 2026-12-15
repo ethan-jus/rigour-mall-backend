@@ -34,7 +34,8 @@ public class AdminAccountRulesController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('orders')")
-    @Operation(operationId = "orderAdminAccountRules", summary = "读取账期支付规则及预警分档")
+    @Operation(operationId = "orderAdminAccountRules", summary = "读取账期支付规则及预警分档",
+            description = "账期 3 至 365 个自然日，每档名称必填且最多 40 个字符。")
     AccountSettings read(@RequestAttribute Actor actor, HttpServletRequest request) {
         ManageOrderSettings.require(actor, "orders");
         return summary(request, settings.read());
@@ -43,7 +44,7 @@ public class AdminAccountRulesController {
     @PutMapping
     @PreAuthorize("hasAuthority('orders.accountRules')")
     @Operation(operationId = "orderAdminSaveAccountRules", summary = "保存账期支付规则及预警分档",
-            description = "整组提交 A、B 两条规则，各三档连续覆盖 0 至账期天数，三档颜色不可相同。")
+            description = "整组提交 A、B 两条规则。账期 3 至 365 个自然日，每档名称必填且最多 40 个字符。三档由高到低连续覆盖 0 至账期天数，颜色不可相同。")
     AccountSettings save(@RequestAttribute Actor actor, HttpServletRequest request, @RequestBody AccountSettings value) {
         long actorId = ManageOrderSettings.require(actor, "orders.accountRules");
         LOG.info("保存账期规则入参 traceId={} 操作人={} 版本={} 折数={} 默认额度={} 提前提醒天数={} 规则数={}",

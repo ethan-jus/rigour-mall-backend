@@ -77,19 +77,21 @@ class DatabaseAccountRuleSettings implements AccountRuleSettings {
         var rows = new ArrayList<AccountTierRow>();
         for (var rule : value.rules()) {
             if (rule == null || rule.code() == null || !Set.of("A", "B").contains(rule.code()) || !codes.add(rule.code())
-                    || rule.days() == null || rule.days() < 3 || rule.days() > 365000
+                    || rule.days() == null || rule.days() < 3 || rule.days() > 365
                     || rule.tiers() == null || rule.tiers().size() != 3) {
-                throw BizException.badRequest("A、B 各需三档完整预警和有效的自然日账期");
+                throw BizException.badRequest("A、B 各需三档完整预警，账期须为 3 至 365 个自然日");
             }
             var colors = new HashSet<String>();
             int bound = rule.days();
             for (int i = 0; i < 3; i++) {
                 var tier = rule.tiers().get(i);
-                if (tier == null || tier.name() == null || tier.name().isBlank() || tier.name().length() > 40
-                        || tier.max() == null || tier.max() != bound || tier.min() == null
+                if (tier == null || tier.name() == null || tier.name().isBlank() || tier.name().length() > 40) {
+                    throw BizException.badRequest("预警档位名称必填，最多 40 个字符");
+                }
+                if (tier.max() == null || tier.max() != bound || tier.min() == null
                         || tier.min() < 0 || tier.min() >= bound || tier.color() == null
                         || !tier.color().matches("#[0-9a-fA-F]{6}") || !colors.add(tier.color().toUpperCase(Locale.ROOT))) {
-                    throw BizException.badRequest("预警需连续覆盖账期，档位名称必填，三档颜色必须有效且不同");
+                    throw BizException.badRequest("预警需连续覆盖账期，三档颜色必须有效且不同");
                 }
                 rows.add(new AccountTierRow(rule.code(), rule.days(), i + 1, tier.name().strip(), bound, tier.color()));
                 bound = tier.min();

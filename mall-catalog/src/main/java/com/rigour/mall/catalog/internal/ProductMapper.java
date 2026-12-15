@@ -5,6 +5,7 @@ import com.rigour.mall.catalog.api.ProductDirectory.ProductItem;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductSkuItem;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductSummary;
 import com.rigour.mall.catalog.api.ProductDirectory.SimpleProductOption;
+import com.rigour.mall.catalog.api.dto.SaleableProductRow;
 import java.math.BigDecimal;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -12,6 +13,8 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface ProductMapper {
+    List<SaleableProductRow> selectSaleableOptions();
+
     List<ProductItem> selectPage(
             @Param("keyword") String keyword,
             @Param("categoryId") Long categoryId,

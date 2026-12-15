@@ -31,9 +31,26 @@
         l.channel_code = 'MINI_PROGRAM' AND l.deleted = 0
     </sql>
     <sql id="validCatalogSku">
-        c.enabled = 1 AND c.deleted = 0
+        c.enabled = 1 AND c.status = 'ENABLED' AND c.deleted = 0
         AND p.enabled = 1 AND p.deleted = 0 AND p.master_status = 'ACTIVE'
         AND s.status = 'ENABLED' AND s.deleted = 0
+    </sql>
+    <!-- 品类最多三级。上级与商品一起查，提交订单时可在同一条 SQL 中锁定整个品类路径。 -->
+    <sql id="categoryAncestors">
+        LEFT JOIN catalog_category cp ON cp.code = c.parent_code
+        LEFT JOIN catalog_category cg ON cg.code = cp.parent_code
+    </sql>
+    <!-- 取消发布不改变 enabled。上级缺失、循环引用或超过三级时不对客展示。 -->
+    <sql id="visibleCatalogSku">
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
+        AND c.published = 1
+        AND (c.parent_code IS NULL OR (
+            cp.enabled = 1 AND cp.status = 'ENABLED' AND cp.published = 1 AND cp.deleted = 0
+        ))
+        AND (cp.parent_code IS NULL OR (
+            cg.enabled = 1 AND cg.status = 'ENABLED' AND cg.published = 1 AND cg.deleted = 0
+            AND cg.parent_code IS NULL
+        ))
     </sql>
     <sql id="adminFilters">
         WHERE <include refid="liveChannel"/>
@@ -56,7 +73,9 @@
         </choose>
     </sql>
     <sql id="publicListing">
-        <include refid="liveChannel"/> AND l.status = 'ON_SALE' AND <include refid="validCatalogSku"/>
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.liveChannel"/>
+        AND l.status = 'ON_SALE'
+        AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.visibleCatalogSku"/>
     </sql>
     <sql id="publicSearchFilters">
         WHERE <include refid="publicListing"/>
@@ -82,7 +101,7 @@
         JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
     </sql>
     <sql id="skuOptionsFilters">
-        WHERE c.published = 1 AND <include refid="validCatalogSku"/>
+        WHERE <include refid="validCatalogSku"/>
         <if test="!includeBoundSkus">
               AND NOT EXISTS (
                 SELECT 1 FROM catalog_listing l
@@ -112,13 +131,14 @@
         <include refid="adminFilters"/>
     </select>
     <select id="stats" resultType="com.rigour.mall.catalog.api.dto.Stats">
-        SELECT COUNT(DISTINCT CASE WHEN l.status = 'ON_SALE' AND <include refid="validCatalogSku"/>
+        SELECT COUNT(DISTINCT CASE WHEN l.status = 'ON_SALE' AND <include refid="visibleCatalogSku"/>
                                   THEN c.id ELSE NULL END) AS published_category_count,
                COUNT(*) AS total_count,
                COUNT(CASE WHEN l.status = 'ON_SALE' THEN 1 END) AS on_sale_count,
                COUNT(CASE WHEN l.status = 'OFF_SHELF' THEN 1 END) AS off_shelf_count,
                COUNT(CASE WHEN l.status = 'PENDING' THEN 1 END) AS pending_count
         <include refid="listingTables"/>
+        <include refid="categoryAncestors"/>
         WHERE <include refid="liveChannel"/>
     </select>
     <sql id="listingNumber">
@@ -172,29 +192,35 @@
             JOIN catalog_sku s ON s.sku_code = i.product_reference
             JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
             JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-            WHERE c.published = 1 AND <include refid="validCatalogSku"/>
+            WHERE <include refid="validCatalogSku"/>
             UNION ALL
             SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 0 AS exact_sku_code
             FROM input_refs i
             JOIN catalog_spu p ON p.name = i.product_reference
             JOIN catalog_sku s ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
             JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-            WHERE c.published = 1 AND <include refid="validCatalogSku"/> AND s.sku_code &lt;&gt; i.product_reference
+            WHERE <include refid="validCatalogSku"/> AND s.sku_code &lt;&gt; i.product_reference
         ), ranked AS (
             SELECT input_ordinal, sku_code, exact_sku_code,
                    COUNT(*) OVER (PARTITION BY input_ordinal) AS candidate_count,
                    ROW_NUMBER() OVER (PARTITION BY input_ordinal ORDER BY exact_sku_code DESC, sku_id) AS match_rank
             FROM eligible_skus
         )
-        SELECT input_ordinal, sku_code, exact_sku_code, candidate_count
-        FROM ranked
-        WHERE match_rank = 1
+        SELECT r.input_ordinal, r.sku_code, r.exact_sku_code, r.candidate_count, l.sale_product_no, l.version
+        FROM ranked r
+        LEFT JOIN catalog_listing l ON l.sku_code = r.sku_code AND <include refid="liveChannel"/>
+        WHERE r.match_rank = 1
     </select>
 
     <select id="lockAvailableSku" resultType="com.rigour.mall.catalog.internal.model.SkuRow">
         SELECT <include refid="skuColumns"/>
         <include refid="skuTables"/>
-        WHERE s.sku_code = #{skuCode} AND c.published = 1 AND <include refid="validCatalogSku"/>
+        <if test="requirePublished"><include refid="categoryAncestors"/></if>
+        WHERE s.sku_code = #{skuCode}
+        <choose>
+            <when test="requirePublished">AND <include refid="visibleCatalogSku"/></when>
+            <otherwise>AND <include refid="validCatalogSku"/></otherwise>
+        </choose>
         <if test="productCode != null">
             AND p.code = #{productCode}
         </if>
@@ -216,6 +242,19 @@
         published_at = CASE WHEN #{status} = 'ON_SALE' THEN CURRENT_TIMESTAMP(6) ELSE published_at END,
         off_shelf_at = CASE WHEN #{status} = 'OFF_SHELF' THEN CURRENT_TIMESTAMP(6) ELSE off_shelf_at END,
     </sql>
+    <!-- 十列导入只写显式变更。单位与状态同一条版本条件更新，避免某一项失败却保存另一项。 -->
+    <update id="updateImportedFields">
+        UPDATE catalog_listing
+        SET <if test="saleUnit != null">
+                sale_unit_mode = #{saleUnit},
+                box_qty = CASE WHEN #{saleUnit} = 'CASE' THEN #{casePackQty} ELSE 1 END,
+                case_pack_qty = #{casePackQty},
+            </if>
+            <if test="status != null"><include refid="listingStateChanges"/></if>
+            version = version + 1, updated_by = #{staffId}
+        WHERE sale_product_no = #{saleProductNo} AND version = #{version}
+          AND channel_code = 'MINI_PROGRAM' AND deleted = 0
+    </update>
     <update id="updateStatus">
         UPDATE catalog_listing
         SET <include refid="listingStateChanges"/>
@@ -265,14 +304,15 @@
         FROM catalog_category
         WHERE deleted = 0
         <if test="enabledOnly">
-            AND enabled = 1
+            AND enabled = 1 AND status = 'ENABLED'
         </if>
         ORDER BY sort_order, id
     </select>
     <select id="publishedCategories" resultType="com.rigour.mall.catalog.api.dto.Category">
         SELECT c.code AS category_code, c.name AS category_name, c.sort_order
         FROM catalog_category c
-        WHERE c.deleted = 0 AND c.enabled = 1 AND EXISTS (
+        <include refid="categoryAncestors"/>
+        WHERE c.deleted = 0 AND c.status = 'ENABLED' AND c.published = 1 AND EXISTS (
             SELECT 1
             FROM catalog_spu p
             JOIN catalog_sku s ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
@@ -284,6 +324,7 @@
     <select id="publishedProducts" resultType="com.rigour.mall.catalog.internal.model.ListingRow">
         SELECT <include refid="listingColumns"/>
         <include refid="listingTables"/>
+        <include refid="categoryAncestors"/>
         <include refid="publicSearchFilters"/>
         ORDER BY
         <if test="search.sort != null and search.sort.name() == 'PRICE_ASC'">
@@ -295,11 +336,13 @@
     <select id="countPublishedProducts" resultType="long">
         SELECT COUNT(*)
         <include refid="listingTables"/>
+        <include refid="categoryAncestors"/>
         <include refid="publicSearchFilters"/>
     </select>
     <select id="publishedProduct" resultType="com.rigour.mall.catalog.internal.model.ListingRow">
         SELECT <include refid="listingColumns"/>
         <include refid="listingTables"/>
+        <include refid="categoryAncestors"/>
         WHERE <include refid="listingNumber"/> AND <include refid="publicListing"/>
     </select>
     <insert id="claimRequest">

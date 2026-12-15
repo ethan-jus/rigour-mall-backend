@@ -3,6 +3,8 @@ package com.rigour.mall.usecase.catalog;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rigour.mall.catalog.api.enums.ListingStatus;
+import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.foundation.BizException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -19,22 +21,45 @@ class ListingCsvTest {
         for (Charset charset : new Charset[] {StandardCharsets.UTF_8, Charset.forName("GBK"), Charset.forName("GB18030")}) {
             var rows = ListingCsv.read(input.getBytes(charset));
             assertThat(rows).hasSize(2);
-            assertThat(rows.getFirst()).isEqualTo(new ListingWorkbookRow(4, null, "竞技台呢,\"赛事版\"", null));
+            assertThat(rows.getFirst().rowNumber()).isEqualTo(4);
+            assertThat(rows.getFirst().productReference()).isEqualTo("竞技台呢,\"赛事版\"");
+            assertThat(rows.getFirst().patch().saleUnitMode()).isNull();
+            assertThat(rows.getFirst().patch().status()).isEqualTo(ListingStatus.PENDING);
+            assertThat(rows.getFirst().patch().published()).isFalse();
             assertThat(rows.getLast().rowNumber()).isEqualTo(5);
-            assertThat(rows.getLast().error()).contains("补齐图片和描述");
+            assertThat(rows.getLast().patch().status()).isEqualTo(ListingStatus.ON_SALE);
+            assertThat(rows.getLast().patch().published()).isTrue();
         }
     }
 
     @Test
-    void rejectsFormulaCellsExtraDataAndPublishRequestsPerRow() {
+    void rejectsFormulaCellsExtraDataAndInconsistentStatusPerRow() {
         String input = HEADER + "台呢, =1+1\n+123\n@SKU\n-123\n球杆,,,,,,,,,,多余数据\n"
                 + "巧克粉,,,,,,,,待发布,是\n TIP-125M ";
         var rows = ListingCsv.read(input.getBytes(StandardCharsets.UTF_8));
         assertThat(rows).hasSize(7);
         assertThat(rows.subList(0, 4)).allSatisfy(row -> assertThat(row.error()).contains("不能使用公式"));
         assertThat(rows.get(4).error()).contains("模板以外");
-        assertThat(rows.get(5).error()).contains("补齐图片和描述");
+        assertThat(rows.get(5).error()).contains("商品状态与发布状态不一致");
         assertThat(rows.getLast().productReference()).isEqualTo("TIP-125M");
+    }
+
+    @Test
+    void distinguishesMissingFieldsFromExplicitUnitAndPublicationChanges() {
+        var retained = ListingWorkbook.patch("TIP", "盒", "", "");
+        assertThat(retained.saleUnitMode()).isNull();
+        assertThat(retained.targetStatus(ListingStatus.ON_SALE)).isEqualTo(ListingStatus.ON_SALE);
+        var unpublish = ListingWorkbook.patch("TIP", "整箱", "", "否");
+        assertThat(unpublish.saleUnitMode()).isEqualTo(SaleUnitMode.CASE);
+        assertThat(unpublish.targetStatus(ListingStatus.ON_SALE)).isEqualTo(ListingStatus.PENDING);
+        assertThat(unpublish.targetStatus(ListingStatus.OFF_SHELF)).isEqualTo(ListingStatus.OFF_SHELF);
+        var publish = ListingWorkbook.patch("TIP", "单个", "", "已发布");
+        assertThat(publish.saleUnitMode()).isEqualTo(SaleUnitMode.SINGLE);
+        assertThat(publish.targetStatus(ListingStatus.PENDING)).isEqualTo(ListingStatus.ON_SALE);
+        assertThatThrownBy(() -> ListingWorkbook.patch("TIP", "", "在售", "FALSE"))
+                .isInstanceOf(BizException.class).hasMessageContaining("不一致");
+        assertThatThrownBy(() -> ListingWorkbook.patch("TIP", "", "停售", "TRUE"))
+                .isInstanceOf(BizException.class).hasMessageContaining("不一致");
     }
 
     @Test

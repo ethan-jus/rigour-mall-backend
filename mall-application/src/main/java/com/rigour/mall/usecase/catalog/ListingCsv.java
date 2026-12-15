@@ -13,7 +13,7 @@ import java.util.List;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVRecord;
 
-/** 按在售商品十列模板解析 CSV，只提取主档匹配条件，不从文件修改价格、供应商或库存。 */
+/** 按在售商品十列模板解析 CSV，只提取主档匹配条件、售卖方式和状态，保护价格、供应商及库存。 */
 final class ListingCsv {
     private ListingCsv() {}
 
@@ -41,8 +41,8 @@ final class ListingCsv {
                 int number = Math.toIntExact(row.getRecordNumber());
                 try {
                     validateCells(row);
-                    String reference = ListingWorkbook.productReference(cell(row, 0), cell(row, 8), cell(row, 9));
-                    rows.add(new ListingWorkbookRow(number, null, reference, null));
+                    var patch = ListingWorkbook.patch(cell(row, 0), cell(row, 4), cell(row, 8), cell(row, 9));
+                    rows.add(new ListingWorkbookRow(number, null, patch, null));
                 } catch (BizException invalidRow) {
                     rows.add(new ListingWorkbookRow(number, null, null, invalidRow.getMessage()));
                 }

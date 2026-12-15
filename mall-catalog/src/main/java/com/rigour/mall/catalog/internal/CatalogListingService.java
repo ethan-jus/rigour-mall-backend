@@ -8,6 +8,7 @@ import com.rigour.mall.catalog.api.dto.Filters;
 import com.rigour.mall.catalog.api.dto.Image;
 import com.rigour.mall.catalog.api.dto.Listing;
 import com.rigour.mall.catalog.api.dto.ListingImportDraft;
+import com.rigour.mall.catalog.api.dto.ListingImportPatch;
 import com.rigour.mall.catalog.api.dto.ListingImportSkuResolution;
 import com.rigour.mall.catalog.api.dto.ListingPage;
 import com.rigour.mall.catalog.api.dto.Mutation;
@@ -114,7 +115,7 @@ class CatalogListingService implements ListingCatalog {
             return saved(request);
         }
 
-        SkuRow sku = requireSku(edit.productCode(), edit.skuCode());
+        SkuRow sku = requireSku(edit.productCode(), edit.skuCode(), target == ListingStatus.ON_SALE);
         ListingRow row = createListing(staffId, edit, sku, target, sequences.reserveListings(staffId, 1));
         complete(staffId, "CREATE", requestKey, row);
         return new Mutation<>(new Saved(row.saleProductNo(), row.version()), false);
@@ -162,7 +163,10 @@ class CatalogListingService implements ListingCatalog {
         if (edit.imageFileKeys().isEmpty()) {
             validateEmptyImages(row, target, !currentImageKeys.isEmpty());
         }
-        edit.imageFileKeys().stream().filter(key -> !currentImageKeys.contains(key)).forEach(verifyNewImageKey);
+        // 编辑并发布也要复核原图。普通编辑保留既有图片时不依赖上传服务。
+        edit.imageFileKeys().stream()
+                .filter(key -> target == ListingStatus.ON_SALE || !currentImageKeys.contains(key))
+                .forEach(verifyNewImageKey);
         row = updateListing(staffId, row, edit, target);
         complete(staffId, "UPDATE", requestKey, row);
         return new Mutation<>(new Saved(row.saleProductNo(), row.version()), false);
@@ -302,9 +306,10 @@ class CatalogListingService implements ListingCatalog {
         if (target == ListingStatus.ON_SALE && !publishAllowed) {
             throw BizException.forbidden("缺少直接发布货架的权限");
         }
-        SkuRow sku = mapper.lockAvailableSku(null, edit.skuCode());
+        SkuRow sku = mapper.lockAvailableSku(null, edit.skuCode(), target == ListingStatus.ON_SALE);
         if (sku == null) {
-            throw BizException.badRequest("SKU 编码未匹配到启用的商品规格");
+            throw BizException.badRequest(target == ListingStatus.ON_SALE
+                    ? "请确认商品规格已启用，所属品类及上级品类均已发布" : "SKU 编码未匹配到启用的商品规格");
         }
         createListing(staffId, edit, sku, target, listingNumber);
         return ListingImportRowAction.CREATED;
@@ -319,25 +324,58 @@ class CatalogListingService implements ListingCatalog {
         for (var row : mapper.importSkuCodes(productReferences)) {
             String reference = productReferences.get(row.inputOrdinal() - 1);
             boolean ambiguous = !row.exactSkuCode() && row.candidateCount() > 1;
-            result.put(reference, new ListingImportSkuResolution(ambiguous ? null : row.skuCode(), ambiguous));
+            result.put(reference, new ListingImportSkuResolution(ambiguous ? null : row.skuCode(), ambiguous,
+                    row.saleProductNo(), row.version()));
         }
         return Map.copyOf(result);
     }
 
     @Override
     @Transactional(propagation = Propagation.NESTED)
-    public ListingImportRowAction importPrototypeRow(long staffId, String skuCode, long listingNumber) {
-        if (mapper.listingBySku(skuCode) != null) {
+    public ListingImportRowAction importPrototypeRow(long staffId, ListingImportSkuResolution match,
+                                                      ListingImportPatch patch, Actions actions, long listingNumber) {
+        if (match.saleProductNo() == null) {
+            // 十列模板不提供图文，新建只生成待发布草稿。并发首次新增由渠道和 SKU 的唯一约束拦截。
+            if (patch.targetStatus(ListingStatus.PENDING) != ListingStatus.PENDING) {
+                throw BizException.badRequest("新增货架只能待发布，导入后补齐图片和描述再发布");
+            }
+            SkuRow sku = mapper.lockAvailableSku(null, match.skuCode(), false);
+            if (sku == null) {
+                throw BizException.badRequest("商品规格已停用，请核对 SKU 编码后重试");
+            }
+            SaleUnitMode mode = patch.saleUnitMode() == null ? SaleUnitMode.SINGLE : patch.saleUnitMode();
+            int boxQty = mode == SaleUnitMode.CASE ? Math.max(1, sku.defaultPackQty()) : 1;
+            var draft = new Edit(sku.productCode(), sku.skuCode(), mode, boxQty, null,
+                    ListingStatus.PENDING, "", List.of());
+            createListing(staffId, draft, sku, ListingStatus.PENDING, listingNumber);
+            return ListingImportRowAction.CREATED;
+        }
+        if (!actions.edit()) {
+            throw BizException.forbidden("缺少编辑在售商品权限");
+        }
+        // 十列没有客户端版本。以批量解析时读到的业务编号和版本为准，拒绝期间的编辑、删除和同 SKU 重建。
+        ListingRow row = requireVersion(match.saleProductNo(), match.version());
+        if (!match.skuCode().equals(row.skuCode())) {
+            throw changed();
+        }
+        ListingStatus target = patch.targetStatus(row.status());
+        boolean changeStatus = target != row.status();
+        boolean changeUnit = patch.saleUnitMode() != null && patch.saleUnitMode() != row.saleUnitMode();
+        if (!changeStatus && !changeUnit) {
             return ListingImportRowAction.SKIPPED;
         }
-        SkuRow sku = mapper.lockAvailableSku(null, skuCode);
-        if (sku == null) {
-            throw BizException.badRequest("商品规格已停用，请核对 SKU 编码后重试");
+        if (changeStatus) {
+            if (!actions.changeStatus()) {
+                throw BizException.forbidden("缺少变更在售商品状态的权限");
+            }
+            checkTransition(row, target, false);
         }
-        var draft = new Edit(sku.productCode(), sku.skuCode(), SaleUnitMode.SINGLE, 1, null,
-                ListingStatus.PENDING, "", List.of());
-        createListing(staffId, draft, sku, ListingStatus.PENDING, listingNumber);
-        return ListingImportRowAction.CREATED;
+        // 不替换图集、描述或主档。切换售卖方式只调整换算量，实际箱规始终沿用当前货架。
+        if (mapper.updateImportedFields(row.saleProductNo(), row.version(), changeUnit ? patch.saleUnitMode() : null,
+                row.casePackQty(), changeStatus ? target : null, staffId) != 1) {
+            throw changed();
+        }
+        return ListingImportRowAction.UPDATED;
     }
 
     @Override
@@ -396,22 +434,27 @@ class CatalogListingService implements ListingCatalog {
             throw BizException.stateConflict("只有在售商品可以取消发布或停售");
         }
         if (target == ListingStatus.ON_SALE) {
-            requireSku(row.productCode(), row.skuCode());
-            // 编辑已校验新图集，状态按钮只校验当前已保存图集。
-            if (!replacingImages && (clean(row.description()) == null
-                    || mapper.images(List.of(row.saleProductNo())).isEmpty())) {
-                throw BizException.stateConflict("发布前请填写商品描述并维护至少一张在售商品图片");
+            requireSku(row.productCode(), row.skuCode(), true);
+            // 状态按钮和十列导入共用此路径。编辑发布则校验本次提交的最终图集，允许移除过期旧图。
+            if (!replacingImages) {
+                var images = mapper.images(List.of(row.saleProductNo()));
+                if (clean(row.description()) == null || images.isEmpty()) {
+                    throw BizException.stateConflict("发布前请填写商品描述并维护至少一张在售商品图片");
+                }
+                images.forEach(image -> imageUrls.requirePublicImageReference(image.fileKey()));
             }
         }
     }
 
-    private SkuRow requireSku(String productCode, String skuCode) {
+    private SkuRow requireSku(String productCode, String skuCode, boolean requirePublished) {
         if (productCode == null || skuCode == null) {
             throw BizException.badRequest("请选择商品及其 SKU");
         }
-        SkuRow sku = mapper.lockAvailableSku(productCode, skuCode);
+        SkuRow sku = mapper.lockAvailableSku(productCode, skuCode, requirePublished);
         if (sku == null) {
-            throw BizException.stateConflict("商品、品类或 SKU 已停用，或所选规格不属于该商品");
+            throw BizException.stateConflict(requirePublished
+                    ? "请确认商品和规格匹配且已启用，所属品类及上级品类均已发布"
+                    : "商品、品类或 SKU 已停用，或所选规格不属于该商品");
         }
         return sku;
     }

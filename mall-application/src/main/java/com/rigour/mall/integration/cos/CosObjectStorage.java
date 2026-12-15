@@ -20,6 +20,7 @@ public interface CosObjectStorage extends PublicImageUrls {
      *
      * @param objectKey 货架提交的相对对象键
      */
+    @Override
     void requirePublicImageReference(String objectKey);
 
     /**

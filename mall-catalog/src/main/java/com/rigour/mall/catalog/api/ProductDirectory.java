@@ -1,5 +1,6 @@
 package com.rigour.mall.catalog.api;
 
+import com.rigour.mall.catalog.api.dto.SaleableProductRow;
 import com.rigour.mall.foundation.PageResponse;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -132,6 +133,9 @@ public interface ProductDirectory {
     ProductSummary summary();
 
     List<SimpleProductOption> simpleOptions();
+
+    /** 供已获全局新增权限的管理端选品。不分页，无匹配时返回空列表，查询失败向上抛出。 */
+    List<SaleableProductRow> saleableOptions();
 
     ProductDetail get(long id);
 

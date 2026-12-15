@@ -6,6 +6,7 @@ import com.rigour.mall.catalog.api.dto.Edit;
 import com.rigour.mall.catalog.api.dto.Filters;
 import com.rigour.mall.catalog.api.dto.Listing;
 import com.rigour.mall.catalog.api.dto.ListingImportDraft;
+import com.rigour.mall.catalog.api.dto.ListingImportPatch;
 import com.rigour.mall.catalog.api.dto.ListingImportSkuResolution;
 import com.rigour.mall.catalog.api.dto.ListingPage;
 import com.rigour.mall.catalog.api.dto.Mutation;
@@ -75,8 +76,9 @@ public interface ListingCatalog {
     /** 批量解析准确 SKU 编码或商品主档名称，无有效候选的输入不返回。 */
     Map<String, ListingImportSkuResolution> resolveImportSkus(List<String> productReferences);
 
-    /** 使用十列表格登记无图文的待发布草稿，已有货架直接跳过。 */
-    ListingImportRowAction importPrototypeRow(long staffId, String skuCode, long listingNumber);
+    /** 十列模板按匹配快照新增草稿或覆盖已有货架。状态越权、发布条件不满足或版本冲突只回滚本行。 */
+    ListingImportRowAction importPrototypeRow(long staffId, ListingImportSkuResolution match, ListingImportPatch patch,
+                                              Actions actions, long listingNumber);
 
     /** 从有效商品、品类及 SKU 查找货架或促销候选。促销场景允许选择已经绑定货架的 SKU。 */
     PageResponse<SkuOption> skuOptions(

@@ -17,15 +17,14 @@
                 WHERE image.sale_product_no = l.sale_product_no AND image.deleted = 0
                 ORDER BY image.sort_order, image.id LIMIT 1) AS cover_file_key
         <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.listingTables"/>
-        WHERE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.liveChannel"/>
-          AND l.status = 'ON_SALE'
-          AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
+        WHERE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.publicListing"/>
           AND s.sale_uom IN ('PIECE', 'BOX')
           AND s.pieces_per_box &gt; 0 AND s.min_sale_qty &gt; 0 AND s.base_price &gt;= 0
           AND l.sale_product_no IN
         <foreach collection="offerIds" item="offerId" open="(" separator="," close=")">#{offerId}</foreach>
         ORDER BY l.id
-        <if test="lock">FOR SHARE OF l, s, p, c</if>
+        <if test="lock">FOR SHARE OF l, s, p, c, cp, cg</if>
     </select>
 
     <!-- 先取得规则，再批量取其规格，和管理端先操作规则主体、再更新明细的顺序一致。 -->
@@ -59,12 +58,13 @@
         JOIN catalog_sku s ON s.sku_code = i.sku_code
         JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
         JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
         WHERE i.deleted = 0
-          AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
+          AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.visibleCatalogSku"/>
           AND i.rule_no IN
         <foreach collection="ruleNos" item="ruleNo" open="(" separator="," close=")">#{ruleNo}</foreach>
         ORDER BY i.rule_no, i.item_role, i.id
-        <if test="lock">FOR SHARE OF i, s, p, c</if>
+        <if test="lock">FOR SHARE OF i, s, p, c, cp, cg</if>
     </select>
 
     <!-- 显式空地区列表为全国；地区限制取收货地址省码，未知时仅命中全国。 -->

@@ -153,7 +153,7 @@ class MiniCreditCheckoutWorkflowTest {
 
         jdbc.update("UPDATE credit_account SET used_amount=10.00 WHERE id=39752");
         var created = post(201, ORDERS, submission, token, ORDER_KEY);
-        assertThat(created.get("displayStatus").asString()).isEqualTo("PENDING_AUTHORIZATION");
+        assertThat(created.get("displayStatus").isNull()).isTrue();
         assertThat(created.get("paymentStatus").asString()).isEqualTo("UNPAID");
         assertThat(created.get("settlementAuthorizationStatus").asString()).isEqualTo("PENDING");
         assertThat(created.get("nextAction").asString()).isEqualTo("SIGN_CONTRACT");
@@ -283,7 +283,10 @@ class MiniCreditCheckoutWorkflowTest {
                     (id,club_id,receiver_name,receiver_phone,province_code,city_code,district_code,detail_address)
                 VALUES (39713,39710,'测试收货人','13800000063','410000','410300','410311','俱乐部测试地址')
                 """);
-        jdbc.update("INSERT INTO catalog_category (id,code,name) VALUES (39720,'QA-CREDIT-CAT','测试台球耗材')");
+        jdbc.update("""
+                INSERT INTO catalog_category (id, code, name, status, published)
+                VALUES (39720, 'QA-CREDIT-CAT', '测试台球耗材', 'ENABLED', 1)
+                """);
         jdbc.update("""
                 INSERT INTO catalog_spu (id,code,name,category_code,master_status)
                 VALUES (39721,'QA-CREDIT-SPU','测试止滑巧粉','QA-CREDIT-CAT','ACTIVE')

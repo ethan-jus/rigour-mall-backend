@@ -18,6 +18,8 @@ import com.rigour.mall.web.admin.catalog.dto.CatalogSkuOptionResponse;
 import com.rigour.mall.web.admin.catalog.dto.CategoryOption;
 import com.rigour.mall.web.admin.catalog.dto.CategoryOptions;
 import com.rigour.mall.web.admin.catalog.dto.ListingSupplierOptions;
+import com.rigour.mall.web.admin.catalog.dto.SaleableProductResponse;
+import com.rigour.mall.web.admin.catalog.dto.SaleableSkuResponse;
 import com.rigour.mall.web.admin.promotions.dto.PromotionPageResponse;
 import com.rigour.mall.web.admin.promotions.dto.PromotionRuleResponse;
 import com.rigour.mall.web.admin.promotions.dto.PromotionSavedResponse;
@@ -131,7 +133,18 @@ class CatalogResponseLog implements ResponseBodyAdvice<Object> {
             details.put("sizeBytes", totalSize);
             return;
         }
-        // 分页结果只记录少量业务编号样本，避免大页响应产生大段日志。
+        if (!items.isEmpty() && items.getFirst() instanceof SaleableProductResponse) {
+            int skuCount = 0;
+            long listedCount = 0;
+            for (Object item : items) {
+                var skus = ((SaleableProductResponse) item).skus();
+                skuCount += skus.size();
+                listedCount += skus.stream().filter(SaleableSkuResponse::alreadyListed).count();
+            }
+            details.put("skuCount", skuCount);
+            details.put("alreadyListedCount", listedCount);
+        }
+        // 只记录少量业务编号样本，避免大列表产生大段日志。
         if (!items.isEmpty()) {
             details.put("itemSamples", items.stream().limit(MAX_ITEM_SAMPLES).map(CatalogResponseLog::identifiers)
                     .filter(item -> !item.isEmpty()).toList());
@@ -153,6 +166,8 @@ class CatalogResponseLog implements ResponseBodyAdvice<Object> {
                 String skuCode = data.offers().isEmpty() ? null : data.offers().getFirst().skuCode();
                 listingCodes(details, data.saleProductNo(), data.productCode(), skuCode);
             }
+            case SaleableProductResponse data -> listingCodes(details, null, data.productCode(),
+                    data.skus().isEmpty() ? null : data.skus().getFirst().skuCode());
             case SkuOption data -> listingCodes(details, null, data.productCode(), data.skuCode());
             case CatalogSkuOptionResponse data -> details.putAll(identifiers(data.sku()));
             case Category data -> CatalogRequestLogFilter.putBusinessCode(details, "categoryCode", data.categoryCode());

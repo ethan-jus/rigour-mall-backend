@@ -3,7 +3,7 @@ package com.rigour.mall.web.admin.trade;
 import com.rigour.mall.config.OrderRequestLogFilter;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.trade.api.OrderCollectionGroup;
-import com.rigour.mall.trade.api.OrderDisplayStatus;
+import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderSettlementMode;
@@ -75,7 +75,7 @@ class AdminTradeOrderOperationsController {
     void export(@RequestAttribute Actor actor, @RequestParam(required = false) String orderNo,
                 @RequestParam(required = false) String keyword,
                 @RequestParam(required = false) OrderSettlementMode settlementMode,
-                @RequestParam(required = false) OrderDisplayStatus displayStatus,
+                @RequestParam(required = false) OrderFulfillmentStatus displayStatus,
                 @RequestParam(required = false) OrderPaymentStatus paymentStatus,
                 @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate orderDate,
                 @RequestParam(required = false) OrderPaymentStage paymentStage,

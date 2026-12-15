@@ -7,21 +7,14 @@
     <sql id="closed">
         o.status IN ('CANCELLED','CLOSED')
     </sql>
+    <!-- PENDING_SIGN 是交易域的待签约，只有出库后的 SHIPPED 才是履约字典的待签收。 -->
     <sql id="displayStatus">
         CASE o.status
-            WHEN 'PENDING_PAY' THEN 'PENDING_PAYMENT'
-            WHEN 'PENDING_SIGN' THEN 'PENDING_AUTHORIZATION'
             WHEN 'TO_SHIP' THEN 'PENDING_OUTBOUND'
             WHEN 'PARTIAL_SHIPPED' THEN 'PARTIAL_OUTBOUND'
             WHEN 'SHIPPED' THEN 'PENDING_SIGN'
-            WHEN 'CANCELLED' THEN 'CANCELED'
-            ELSE o.status
+            WHEN 'COMPLETED' THEN 'COMPLETED'
         END
-    </sql>
-    <sql id="paymentStatus">
-        CASE WHEN o.pay_mode = 'CASH' AND <include refid="released"/> THEN 'PAID'
-             WHEN <include refid="closed"/> THEN 'CANCELED'
-             ELSE 'UNPAID' END
     </sql>
     <sql id="paymentStage">
         CASE WHEN <include refid="closed"/> THEN NULL
@@ -30,8 +23,7 @@
     </sql>
     <sql id="headColumns">
         o.id, o.order_no, o.user_no, o.club_code, o.order_type, o.pay_mode AS settlement_mode,
-        <include refid="displayStatus"/> AS display_status,
-        <include refid="paymentStatus"/> AS payment_status,
+        o.status AS workflow_status, <include refid="displayStatus"/> AS display_status,
         <include refid="paymentStage"/> AS payment_stage,
         o.goods_amount, o.discount_amount, o.payable_amount,
         p.discount_rate, p.source_type AS discount_version_source,
@@ -55,6 +47,7 @@
             </if>
             <if test="filters.settlementMode != null">AND o.pay_mode = #{filters.settlementMode}</if>
             <if test="filters.displayStatus != null">AND <include refid="displayStatus"/> = #{filters.displayStatus}</if>
+            <if test="filters.collectionGroup != null">AND o.pay_mode = 'CREDIT'</if>
             <if test="filters.paymentStage != null">AND <include refid="paymentStage"/> = #{filters.paymentStage}</if>
             <if test="filters.from != null">AND o.created_at &gt;= #{filters.from}</if>
             <if test="filters.until != null">AND o.created_at &lt; #{filters.until}</if>
@@ -72,33 +65,19 @@
         <include refid="orderLink"/>
         WHERE o.id = #{orderId} AND o.deleted = 0 AND d.deleted = 0
     </sql>
-    <select id="page" resultType="com.rigour.mall.trade.api.OrderHead">
+    <!-- 仅加载授权批次的订单。跨模块财务筛选在应用层完成。 -->
+    <select id="heads" resultType="com.rigour.mall.trade.api.OrderHead">
         SELECT <include refid="headColumns"/>
         FROM trade_order o
         <include refid="priceAndAddress"/>
-        <where><include refid="filterConditions"/></where>
+        WHERE o.deleted = 0 AND o.order_no IN
+        <foreach collection="orderNos" item="no" open="(" close=")" separator=",">#{no}</foreach>
         ORDER BY o.created_at DESC, o.id DESC
-        LIMIT #{size} OFFSET #{offset}
     </select>
-    <select id="stats" resultType="com.rigour.mall.trade.api.OrderReadStats">
-        SELECT COUNT(*) AS order_count, COALESCE(SUM(o.payable_amount), 0) AS total_payable_amount,
-               COUNT(CASE WHEN (<include refid="paymentStage"/>) = 'WAITING' THEN 1 END) AS pending_payment_order_count,
-               COUNT(CASE WHEN (<include refid="paymentStage"/>) = 'RELEASED' THEN 1 END) AS paid_order_count,
-               COUNT(CASE WHEN o.pay_mode = 'CASH' AND (<include refid="paymentStage"/>) = 'WAITING' THEN 1 END)
-                   AS waiting_cash_order_count,
-               COUNT(CASE WHEN o.pay_mode = 'CREDIT' AND (<include refid="paymentStage"/>) = 'WAITING' THEN 1 END)
-                   AS waiting_credit_order_count,
-               COUNT(CASE WHEN o.pay_mode = 'CASH' AND (<include refid="paymentStage"/>) = 'RELEASED' THEN 1 END)
-                   AS released_cash_order_count,
-               COUNT(CASE WHEN o.pay_mode = 'CREDIT' AND (<include refid="paymentStage"/>) = 'RELEASED' THEN 1 END)
-                   AS released_credit_order_count
+    <select id="paymentCandidates" resultType="com.rigour.mall.trade.api.OrderPaymentCandidate">
+        SELECT o.id, o.order_no, o.pay_mode AS settlement_mode, o.payable_amount,
+               <include refid="paymentStage"/> AS payment_stage, o.paid_at, o.created_at
         FROM trade_order o
-        <where><include refid="filterConditions"/></where>
-    </select>
-    <select id="scan" resultType="com.rigour.mall.trade.api.OrderHead">
-        SELECT <include refid="headColumns"/>
-        FROM trade_order o
-        <include refid="priceAndAddress"/>
         <where>
             <include refid="filterConditions"/>
             <if test="before != null">

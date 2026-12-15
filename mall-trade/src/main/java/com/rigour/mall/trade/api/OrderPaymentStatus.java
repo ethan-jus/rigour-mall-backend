@@ -2,10 +2,10 @@ package com.rigour.mall.trade.api;
 
 /** 订单结算支付状态。 */
 public enum OrderPaymentStatus {
-    /** 未支付或待放行。 */
+    /** 现金待支付或账期未结清。 */
     UNPAID,
-    /** 已支付或已按账期放行。 */
+    /** 现金已支付或账期已结清。 */
     PAID,
-    /** 未完成支付即取消或关闭。 */
+    /** 交易已取消或未收款即关闭。 */
     CANCELED
 }

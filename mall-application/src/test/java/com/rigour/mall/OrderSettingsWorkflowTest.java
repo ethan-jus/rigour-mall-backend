@@ -11,6 +11,15 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
     private static final String SETTINGS = "credit/account-rules";
     private static final String TEMPLATES = "contract/templates";
 
+    private static Map<String, Object> boundarySettings(int days, int length, Object ruleB) {
+        var tiers = List.of(
+                Map.of("name", "正".repeat(length), "min", 20, "max", days, "color", "#2F80ED"),
+                Map.of("name", "关注", "min", 8, "max", 20, "color", "#E9B23C"),
+                Map.of("name", "预警", "min", 0, "max", 8, "color", "#E8664C"));
+        return Map.of("version", 1, "cashDiscount", 8, "accountLimit", 50000, "remindDays", 7,
+                "rules", List.of(Map.of("code", "A", "days", days, "tiers", tiers), ruleB));
+    }
+
     @Test
     void updatesBothRulesInOneTransactionAndNeverOverwritesAnOlderContract() throws Exception {
         var client = new Browser();
@@ -23,9 +32,14 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var invalid = Map.of("version", 1, "cashDiscount", 8, "accountLimit", 50000, "remindDays", 7,
                 "rules", List.of(settings.at("/rules/0"), settings.at("/rules/0")));
         client.write("PUT", SETTINGS, invalid, 400);
-        var update = Map.of("version", 1, "cashDiscount", 8, "accountLimit", 50000, "remindDays", 7,
-                "rules", settings.get("rules"));
+        var ruleB = settings.at("/rules/1");
+        client.write("PUT", SETTINGS, boundarySettings(365, 41, ruleB), 400);
+        client.write("PUT", SETTINGS, boundarySettings(366, 40, ruleB), 400);
+        assertThat(client.read(SETTINGS)).isEqualTo(settings);
+        var update = boundarySettings(365, 40, ruleB);
         var saved = client.write("PUT", SETTINGS, update, 200);
+        assertThat(saved.at("/rules/0/days").asInt()).isEqualTo(365);
+        assertThat(saved.at("/rules/0/tiers/0/name").asString()).isEqualTo("正".repeat(40));
         assertThat(saved.get("remindDays").asInt()).isEqualTo(7);
         assertThat(saved.get("version").asInt()).isEqualTo(2);
         client.write("PUT", SETTINGS, update, 409);
