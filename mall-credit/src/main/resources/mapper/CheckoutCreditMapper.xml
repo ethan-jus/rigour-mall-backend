@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.credit.internal.CheckoutCreditMapper">
+    <select id="conditions" resultType="com.rigour.mall.credit.api.CreditConditions">
+        SELECT a.id AS account_id, t.term_code, t.term_name, t.credit_days AS days, t.version AS term_version,
+               t.contract_template_code AS template_code,
+               GREATEST(0.00, a.credit_limit - a.used_amount - a.frozen_amount) AS available_amount
+        FROM credit_account a
+        JOIN credit_payment_term_option t ON t.term_code = #{termCode}
+        WHERE a.club_id = #{clubId} AND a.status = 'ACTIVE'
+          AND t.enabled = 1 AND t.credit_days &gt; 0
+          AND t.contract_template_code IS NOT NULL AND TRIM(t.contract_template_code) &lt;&gt; ''
+        <if test="lock">
+            FOR SHARE OF t
+            FOR UPDATE OF a
+        </if>
+    </select>
+
+    <update id="reserve">
+        UPDATE credit_account
+        SET used_amount = used_amount + #{amount}, version = version + 1
+        WHERE id = #{accountId} AND status = 'ACTIVE'
+          AND credit_limit - used_amount - frozen_amount &gt;= #{amount}
+    </update>
+
+    <insert id="insertMovement">
+        INSERT INTO credit_movement (id, account_id, order_id, biz_type, biz_no, delta_amount, after_used_amount)
+        SELECT #{id}, id, #{orderId}, 'RESERVE', #{orderNo}, #{amount}, used_amount
+        FROM credit_account
+        WHERE id = #{accountId}
+    </insert>
+</mapper>

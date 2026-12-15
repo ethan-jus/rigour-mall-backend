@@ -36,7 +36,7 @@
         o.goods_amount, o.discount_amount, o.payable_amount,
         p.discount_rate, p.source_type AS discount_version_source,
         o.version, o.created_at, o.paid_at, o.completed_at, o.cancelled_at AS closed_at, o.pay_expire_at,
-        o.buyer_remark, o.cancel_reason
+        o.buyer_remark, o.cancel_reason, o.buyer_phone_snapshot, o.freight_amount
     </sql>
     <sql id="filterConditions">
             <if test="filters.keyword != null">
@@ -106,10 +106,12 @@
     </select>
     <select id="lines" resultType="com.rigour.mall.trade.api.OrderReadLine">
         SELECT order_id, id, spu_id AS product_id, sku_id, spu_name_snapshot AS product_name, sku_spec_snapshot AS sku_spec,
-               ordered_qty AS quantity, shipped_qty, accepted_qty, unit_price, line_payable_amount AS subtotal, 'SALE' AS item_kind
+               ordered_qty AS quantity, shipped_qty, accepted_qty, unit_price, line_payable_amount AS subtotal, 'SALE' AS item_kind,
+               product_code, sku_code, cover_file_key_snapshot AS cover_file_key, line_discount_amount
         FROM trade_order_item WHERE order_id = #{orderId}
         UNION ALL
-        SELECT order_id, id, NULL, gift_sku_id, gift_name_snapshot, NULL, planned_qty, delivered_qty, 0, 0, 0, 'GIFT'
+        SELECT order_id, id, NULL, gift_sku_id, gift_name_snapshot, NULL, planned_qty, delivered_qty, 0, 0, 0, 'GIFT',
+               NULL, sku_code, NULL, NULL
         FROM trade_order_gift WHERE order_id = #{orderId}
         ORDER BY item_kind DESC, id
     </select>

@@ -18,19 +18,23 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/** 后台订单查询记录经过范围约束的入参和结果摘要，避免输出个人资料或签名地址。 */
+/** 记录后台查询和小程序成交的经过范围约束的入参和结果摘要，避免输出个人资料或签名地址。 */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 21)
 public class OrderRequestLogFilter extends OncePerRequestFilter {
     static final String TRACE_KEY = "orderTraceId";
     private static final String RESULT = OrderRequestLogFilter.class.getName() + ".result";
     private static final String BASE = "/api/admin/v1/trade/orders";
+    private static final String MINI = "/api/mini/v1/trade/orders";
     private static final Pattern BUSINESS_NUMBER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,31}");
     private static final Pattern QUERY_VALUE = Pattern.compile("[A-Z_0-9-]{1,24}");
     private static final Logger LOG = LoggerFactory.getLogger(OrderRequestLogFilter.class);
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
+        if ("POST".equals(request.getMethod())) {
+            return !MINI.equals(request.getServletPath()) && !(MINI + "/quote").equals(request.getServletPath());
+        }
         return !request.getMethod().equals("GET") || !(request.getServletPath().equals(BASE)
                 || request.getServletPath().startsWith(BASE + "/"));
     }
@@ -39,7 +43,12 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String traceId = UUID.randomUUID().toString();
-        String operation = request.getServletPath().equals(BASE) ? "订单列表" : "订单详情";
+        String operation = switch (request.getServletPath()) {
+            case MINI -> "提交订单";
+            case MINI + "/quote" -> "订单预结算";
+            case BASE -> "订单列表";
+            default -> "订单详情";
+        };
         long start = System.nanoTime();
         response.setHeader("X-Trace-Id", traceId);
         try (var ignored = MDC.putCloseable(TRACE_KEY, traceId)) {
@@ -62,6 +71,9 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     private static Map<String, Object> input(HttpServletRequest request) {
         var fields = new LinkedHashMap<String, Object>();
         String path = request.getServletPath();
+        if (path.startsWith(MINI)) {
+            return Map.of("提供请求号", request.getHeader("Idempotency-Key") != null);
+        }
         if (path.length() > BASE.length() + 1) {
             String number = path.substring(BASE.length() + 1);
             if (BUSINESS_NUMBER.matcher(number).matches()) {

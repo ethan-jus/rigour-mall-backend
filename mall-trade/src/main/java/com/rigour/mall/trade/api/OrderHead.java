@@ -27,6 +27,8 @@ import java.time.LocalDateTime;
  * @param closedAt 订单关闭时间，UTC。
  * @param payExpireAt 现金支付截止时间，UTC。
  * @param buyerRemark 买家原始留言。
+ * @param buyerPhoneSnapshot 下单手机号快照，历史无快照时为空。
+ * @param freightAmount 下单时的运费（元），历史无记录时为空。
  * @param cancelReason 订单取消或关闭原因。
  */
 public record OrderHead(
@@ -51,4 +53,6 @@ public record OrderHead(
         LocalDateTime closedAt,
         LocalDateTime payExpireAt,
         String buyerRemark,
-        String cancelReason) {}
+        String cancelReason,
+        String buyerPhoneSnapshot,
+        BigDecimal freightAmount) {}

@@ -3,6 +3,7 @@ package com.rigour.mall.config;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -16,8 +17,18 @@ public class RedisTokenService {
     private static final String ADMIN_KEY_PREFIX = "rigour:mall:auth:admin:token:";
     private static final String MINI_KEY_PREFIX = "rigour:mall:auth:mini:token:";
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Pattern MINI_TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
+    private static final Pattern MINI_SESSION = Pattern.compile("[1-9][0-9]{0,18}\\|[1-9][0-9]{0,18}");
 
     public record AdminTokenSession(String username, long credentialVersion) {}
+
+    /**
+     * 小程序 Redis 会话保存会员主键及签发时的会员版本。
+     *
+     * @param userId 会员主键
+     * @param userVersion 签发时读取的会员版本
+     */
+    public record MiniTokenSession(long userId, long userVersion) {}
 
     public record IssuedToken(String accessToken, String tokenType, long expiresInSeconds) {}
 
@@ -76,6 +87,27 @@ public class RedisTokenService {
 
     public String miniKeyPrefix() {
         return MINI_KEY_PREFIX;
+    }
+
+    /**
+     * 从独立小程序命名空间读取固定有效期的会话，保持原有效期。
+     */
+    public MiniTokenSession resolveMiniToken(String token) {
+        if (token == null || !MINI_TOKEN.matcher(token).matches()) {
+            return null;
+        }
+        String payload = redis.opsForValue().get(MINI_KEY_PREFIX + token);
+        if (payload == null || !MINI_SESSION.matcher(payload).matches()) {
+            return null;
+        }
+        int separator = payload.indexOf('|');
+        try {
+            return new MiniTokenSession(
+                    Long.parseLong(payload.substring(0, separator)),
+                    Long.parseLong(payload.substring(separator + 1)));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private String generateOpaqueToken() {

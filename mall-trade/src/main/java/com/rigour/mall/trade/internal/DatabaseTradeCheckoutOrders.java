@@ -1,0 +1,125 @@
+package com.rigour.mall.trade.internal;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.OrderSubmissionClaim;
+import com.rigour.mall.trade.api.OrderSubmissionDraft;
+import com.rigour.mall.trade.api.OrderSubmissionItem;
+import com.rigour.mall.trade.api.OrderSubmissionReceipt;
+import com.rigour.mall.trade.api.TradeCheckoutOrders;
+import com.rigour.mall.trade.api.TradePaymentPolicy;
+import com.rigour.mall.trade.internal.model.CheckoutOrderGiftRow;
+import com.rigour.mall.trade.internal.model.CheckoutOrderInsert;
+import com.rigour.mall.trade.internal.model.CheckoutOrderItemRow;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 在应用层已锁买家的事务中保存交易事实和快照。 */
+@Service
+class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
+    private static final TradePaymentPolicy DEFAULT_POLICY = new TradePaymentPolicy(null, 30);
+
+    private final TradeCheckoutOrderMapper mapper;
+    private final IdGenerator ids;
+
+    DatabaseTradeCheckoutOrders(TradeCheckoutOrderMapper mapper, IdGenerator ids) {
+        this.mapper = mapper;
+        this.ids = ids;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public OrderSubmissionClaim find(long buyerId, String requestKey) {
+        // 当前读在买家行锁之后执行，可见前一事务已提交的订单及第一版报价。
+        var saved = mapper.lockReplay(buyerId, requestKey);
+        if (saved == null) {
+            return null;
+        }
+        return new OrderSubmissionClaim(saved.requestHash(), new OrderSubmissionReceipt(saved.orderId(), saved.orderNo(),
+                1L, saved.pricingVersion(), saved.settlementMode(), saved.payableAmount(), saved.paymentDeadlineAt(),
+                saved.termCode()));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean hasUsedQuote(long buyerId, String quoteTokenHash) {
+        return mapper.lockOrderByQuote(buyerId, quoteTokenHash) != null;
+    }
+
+    @Override
+    public TradePaymentPolicy paymentPolicy(LocalDateTime now) {
+        var current = mapper.paymentPolicy(now);
+        return current == null ? DEFAULT_POLICY : current;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void bindApproval(long orderId, long buyerId, long clubId, String ownerPhone, String quoteTokenHash,
+                             String approvalTokenHash) {
+        if (mapper.bindApproval(orderId, buyerId, clubId, ownerPhone, quoteTokenHash, approvalTokenHash) != 1) {
+            throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "负责人验证已失效或不适用于本次订单");
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void removeFromCart(long buyerId, Long clubId, List<OrderSubmissionItem> items) {
+        long cartClubId = clubId == null ? 0L : clubId;
+        if (items.isEmpty() || mapper.deductCart(buyerId, cartClubId, items) != items.size()) {
+            throw BizException.stateConflict("购物车商品或数量已变化，请重新结算");
+        }
+        mapper.deleteEmptyCartRows(buyerId, cartClubId, items);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public OrderSubmissionReceipt create(OrderSubmissionDraft draft) {
+        var items = draft.items().stream().map(item -> new CheckoutOrderItemRow(ids.nextId(), item,
+                basePrice(item.unitPrice(), item.packQuantity()))).toList();
+        if (items.isEmpty()) {
+            throw new IllegalArgumentException("订单商品不能为空");
+        }
+        long orderId = ids.nextId();
+        if (orderId <= 0) {
+            throw new IllegalStateException("销售订单需要正数雪花 ID");
+        }
+        String orderNo = "DD" + orderId;
+        long priceVersionId = ids.nextId();
+        String status = draft.settlementMode() == OrderSettlementMode.CASH ? "PENDING_PAY" : "PENDING_SIGN";
+        var order = new CheckoutOrderInsert(orderId, orderNo, draft.requestKey(), draft.requestHash(),
+                draft.quoteTokenHash(), draft.clubId() == null ? "PERSONAL" : "CLUB", draft.settlementMode(),
+                draft.buyerId(), draft.clubId(), draft.salesOwnerId(), draft.policyVersionId(), priceVersionId,
+                draft.goodsAmount(), draft.discountAmount(), draft.freightAmount(), draft.payableAmount(),
+                draft.termCode(), draft.creditTermDays(), status, draft.buyerNote(), draft.buyerPhone(),
+                draft.paymentDeadlineAt(), draft.paymentDeadlineAt(), draft.createdAt());
+        requireChanges(mapper.insert(order), 1);
+        requireChanges(mapper.insertAddress(ids.nextId(), orderId, draft.address(), draft.createdAt()), 1);
+        requireChanges(mapper.insertInitialPrice(priceVersionId, orderId, draft.goodsAmount(), draft.discountRate(),
+                draft.payableAmount(), draft.createdAt()), 1);
+        requireChanges(mapper.insertItems(orderId, items, draft.createdAt()), items.size());
+        if (!draft.gifts().isEmpty()) {
+            var gifts = draft.gifts().stream().map(gift -> new CheckoutOrderGiftRow(ids.nextId(), gift)).toList();
+            requireChanges(mapper.insertGifts(orderId, gifts, draft.createdAt()), gifts.size());
+        }
+        requireChanges(mapper.insertInitialStatus(ids.nextId(), orderId, draft.buyerId(), status, draft.createdAt()), 1);
+        return new OrderSubmissionReceipt(orderId, orderNo, 1L, 1, draft.settlementMode(), draft.payableAmount(),
+                draft.paymentDeadlineAt(), draft.termCode());
+    }
+
+    private static BigDecimal basePrice(BigDecimal saleUnitPrice, int packQuantity) {
+        return saleUnitPrice.divide(BigDecimal.valueOf(packQuantity), 2, RoundingMode.HALF_UP);
+    }
+
+    private static void requireChanges(int actual, int expected) {
+        if (actual != expected) {
+            throw new IllegalStateException("订单持久化写入数量与预期不一致");
+        }
+    }
+}

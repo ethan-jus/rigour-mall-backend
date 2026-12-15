@@ -1,0 +1,44 @@
+package com.rigour.mall.customer.internal;
+
+import com.rigour.mall.customer.api.CheckoutAddress;
+import com.rigour.mall.customer.api.CheckoutClub;
+import com.rigour.mall.customer.api.CheckoutCustomerReads;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+/** 下单时复核客户域地址、俱乐部及采购角色。 */
+@Service
+class DatabaseCheckoutCustomers implements CheckoutCustomerReads {
+    private final CheckoutCustomerMapper customers;
+
+    DatabaseCheckoutCustomers(CheckoutCustomerMapper customers) {
+        this.customers = customers;
+    }
+
+    @Override
+    public CheckoutAddress personalAddress(long userId, long addressId, boolean lock) {
+        requireWriteTransaction(lock);
+        return customers.personalAddress(userId, addressId, lock);
+    }
+
+    @Override
+    public CheckoutClub club(long userId, String verifiedPhone, long clubId, boolean lock) {
+        requireWriteTransaction(lock);
+        return verifiedPhone == null || verifiedPhone.isBlank() ? null
+                : customers.club(userId, verifiedPhone, clubId, lock);
+    }
+
+    @Override
+    public CheckoutAddress clubAddress(long userId, String verifiedPhone, long clubId, long addressId, boolean lock) {
+        requireWriteTransaction(lock);
+        return verifiedPhone == null || verifiedPhone.isBlank() ? null
+                : customers.clubAddress(userId, verifiedPhone, clubId, addressId, lock);
+    }
+
+    private static void requireWriteTransaction(boolean lock) {
+        if (lock && (!TransactionSynchronizationManager.isActualTransactionActive()
+                || TransactionSynchronizationManager.isCurrentTransactionReadOnly())) {
+            throw new IllegalStateException("下单共享锁必须处于当前写事务中");
+        }
+    }
+}

@@ -1,0 +1,347 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/** 用真实 MySQL、Redis 和 HTTP 验证现金订单从确认到后台可查的交易闭环。 */
+@Testcontainers
+@ActiveProfiles("local")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class MiniOrderCheckoutWorkflowTest {
+    @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
+    @Container static final GenericContainer<?> redis = new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
+    private static final String ORDERS = "/api/mini/v1/trade/orders";
+    private static final String ADMIN_ORDERS = "/api/admin/v1/trade/orders";
+    private static final String CASH_PASSWORD = UUID.randomUUID().toString();
+    private static final String CASE_OFFER = "SAL-1780000000101";
+    private static final String PIECE_OFFER = "SAL-1780000000102";
+    private static final String GIFT_RULE = "PR-9601";
+    private static final long BUYER = 39601L;
+    private static final long OTHER_BUYER = 39602L;
+    private static final long ADDRESS = 39611L;
+
+    @DynamicPropertySource
+    static void configure(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", mysql::getJdbcUrl);
+        properties.add("spring.datasource.username", mysql::getUsername);
+        properties.add("spring.datasource.password", mysql::getPassword);
+        properties.add("spring.data.redis.host", redis::getHost);
+        properties.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        properties.add("spring.flyway.enabled", () -> "true");
+        properties.add("mall.dev.username", () -> "qa-checkout-admin");
+        properties.add("mall.dev.password", () -> CASH_PASSWORD);
+    }
+
+    @LocalServerPort int port;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper json;
+    @Autowired StringRedisTemplate tokens;
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    @Test
+    void createsOneCashOrderFromASignedQuoteAndRejectsInvalidRetries() throws Exception {
+        seed();
+        String buyerToken = tokenFor(BUYER);
+        String otherToken = tokenFor(OTHER_BUYER);
+        var purchase = purchase(2, 2);
+        body(401, send("POST", ORDERS + "/quote", purchase, null, null));
+        body(404, send("POST", ORDERS + "/quote", purchase, otherToken, null));
+        var fractional = new LinkedHashMap<>(purchase);
+        fractional.put("items", List.of(
+                Map.of("offerId", CASE_OFFER, "skuCode", "QA-SKU-CASE", "quantity", new BigDecimal("2.5"))));
+        body(400, send("POST", ORDERS + "/quote", fractional, buyerToken, null));
+
+        String removedQuote = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
+        assertThat(tokens.delete("rigour:mall:trade:quote:" + removedQuote.substring(0, 43))).isTrue();
+        body(409, send("POST", ORDERS, submission(purchase, removedQuote, null), buyerToken, "qa-expired"));
+
+        String staleQuote = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
+        jdbc.update("UPDATE catalog_sku SET base_price=13.75,version=version+1 WHERE sku_code='QA-SKU-CASE'");
+        body(409, send("POST", ORDERS, submission(purchase, staleQuote, null), buyerToken, "qa-stale"));
+        jdbc.update("UPDATE catalog_sku SET base_price=12.50,version=version+1 WHERE sku_code='QA-SKU-CASE'");
+        assertThat(countOrders()).isZero();
+
+        var quoted = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        String quoteToken = quoteToken(quoted);
+        assertMoney(quoted, "/goodsAmount", "190.00");
+        assertMoney(quoted, "/discountAmount", "38.00");
+        assertMoney(quoted, "/freightAmount", "0.00");
+        assertMoney(quoted, "/payableAmount", "152.00");
+        var caseLine = quoted.get("items").valueStream()
+                .filter(item -> CASE_OFFER.equals(item.get("offerId").asString())).findFirst().orElseThrow();
+        assertThat(caseLine.get("quantity").asInt()).isEqualTo(2);
+        assertThat(caseLine.get("packQty").asInt()).isEqualTo(6);
+        assertThat(caseLine.get("baseUnitQuantity").asInt()).isEqualTo(12);
+        assertMoney(caseLine, "/unitPrice", "75.00");
+        assertMoney(caseLine, "/lineDiscountAmount", "30.00");
+        assertMoney(caseLine, "/linePayableAmount", "120.00");
+        var gift = quoted.get("promotionOptions").valueStream()
+                .filter(item -> GIFT_RULE.equals(item.get("selectionId").asString())).findFirst().orElseThrow();
+        assertThat(gift.get("eligible").asBoolean()).isTrue();
+        assertThat(gift.get("selected").asBoolean()).isTrue();
+        assertThat(gift.at("/gift/skuCode").asString()).isEqualTo("QA-SKU-GIFT");
+
+        var payload = submission(purchase, quoteToken, "验收备注");
+        body(400, send("POST", ORDERS, payload, buyerToken, null));
+        body(409, send("POST", ORDERS, submission(purchase(2, 3), quoteToken, null), buyerToken, "qa-changed-qty"));
+        String tampered = quoteToken.substring(0, 44) + (quoteToken.charAt(44) == 'A' ? 'B' : 'A')
+                + quoteToken.substring(45);
+        body(409, send("POST", ORDERS, submission(purchase, tampered, null), buyerToken, "qa-tampered"));
+        assertThat(countOrders()).isZero();
+
+        var request = request("POST", ORDERS, payload, buyerToken, "qa-parallel");
+        var first = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        var second = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        var completed = List.of(first.get(), second.get());
+        assertThat(completed).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(200, 201);
+        var created = body(201, completed.stream().filter(item -> item.statusCode() == 201).findFirst().orElseThrow());
+        var replayed = body(200, completed.stream().filter(item -> item.statusCode() == 200).findFirst().orElseThrow());
+        assertThat(replayed).isEqualTo(created);
+        assertThat(created.get("orderNo").isString()).isTrue();
+        String orderNo = created.get("orderNo").asString();
+        assertThat(orderNo).matches("DD[1-9][0-9]{0,18}");
+        assertThat(created.get("displayStatus").asString()).isEqualTo("PENDING_PAYMENT");
+        assertThat(created.get("paymentStatus").asString()).isEqualTo("UNPAID");
+        assertThat(created.get("nextAction").asString()).isEqualTo("PAY");
+        assertMoney(created, "/payableAmount", "152.00");
+        assertThat(created.get("paymentDeadlineAt").isString()).isTrue();
+
+        String redisKey = "rigour:mall:trade:quote:" + quoteToken.substring(0, 43);
+        tokens.delete(redisKey);
+        assertThat(tokens.hasKey(redisKey)).isFalse();
+        assertThat(body(200, send("POST", ORDERS, payload, buyerToken, "qa-parallel"))).isEqualTo(created);
+        body(409, send("POST", ORDERS, payload, buyerToken, "qa-different-key"));
+        body(409, send("POST", ORDERS, submission(purchase, quoteToken, "修改备注"), buyerToken, "qa-parallel"));
+        assertThat(countOrders()).isEqualTo(1);
+        long orderId = jdbc.queryForObject("SELECT id FROM trade_order WHERE order_no=?", Long.class, orderNo);
+        assertThat(orderNo).isEqualTo("DD" + orderId);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_item WHERE order_id=?", Long.class, orderId))
+                .isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT ordered_qty FROM trade_order_item WHERE order_id=? AND sku_code='QA-SKU-CASE'",
+                Integer.class, orderId)).isEqualTo(12);
+        assertThat(jdbc.queryForObject("SELECT planned_qty FROM trade_order_gift WHERE order_id=? AND sku_code='QA-SKU-GIFT'",
+                Integer.class, orderId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT detail_address FROM trade_order_address_snapshot WHERE order_id=?",
+                String.class, orderId)).isEqualTo("结算验收测试地址");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_payment_txn WHERE order_id=?", Long.class, orderId))
+                .isZero();
+
+        var login = body(200, send("POST", "/api/admin/v1/auth/login",
+                Map.of("username", "qa-checkout-admin", "password", CASH_PASSWORD), null, null));
+        String adminToken = login.get("accessToken").asString();
+        var adminList = body(200, send("GET", ADMIN_ORDERS + "?keyword=" + orderNo, null, adminToken, null));
+        assertThat(adminList.get("total").asLong()).isEqualTo(1);
+        assertThat(adminList.at("/items/0/orderNo").asString()).isEqualTo(orderNo);
+        var detail = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
+        assertThat(detail.at("/order/orderNo").asString()).isEqualTo(orderNo);
+        assertMoney(detail, "/amounts/freightAmount", "0.00");
+        assertThat(detail.get("items").valueStream()
+                .filter(item -> "QA-SKU-CASE".equals(item.get("skuCode").asString()))
+                .map(item -> new BigDecimal(item.get("discountAmount").asString())).findFirst().orElseThrow())
+                .isEqualByComparingTo("30.00");
+        assertThat(detail.at("/buyerAndShipping/shippingAddress").asString()).contains("结算验收测试地址");
+        assertThat(detail.get("items").valueStream().map(item -> item.get("itemKind").asString()).toList())
+                .containsExactlyInAnyOrder("SALE", "SALE", "GIFT");
+
+        verifyCartConflictRollsBack(buyerToken);
+    }
+
+    @Test
+    void exposesThePublishedCheckoutOperationsAndResponses() throws Exception {
+        var api = body(200, send("GET", "/v3/api-docs", null, null, null));
+        var quote = api.get("paths").get(ORDERS + "/quote").get("post");
+        var create = api.get("paths").get(ORDERS).get("post");
+        assertThat(quote.get("operationId").asString()).isEqualTo("orderShopQuote");
+        assertThat(create.get("operationId").asString()).isEqualTo("orderShopCreate");
+        assertThat(quote.at("/responses/200/content/application~1json/schema/$ref").asString())
+                .isEqualTo("#/components/schemas/OrderQuote");
+        assertThat(create.at("/responses/201/content/application~1json/schema/$ref").asString())
+                .isEqualTo("#/components/schemas/SubmittedOrder");
+        assertThat(create.at("/responses/200").isMissingNode()).isFalse();
+        assertThat(create.at("/responses/409").isMissingNode()).isFalse();
+        assertThat(create.get("parameters").valueStream()
+                .filter(parameter -> "Idempotency-Key".equals(parameter.get("name").asString())).toList())
+                .singleElement().satisfies(parameter -> assertThat(parameter.get("required").asBoolean()).isTrue());
+    }
+
+    private void verifyCartConflictRollsBack(String buyerToken) throws Exception {
+        jdbc.update("""
+                INSERT INTO trade_cart_item (id,user_id,listing_id,sku_id,quantity)
+                VALUES (39681,39601,39641,39631,15),(39682,39601,39642,39632,1),(39683,39602,39641,39631,20)
+                """);
+        var purchase = new LinkedHashMap<>(purchase(2, 3));
+        purchase.put("source", "CART");
+        var quote = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        var submit = submission(purchase, quoteToken(quote), "验证写入回滚");
+        body(409, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back"));
+        assertThat(countOrders()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_address_snapshot", Long.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_item", Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_gift", Long.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_price_version", Long.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_status_log", Long.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(15);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39682", Integer.class)).isEqualTo(1);
+
+        jdbc.update("UPDATE trade_cart_item SET quantity=3 WHERE id=39682");
+        body(201, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back"));
+        assertThat(countOrders()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_cart_item WHERE id=39682", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39683", Integer.class)).isEqualTo(20);
+    }
+
+    private String tokenFor(long buyer) {
+        byte[] opaque = new byte[32];
+        new SecureRandom().nextBytes(opaque);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(opaque);
+        tokens.opsForValue().set("rigour:mall:auth:mini:token:" + token, buyer + "|1", Duration.ofMinutes(20));
+        return token;
+    }
+
+    private long countOrders() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM trade_order WHERE user_id=?", Long.class, BUYER);
+    }
+
+    private static String quoteToken(JsonNode quote) {
+        String token = quote.get("quoteToken").asString();
+        assertThat(token).matches("[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}");
+        return token;
+    }
+
+    private static Map<String, Object> purchase(int cases, int pieces) {
+        return Map.of("addressId", Long.toString(ADDRESS), "settlementMode", "CASH",
+                "items", List.of(
+                        Map.of("offerId", CASE_OFFER, "skuCode", "QA-SKU-CASE", "quantity", cases),
+                        Map.of("offerId", PIECE_OFFER, "skuCode", "QA-SKU-PIECE", "quantity", pieces)),
+                "promotionSelectionIds", List.of(GIFT_RULE));
+    }
+
+    private static Map<String, Object> submission(Map<String, Object> purchase, String quote, String note) {
+        var submit = new LinkedHashMap<>(purchase);
+        submit.remove("promotionSelectionIds");
+        submit.put("quoteToken", quote);
+        if (note != null) {
+            submit.put("buyerNote", note);
+        }
+        return submit;
+    }
+
+    private HttpResponse<String> send(String method, String path, Map<String, ?> data, String token, String key)
+            throws Exception {
+        return http.send(request(method, path, data, token, key), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest request(String method, String path, Map<String, ?> data, String token, String key) {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(20));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        if (key != null) {
+            request.header("Idempotency-Key", key);
+        }
+        if (data != null) {
+            request.header("Content-Type", "application/json")
+                    .method(method, HttpRequest.BodyPublishers.ofString(json.writeValueAsString(data)));
+        } else {
+            request.method(method, HttpRequest.BodyPublishers.noBody());
+        }
+        return request.build();
+    }
+
+    private JsonNode body(int status, HttpResponse<String> response) {
+        assertThat(response.statusCode()).as("HTTP trace %s", response.headers().firstValue("X-Trace-Id"))
+                .isEqualTo(status);
+        return json.readTree(response.body());
+    }
+
+    private static void assertMoney(JsonNode body, String path, String amount) {
+        assertThat(body.at(path).isNumber()).isTrue();
+        assertThat(new BigDecimal(body.at(path).asString())).isEqualByComparingTo(amount);
+    }
+
+    private void seed() {
+        jdbc.update("""
+                INSERT INTO identity_user (id,user_no,display_name,verified_phone,phone_verified_at)
+                VALUES (39601,'QA-CHECKOUT-BUYER','结算验收买家','13800000051',UTC_TIMESTAMP(6)),
+                       (39602,'QA-CHECKOUT-OTHER','非本单验收买家','13800000052',UTC_TIMESTAMP(6))
+                """);
+        jdbc.update("""
+                INSERT INTO customer_user_address
+                    (id,user_id,receiver_name,receiver_phone,province_code,city_code,district_code,detail_address)
+                VALUES (39611,39601,'结算验收收件人','13800000053','410000','410300','410311','结算验收测试地址')
+                """);
+        jdbc.update("INSERT INTO catalog_category (id,code,name) VALUES (39620,'QA-CHECKOUT-CATEGORY','结算验收品类')");
+        jdbc.update("""
+                INSERT INTO catalog_spu (id,code,name,category_id,master_status)
+                VALUES (39621,'QA-SPU-CASE','验收整箱巧粉',39620,'ACTIVE'),(39622,'QA-SPU-PIECE','验收单件球套',39620,'ACTIVE'),
+                       (39623,'QA-SPU-GIFT','验收买赠清洁布',39620,'ACTIVE')
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_sku
+                    (id,spu_id,sku_code,spec_summary,base_price,pieces_per_box,sale_uom,min_sale_qty)
+                VALUES (39631,39621,'QA-SKU-CASE','六件装',12.50,6,'BOX',2),
+                       (39632,39622,'QA-SKU-PIECE','标准款',20.00,1,'PIECE',1),
+                       (39633,39623,'QA-SKU-GIFT','赠品单张',5.00,1,'PIECE',1)
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_listing
+                    (id,sale_product_no,channel_code,sku_id,spu_id,product_code,sku_code,display_title,sale_price,
+                     status,sale_unit_mode,box_qty,case_pack_qty,description,first_published_at,published_at)
+                VALUES (39641,?,'MINI_PROGRAM',39631,39621,'QA-SPU-CASE','QA-SKU-CASE',
+                        '验收整箱巧粉',12.50,'ON_SALE','CASE',6,6,'整箱售卖',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),
+                       (39642,?,'MINI_PROGRAM',39632,39622,'QA-SPU-PIECE','QA-SKU-PIECE',
+                        '验收单件球套',20.00,'ON_SALE','SINGLE',1,1,'单件售卖',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
+                """, CASE_OFFER, PIECE_OFFER);
+        jdbc.update("""
+                INSERT INTO catalog_promo_gift_rule
+                    (id,rule_no,channel_code,rule_type,rule_name,rule_status,min_order_amount,enabled,activated_time)
+                VALUES (39651,?,'MINI_PROGRAM','PRODUCT_GIFT','折前满额且买满两箱赠布','ACTIVE',160.00,1,'2025-01-01')
+                """, GIFT_RULE);
+        jdbc.update("""
+                INSERT INTO catalog_promo_gift_rule_item (id,rule_no,item_role,sku_code,quantity,unit_mode,pack_qty)
+                VALUES (39652,?,'CONDITION','QA-SKU-CASE',2,'CASE',6),
+                       (39653,?,'GIFT','QA-SKU-GIFT',1,'SINGLE',1)
+                """, GIFT_RULE, GIFT_RULE);
+        jdbc.update("""
+                INSERT INTO catalog_cash_discount_rule
+                    (id,rule_code,name,province_codes_json,min_order_amount,discount_rate,valid_from,valid_to)
+                VALUES (39661,'QA-CASH-NATIONAL','全国九折',NULL,0,0.9000,'2025-01-01',NULL),
+                       (39662,'QA-CASH-HENAN','河南八折',JSON_ARRAY('410000'),0,0.8000,'2025-01-01',NULL),
+                       (39663,'QA-CASH-OTHER','仅外省五折',JSON_ARRAY('440000'),0,0.5000,'2025-01-01',NULL),
+                       (39664,'QA-CASH-EXPIRED','已过期折扣',NULL,0,0.1000,'2025-01-01','2025-02-01')
+                """);
+        jdbc.update("""
+                INSERT INTO trade_policy_version (id,policy_version,pay_timeout_minutes,effective_at)
+                VALUES (39671,'QA-CHECKOUT-POLICY',30,'2025-01-01')
+                """);
+    }
+}

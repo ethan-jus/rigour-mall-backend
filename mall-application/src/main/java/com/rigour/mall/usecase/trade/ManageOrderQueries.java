@@ -277,7 +277,7 @@ public class ManageOrderQueries {
         var nodes = workflow(order, logs, requests, invoiceView, logistics,
                 cash == null ? null : utc(cash.paidAt()), agreement == null ? null : utc(agreement.signedAt()));
         return new OrderDetail(summary, new OrderDiscountInfo(false, false, "仅提供订单查询", List.of()),
-                nodes, party, items, new OrderAmounts(order.goodsAmount(), order.discountAmount(), null,
+                nodes, party, items, new OrderAmounts(order.goodsAmount(), order.discountAmount(), order.freightAmount(),
                         received, order.payableAmount(), outstanding), logistics, payment, invoiceView, requests, logs,
                 List.of(), agreement != null && agreement.status().equals("SIGNED")
                         ? signedContract(agreement.signedPdfKey()) : null);
@@ -287,7 +287,9 @@ public class ManageOrderQueries {
         var buyer = buyers(List.of(order.buyerId())).get(order.buyerId());
         var club = order.clubId() == null ? null : clubs(List.of(order.clubId())).get(order.clubId());
         var address = trade.address(order.id());
-        return new OrderParty(buyer == null ? null : buyer.displayName(), buyer == null ? null : mask(buyer.phone()),
+        // 新订单读取成交手机号，老单只在没有快照时回读会员资料。
+        String phone = order.buyerPhoneSnapshot() != null || buyer == null ? order.buyerPhoneSnapshot() : buyer.phone();
+        return new OrderParty(buyer == null ? null : buyer.displayName(), mask(phone),
                 club == null ? null : club.name(), address == null ? null : address.receiverName(),
                 address == null ? null : mask(address.receiverPhone()), club == null ? null : club.levelName(),
                 trade.buyerOrderCount(order.buyerId()), null, address == null ? null : address.detailAddress(),
@@ -317,11 +319,14 @@ public class ManageOrderQueries {
                     .filter(delivery -> delivery.gift() == line.itemKind().equals("GIFT"))
                     .map(delivery -> shipmentsById.get(delivery.shipmentId())).filter(Objects::nonNull)
                     .map(OrderDeliveryShipment::warehouseName).filter(Objects::nonNull).distinct().toList();
-            return new OrderItemView(null, line.productName(), ref == null ? null : ref.categoryName(),
-                    ref == null ? null : ref.productCode(), ref == null ? null : ref.skuCode(),
+            var cover = line.coverFileKey() == null ? null : new OrderFileReference(
+                    line.coverFileKey(), storage.publicImageUrl(line.coverFileKey()).orElse(null));
+            return new OrderItemView(cover, line.productName(), ref == null ? null : ref.categoryName(),
+                    line.productCode() != null || ref == null ? line.productCode() : ref.productCode(),
+                    line.skuCode() != null || ref == null ? line.skuCode() : ref.skuCode(),
                     line.skuSpec() != null || ref == null ? line.skuSpec() : ref.spec(), line.unitPrice(),
                     line.quantity(), ref == null ? null : ref.baseUnit(), line.itemKind().equals("GIFT") ? null : discountBps(order),
-                    null, line.subtotal(), supplier == null ? List.of() : List.of(supplier.name()), warehouseNames,
+                    line.lineDiscountAmount(), line.subtotal(), supplier == null ? List.of() : List.of(supplier.name()), warehouseNames,
                     line.itemKind(), chosen == null ? null : afterSaleStatus(chosen), Long.toUnsignedString(line.id()),
                     lineStatus(line, related), chosen == null ? null : chosen.afterSaleNo());
         }).toList();

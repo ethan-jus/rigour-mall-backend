@@ -1,0 +1,39 @@
+package com.rigour.mall.trade.api;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 下单用例在事务内复核后确认的订单数据。
+ *
+ * @param buyerId 已锁定的下单用户 ID。
+ * @param clubId 下单俱乐部 ID，个人订单为空。
+ * @param settlementMode 首次建单时锁定的结算方式。
+ * @param requestKey 按买家隔离的请求键 SHA-256 十六进制摘要。
+ * @param requestHash 规范化下单内容的 SHA-256 十六进制摘要。
+ * @param quoteTokenHash 预结算令牌的 SHA-256 十六进制摘要。
+ * @param termCode 生效账期档位的业务编码，现金单为空。
+ * @param creditTermDays 冻结的账期天数，现金单为空。
+ * @param buyerNote 买家提交的下单备注。
+ * @param goodsAmount 折扣前商品合计，人民币元。
+ * @param discountAmount 订单总优惠金额，人民币元。
+ * @param freightAmount 下单时确认的运费，人民币元。
+ * @param payableAmount 建单应付总计，人民币元。
+ * @param createdAt 首次下单时间，UTC。
+ * @param paymentDeadlineAt 现金单付款截止时间，UTC，账期单为空。
+ * @param policyVersionId 本单采用的交易策略版本，使用基线缺省时为空。
+ * @param address 本次成交冻结的收货地址快照。
+ * @param items 本次成交冻结的实购商品。
+ * @param gifts 本次成交冻结的赠品，无赠品使用空列表。
+ * @param salesOwnerId 归属员工 ID，缺少可核验归属时为空。
+ * @param discountRate 首次报价所用成交折扣率，取值 0–1，无适用折扣率时为空。
+ * @param buyerPhone 本次下单时已核验的商城买家手机号。
+ */
+public record OrderSubmissionDraft(long buyerId, Long clubId, OrderSettlementMode settlementMode, String requestKey,
+                                   String requestHash, String quoteTokenHash, String termCode, Integer creditTermDays,
+                                   String buyerNote, BigDecimal goodsAmount, BigDecimal discountAmount,
+                                   BigDecimal freightAmount, BigDecimal payableAmount, LocalDateTime createdAt,
+                                   LocalDateTime paymentDeadlineAt, Long policyVersionId, OrderSubmissionAddress address,
+                                   List<OrderSubmissionItem> items, List<OrderSubmissionGift> gifts, Long salesOwnerId,
+                                   BigDecimal discountRate, String buyerPhone) {}
