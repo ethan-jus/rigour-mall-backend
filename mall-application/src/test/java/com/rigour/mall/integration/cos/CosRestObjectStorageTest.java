@@ -44,6 +44,7 @@ class CosRestObjectStorageTest {
                     assertThat(cos.publicBucket().deliveryBaseUrl())
                             .isEqualTo("https://rigour-mall-public-1361731487.cos.ap-beijing.myqcloud.com");
                     assertThat(cos.publicBucket().keyPrefix()).isEqualTo(prefix + "/catalog/listings");
+                    assertThat(cos.publicFilePrefix()).isEqualTo(prefix + "/public");
                     assertThat(cos.privateBucket().keyPrefix()).isEqualTo(prefix + "/mall/private");
                     assertThat(cos.allowFixtureReferences()).isEqualTo("local".equals(profile));
                     assertThat(cos.publicBucket().enabled()).isFalse();
@@ -58,7 +59,7 @@ class CosRestObjectStorageTest {
                 "", "", "", "dev/catalog/listings", "https://media.example.test");
         var files = new CosBucketProperties(false, "mall-private-1234567890", "ap-beijing",
                 "", "", "", "dev/mall/private", null);
-        var local = new CosRestObjectStorage(new CosProperties(images, files, true), http, Clock.systemUTC());
+        var local = new CosRestObjectStorage(new CosProperties(images, files, "dev/public", true), http, Clock.systemUTC());
         String key = "dev/catalog/listings/example.png";
         assertThat(local.publicImageUrl(key)).contains("https://media.example.test/" + key);
         assertThat(local.publicImageUrl("prod/catalog/listings/example.png")).isEmpty();
@@ -68,7 +69,7 @@ class CosRestObjectStorageTest {
         assertThatThrownBy(() -> local.putPublicImage(key, "image/png", 1, () -> new ByteArrayInputStream(new byte[1])))
                 .isInstanceOf(BizException.class);
         assertThatThrownBy(() -> local.signPrivateGet("dev/mall/private/a.pdf")).isInstanceOf(BizException.class);
-        var disabled = new CosRestObjectStorage(new CosProperties(images, files, false), http, Clock.systemUTC());
+        var disabled = new CosRestObjectStorage(new CosProperties(images, files, "dev/public", false), http, Clock.systemUTC());
         assertThat(disabled.publicImageUrl(key)).isEmpty();
         verifyNoInteractions(http);
     }
@@ -88,7 +89,7 @@ class CosRestObjectStorageTest {
                 "https://media.example.test/public");
         var privateBucket = new CosBucketProperties(true, "mall-private-1234567890", "ap-beijing",
                 "private-test-id", "mock-private-secret", "private+test/session", "mall/private", null);
-        var storage = new CosRestObjectStorage(new CosProperties(publicBucket, privateBucket, false), http, clock);
+        var storage = new CosRestObjectStorage(new CosProperties(publicBucket, privateBucket, "dev/public", false), http, clock);
 
         String key = "catalog/listings/example.png";
         storage.putPublicImage(key, "image/png", 3, () -> new ByteArrayInputStream(new byte[]{1, 2, 3}));
@@ -125,7 +126,7 @@ class CosRestObjectStorageTest {
     void disablesUnconfiguredAndSharedBucketsWithoutIssuingHttpRequests() {
         var http = mock(HttpClient.class);
         var disabled = new CosBucketProperties(false, null, null, null, null, null, null, null);
-        var storage = new CosRestObjectStorage(new CosProperties(disabled, disabled, false), http, Clock.systemUTC());
+        var storage = new CosRestObjectStorage(new CosProperties(disabled, disabled, "dev/public", false), http, Clock.systemUTC());
         assertThatThrownBy(() -> storage.newPublicImageKey("png"))
                 .isInstanceOfSatisfying(BizException.class,
                         exception -> assertThat(exception.errorCode()).isEqualTo(ErrorCode.OBJECT_STORAGE_UNAVAILABLE));
@@ -137,7 +138,7 @@ class CosRestObjectStorageTest {
         var repeated = new CosBucketProperties(true, "mall-test-1234567890", "ap-beijing", "mock-id",
                 "mock-secret", null, "catalog/listings", "https://media.example.test");
         var sameBucket = new CosRestObjectStorage(
-                new CosProperties(repeated, repeated, false), http, Clock.systemUTC());
+                new CosProperties(repeated, repeated, "dev/public", false), http, Clock.systemUTC());
         assertThat(sameBucket.publicImageUrl("catalog/listings/example.png")).isEmpty();
         assertThatThrownBy(() -> sameBucket.signPrivateGet("catalog/listings/example.png"))
                 .isInstanceOfSatisfying(BizException.class,

@@ -1,5 +1,6 @@
 mall:
   cos:
+    public-file-prefix: ${MALL_COS_PUBLIC_FILE_PREFIX:prod/public}
     public-bucket:
       key-prefix: ${MALL_COS_PUBLIC_KEY_PREFIX:prod/catalog/listings}
     private-bucket:
