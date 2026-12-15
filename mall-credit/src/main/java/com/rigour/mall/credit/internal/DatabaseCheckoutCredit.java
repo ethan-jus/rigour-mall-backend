@@ -23,14 +23,14 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
     }
 
     @Override
-    public CreditConditions conditions(long clubId, String termCode, boolean lock) {
-        if (clubId <= 0 || termCode == null || termCode.isBlank()) {
+    public CreditConditions conditions(long clubId, String clubCode, String termCode, boolean lock) {
+        if (clubId <= 0 || clubCode == null || clubCode.isBlank() || termCode == null || termCode.isBlank()) {
             return null;
         }
         if (lock && !TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("锁定账期额度前需要下单事务");
         }
-        return mapper.conditions(clubId, termCode, lock);
+        return mapper.conditions(clubId, clubCode, termCode, lock);
     }
 
     @Override
@@ -42,7 +42,7 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
         if (mapper.reserve(conditions.accountId(), amount) != 1) {
             throw BizException.stateConflict("俱乐部可用账期额度不足或账户已停用");
         }
-        var reservation = new CheckoutCreditReservation(ids.nextId(), conditions.accountId(), orderId, amount);
+        var reservation = new CheckoutCreditReservation(ids.nextId(), conditions.accountId(), orderId, orderNo, amount);
         if (mapper.insert(reservation) != 1
                 || mapper.insertMovement(ids.nextId(), conditions.accountId(), orderId, orderNo, amount) != 1) {
             throw new IllegalStateException("账期预占记录写入不完整");

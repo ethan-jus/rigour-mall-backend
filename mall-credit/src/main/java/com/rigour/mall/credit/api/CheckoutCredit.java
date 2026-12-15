@@ -8,11 +8,12 @@ public interface CheckoutCredit {
      * 读取已启用档位和有效俱乐部额度账户；提交时在外层事务内锁定这两行。
      *
      * @param clubId 已校验的采购俱乐部 ID。
+     * @param clubCode 已校验的采购俱乐部业务编号。
      * @param termCode 请求的账期档位编码。
      * @param lock 提交时为 true，普通预结算为 false。
      * @return 当前有效的条件，任一项目未配置或无效时为空。
      */
-    CreditConditions conditions(long clubId, String termCode, boolean lock);
+    CreditConditions conditions(long clubId, String clubCode, String termCode, boolean lock);
 
     /**
      * 在创建订单的同一事务内增加占用，并写入一笔预占及额度流水；不足时整个订单失败。

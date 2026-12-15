@@ -9,7 +9,9 @@ import java.time.LocalDateTime;
  * @param id 订单内部主键，仅供域间读查询关联。
  * @param orderNo 稳定订单编号。
  * @param buyerId 下单商城用户 ID。
+ * @param userNo 订单关联的会员编号，历史订单可能为空。
  * @param clubId 俱乐部采购主体 ID，个人单为空。
+ * @param clubCode 采购俱乐部业务编号，个人或历史订单可能为空。
  * @param orderType PERSONAL 个人或 CLUB 俱乐部。
  * @param settlementMode 订单结算方式。
  * @param displayStatus 对应交易核心状态的展示状态。
@@ -40,7 +42,9 @@ public record OrderHead(
         long id,
         String orderNo,
         long buyerId,
+        String userNo,
         Long clubId,
+        String clubCode,
         String orderType,
         OrderSettlementMode settlementMode,
         OrderDisplayStatus displayStatus,

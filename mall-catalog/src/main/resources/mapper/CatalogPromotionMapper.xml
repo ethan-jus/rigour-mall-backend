@@ -55,15 +55,15 @@
                i.quantity, i.unit_mode, COALESCE(p.unit_name, '件') AS base_unit, i.pack_qty
         FROM catalog_promo_gift_rule_item i
         LEFT JOIN catalog_sku s ON s.sku_code = i.sku_code
-        LEFT JOIN catalog_spu p ON p.id = s.spu_id
+        LEFT JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
         WHERE i.deleted = 0 AND i.rule_no IN
         <foreach item="ruleNo" collection="ruleNos" open="(" separator="," close=")">#{ruleNo}</foreach>
     </select>
     <select id="lockActiveSku" resultType="com.rigour.mall.catalog.internal.model.PromotionSkuRow">
         SELECT s.sku_code, s.pieces_per_box AS pack_qty
         FROM catalog_sku s
-        JOIN catalog_spu p ON p.id = s.spu_id
-        JOIN catalog_category c ON c.id = p.category_id
+        JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
         WHERE s.sku_code = #{skuCode} AND s.status = 'ENABLED'
             AND p.master_status = 'ACTIVE' AND p.enabled = 1 AND p.deleted = 0 AND c.enabled = 1 AND c.deleted = 0
         FOR SHARE

@@ -23,20 +23,25 @@ interface TradeCheckoutOrderMapper extends BaseMapper<CheckoutOrderInsert> {
 
     TradePaymentPolicy paymentPolicy(@Param("now") LocalDateTime now);
 
-    int insertAddress(@Param("id") long id, @Param("orderId") long orderId,
+    /** 去重记录与订单同事务写入，首版付款期限用于重试时还原原结果。 */
+    int insertSubmission(@Param("id") long id, @Param("orderNo") String orderNo,
+                         @Param("key") String key, @Param("hash") String hash, @Param("quote") String quote,
+                         @Param("deadline") LocalDateTime deadline);
+
+    int insertAddress(@Param("id") long id, @Param("orderId") long orderId, @Param("orderNo") String orderNo,
                       @Param("address") OrderSubmissionAddress address, @Param("createdAt") LocalDateTime createdAt);
 
-    int insertInitialPrice(@Param("id") long id, @Param("orderId") long orderId, @Param("goodsAmount") BigDecimal goodsAmount,
+    int insertInitialPrice(@Param("id") long id, @Param("orderId") long orderId, @Param("orderNo") String orderNo, @Param("goodsAmount") BigDecimal goodsAmount,
                            @Param("discountRate") BigDecimal discountRate, @Param("payableAmount") BigDecimal payableAmount,
                            @Param("createdAt") LocalDateTime createdAt);
 
-    int insertItems(@Param("orderId") long orderId, @Param("items") List<CheckoutOrderItemRow> items,
+    int insertItems(@Param("orderId") long orderId, @Param("orderNo") String orderNo, @Param("items") List<CheckoutOrderItemRow> items,
                     @Param("createdAt") LocalDateTime createdAt);
 
-    int insertGifts(@Param("orderId") long orderId, @Param("gifts") List<CheckoutOrderGiftRow> gifts,
+    int insertGifts(@Param("orderId") long orderId, @Param("orderNo") String orderNo, @Param("gifts") List<CheckoutOrderGiftRow> gifts,
                     @Param("createdAt") LocalDateTime createdAt);
 
-    int insertInitialStatus(@Param("id") long id, @Param("orderId") long orderId, @Param("buyerId") long buyerId,
+    int insertInitialStatus(@Param("id") long id, @Param("orderId") long orderId, @Param("orderNo") String orderNo, @Param("buyerId") long buyerId,
                             @Param("status") String status, @Param("createdAt") LocalDateTime createdAt);
 
     int bindApproval(@Param("orderId") long orderId, @Param("buyerId") long buyerId, @Param("clubId") long clubId,

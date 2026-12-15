@@ -41,7 +41,7 @@ class MiniBearerTokenSecurityTest {
     void authenticatesActiveMiniMemberWithCurrentVersion() throws Exception {
         when(tokens.resolveMiniToken(TOKEN)).thenReturn(new RedisTokenService.MiniTokenSession(USER_ID, 2));
         when(buyers.findActiveBuyer(USER_ID)).thenReturn(
-                new CheckoutBuyer(USER_ID, "10000000161", LocalDateTime.of(2026, 12, 15, 0, 0), 2));
+                new CheckoutBuyer(USER_ID, "U-TEST-161", "10000000161", LocalDateTime.of(2026, 12, 15, 0, 0), 2));
         var authentication = new AtomicReference<Authentication>();
         var request = new MockHttpServletRequest("POST", QUOTE);
         request.addHeader(HttpHeaders.AUTHORIZATION, "bearer " + TOKEN);
@@ -57,7 +57,7 @@ class MiniBearerTokenSecurityTest {
     @Test
     void rejectsStaleMembershipAndRepeatedAuthorization() throws Exception {
         when(tokens.resolveMiniToken(TOKEN)).thenReturn(new RedisTokenService.MiniTokenSession(USER_ID, 2));
-        when(buyers.findActiveBuyer(USER_ID)).thenReturn(new CheckoutBuyer(USER_ID, null, null, 3));
+        when(buyers.findActiveBuyer(USER_ID)).thenReturn(new CheckoutBuyer(USER_ID, "U-TEST-161", null, null, 3));
         var request = new MockHttpServletRequest("POST", QUOTE);
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN);
         var response = new MockHttpServletResponse();

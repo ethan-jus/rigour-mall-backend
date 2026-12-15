@@ -300,6 +300,16 @@ class CatalogListingWorkflowTest {
         assertThat(retained.get("images")).hasSize(1);
         assertThat(retained.get("version").asLong()).isEqualTo(5);
 
+        // 已有图集不能被清空。无图历史货架必须允许运营及时停售。
+        var stop = new HashMap<>(addImage);
+        stop.put("imageFileKeys", List.of());
+        stop.put("status", "OFF_SHELF");
+        response(400, send("PUT", redPath, stop, token, "cannot-clear-images"));
+        jdbc.update("UPDATE catalog_listing_image SET deleted=1 WHERE sale_product_no=?", red.get("saleProductNo").asString());
+        jdbc.update("UPDATE catalog_listing SET status='ON_SALE' WHERE sale_product_no=?", red.get("saleProductNo").asString());
+        response(200, send("PUT", redPath, stop, token, "stop-without-image"));
+        assertThat(response(200, send("GET", redPath, null, token, null)).get("status").asString()).isEqualTo("OFF_SHELF");
+
         JsonNode openApi = response(200, send("GET", "/v3/api-docs", null, null, null));
         JsonNode statusOperation = openApi.get("paths").get(LISTINGS + "/{saleProductNo}/status").get("patch");
         assertThat(statusOperation.get("operationId").asString()).isEqualTo("catalogAdminChangeListingStatus");

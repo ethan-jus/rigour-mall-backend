@@ -80,7 +80,7 @@ class CatalogListingService implements ListingCatalog {
     @Transactional(readOnly = true)
     public ListingPage list(Filters filters, Actions actions) {
         var query = new Filters(clean(filters.productName()), clean(filters.categoryCode()), filters.status(),
-                filters.supplierId(), filters.page(), filters.size());
+                clean(filters.supplierCode()), filters.supplierId(), filters.page(), filters.size());
         List<ListingRow> rows = mapper.list(query, offset(query.page(), query.size()));
         Map<String, List<ImageRow>> images = imagesFor(rows);
         List<Listing> listings = rows.stream()
@@ -156,7 +156,7 @@ class CatalogListingService implements ListingCatalog {
         var currentImageKeys = mapper.images(List.of(row.saleProductNo())).stream()
                 .map(ImageRow::fileKey).collect(Collectors.toSet());
         if (edit.imageFileKeys().isEmpty()) {
-            requireEmptyDraft(row, target, !currentImageKeys.isEmpty());
+            validateEmptyImages(row, target, !currentImageKeys.isEmpty());
         }
         edit.imageFileKeys().stream().filter(key -> !currentImageKeys.contains(key)).forEach(verifyNewImageKey);
         row = updateListing(staffId, row, edit, target);
@@ -165,8 +165,10 @@ class CatalogListingService implements ListingCatalog {
     }
 
     // 页面和导入均只允许未发布过的无图草稿继续留空，防止覆盖时清空原图或绕过发布校验。
-    private static void requireEmptyDraft(ListingRow row, ListingStatus target, boolean hasImages) {
-        if (row.firstPublishedAt() != null || hasImages || row.status() != ListingStatus.PENDING || target != null) {
+    private static void validateEmptyImages(ListingRow row, ListingStatus target, boolean hasImages) {
+        boolean emptyDraft = row.status() == ListingStatus.PENDING && row.firstPublishedAt() == null && target == null;
+        boolean stopping = row.status() == ListingStatus.ON_SALE && target == ListingStatus.OFF_SHELF;
+        if (hasImages || !(emptyDraft || stopping)) {
             throw BizException.badRequest("发布或编辑已有图片的商品须保留至少一张效果图");
         }
     }
@@ -281,7 +283,7 @@ class CatalogListingService implements ListingCatalog {
                 throw BizException.stateConflict("导入覆盖不变更货架状态，请在页面发布、取消发布或停售");
             }
             if (edit.imageFileKeys().isEmpty()) {
-                requireEmptyDraft(locked, null, !mapper.images(List.of(locked.saleProductNo())).isEmpty());
+                validateEmptyImages(locked, null, !mapper.images(List.of(locked.saleProductNo())).isEmpty());
             }
             updateListing(staffId, locked,
                     new Edit(null, existing.skuCode(), edit.saleUnitMode(), edit.boxQty(), edit.casePackQty(), edit.status(),

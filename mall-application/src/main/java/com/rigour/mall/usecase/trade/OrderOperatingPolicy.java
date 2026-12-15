@@ -20,6 +20,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Component;
 
@@ -47,15 +48,16 @@ class OrderOperatingPolicy {
         this.rules = rules;
     }
 
-    Set<Long> blocked(Actor actor, List<Long> orderIds) {
-        if (orderIds.isEmpty() || !AdminOrderPermissions.allowed(actor, AdminOrderPermissions.ADJUST)
+    Set<Long> blocked(Actor actor, Map<Long, String> orders) {
+        if (orders.isEmpty() || !AdminOrderPermissions.allowed(actor, AdminOrderPermissions.ADJUST)
                 && !AdminOrderPermissions.allowed(actor, AdminOrderPermissions.DELETE)) {
             return Set.of();
         }
-        var blocked = new HashSet<>(finance.financialActivityOrders(orderIds));
-        blocked.addAll(supply.operationalOrders(orderIds));
-        blocked.addAll(afterSale.activityOrders(orderIds));
-        contracts.agreementsOnPage(orderIds).forEach(row -> blocked.add(row.orderId()));
+        var orderIds = List.copyOf(orders.keySet());
+        var blocked = new HashSet<>(finance.financialActivityOrders(orders));
+        blocked.addAll(supply.operationalOrders(orders));
+        blocked.addAll(afterSale.activityOrders(orders));
+        contracts.agreementsOnPage(orders).forEach(row -> blocked.add(row.orderId()));
         blocked.addAll(trade.activityOrders(orderIds));
         return blocked;
     }

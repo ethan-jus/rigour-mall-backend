@@ -10,8 +10,8 @@ import org.apache.ibatis.annotations.Param;
 /** 账期结算档位和额度相关的同库持久化。 */
 @Mapper
 interface CheckoutCreditMapper extends BaseMapper<CheckoutCreditReservation> {
-    CreditConditions conditions(@Param("clubId") long clubId, @Param("termCode") String termCode,
-                                @Param("lock") boolean lock);
+    CreditConditions conditions(@Param("clubId") long clubId, @Param("clubCode") String clubCode,
+                                @Param("termCode") String termCode, @Param("lock") boolean lock);
 
     int reserve(@Param("accountId") long accountId, @Param("amount") BigDecimal amount);
 

@@ -1,62 +1,83 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.finance.internal.OrderFinanceReadsMapper">
+    <!-- 授权订单由交易域提供。结果使用本次授权的内部 ID，不能将历史 ID 误挂到另一张单。 -->
+    <sql id="authorizedOrders">
+        WITH authorized AS (
+            <foreach collection="orders" index="id" item="no" separator=" UNION ALL ">
+                SELECT CAST(#{id} AS UNSIGNED) AS order_id,
+                       CAST(#{no} AS CHAR(32) CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_ai_ci AS order_no
+            </foreach>
+        )
+    </sql>
+    <sql id="matchOrder">
+        (f.order_no = o.order_no OR (f.order_no IS NULL AND f.order_id = o.order_id))
+    </sql>
+    <sql id="singleOrder">
+        (order_no = #{orderNo} OR (order_no IS NULL AND order_id = #{orderId}))
+    </sql>
     <select id="invoices" resultType="com.rigour.mall.finance.api.OrderInvoiceRead">
+        <include refid="authorizedOrders"/>
         SELECT order_id, MAX(applied_at) AS applied_at, MAX(issued_at) AS issued_at
         FROM (
-            SELECT io.order_id, r.created_at AS applied_at, NULL AS issued_at
-            FROM finance_invoice_order io JOIN finance_invoice_request r ON r.id = io.request_id
-            WHERE r.status IN ('PENDING','NEED_SUPPLEMENT','ISSUED') AND io.order_id IN <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+            SELECT o.order_id, r.created_at AS applied_at, NULL AS issued_at
+            FROM authorized o
+            JOIN finance_invoice_order f ON <include refid="matchOrder"/>
+            JOIN finance_invoice_request r ON f.request_no = r.request_no OR (f.request_no IS NULL AND f.request_id = r.id)
+            WHERE r.status IN ('PENDING','NEED_SUPPLEMENT','ISSUED')
             UNION ALL
-            SELECT dio.order_id, NULL, d.issued_at
-            FROM finance_invoice_document_order dio JOIN finance_invoice_document d ON d.id = dio.document_id
-            WHERE d.doc_type = 'BLUE' AND d.status = 'ISSUED' AND dio.order_id IN <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+            SELECT o.order_id, NULL, d.issued_at
+            FROM authorized o
+            JOIN finance_invoice_document_order f ON <include refid="matchOrder"/>
+            JOIN finance_invoice_document d ON f.invoice_no = d.invoice_no OR (f.invoice_no IS NULL AND f.document_id = d.id)
+            WHERE d.doc_type = 'BLUE' AND d.status = 'ISSUED'
         ) facts GROUP BY order_id
     </select>
     <select id="collections" resultType="com.rigour.mall.finance.api.OrderCollectionsRead">
         SELECT receivable_amount, adjusted_amount, received_amount, due_date
-        FROM finance_receivable WHERE order_id = #{orderId}
+        FROM finance_receivable WHERE <include refid="singleOrder"/>
     </select>
     <select id="cashPayment" resultType="com.rigour.mall.finance.api.OrderCashPaymentRead">
         SELECT SUM(amount) AS paid_amount, MAX(paid_at) AS paid_at
         FROM finance_payment_txn
-        WHERE biz_type = 'SALES_ORDER' AND order_id = #{orderId} AND status = 'SUCCEEDED' AND currency = 'CNY'
+        WHERE biz_type = 'SALES_ORDER' AND <include refid="singleOrder"/> AND status = 'SUCCEEDED' AND currency = 'CNY'
         HAVING COUNT(*) &gt; 0
     </select>
     <select id="latestRefund" resultType="com.rigour.mall.finance.api.OrderRefundRead">
-        SELECT refund_no, status FROM finance_refund_txn WHERE order_id = #{orderId}
+        SELECT refund_no, status FROM finance_refund_txn WHERE <include refid="singleOrder"/>
         ORDER BY created_at DESC, id DESC LIMIT 1
     </select>
     <select id="settledOrdersOnPage" resultType="long">
-        SELECT order_id FROM finance_receivable WHERE status = 'PAID' AND order_id IN
-        <foreach collection="orderIds" item="orderId" open="(" close=")" separator=",">#{orderId}</foreach>
+        <include refid="authorizedOrders"/>
+        SELECT o.order_id FROM authorized o JOIN finance_receivable f ON <include refid="matchOrder"/>
+        WHERE f.status = 'PAID'
     </select>
     <select id="cashPaidOrdersOnPage" resultType="long">
-        SELECT DISTINCT order_id FROM finance_payment_txn
-        WHERE biz_type = 'SALES_ORDER' AND status = 'SUCCEEDED' AND currency = 'CNY'
-          AND order_id IN
-        <foreach collection="orderIds" item="orderId" open="(" close=")" separator=",">#{orderId}</foreach>
+        <include refid="authorizedOrders"/>
+        SELECT DISTINCT o.order_id FROM authorized o JOIN finance_payment_txn f ON <include refid="matchOrder"/>
+        WHERE f.biz_type = 'SALES_ORDER' AND f.status = 'SUCCEEDED' AND f.currency = 'CNY'
     </select>
     <select id="outstandingOrdersOnPage" resultType="long">
-        SELECT order_id FROM finance_receivable WHERE status IN ('OPEN','PARTIAL_PAID') AND order_id IN
-        <foreach collection="orderIds" item="orderId" open="(" close=")" separator=",">#{orderId}</foreach>
+        <include refid="authorizedOrders"/>
+        SELECT o.order_id FROM authorized o JOIN finance_receivable f ON <include refid="matchOrder"/>
+        WHERE f.status IN ('OPEN','PARTIAL_PAID')
     </select>
-    <sql id="activityIds">
-        <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
-    </sql>
     <select id="receivablesOnPage" resultType="com.rigour.mall.finance.api.OrderReceivableFact">
-        SELECT order_id, receivable_no, status, receivable_amount, adjusted_amount, received_amount, due_date
-        FROM finance_receivable WHERE order_id IN <include refid="activityIds"/>
+        <include refid="authorizedOrders"/>
+        SELECT o.order_id, f.receivable_no, f.status, f.receivable_amount, f.adjusted_amount, f.received_amount, f.due_date
+        FROM authorized o JOIN finance_receivable f ON <include refid="matchOrder"/>
     </select>
     <select id="financialActivityOrders" resultType="long">
-        SELECT order_id FROM finance_receivable WHERE order_id IN <include refid="activityIds"/>
+        <include refid="authorizedOrders"/>
+        SELECT o.order_id FROM authorized o JOIN finance_receivable f ON <include refid="matchOrder"/>
         UNION
-        SELECT order_id FROM finance_payment_txn WHERE biz_type='SALES_ORDER' AND order_id IN <include refid="activityIds"/>
+        SELECT o.order_id FROM authorized o JOIN finance_payment_txn f ON <include refid="matchOrder"/>
+        WHERE f.biz_type = 'SALES_ORDER'
         UNION
-        SELECT order_id FROM finance_refund_txn WHERE order_id IN <include refid="activityIds"/>
+        SELECT o.order_id FROM authorized o JOIN finance_refund_txn f ON <include refid="matchOrder"/>
         UNION
-        SELECT order_id FROM finance_invoice_order WHERE order_id IN <include refid="activityIds"/>
+        SELECT o.order_id FROM authorized o JOIN finance_invoice_order f ON <include refid="matchOrder"/>
         UNION
-        SELECT order_id FROM finance_invoice_document_order WHERE order_id IN <include refid="activityIds"/>
+        SELECT o.order_id FROM authorized o JOIN finance_invoice_document_order f ON <include refid="matchOrder"/>
     </select>
 </mapper>

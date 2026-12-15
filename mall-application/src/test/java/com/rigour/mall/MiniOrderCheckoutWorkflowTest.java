@@ -242,6 +242,17 @@ class MiniOrderCheckoutWorkflowTest {
         jdbc.update("UPDATE trade_cart_item SET quantity=1 WHERE id=39682");
         assertCartConflict(body(409, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back")));
         assertThat(countOrders()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order o
+                JOIN trade_order_submission r ON r.order_no=o.order_no
+                JOIN trade_order_address_snapshot a ON a.order_no=o.order_no
+                JOIN trade_order_price_version p ON p.order_no=o.order_no AND p.version_no=o.current_price_version_no
+                JOIN trade_order_gift g ON g.order_no=o.order_no
+                JOIN trade_order_status_log l ON l.order_no=o.order_no
+                JOIN trade_order_item i ON i.order_no=o.order_no
+                WHERE o.user_no='QA-CHECKOUT-BUYER' AND o.club_code IS NULL AND p.version_no=1
+                """, Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_submission", Long.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_address_snapshot", Long.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_item", Long.class)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_gift", Long.class)).isEqualTo(1);

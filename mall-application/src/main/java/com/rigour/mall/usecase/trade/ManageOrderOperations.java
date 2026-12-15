@@ -13,6 +13,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -56,7 +57,7 @@ public class ManageOrderOperations {
         idempotency.run(actor.access().id(), "ORDER_DELETE", key, List.of(orderNo, version),
                 Boolean.class, () -> {
                     var order = lock(orderNo, version);
-                    boolean related = policy.blocked(actor, List.of(order.id())).contains(order.id());
+                    boolean related = policy.blocked(actor, Map.of(order.id(), order.orderNo())).contains(order.id());
                     if (!policy.mayDelete(actor, order, related)) {
                         throw BizException.stateConflict("该订单已有成交或关联业务记录，不能删除");
                     }
@@ -68,13 +69,14 @@ public class ManageOrderOperations {
     private OrderAdjustmentResult change(Actor actor, String orderNo, OrderAdjustmentCommand command) {
         var order = lock(orderNo, command.version());
         Instant now = Instant.now();
-        boolean related = policy.blocked(actor, List.of(order.id())).contains(order.id());
+        boolean related = policy.blocked(actor, Map.of(order.id(), order.orderNo())).contains(order.id());
         var rules = policy.activeRules(actor, now, true);
         var capability = policy.discount(actor, order, related, rules, now);
         boolean restore = command.action() == OrderAdjustmentAction.RESTORE;
         BigDecimal amount;
         BigDecimal rate;
         Long ruleId = null;
+        String ruleCode = null;
         String ruleName = null;
         if (restore) {
             if (command.ruleId() != null || command.rateBps() != null) {
@@ -96,6 +98,7 @@ public class ManageOrderOperations {
             }
             ruleId = Long.valueOf(rule.id());
             ruleName = rule.ruleName();
+            ruleCode = rule.ruleCode();
             rate = BigDecimal.valueOf(command.rateBps(), 4);
             amount = OrderOperatingPolicy.payable(order, command.rateBps());
         }
@@ -105,8 +108,8 @@ public class ManageOrderOperations {
             throw BizException.stateConflict("订单原始报价金额不可核对");
         }
         int nextPriceVersion = Math.addExact(order.pricingVersion(), 1);
-        var adjustment = new OrderSalesAdjustment(order.id(), order.version(), nextPriceVersion, actor.access().id(),
-                restore, order.goodsAmount(), rate, amount, discount, ruleId, ruleName, command.reason(),
+        var adjustment = new OrderSalesAdjustment(order.id(), order.orderNo(), order.version(), nextPriceVersion, actor.access().id(),
+                restore, order.goodsAmount(), rate, amount, discount, ruleId, ruleCode, ruleName, command.reason(),
                 allocate(order, netGoods));
         long adjustmentId = trade.adjustPrice(adjustment);
         String source = discount.signum() == 0 ? "NONE" : restore ? "CASH_DEFAULT" : "SALES_OVERRIDE";

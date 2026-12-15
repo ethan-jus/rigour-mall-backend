@@ -35,10 +35,10 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public void createPending(long templateId, long orderId, String contractNo, long clubId, BigDecimal amount,
-                              int days, LocalDate dueDate) {
-        var agreement = new PendingCheckoutAgreement(ids.nextId(), contractNo, orderId, clubId, templateId, amount,
-                days, dueDate, "PENDING_SIGN");
+    public void createPending(ContractTemplate template, long orderId, String orderNo, String contractNo, long clubId,
+                              String clubCode, BigDecimal amount, int days, LocalDate dueDate) {
+        var agreement = new PendingCheckoutAgreement(ids.nextId(), contractNo, orderId, orderNo, clubId, clubCode,
+                template.id(), template.templateCode(), template.versionNo(), amount, days, dueDate, "PENDING_SIGN");
         if (mapper.insert(agreement) != 1) {
             throw new IllegalStateException("待签约合同写入失败");
         }

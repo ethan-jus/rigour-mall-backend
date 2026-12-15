@@ -20,7 +20,7 @@ import java.util.List;
  * @param casePackQty 整箱实际包含的基础件数。可省略，按箱销售时与 boxQty 一致。
  * @param status 省略时保留原状态。修改状态须另有对应权限，并满足流转条件。
  * @param description 更新后的非空商品描述，最多 6000 字符。
- * @param imageFileKeys 完整的有序图集，最多 10 张。仅原本无图且从未发布的待发布草稿可传空数组。
+ * @param imageFileKeys 完整的有序图集，最多 10 张。仅从未发布的无图草稿保存或原本无图的在售商品停售时可传空数组。
  * @param version 编辑前取得的货架乐观锁版本，用于防止覆盖其他更新。
  */
 public record CatalogListingUpdateRequest(
@@ -31,7 +31,7 @@ public record CatalogListingUpdateRequest(
         @Min(1) @Schema(description = "整箱实际包含的基础件数，按件销售时也保存；按箱时与 boxQty 一致") Integer casePackQty,
         @Schema(description = "可选的目标状态。修改状态须另有状态变更权限并满足流转条件。") ListingStatus status,
         @NotBlank @Size(max = 6000) @Schema(description = "商品描述") String description,
-        @NotNull @Size(max = 10) @Schema(description = "有序图片对象键，仅从未发布的无图草稿保持待发布时可为空数组")
+        @NotNull @Size(max = 10) @Schema(description = "有序图片对象键，仅从未发布的无图草稿保持待发布或原本无图的在售商品停售时可为空数组")
         List<@NotBlank @Size(max = 512) String> imageFileKeys,
         @NotNull @Min(1) @Schema(description = "最近查询得到的乐观锁版本") Long version) {
 

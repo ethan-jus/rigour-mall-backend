@@ -1,36 +1,60 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.supply.internal.OrderSupplyReadsMapper">
+    <sql id="authorizedOrders">
+        WITH authorized AS (
+            <foreach collection="orders" index="id" item="no" separator=" UNION ALL ">
+                SELECT CAST(#{id} AS UNSIGNED) AS order_id,
+                       CAST(#{no} AS CHAR(32) CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_ai_ci AS order_no
+            </foreach>
+        )
+    </sql>
+    <sql id="matchOrder">
+        (f.order_no = o.order_no OR (f.order_no IS NULL AND f.order_id = o.order_id))
+    </sql>
+    <sql id="shipmentOrder">
+        (s.order_no = #{orderNo} OR (s.order_no IS NULL AND s.order_id = #{orderId}))
+    </sql>
     <select id="tasks" resultType="com.rigour.mall.supply.api.OrderWarehouseTask">
-        SELECT t.order_id, t.task_no, w.name AS warehouse_name
-        FROM supply_fulfillment_task t LEFT JOIN supply_warehouse w ON w.id = t.warehouse_id
-        WHERE t.status != 'CANCELLED' AND t.order_id IN <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
-        ORDER BY t.order_id, t.id
+        <include refid="authorizedOrders"/>
+        SELECT o.order_id, f.task_no, w.name AS warehouse_name
+        FROM authorized o JOIN supply_fulfillment_task f ON <include refid="matchOrder"/>
+        LEFT JOIN supply_warehouse w ON w.id = f.warehouse_id
+        WHERE f.status != 'CANCELLED'
+        ORDER BY o.order_id, f.id
     </select>
     <select id="shipments" resultType="com.rigour.mall.supply.api.OrderDeliveryShipment">
         SELECT s.id, s.shipment_no, w.name AS warehouse_name, s.delivery_mode,
                carrier.name AS carrier_name, s.tracking_no, s.status, s.shipped_at
         FROM supply_shipment s LEFT JOIN supply_warehouse w ON w.id = s.warehouse_id
         LEFT JOIN supply_carrier carrier ON carrier.id = s.carrier_id
-        WHERE s.order_id = #{orderId}
+        WHERE <include refid="shipmentOrder"/>
         ORDER BY s.shipped_at, s.id
     </select>
     <select id="shipmentLines" resultType="com.rigour.mall.supply.api.OrderDeliveryLine">
         SELECT i.shipment_id, i.order_item_id, i.is_gift AS gift, i.shipped_qty
         FROM supply_shipment s JOIN supply_shipment_item i ON i.shipment_id = s.id
-        WHERE s.order_id = #{orderId} ORDER BY s.id, i.id
+        WHERE <include refid="shipmentOrder"/> ORDER BY s.id, i.id
     </select>
     <select id="supplierLabels" resultType="com.rigour.mall.supply.api.OrderSupplierLabel">
-        SELECT id, name FROM supply_supplier WHERE id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        SELECT id, supplier_code, name FROM supply_supplier
+        WHERE (1 = 0
+            <if test="!supplierCodes.isEmpty()">
+                OR supplier_code IN
+                <foreach collection="supplierCodes" item="code" open="(" close=")" separator=",">#{code}</foreach>
+            </if>
+            <if test="!legacyIds.isEmpty()">
+                OR id IN
+                <foreach collection="legacyIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+            </if>
+        )
     </select>
-    <sql id="activityIds">
-        <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
-    </sql>
     <select id="operationalOrders" resultType="long">
-        SELECT order_id FROM supply_fulfillment_task WHERE order_id IN <include refid="activityIds"/>
+        <include refid="authorizedOrders"/>
+        SELECT o.order_id FROM authorized o JOIN supply_fulfillment_task f ON <include refid="matchOrder"/>
         UNION
-        SELECT order_id FROM supply_shipment WHERE order_id IN <include refid="activityIds"/>
+        SELECT o.order_id FROM authorized o JOIN supply_shipment f ON <include refid="matchOrder"/>
         UNION
-        SELECT order_id FROM supply_delivery_exception WHERE order_id IN <include refid="activityIds"/>
+        SELECT o.order_id FROM authorized o JOIN supply_delivery_exception f ON <include refid="matchOrder"/>
     </select>
 </mapper>

@@ -144,6 +144,14 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(send("GET", SINGLE, token, null, null).statusCode()).isEqualTo(404);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_price_version WHERE order_id=39511",
                 Integer.class)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order o
+                JOIN trade_order_price_version p ON p.order_no=o.order_no AND p.version_no=o.current_price_version_no
+                JOIN trade_order_price_version s ON s.order_no=o.order_no AND s.version_no=2
+                JOIN catalog_cash_discount_rule r ON r.rule_code=s.sales_rule_code AND r.id=s.sales_rule_id
+                JOIN trade_order_status_log l ON l.order_no=o.order_no AND l.to_status='CLOSED'
+                WHERE o.id=39511 AND p.version_no=3 AND p.sales_rule_code IS NULL
+                """, Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT deleted FROM trade_order WHERE id=39511", Integer.class)).isEqualTo(1);
 
         body(200, send("PATCH", RULES + "/" + ruleId + "/status", token, "cash-stop", Map.of("version", 2, "enabled", false)));

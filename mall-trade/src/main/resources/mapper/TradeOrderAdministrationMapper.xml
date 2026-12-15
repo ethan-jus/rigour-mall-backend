@@ -18,21 +18,25 @@
     <select id="lockOrder" resultType="long">
         SELECT id FROM trade_order WHERE order_no=#{orderNo} AND deleted=0 FOR UPDATE
     </select>
+    <sql id="orderScope">
+        (order_no = (SELECT order_no FROM trade_order WHERE id=#{orderId})
+         OR (order_no IS NULL AND order_id=#{orderId}))
+    </sql>
     <select id="lockPriceLines" resultType="com.rigour.mall.trade.api.OrderPriceBaseLine">
         SELECT id, CASE WHEN line_discount_amount IS NOT NULL THEN line_payable_amount + line_discount_amount
                         WHEN sale_unit_price IS NOT NULL THEN sale_unit_price * sale_quantity
                         ELSE unit_price * ordered_qty END AS gross_amount
-        FROM trade_order_item WHERE order_id=#{orderId} AND deleted=0 ORDER BY id FOR UPDATE
+        FROM trade_order_item WHERE <include refid="orderScope"/> AND deleted=0 ORDER BY id FOR UPDATE
     </select>
     <select id="initialPrice" resultType="com.rigour.mall.trade.api.OrderInitialPrice">
         SELECT discount_rate AS rate, adjusted_amount AS payable_amount FROM trade_order_price_version
-        WHERE order_id=#{orderId} AND deleted=0 AND version_no=1 AND source_type='SYSTEM_QUOTE'
+        WHERE <include refid="orderScope"/> AND deleted=0 AND version_no=1 AND source_type='SYSTEM_QUOTE'
     </select>
     <update id="adjustPrice">
         UPDATE trade_order
-        SET current_price_version_id=#{id}, payable_amount=#{change.payableAmount},
+        SET current_price_version_id=#{id}, current_price_version_no=#{change.pricingVersion}, payable_amount=#{change.payableAmount},
             discount_amount=#{change.discountAmount}, version=version+1, updated_by=#{change.actorId}
-        WHERE id=#{change.orderId} AND version=#{change.version} AND deleted=0 AND status='PENDING_PAY'
+        WHERE id=#{change.orderId} AND order_no=#{change.orderNo} AND version=#{change.version} AND deleted=0 AND status='PENDING_PAY'
           AND paid_at IS NULL AND cancelled_at IS NULL
     </update>
     <update id="updateItems">
@@ -44,11 +48,12 @@
         AS price ON price.id = item.id
         SET item.line_payable_amount=price.payable, item.line_discount_amount=price.discount,
             item.version=item.version+1, item.updated_by=#{change.actorId}, item.updated_at=UTC_TIMESTAMP(6)
-        WHERE item.order_id=#{change.orderId} AND item.deleted=0
+        WHERE (item.order_no=#{change.orderNo} OR (item.order_no IS NULL AND item.order_id=#{change.orderId}))
+          AND item.deleted=0
     </update>
     <update id="retireCurrentPrice">
         UPDATE trade_order_price_version SET is_active=0, version=version+1, updated_by=#{actorId}, updated_at=UTC_TIMESTAMP(6)
-        WHERE order_id=#{orderId} AND id&lt;&gt;#{newId} AND is_active=1 AND deleted=0
+        WHERE <include refid="orderScope"/> AND id&lt;&gt;#{newId} AND is_active=1 AND deleted=0
     </update>
     <update id="deleteOrder">
         UPDATE trade_order
@@ -58,26 +63,28 @@
           AND status IN ('PENDING_PAY','CLOSED','CANCELLED') AND paid_at IS NULL AND completed_at IS NULL
     </update>
     <insert id="recordRemoval">
-        INSERT INTO trade_order_status_log (id,order_id,to_status,operator_type,operator_id,remark,occurred_at,created_by)
-        VALUES (#{id},#{orderId},'CLOSED','STAFF',#{actorId},'后台删除未成交订单',UTC_TIMESTAMP(6),#{actorId})
+        INSERT INTO trade_order_status_log (id,order_id,order_no,to_status,operator_type,operator_id,remark,occurred_at,created_by)
+        SELECT #{id},id,order_no,'CLOSED','STAFF',#{actorId},'后台删除未成交订单',UTC_TIMESTAMP(6),#{actorId}
+        FROM trade_order WHERE id=#{orderId}
     </insert>
-    <sql id="activityIds">
-        <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    <sql id="activityScope">
+        JOIN trade_order o ON (d.order_no = o.order_no OR (d.order_no IS NULL AND d.order_id = o.id))
+        WHERE o.id IN <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
     </sql>
     <select id="activityOrders" resultType="long">
-        SELECT order_id FROM trade_order_item
-        WHERE (shipped_qty &gt; 0 OR accepted_qty &gt; 0) AND order_id IN <include refid="activityIds"/>
+        SELECT o.id FROM trade_order_item d <include refid="activityScope"/>
+          AND (d.shipped_qty &gt; 0 OR d.accepted_qty &gt; 0)
         UNION
-        SELECT order_id FROM trade_order_gift WHERE delivered_qty &gt; 0 AND order_id IN <include refid="activityIds"/>
+        SELECT o.id FROM trade_order_gift d <include refid="activityScope"/> AND d.delivered_qty &gt; 0
         UNION
-        SELECT order_id FROM trade_delivery_acceptance WHERE order_id IN <include refid="activityIds"/>
+        SELECT o.id FROM trade_delivery_acceptance d <include refid="activityScope"/>
         UNION
-        SELECT order_id FROM trade_club_order_verification WHERE order_id IN <include refid="activityIds"/>
+        SELECT o.id FROM trade_club_order_verification d <include refid="activityScope"/>
     </select>
     <select id="priceEvents" resultType="com.rigour.mall.trade.api.OrderPriceEvent">
         SELECT source_type AS source, operator_id AS actor_id, reason, created_at
         FROM trade_order_price_version
-        WHERE order_id=#{orderId} AND source_type IN ('SALES_ADJUST','SALES_RESTORE')
+        WHERE <include refid="orderScope"/> AND source_type IN ('SALES_ADJUST','SALES_RESTORE')
         ORDER BY created_at,id
     </select>
 </mapper>

@@ -57,8 +57,8 @@
                i.unit_mode, i.pack_qty, s.version AS sku_version
         FROM catalog_promo_gift_rule_item i
         JOIN catalog_sku s ON s.sku_code = i.sku_code
-        JOIN catalog_spu p ON p.id = s.spu_id
-        JOIN catalog_category c ON c.id = p.category_id
+        JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
         WHERE i.deleted = 0
           AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
           AND i.rule_no IN

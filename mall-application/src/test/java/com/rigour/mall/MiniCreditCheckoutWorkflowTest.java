@@ -112,6 +112,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(quote.get("approvalRequired").asBoolean()).isTrue();
         assertThat(quote.get("creditTermDays").asInt()).isEqualTo(30);
         assertThat(new BigDecimal(quote.get("payableAmount").asString())).isEqualByComparingTo("40.00");
+        assertThat(count("SELECT COUNT(*) FROM trade_order_submission")).isZero();
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
         assertThat(usedCredit()).isEqualByComparingTo("10.00");
 
@@ -163,6 +164,17 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(orderNo).isEqualTo("DD" + orderId);
         assertThat(created.get("contractNo").asString()).isEqualTo("HT" + orderId);
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isEqualTo(1);
+        assertThat(count("""
+                SELECT COUNT(*) FROM trade_order o
+                JOIN identity_user u ON u.user_no=o.user_no AND u.id=o.user_id
+                JOIN customer_club c ON c.club_code=o.club_code AND c.id=o.club_id
+                JOIN trade_club_order_verification v ON v.order_no=o.order_no AND v.buyer_no=u.user_no AND v.club_code=c.club_code
+                JOIN contract_order_agreement a ON a.order_no=o.order_no AND a.club_code=c.club_code
+                JOIN contract_template_version t ON t.template_code=a.template_code AND t.version_no=a.template_version_no
+                JOIN credit_reservation r ON r.order_no=o.order_no
+                JOIN credit_movement m ON m.order_no=o.order_no
+                WHERE a.signer_user_no IS NULL AND a.template_version_id=t.id
+                """)).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM credit_movement")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM contract_order_agreement")).isEqualTo(1);

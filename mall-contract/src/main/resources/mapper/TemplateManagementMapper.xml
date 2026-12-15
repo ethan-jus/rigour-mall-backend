@@ -39,7 +39,11 @@
     <select id="agreement" resultType="com.rigour.mall.contract.api.OrderContractView">
         SELECT #{orderNo} AS order_no,a.contract_no,v.template_code,v.version_no,v.title,v.content_html AS content,
                a.status,a.credit_days,a.due_date,a.contract_amount AS amount,a.signed_at
-        FROM contract_order_agreement a JOIN contract_template_version v ON v.id=a.template_version_id
-        WHERE a.order_id=#{orderId} AND a.status!='VOID' AND a.deleted=0
+        FROM contract_order_agreement a
+        JOIN contract_template_version v
+          ON (a.template_code = v.template_code AND a.template_version_no = v.version_no)
+          OR (a.template_code IS NULL AND a.template_version_no IS NULL AND a.template_version_id = v.id)
+        WHERE (a.order_no = #{orderNo} OR (a.order_no IS NULL AND a.order_id = #{orderId}))
+          AND a.status!='VOID' AND a.deleted=0
     </select>
 </mapper>

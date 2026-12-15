@@ -105,8 +105,8 @@ public class AdminCatalogController {
         limit(categoryCode, 64, "品类编码");
         limit(supplierCode, 64, "供应商编码");
         var action = manage.actions(actor);
-        var filters = new Filters(productName, categoryCode, status, operations.resolveSupplierId(supplierCode),
-                page, size);
+        var filters = new Filters(productName, categoryCode, status, supplierCode,
+                operations.resolveSupplierId(supplierCode), page, size);
         var result = imageLinks.attach(catalog.list(filters, action));
         var data = operations.metrics(result.items());
         return new CatalogListingPageResponse(result.items().stream()

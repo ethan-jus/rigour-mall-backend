@@ -122,11 +122,12 @@ public class MiniCheckout {
         var snapshot = new OrderSubmissionAddress(address.addressId(), address.receiverName(), address.receiverPhone(),
                 address.provinceCode(), address.cityCode(), address.districtCode(), address.detailAddress());
         var term = facts.credit();
-        var draft = new OrderSubmissionDraft(intent.buyerId(), intent.clubId(), intent.settlementMode(), requestKey,
+        var draft = new OrderSubmissionDraft(intent.buyerId(), buyer.userNo(), intent.clubId(),
+                club == null ? null : club.clubCode(), intent.settlementMode(), requestKey,
                 requestHash, tokenHash, intent.termCode(), term == null ? null : term.days(), note, prices.goods(),
                 prices.discount(), prices.freight(), prices.payable(), now,
                 term == null ? now.plusMinutes(facts.policy().paymentTimeoutMinutes()) : null,
-                facts.policy().policyVersionId(), snapshot, prices.items(), prices.gifts(),
+                facts.policy().policyVersionId(), facts.policy().policyVersion(), snapshot, prices.items(), prices.gifts(),
                 club == null ? null : club.salesOwnerId(),
                 prices.rate().compareTo(BigDecimal.ONE) == 0 ? null : prices.rate(), buyer.verifiedPhone());
         var receipt = orders.create(draft);
@@ -140,8 +141,8 @@ public class MiniCheckout {
         if (term != null) {
             credit.reserve(term, receipt.orderId(), receipt.orderNo(), prices.payable());
             var createdDay = now.atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate();
-            contracts.createPending(facts.template().id(), receipt.orderId(), contractNumber(receipt), club.clubId(),
-                    prices.payable(), term.days(), createdDay.plusDays(term.days()));
+            contracts.createPending(facts.template(), receipt.orderId(), receipt.orderNo(), contractNumber(receipt),
+                    club.clubId(), club.clubCode(), prices.payable(), term.days(), createdDay.plusDays(term.days()));
         }
         return result(receipt, false);
     }
@@ -149,6 +150,11 @@ public class MiniCheckout {
     private CheckoutFacts resolve(OrderIntention intent, CheckoutBuyer buyer, CheckoutClub club, String choice,
                                   LocalDateTime now, boolean lock) {
         requireSettlement(intent, club);
+        // 编号只取服务端已复核的主档，避免新订单再落成只能通过 ID 查询的历史单。
+        if (buyer.userNo() == null || buyer.userNo().isBlank()
+                || club != null && (club.clubCode() == null || club.clubCode().isBlank())) {
+            throw BizException.stateConflict("下单用户或俱乐部缺少业务编号，请先完善档案");
+        }
         if (club != null && (club.ownerPhone() == null || club.ownerPhone().isBlank())) {
             throw BizException.stateConflict("俱乐部未配置有效的验证负责人");
         }
@@ -162,7 +168,7 @@ public class MiniCheckout {
         CreditConditions term = null;
         ContractTemplate template = null;
         if (intent.settlementMode() == OrderSettlementMode.CREDIT) {
-            term = credit.conditions(club.clubId(), intent.termCode(), lock);
+            term = credit.conditions(club.clubId(), club.clubCode(), intent.termCode(), lock);
             if (term == null || !term.termCode().equals(intent.termCode())
                     || term.availableAmount().compareTo(prices.payable()) < 0) {
                 throw BizException.stateConflict("账期档位不可用或俱乐部额度不足");

@@ -8,8 +8,8 @@
     </sql>
     <sql id="source">
         FROM catalog_sku s
-        JOIN catalog_spu p ON p.id = s.spu_id
-        JOIN catalog_category c ON c.id = p.category_id
+        JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
         LEFT JOIN catalog_listing l ON l.sku_code = s.sku_code AND l.product_code = p.code
             AND <include refid="onSale"/>
     </sql>

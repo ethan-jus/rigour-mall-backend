@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 在应用层已锁买家的事务中保存交易事实和快照。 */
 @Service
 class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
-    private static final TradePaymentPolicy DEFAULT_POLICY = new TradePaymentPolicy(null, 30);
+    private static final TradePaymentPolicy DEFAULT_POLICY = new TradePaymentPolicy(null, null, 30);
     private static final String CART_CHANGED = "采购单商品、勾选状态或数量已变化，请重新结算";
 
     private final TradeCheckoutOrderMapper mapper;
@@ -102,22 +102,24 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
         String orderNo = "DD" + orderId;
         long priceVersionId = ids.nextId();
         String status = draft.settlementMode() == OrderSettlementMode.CASH ? "PENDING_PAY" : "PENDING_SIGN";
-        var order = new CheckoutOrderInsert(orderId, orderNo, draft.requestKey(), draft.requestHash(),
-                draft.quoteTokenHash(), draft.clubId() == null ? "PERSONAL" : "CLUB", draft.settlementMode(),
-                draft.buyerId(), draft.clubId(), draft.salesOwnerId(), draft.policyVersionId(), priceVersionId,
+        var order = new CheckoutOrderInsert(orderId, orderNo, draft.clubId() == null ? "PERSONAL" : "CLUB", draft.settlementMode(),
+                draft.buyerId(), draft.userNo(), draft.clubId(), draft.clubCode(), draft.salesOwnerId(),
+                draft.policyVersionId(), draft.policyVersion(), priceVersionId, 1,
                 draft.goodsAmount(), draft.discountAmount(), draft.freightAmount(), draft.payableAmount(),
                 draft.termCode(), draft.creditTermDays(), status, draft.buyerNote(), draft.buyerPhone(),
-                draft.paymentDeadlineAt(), draft.paymentDeadlineAt(), draft.createdAt());
+                draft.paymentDeadlineAt(), draft.createdAt());
         requireChanges(mapper.insert(order), 1);
-        requireChanges(mapper.insertAddress(ids.nextId(), orderId, draft.address(), draft.createdAt()), 1);
-        requireChanges(mapper.insertInitialPrice(priceVersionId, orderId, draft.goodsAmount(), draft.discountRate(),
+        requireChanges(mapper.insertSubmission(orderId, orderNo, draft.requestKey(), draft.requestHash(),
+                draft.quoteTokenHash(), draft.paymentDeadlineAt()), 1);
+        requireChanges(mapper.insertAddress(ids.nextId(), orderId, orderNo, draft.address(), draft.createdAt()), 1);
+        requireChanges(mapper.insertInitialPrice(priceVersionId, orderId, orderNo, draft.goodsAmount(), draft.discountRate(),
                 draft.payableAmount(), draft.createdAt()), 1);
-        requireChanges(mapper.insertItems(orderId, items, draft.createdAt()), items.size());
+        requireChanges(mapper.insertItems(orderId, orderNo, items, draft.createdAt()), items.size());
         if (!draft.gifts().isEmpty()) {
             var gifts = draft.gifts().stream().map(gift -> new CheckoutOrderGiftRow(ids.nextId(), gift)).toList();
-            requireChanges(mapper.insertGifts(orderId, gifts, draft.createdAt()), gifts.size());
+            requireChanges(mapper.insertGifts(orderId, orderNo, gifts, draft.createdAt()), gifts.size());
         }
-        requireChanges(mapper.insertInitialStatus(ids.nextId(), orderId, draft.buyerId(), status, draft.createdAt()), 1);
+        requireChanges(mapper.insertInitialStatus(ids.nextId(), orderId, orderNo, draft.buyerId(), status, draft.createdAt()), 1);
         return new OrderSubmissionReceipt(orderId, orderNo, 1L, 1, draft.settlementMode(), draft.payableAmount(),
                 draft.paymentDeadlineAt(), draft.termCode());
     }
