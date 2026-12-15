@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     private static final TradePaymentPolicy DEFAULT_POLICY = new TradePaymentPolicy(null, 30);
+    private static final String CART_CHANGED = "采购单商品、勾选状态或数量已变化，请重新结算";
 
     private final TradeCheckoutOrderMapper mapper;
     private final IdGenerator ids;
@@ -69,11 +70,19 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     }
 
     @Override
+    public void validateCart(long buyerId, Long clubId, List<OrderSubmissionItem> items) {
+        long cartClubId = clubId == null ? 0L : clubId;
+        if (items.isEmpty() || mapper.countEligibleCartRows(buyerId, cartClubId, items) != items.size()) {
+            throw BizException.stateConflict(CART_CHANGED);
+        }
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void removeFromCart(long buyerId, Long clubId, List<OrderSubmissionItem> items) {
         long cartClubId = clubId == null ? 0L : clubId;
         if (items.isEmpty() || mapper.deductCart(buyerId, cartClubId, items) != items.size()) {
-            throw BizException.stateConflict("购物车商品或数量已变化，请重新结算");
+            throw BizException.stateConflict(CART_CHANGED);
         }
         mapper.deleteEmptyCartRows(buyerId, cartClubId, items);
     }

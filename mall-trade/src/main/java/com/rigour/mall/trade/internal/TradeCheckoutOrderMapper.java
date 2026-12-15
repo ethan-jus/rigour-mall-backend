@@ -43,6 +43,9 @@ interface TradeCheckoutOrderMapper extends BaseMapper<CheckoutOrderInsert> {
                      @Param("ownerPhone") String ownerPhone, @Param("quoteTokenHash") String quoteTokenHash,
                      @Param("approvalTokenHash") String approvalTokenHash);
 
+    int countEligibleCartRows(@Param("buyerId") long buyerId, @Param("clubId") long clubId,
+                              @Param("items") List<OrderSubmissionItem> items);
+
     int deductCart(@Param("buyerId") long buyerId, @Param("clubId") long clubId,
                    @Param("items") List<OrderSubmissionItem> items);
 

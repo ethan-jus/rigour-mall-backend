@@ -85,6 +85,19 @@ class MiniOrderCheckoutWorkflowTest {
         String staleQuote = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
         jdbc.update("UPDATE catalog_sku SET base_price=13.75,version=version+1 WHERE sku_code='QA-SKU-CASE'");
         body(409, send("POST", ORDERS, submission(purchase, staleQuote, null), buyerToken, "qa-stale"));
+
+        jdbc.update("UPDATE catalog_sku SET base_price=0.00,version=version+1 WHERE sku_code='QA-SKU-CASE'");
+        String products = "/api/mini/v1/catalog/products";
+        var listed = body(200, send("GET", products + "?categoryCode=QA-CHECKOUT-CATEGORY", null, null, null));
+        var unavailable = listed.get("items").valueStream()
+                .filter(item -> CASE_OFFER.equals(item.get("saleProductNo").asString())).findFirst().orElseThrow();
+        assertThat(unavailable.get("buyable").asBoolean()).isFalse();
+        assertThat(unavailable.at("/defaultOffer/buyable").asBoolean()).isFalse();
+        var product = body(200, send("GET", products + "/" + CASE_OFFER, null, null, null));
+        assertThat(product.get("buyable").asBoolean()).isFalse();
+        assertThat(product.at("/offers/0/buyable").asBoolean()).isFalse();
+        assertThat(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
         jdbc.update("UPDATE catalog_sku SET base_price=12.50,version=version+1 WHERE sku_code='QA-SKU-CASE'");
         assertThat(countOrders()).isZero();
 
@@ -193,14 +206,27 @@ class MiniOrderCheckoutWorkflowTest {
 
     private void verifyCartConflictRollsBack(String buyerToken) throws Exception {
         jdbc.update("""
-                INSERT INTO trade_cart_item (id,user_id,listing_id,sku_id,quantity)
-                VALUES (39681,39601,39641,39631,15),(39682,39601,39642,39632,1),(39683,39602,39641,39631,20)
+                INSERT INTO trade_cart_item (id,user_id,club_id,listing_id,sku_id,quantity)
+                VALUES (39681,39601,0,39641,39631,15),(39683,39602,0,39642,39632,20),(39684,39601,39699,39642,39632,20)
                 """);
         var purchase = new LinkedHashMap<>(purchase(2, 3));
         purchase.put("source", "CART");
+        assertCartConflict(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
+
+        jdbc.update("""
+                INSERT INTO trade_cart_item (id,user_id,listing_id,sku_id,quantity,selected)
+                VALUES (39682,39601,39642,39632,3,0)
+                """);
+        assertCartConflict(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
+        jdbc.update("UPDATE trade_cart_item SET selected=1 WHERE id=39682");
+        jdbc.update("UPDATE trade_cart_item SET quantity=11 WHERE id=39681");
+        assertCartConflict(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
+
+        jdbc.update("UPDATE trade_cart_item SET quantity=15 WHERE id=39681");
         var quote = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
         var submit = submission(purchase, quoteToken(quote), "验证写入回滚");
-        body(409, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back"));
+        jdbc.update("UPDATE trade_cart_item SET quantity=1 WHERE id=39682");
+        assertCartConflict(body(409, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back")));
         assertThat(countOrders()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_address_snapshot", Long.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_item", Long.class)).isEqualTo(2);
@@ -210,12 +236,25 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(15);
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39682", Integer.class)).isEqualTo(1);
 
-        jdbc.update("UPDATE trade_cart_item SET quantity=3 WHERE id=39682");
-        body(201, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back"));
+        jdbc.update("UPDATE trade_cart_item SET quantity=3, selected=0 WHERE id=39682");
+        assertCartConflict(body(409, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back")));
+        assertThat(countOrders()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(15);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39682", Integer.class)).isEqualTo(3);
+
+        jdbc.update("UPDATE trade_cart_item SET selected=1 WHERE id=39682");
+        var created = body(201, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back"));
+        assertThat(body(200, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back"))).isEqualTo(created);
         assertThat(countOrders()).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_cart_item WHERE id=39682", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39683", Integer.class)).isEqualTo(20);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39684", Integer.class)).isEqualTo(20);
+    }
+
+    private static void assertCartConflict(JsonNode response) {
+        assertThat(response.get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(response.at("/quoteToken").isMissingNode()).isTrue();
     }
 
     private String tokenFor(long buyer) {

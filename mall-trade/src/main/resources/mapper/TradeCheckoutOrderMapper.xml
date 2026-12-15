@@ -93,20 +93,37 @@
         </foreach>
     </sql>
 
-    <update id="deductCart">
-        UPDATE trade_cart_item AS cart
+    <sql id="cartJoin">
         JOIN <include refid="cartKeys"/> AS ordered
           ON ordered.sku_id = cart.sku_id AND ordered.listing_id = cart.listing_id
+    </sql>
+
+    <sql id="selectedCartScope">
+        cart.user_id = #{buyerId} AND cart.club_id = #{clubId} AND cart.selected = 1
+    </sql>
+
+    <sql id="eligibleCartRows">
+        <include refid="selectedCartScope"/> AND cart.quantity &gt;= ordered.ordered_qty
+    </sql>
+
+    <select id="countEligibleCartRows" resultType="int">
+        SELECT COUNT(*)
+        FROM trade_cart_item AS cart
+        <include refid="cartJoin"/>
+        WHERE <include refid="eligibleCartRows"/>
+    </select>
+
+    <update id="deductCart">
+        UPDATE trade_cart_item AS cart
+        <include refid="cartJoin"/>
         SET cart.quantity = cart.quantity - ordered.ordered_qty
-        WHERE cart.user_id = #{buyerId} AND cart.club_id = #{clubId}
-          AND cart.quantity &gt;= ordered.ordered_qty
+        WHERE <include refid="eligibleCartRows"/>
     </update>
 
     <delete id="deleteEmptyCartRows">
         DELETE cart
         FROM trade_cart_item AS cart
-        JOIN <include refid="cartKeys"/> AS ordered
-          ON ordered.sku_id = cart.sku_id AND ordered.listing_id = cart.listing_id
-        WHERE cart.user_id = #{buyerId} AND cart.club_id = #{clubId} AND cart.quantity = 0
+        <include refid="cartJoin"/>
+        WHERE <include refid="selectedCartScope"/> AND cart.quantity = 0
     </delete>
 </mapper>

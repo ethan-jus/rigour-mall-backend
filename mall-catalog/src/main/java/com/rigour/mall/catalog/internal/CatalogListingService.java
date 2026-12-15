@@ -355,7 +355,7 @@ class CatalogListingService implements ListingCatalog {
             Offer offer = offer(row);
             return new Product(row.saleProductNo(), row.productCode(), row.productName(), row.categoryCode(),
                     row.categoryName(), offer.listPrice(), cover(images.getOrDefault(row.saleProductNo(), List.of())),
-                    true, offer);
+                    offer.buyable(), offer);
         }).toList();
         return PageResponse.of(products, mapper.countPublishedProducts(query), query.page(), query.size());
     }
@@ -368,7 +368,7 @@ class CatalogListingService implements ListingCatalog {
         return new ProductDetail(row.saleProductNo(), row.productCode(), row.productName(), row.categoryCode(),
                 row.categoryName(), offer.listPrice(), row.description(),
                 mapper.images(List.of(row.saleProductNo())).stream().map(CatalogListingService::image).toList(),
-                List.of(offer), true);
+                List.of(offer), offer.buyable());
     }
 
     private void checkTransition(ListingRow row, ListingStatus target, boolean replacingImages) {
@@ -487,7 +487,7 @@ class CatalogListingService implements ListingCatalog {
         String catalogVersion =
                 row.version() + "." + row.skuVersion() + "." + row.spuVersion() + "." + row.categoryVersion();
         return new Offer(row.saleProductNo(), row.skuCode(), row.spec(), row.baseUnit(), row.saleUnitMode(),
-                packQty, row.minSaleQty(), price, catalogVersion, true);
+                packQty, row.minSaleQty(), price, catalogVersion, price.signum() > 0);
     }
 
     private static long offset(int page, int size) {

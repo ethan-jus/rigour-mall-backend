@@ -66,6 +66,9 @@ public class MiniCheckout {
         var buyer = buyers.findActiveBuyer(intent.buyerId());
         var facts = resolve(intent, buyer, choice, LocalDateTime.now(ZoneOffset.UTC), false);
         var pricing = facts.pricing();
+        if (intent.source() == CheckoutSource.CART) {
+            orders.validateCart(buyer.userId(), intent.clubId(), pricing.items());
+        }
         var terms = facts.credit();
         var items = quotedItems(pricing);
         var ticket = tickets.issue(intent, facts);

@@ -45,7 +45,16 @@ public interface TradeCheckoutOrders {
                       String approvalTokenHash);
 
     /**
-     * 在同一买家锁下按货架和 SKU 从购物车批量扣减基础件数，各行不足时整体失败。
+     * 报价前批量校验当前采购单是否含有全部实购行，且行已选中并有足量基础件数。
+     *
+     * @param buyerId 已鉴权的下单用户 ID。
+     * @param clubId 俱乐部采购场景的俱乐部 ID，个人采购单为空。
+     * @param items 已按成交售卖单位换算基础件数，且没有重复货架的实购行。
+     */
+    void validateCart(long buyerId, Long clubId, List<OrderSubmissionItem> items);
+
+    /**
+     * 在同一买家锁下按货架和 SKU 批量扣减选中的足量采购单行，任一行变化时整体失败。
      *
      * @param buyerId 已鉴权且锁定的下单用户 ID。
      * @param clubId 俱乐部采购场景的俱乐部 ID，个人购物车为空。
