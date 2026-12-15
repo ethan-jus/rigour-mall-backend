@@ -1,6 +1,7 @@
 package com.rigour.mall.catalog.internal;
 
 import com.rigour.mall.catalog.api.ProductDirectory;
+import com.rigour.mall.catalog.api.dto.SaleableProductRow;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.IdGenerator;
@@ -57,6 +58,11 @@ class DatabaseProductDirectory implements ProductDirectory {
     @Override
     public List<SimpleProductOption> simpleOptions() {
         return mapper.selectSimpleOptions();
+    }
+
+    @Override
+    public List<SaleableProductRow> saleableOptions() {
+        return mapper.selectSaleableOptions();
     }
 
     @Override

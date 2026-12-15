@@ -13,7 +13,11 @@ import com.rigour.mall.catalog.api.ProductDirectory.SkuInput;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.usecase.catalog.ListingImageLinks;
+import com.rigour.mall.usecase.catalog.ManageListings;
+import com.rigour.mall.web.admin.catalog.dto.SaleableProductResponse;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -73,10 +77,15 @@ public class AdminProductController {
 
     private final ProductDirectory products;
     private final StaffPlatform staff;
+    private final ManageListings listings;
+    private final ListingImageLinks imageLinks;
 
-    public AdminProductController(ProductDirectory products, StaffPlatform staff) {
+    public AdminProductController(ProductDirectory products, StaffPlatform staff,
+                                  ManageListings listings, ListingImageLinks imageLinks) {
         this.products = products;
         this.staff = staff;
+        this.listings = listings;
+        this.imageLinks = imageLinks;
     }
 
     @Operation(summary = "分页查询商品主档列表")
@@ -103,6 +112,16 @@ public class AdminProductController {
     @PreAuthorize("hasAnyAuthority('products','suppliers','categories','onSale')")
     public List<SimpleProductOption> simpleOptions() {
         return products.simpleOptions();
+    }
+
+    @Operation(operationId = "catalogAdminSaleableProducts", summary = "查询可售且启用的商品（新增在售商品选品）",
+            description = "需要全局 onSale 和 onSale.create 权限。无需参数，不分页。按主档返回启用规格，"
+                    + "已添加的规格标记为 alreadyListed。选品不写入货架，保存新增后进入后台列表，发布后小程序可见。")
+    @GetMapping("/saleable-options")
+    @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.create')")
+    public List<SaleableProductResponse> saleableOptions(@Parameter(hidden = true) @RequestAttribute Actor actor) {
+        listings.requireCreate(actor);
+        return SaleableProductResponse.from(products.saleableOptions(), imageLinks::previewUrl);
     }
 
     @Operation(summary = "查询单个商品完整主档（含属性参数与 SKU 列表）")

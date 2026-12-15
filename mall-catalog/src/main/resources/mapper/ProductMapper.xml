@@ -82,6 +82,28 @@
         WHERE deleted = 0
     </select>
 
+    <!-- 从主档取数。规格及货架仅用于展示可选项和占用状态，不能据此漏掉主档或创建货架。 -->
+    <select id="selectSaleableOptions" resultType="com.rigour.mall.catalog.api.dto.SaleableProductRow">
+        SELECT p.code AS productCode, p.name AS productName, p.category_code AS categoryCode,
+               c.name AS categoryName,
+               CASE WHEN c.enabled = 1 AND c.status = 'ENABLED' THEN 1 ELSE 0 END AS categoryEnabled,
+               p.supplier_code AS supplierCode, sup.name AS supplierName, p.unit_name AS baseUnit,
+               p.description, p.image_key AS imageKey, s.sku_code AS skuCode, s.spec_summary AS spec,
+               s.base_price AS baseSalePrice, COALESCE(s.pieces_per_box, p.box_ratio, 1) AS defaultPackQty,
+               s.min_sale_qty AS minSaleQty,
+               CASE s.sale_uom WHEN 'BOX' THEN 'CASE' WHEN 'PIECE' THEN 'SINGLE' END AS saleUnitMode,
+               EXISTS (
+                   SELECT 1 FROM catalog_listing l WHERE l.sku_code = s.sku_code
+                     AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.liveChannel"/>
+               ) AS alreadyListed
+        FROM catalog_spu p
+        LEFT JOIN catalog_category c ON c.code = p.category_code AND c.deleted = 0
+        LEFT JOIN supply_supplier sup ON sup.supplier_code = p.supplier_code AND sup.deleted = 0
+        LEFT JOIN catalog_sku s ON s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0
+        WHERE p.master_status = 'ACTIVE' AND p.enabled = 1 AND p.deleted = 0
+        ORDER BY p.updated_at DESC, p.code, s.sku_code
+    </select>
+
     <select id="selectSimpleOptions" resultType="com.rigour.mall.catalog.api.ProductDirectory$SimpleProductOption">
         SELECT p.id,
                p.code,

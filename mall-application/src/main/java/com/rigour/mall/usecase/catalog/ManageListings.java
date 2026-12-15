@@ -42,10 +42,15 @@ public class ManageListings {
                 permissions.get(DELETE) == Scope.ALL);
     }
 
-    @Transactional
-    public Saved create(Actor actor, Edit edit, String requestKey) {
+    /** 选品和实际新增使用相同的数据范围，避免只读账号获取新增专用资料。 */
+    public void requireCreate(Actor actor) {
         requireAll(actor, PAGE);
         requireAll(actor, CREATE);
+    }
+
+    @Transactional
+    public Saved create(Actor actor, Edit edit, String requestKey) {
+        requireCreate(actor);
         if (edit.status() == ListingStatus.ON_SALE) {
             requireAll(actor, STATUS);
         }

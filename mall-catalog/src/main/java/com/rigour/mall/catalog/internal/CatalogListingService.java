@@ -163,7 +163,10 @@ class CatalogListingService implements ListingCatalog {
         if (edit.imageFileKeys().isEmpty()) {
             validateEmptyImages(row, target, !currentImageKeys.isEmpty());
         }
-        edit.imageFileKeys().stream().filter(key -> !currentImageKeys.contains(key)).forEach(verifyNewImageKey);
+        // 编辑并发布也要复核原图。普通编辑保留既有图片时不依赖上传服务。
+        edit.imageFileKeys().stream()
+                .filter(key -> target == ListingStatus.ON_SALE || !currentImageKeys.contains(key))
+                .forEach(verifyNewImageKey);
         row = updateListing(staffId, row, edit, target);
         complete(staffId, "UPDATE", requestKey, row);
         return new Mutation<>(new Saved(row.saleProductNo(), row.version()), false);
@@ -432,10 +435,13 @@ class CatalogListingService implements ListingCatalog {
         }
         if (target == ListingStatus.ON_SALE) {
             requireSku(row.productCode(), row.skuCode(), true);
-            // 编辑已校验新图集，状态按钮只校验当前已保存图集。
-            if (!replacingImages && (clean(row.description()) == null
-                    || mapper.images(List.of(row.saleProductNo())).isEmpty())) {
-                throw BizException.stateConflict("发布前请填写商品描述并维护至少一张在售商品图片");
+            // 状态按钮和十列导入共用此路径。编辑发布则校验本次提交的最终图集，允许移除过期旧图。
+            if (!replacingImages) {
+                var images = mapper.images(List.of(row.saleProductNo()));
+                if (clean(row.description()) == null || images.isEmpty()) {
+                    throw BizException.stateConflict("发布前请填写商品描述并维护至少一张在售商品图片");
+                }
+                images.forEach(image -> imageUrls.requirePublicImageReference(image.fileKey()));
             }
         }
     }
