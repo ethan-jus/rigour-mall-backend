@@ -1,0 +1,32 @@
+package com.rigour.mall.catalog.internal.model;
+
+import com.rigour.mall.catalog.api.checkout.CheckoutPromotionItem;
+import com.rigour.mall.catalog.api.enums.SaleUnitMode;
+
+/**
+ * 商品主档核验通过的促销明细行。
+ *
+ * @param ruleNo 规则业务编号。
+ * @param itemRole CONDITION 门槛商品或 GIFT 赠品。
+ * @param skuId SKU 内部主键。
+ * @param skuCode SKU 业务编码。
+ * @param productId 商品主档内部主键。
+ * @param productCode 商品主档业务编码。
+ * @param productName 商品主档名称。
+ * @param skuSpec SKU 规格摘要。
+ * @param baseUnit 商品基础单位。
+ * @param quantity 规则配置的数量。
+ * @param unitMode 规则使用的单位模式。
+ * @param packQty 该规则单位换算的基础件数。
+ * @param skuVersion SKU 主档版本。
+ */
+public record CheckoutGiftItemRow(
+        String ruleNo, String itemRole, long skuId, String skuCode, long productId, String productCode,
+        String productName, String skuSpec, String baseUnit, int quantity, SaleUnitMode unitMode,
+        int packQty, long skuVersion) {
+    /** 返回下单所需的促销商品事实。 */
+    public CheckoutPromotionItem item() {
+        return new CheckoutPromotionItem(skuId, skuCode, productId, productCode, productName, skuSpec,
+                baseUnit, quantity, unitMode, packQty, skuVersion);
+    }
+}

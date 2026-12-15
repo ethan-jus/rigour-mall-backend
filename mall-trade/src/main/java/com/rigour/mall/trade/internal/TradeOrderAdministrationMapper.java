@@ -1,0 +1,45 @@
+package com.rigour.mall.trade.internal;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.rigour.mall.trade.api.AdminOrderRequestFact;
+import com.rigour.mall.trade.api.OrderInitialPrice;
+import com.rigour.mall.trade.api.OrderPriceBaseLine;
+import com.rigour.mall.trade.api.OrderPriceEvent;
+import com.rigour.mall.trade.api.OrderSalesAdjustment;
+import com.rigour.mall.trade.internal.model.AdminOrderPriceVersion;
+import java.util.List;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+
+/** 后台订单操作及请求幂等写入。 */
+@Mapper
+interface TradeOrderAdministrationMapper extends BaseMapper<AdminOrderPriceVersion> {
+    void reserveRequest(@Param("id") long id, @Param("actorId") long actorId, @Param("action") String action,
+                        @Param("key") String key, @Param("hash") String hash);
+
+    AdminOrderRequestFact request(@Param("actorId") long actorId, @Param("action") String action, @Param("key") String key);
+
+    int completeRequest(@Param("actorId") long actorId, @Param("action") String action, @Param("key") String key,
+                        @Param("response") String response);
+
+    Long lockOrder(@Param("orderNo") String orderNo);
+
+    List<OrderPriceBaseLine> lockPriceLines(@Param("orderId") long orderId);
+
+    OrderInitialPrice initialPrice(@Param("orderId") long orderId);
+
+    int adjustPrice(@Param("change") OrderSalesAdjustment change);
+
+    int updateItems(@Param("change") OrderSalesAdjustment change);
+
+    int retireCurrentPrice(@Param("orderId") long orderId, @Param("newId") long newId,
+                           @Param("actorId") long actorId);
+
+    int deleteOrder(@Param("orderId") long orderId, @Param("version") long version, @Param("actorId") long actorId);
+
+    void recordRemoval(@Param("id") long id, @Param("orderId") long orderId, @Param("actorId") long actorId);
+
+    List<Long> activityOrders(@Param("orderIds") List<Long> orderIds);
+
+    List<OrderPriceEvent> priceEvents(@Param("orderId") long orderId);
+}

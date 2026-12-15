@@ -1,0 +1,155 @@
+package com.rigour.mall.usecase.trade.checkout;
+
+import com.rigour.mall.catalog.api.CheckoutCatalog;
+import com.rigour.mall.catalog.api.checkout.CheckoutCashDiscountRule;
+import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
+import com.rigour.mall.catalog.api.checkout.CheckoutOffer;
+import com.rigour.mall.catalog.api.checkout.CheckoutPromotionItem;
+import com.rigour.mall.catalog.api.enums.SaleUnitMode;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.OrderSubmissionGift;
+import com.rigour.mall.trade.api.OrderSubmissionItem;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Component;
+
+/** 询价和成交复核使用同一份服务端计价逻辑。 */
+@Component
+final class CheckoutCalculator {
+    private static final BigDecimal FREE_SHIPPING = new BigDecimal("0.00");
+    private final CheckoutCatalog catalog;
+
+    CheckoutCalculator(CheckoutCatalog catalog) {
+        this.catalog = catalog;
+    }
+
+    CheckoutPricing calculate(OrderIntention intent, String province, String city, BigDecimal levelRate,
+            String choice, LocalDateTime now, boolean lock) {
+        var requested = intent.items();
+        var offers = catalog.offers(requested.stream().map(PurchaseLine::offerId).toList(), lock)
+                .stream().collect(Collectors.toMap(CheckoutOffer::offerId, Function.identity()));
+        var lines = requested.stream().map(item -> price(item, offers.get(item.offerId()), lock)).toList();
+        BigDecimal goods = lines.stream().map(OfferAmount::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (goods.precision() > 18 || goods.signum() <= 0) {
+            throw BizException.badRequest("商品总金额超出允许范围");
+        }
+        BigDecimal rate = intent.settlementMode() == OrderSettlementMode.CASH
+                ? bestRate(goods, levelRate, catalog.cashDiscountRules(province, city, now, lock)) : BigDecimal.ONE;
+        BigDecimal payable = money(goods.multiply(rate));
+        if (payable.signum() <= 0) {
+            throw BizException.stateConflict("优惠后金额不足一分，请核对折扣规则");
+        }
+        var quantities = lines.stream().collect(Collectors.toMap(line -> line.offer().skuCode(), OfferAmount::baseQty));
+        var rules = catalog.giftRules(requested.stream().map(PurchaseLine::skuCode).toList(), now, lock);
+        // 同一订单只选一份，默认按目录返回的稳定优先级匹配。明示选择失效时不能静默换赠品。
+        var picked = rules.stream().filter(rule -> choice == null || rule.ruleNo().equals(choice))
+                .filter(rule -> eligible(rule, goods, quantities)).findFirst().orElse(null);
+        if (choice != null && picked == null) {
+            throw unavailable(lock, "所选赠品已失效或未满足门槛");
+        }
+        var options = rules.stream().map(rule -> option(rule, goods, quantities, picked)).toList();
+        List<OrderSubmissionGift> gifts = picked == null ? List.of() : List.of(gift(picked));
+        return new CheckoutPricing(allocate(lines, rate), gifts, goods, goods.subtract(payable), FREE_SHIPPING,
+                payable, rate, options, picked, lines.stream().map(OfferAmount::offer).toList());
+    }
+
+    private static OfferAmount price(PurchaseLine line, CheckoutOffer offer, boolean lock) {
+        if (offer == null || !line.skuCode().equals(offer.skuCode()) || offer.packQty() < 1
+                || offer.baseUnitPrice().signum() <= 0) {
+            throw unavailable(lock, "商品已停售、规格不匹配或价格无效");
+        }
+        long units = (long) line.quantity() * offer.packQty();
+        long minimum = (long) offer.minSaleQty() * ("BOX".equals(offer.skuSaleUom()) ? offer.skuPackQty() : 1);
+        if (units < minimum || units > Integer.MAX_VALUE) {
+            throw unavailable(lock, "未满足起订量或购买数量过大");
+        }
+        BigDecimal price = money(offer.baseUnitPrice().multiply(BigDecimal.valueOf(offer.packQty())));
+        return new OfferAmount(offer, line.quantity(), (int) units, price, price.multiply(BigDecimal.valueOf(line.quantity())));
+    }
+
+    static BigDecimal bestRate(BigDecimal goods, BigDecimal levelRate, List<CheckoutCashDiscountRule> rules) {
+        BigDecimal best = levelRate == null ? BigDecimal.ONE : levelRate;
+        for (var rule : rules) {
+            if (goods.compareTo(rule.minOrderAmount()) >= 0) {
+                best = best.min(rule.discountRate());
+            }
+        }
+        if (best.signum() <= 0 || best.compareTo(BigDecimal.ONE) > 0) {
+            throw BizException.stateConflict("现金折扣配置无效");
+        }
+        return best;
+    }
+
+    // 按固定行序对累计应付取整到分，再取前后差，避免逐行舍入令整单差一分或末行负数。
+    static List<OrderSubmissionItem> allocate(List<OfferAmount> lines, BigDecimal rate) {
+        var items = new ArrayList<OrderSubmissionItem>();
+        BigDecimal subtotal = BigDecimal.ZERO;
+        BigDecimal allocated = BigDecimal.ZERO;
+        for (var line : lines) {
+            var offer = line.offer();
+            subtotal = subtotal.add(line.amount());
+            BigDecimal cumulative = money(subtotal.multiply(rate));
+            BigDecimal due = cumulative.subtract(allocated);
+            allocated = cumulative;
+            items.add(new OrderSubmissionItem(offer.listingId(), offer.productId(), offer.skuId(), offer.offerId(),
+                    offer.productCode(), offer.skuCode(), offer.productName(), offer.skuSpec(),
+                    offer.saleUnitMode().name(), line.quantity(), offer.packQty(), line.baseQty(),
+                    line.price(), line.amount().subtract(due), due, offer.catalogVersion(), offer.coverFileKey()));
+        }
+        return List.copyOf(items);
+    }
+
+    private static BigDecimal money(BigDecimal amount) {
+        return amount.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static boolean eligible(CheckoutGiftRule rule, BigDecimal goods, Map<String, Integer> quantities) {
+        return goods.compareTo(rule.minOrderAmount()) >= 0 && remaining(rule.condition(), quantities) == 0;
+    }
+
+    private static int remaining(CheckoutPromotionItem condition, Map<String, Integer> quantities) {
+        if (condition == null) {
+            return 0;
+        }
+        int bought = quantities.getOrDefault(condition.skuCode(), 0) / condition.packQty();
+        return Math.max(condition.quantity() - bought, 0);
+    }
+
+    private static PromotionChoice option(CheckoutGiftRule rule, BigDecimal goods, Map<String, Integer> quantities,
+            CheckoutGiftRule picked) {
+        var gift = rule.gift();
+        var condition = rule.condition();
+        return new PromotionChoice(rule.ruleNo(), rule.ruleName(), eligible(rule, goods, quantities), rule == picked,
+                new QuotedGift(gift.skuCode(), gift.productName(), gift.quantity(), unit(gift)),
+                rule.minOrderAmount().signum() == 0 ? null : rule.minOrderAmount().subtract(goods)
+                        .max(BigDecimal.ZERO).setScale(2, RoundingMode.CEILING),
+                condition == null ? null : remaining(condition, quantities), condition == null ? null : unit(condition));
+    }
+
+    private static String unit(CheckoutPromotionItem item) {
+        return item.unitMode() == SaleUnitMode.CASE ? "箱" : item.baseUnit();
+    }
+
+    private static OrderSubmissionGift gift(CheckoutGiftRule rule) {
+        var item = rule.gift();
+        long units = (long) item.quantity() * item.packQty();
+        if (units <= 0 || units > Integer.MAX_VALUE) {
+            throw BizException.stateConflict("赠品数量配置无效");
+        }
+        return new OrderSubmissionGift(rule.ruleId(), item.skuId(), rule.ruleNo(), item.skuCode(),
+                item.productName(), (int) units);
+    }
+
+    private static BizException unavailable(boolean lock, String reason) {
+        return lock ? new BizException(ErrorCode.QUOTE_CHANGED, reason + "，请重新预结算")
+                : BizException.stateConflict(reason);
+    }
+}

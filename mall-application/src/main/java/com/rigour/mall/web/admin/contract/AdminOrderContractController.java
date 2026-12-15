@@ -1,0 +1,117 @@
+package com.rigour.mall.web.admin.contract;
+
+import com.rigour.mall.config.OrderRequestLogFilter;
+import com.rigour.mall.usecase.trade.view.OrderContractDetail;
+import com.rigour.mall.contract.api.TemplateEdition;
+import com.rigour.mall.contract.api.TemplateManagement;
+import com.rigour.mall.contract.api.TemplateProfile;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.usecase.trade.ManageOrderSettings;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 合同模板配置和订单已关联合同读取。正文和印章不写入日志。 */
+@RestController
+@Tag(name = "订单合同")
+@RequestMapping("/api/admin/v1")
+@PreAuthorize("hasAuthority('orders.contractTemplates')")
+public class AdminOrderContractController {
+    private static final Logger LOG = LoggerFactory.getLogger(AdminOrderContractController.class);
+    private static final String TEMPLATE = "/contract/templates/{templateCode}";
+    private static final String CODE = "[A-Za-z0-9_-]{1,64}";
+    private static final String PERMISSION = "orders.contractTemplates";
+    private final TemplateManagement templates;
+    private final ManageOrderSettings settings;
+
+    AdminOrderContractController(TemplateManagement templates, ManageOrderSettings settings) {
+        this.templates = templates;
+        this.settings = settings;
+    }
+
+    @GetMapping("/contract/templates")
+    @Operation(operationId = "orderAdminListContractTemplates", summary = "查询订单合同模板")
+    List<TemplateProfile> list(@RequestAttribute Actor actor, HttpServletRequest request) {
+        ManageOrderSettings.require(actor, PERMISSION);
+        var rows = templates.profiles();
+        OrderRequestLogFilter.result(request, Map.of("模板数", rows.size(),
+                "模板编码", rows.stream().map(TemplateProfile::templateCode).toList()));
+        return rows;
+    }
+
+    @GetMapping(TEMPLATE)
+    @Operation(operationId = "orderAdminGetContractTemplate", summary = "查询合同模板及待生效版本")
+    TemplateProfile get(@RequestAttribute Actor actor, HttpServletRequest request,
+                        @PathVariable @Pattern(regexp = CODE) String templateCode) {
+        ManageOrderSettings.require(actor, PERMISSION);
+        return summary(request, templates.profile(templateCode));
+    }
+
+    @GetMapping(TEMPLATE + "/versions/{versionId}")
+    @Operation(operationId = "orderAdminGetTemplateVersion", summary = "查看指定合同版本")
+    TemplateEdition edition(@RequestAttribute Actor actor, HttpServletRequest request,
+                            @PathVariable @Pattern(regexp = CODE) String templateCode,
+                            @PathVariable @Positive long versionId) {
+        ManageOrderSettings.require(actor, PERMISSION);
+        var value = templates.edition(templateCode, versionId);
+        OrderRequestLogFilter.result(request, Map.of("模板", templateCode, "版本号", value.versionNo(), "状态", value.status()));
+        return value;
+    }
+
+    @PostMapping(TEMPLATE + "/versions")
+    @Operation(operationId = "orderAdminConfirmTemplate", summary = "确认合同正文并保存待生效版本")
+    TemplateProfile confirm(@RequestAttribute Actor actor, HttpServletRequest request,
+                            @PathVariable @Pattern(regexp = CODE) String templateCode,
+                            @Valid @RequestBody ConfirmTemplateRequest body) {
+        long actorId = ManageOrderSettings.require(actor, PERMISSION);
+        LOG.info("确认合同入参 traceId={} 操作人={} 模板={} 版本={} 正文长度={}", MDC.get("orderTraceId"),
+                actorId, templateCode, body.version(), body.content().length());
+        return summary(request, templates.confirm(templateCode, body.version(), body.content(), actorId));
+    }
+
+    @PostMapping(TEMPLATE + "/versions/{versionId}/publication")
+    @Operation(operationId = "orderAdminPublishTemplate", summary = "将已确认的合同版本生效")
+    TemplateProfile publish(@RequestAttribute Actor actor, HttpServletRequest request,
+                            @PathVariable @Pattern(regexp = CODE) String templateCode,
+                            @PathVariable @Positive long versionId, @Valid @RequestBody PublishTemplateRequest body) {
+        long actorId = ManageOrderSettings.require(actor, PERMISSION);
+        LOG.info("生效合同入参 traceId={} 操作人={} 模板={} 主档版本={} 待生效版本ID={}", MDC.get("orderTraceId"),
+                actorId, templateCode, body.version(), versionId);
+        return summary(request, templates.publish(templateCode, body.version(), versionId, actorId));
+    }
+
+    @GetMapping("/trade/orders/{orderNo}/contract")
+    @PreAuthorize("hasAuthority('orders')")
+    @Operation(operationId = "orderAdminOrderContract", summary = "查看订单已关联的账期合同")
+    OrderContractDetail agreement(@RequestAttribute Actor actor, HttpServletRequest request,
+                                  HttpServletResponse response, @PathVariable String orderNo) {
+        response.setHeader("Cache-Control", "private, no-store");
+        var agreement = settings.contract(actor, orderNo);
+        OrderRequestLogFilter.result(request, Map.of("订单号", agreement.orderNo(), "合同号", agreement.contractNo(),
+                "状态", agreement.status(), "账期天数", agreement.creditDays()));
+        return agreement;
+    }
+
+    private static TemplateProfile summary(HttpServletRequest request, TemplateProfile profile) {
+        OrderRequestLogFilter.result(request, Map.of("模板", profile.templateCode(), "主档版本", profile.version(),
+                "有生效版本", profile.active() != null, "有待生效版本", profile.candidate() != null));
+        return profile;
+    }
+}

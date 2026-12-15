@@ -4,11 +4,11 @@ import java.util.List;
 
 /** 所属领域向订单查询开放的只读数据。 */
 public interface OrderIdentityReads {
-    /** 批量按已授权订单中的用户 ID 查询。 */
-    List<OrderBuyerIdentity> buyers(List<Long> ids);
+    /** 按授权订单中的用户编号批量查询，未匹配的档案不返回。 */
+    List<OrderBuyerIdentity> buyers(List<String> userNos);
 
-    /** 按当前展示名或商城用户编号查询。 */
-    List<Long> matchBuyerIds(String keyword);
+    /** 按用户名称或编号查询，未匹配时返回空列表，不返回联系方式。 */
+    List<String> matchBuyerKeys(String keyword);
 
     /** 查询订单事件人员名称，不返回员工凭据。 */
     List<OrderDisplayName> staffNames(List<Long> ids);

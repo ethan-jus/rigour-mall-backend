@@ -1,0 +1,220 @@
+package com.rigour.mall.usecase.trade.checkout;
+
+import com.rigour.mall.catalog.api.dto.Image;
+import com.rigour.mall.catalog.api.enums.SaleUnitMode;
+import com.rigour.mall.contract.api.CheckoutContracts;
+import com.rigour.mall.contract.api.ContractTemplate;
+import com.rigour.mall.credit.api.CheckoutCredit;
+import com.rigour.mall.credit.api.CreditConditions;
+import com.rigour.mall.customer.api.CheckoutClub;
+import com.rigour.mall.customer.api.CheckoutCustomerReads;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.identity.api.CheckoutBuyer;
+import com.rigour.mall.identity.api.CheckoutBuyerReads;
+import com.rigour.mall.integration.cos.CosObjectStorage;
+import com.rigour.mall.trade.api.OrderDisplayStatus;
+import com.rigour.mall.trade.api.OrderPaymentStatus;
+import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.OrderSubmissionAddress;
+import com.rigour.mall.trade.api.OrderSubmissionDraft;
+import com.rigour.mall.trade.api.OrderSubmissionReceipt;
+import com.rigour.mall.trade.api.TradeCheckoutOrders;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 小程序确认页询价、成交复核与同库订单事务。 */
+@Service
+public class MiniCheckout {
+    private static final Logger LOG = LoggerFactory.getLogger(MiniCheckout.class);
+    private final CheckoutBuyerReads buyers;
+    private final CheckoutCustomerReads customers;
+    private final TradeCheckoutOrders orders;
+    private final CheckoutCredit credit;
+    private final CheckoutContracts contracts;
+    private final CheckoutCalculator calculator;
+    private final QuoteTickets tickets;
+    private final CosObjectStorage images;
+    private final MiniCheckoutSubjects subjects;
+
+    MiniCheckout(CheckoutBuyerReads buyers, CheckoutCustomerReads customers, TradeCheckoutOrders orders,
+            CheckoutCredit credit, CheckoutContracts contracts, CheckoutCalculator calculator, QuoteTickets tickets,
+            CosObjectStorage images, MiniCheckoutSubjects subjects) {
+        this.buyers = buyers;
+        this.customers = customers;
+        this.orders = orders;
+        this.credit = credit;
+        this.contracts = contracts;
+        this.calculator = calculator;
+        this.tickets = tickets;
+        this.images = images;
+        this.subjects = subjects;
+    }
+
+    /** 不写订单，不占额度。报价有效期内也必须在提交时复核。 */
+    @Transactional(readOnly = true)
+    public OrderQuote quote(OrderIntention requested, String choice) {
+        var buyer = buyers.findActiveBuyer(requested.buyerId());
+        var club = subjects.select(buyer, requested.clubId(), false);
+        var intent = requested.withClub(club == null ? null : club.clubId());
+        var facts = resolve(intent, buyer, club, choice, LocalDateTime.now(ZoneOffset.UTC), false);
+        var pricing = facts.pricing();
+        if (intent.source() == CheckoutSource.CART) {
+            orders.validateCart(buyer.userNo(), club == null ? null : club.clubCode(), pricing.items());
+        }
+        var terms = facts.credit();
+        var items = quotedItems(pricing);
+        var ticket = tickets.issue(intent, facts);
+        return new OrderQuote(ticket.token(), ticket.expiresAt(), items, pricing.goods(), pricing.discount(),
+                pricing.freight(), pricing.payable(), intent.termCode(), terms == null ? null : terms.termName(),
+                terms == null ? null : terms.days(), facts.club() != null, pricing.options(), List.of(),
+                club == null ? null : Long.toString(club.clubId()));
+    }
+
+    /** 同一买家先锁会员行，串行化重试。读已提交隔离避免不同买家抢占尚不存在的幂等索引间隙。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CheckoutResult submit(OrderIntention requested, String key, String token, String note, String approval) {
+        String requestKey = tickets.digest(requested.buyerId(), key);
+        String tokenHash = QuoteTickets.hash(token);
+        String approvalHash = approval == null ? null : QuoteTickets.hash(approval);
+        var buyer = buyers.lockActiveBuyer(requested.buyerId());
+        if (buyer == null) {
+            throw BizException.unauthorized("会员状态已变化，请重新登录");
+        }
+        var saved = orders.find(buyer.userNo(), requestKey);
+        if (saved != null) {
+            // 对原采购主体计算幂等摘要；俱乐部后来变更、地址删除或报价过期均不阻断重放。
+            var replayScope = requested.clubId() == null ? requested.withClub(
+                    saved.clubCode() == null ? null : customers.originalClubId(saved.clubCode())) : requested;
+            if (!tickets.digest(replayScope, tokenHash, note, approvalHash).equals(saved.requestHash())) {
+                throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于其他下单内容");
+            }
+            return result(saved.receipt(), true);
+        }
+        if (orders.hasUsedQuote(buyer.userNo(), tokenHash)) {
+            throw new BizException(ErrorCode.QUOTE_CHANGED, "该报价已下单，请查看原订单");
+        }
+        var club = subjects.select(buyer, requested.clubId(), true);
+        var intent = requested.withClub(club == null ? null : club.clubId());
+        requireSettlement(intent, club);
+        String requestHash = tickets.digest(intent, tokenHash, note, approvalHash);
+        var ticket = tickets.read(token, intent);
+        if (intent.clubId() != null && (approval == null || approval.isBlank())) {
+            throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "请先完成本次订单的负责人验证");
+        }
+        var now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        var facts = resolve(intent, buyer, club, ticket.selectionId(), now, true);
+        tickets.verify(ticket, facts);
+        var prices = facts.pricing();
+        LOG.info("下单复核通过 traceId={} 结算方式={} 货架数={} 赠品行数={} 应付={}",
+                MDC.get("orderTraceId"), intent.settlementMode(), prices.items().size(), prices.gifts().size(), prices.payable());
+        var address = facts.address();
+        var snapshot = new OrderSubmissionAddress(address.addressId(), address.receiverName(), address.receiverPhone(),
+                address.provinceCode(), address.cityCode(), address.districtCode(), address.detailAddress());
+        var term = facts.credit();
+        var draft = new OrderSubmissionDraft(intent.buyerId(), buyer.userNo(), intent.clubId(),
+                club == null ? null : club.clubCode(), intent.settlementMode(), requestKey,
+                requestHash, tokenHash, intent.termCode(), term == null ? null : term.days(), note, prices.goods(),
+                prices.discount(), prices.freight(), prices.payable(), now,
+                term == null ? now.plusMinutes(facts.policy().paymentTimeoutMinutes()) : null,
+                facts.policy().policyVersionId(), facts.policy().policyVersion(), snapshot, prices.items(), prices.gifts(),
+                club == null ? null : club.salesOwnerId(),
+                prices.rate().compareTo(BigDecimal.ONE) == 0 ? null : prices.rate(), buyer.verifiedPhone());
+        var receipt = orders.create(draft);
+        // 验证凭证、采购单扣减、额度和待签合同共享同一提交点，任何环节失败均无建单副作用。
+        if (club != null) {
+            orders.bindApproval(receipt.orderNo(), buyer.userNo(), club.clubCode(), club.ownerPhone(), tokenHash, approvalHash);
+        }
+        if (intent.source() == CheckoutSource.CART) {
+            orders.removeFromCart(buyer.userNo(), club == null ? null : club.clubCode(), prices.items());
+        }
+        if (term != null) {
+            credit.reserve(term, receipt.orderNo(), prices.payable());
+            var createdDay = now.atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate();
+            contracts.createPending(facts.template(), receipt.orderNo(), contractNumber(receipt),
+                    club.clubCode(), prices.payable(), term.days(), createdDay.plusDays(term.days()));
+        }
+        return result(receipt, false);
+    }
+
+    private CheckoutFacts resolve(OrderIntention intent, CheckoutBuyer buyer, CheckoutClub club, String choice,
+                                  LocalDateTime now, boolean lock) {
+        requireSettlement(intent, club);
+        // 编号只取服务端已复核的主档，避免新订单再落成只能通过 ID 查询的历史单。
+        if (buyer.userNo() == null || buyer.userNo().isBlank()
+                || club != null && (club.clubCode() == null || club.clubCode().isBlank())) {
+            throw BizException.stateConflict("下单用户或俱乐部缺少业务编号，请先完善档案");
+        }
+        if (club != null && (club.ownerPhone() == null || club.ownerPhone().isBlank())) {
+            throw BizException.stateConflict("俱乐部未配置有效的验证负责人");
+        }
+        var address = club == null ? customers.personalAddress(buyer.userId(), intent.addressId(), lock)
+                : customers.clubAddress(buyer.userId(), buyer.verifiedPhone(), club.clubId(), intent.addressId(), lock);
+        if (address == null) {
+            throw BizException.notFound("收货地址不存在或不属于本次采购主体");
+        }
+        var prices = calculator.calculate(intent, address.provinceCode(), address.cityCode(), club == null ? null : club.levelDiscountRate(),
+                choice, now, lock);
+        CreditConditions term = null;
+        ContractTemplate template = null;
+        if (intent.settlementMode() == OrderSettlementMode.CREDIT) {
+            term = credit.conditions(club.clubCode(), intent.termCode(), lock);
+            if (term == null || !term.termCode().equals(intent.termCode())
+                    || term.availableAmount().compareTo(prices.payable()) < 0) {
+                throw BizException.stateConflict("账期档位不可用或俱乐部额度不足");
+            }
+            template = contracts.active(term.templateCode(), lock);
+            if (template == null) {
+                throw BizException.stateConflict("账期档位尚无生效合同模板");
+            }
+        }
+        return new CheckoutFacts(buyer, club, address, prices, term, template, orders.paymentPolicy(now));
+    }
+
+    private static void requireSettlement(OrderIntention intent, CheckoutClub club) {
+        if (intent.settlementMode() == OrderSettlementMode.CREDIT && (club == null || !club.creditAllowed())) {
+            throw BizException.forbidden("个人采购仅支持微信现金支付，账期需俱乐部采购权限");
+        }
+    }
+
+    private List<QuotedItem> quotedItems(CheckoutPricing pricing) {
+        var items = new ArrayList<QuotedItem>();
+        for (int i = 0; i < pricing.items().size(); i++) {
+            var item = pricing.items().get(i);
+            var offer = pricing.offers().get(i);
+            String key = offer.coverFileKey();
+            var cover = key == null ? null : new Image(key, images.publicImageUrl(key).orElse(null), 0);
+            items.add(new QuotedItem(offer.offerId(), item.saleProductNo(), item.skuCode(), item.productName(),
+                    item.skuSpec(), offer.categoryName(), cover,
+                    offer.saleUnitMode() == SaleUnitMode.CASE ? "箱" : offer.baseUnit(), item.saleQuantity(),
+                    item.packQuantity(), item.quantity(), item.unitPrice(), item.lineDiscountAmount(),
+                    item.linePayableAmount(), item.catalogVersion()));
+        }
+        return items;
+    }
+
+    private static String contractNumber(OrderSubmissionReceipt receipt) {
+        return "HT" + receipt.orderId();
+    }
+
+    private static CheckoutResult result(OrderSubmissionReceipt receipt, boolean replayed) {
+        boolean cash = receipt.settlementMode() == OrderSettlementMode.CASH;
+        return new CheckoutResult(new SubmittedOrder(receipt.orderNo(), receipt.version(), receipt.pricingVersion(),
+                null, cash ? OrderDisplayStatus.PENDING_PAYMENT : OrderDisplayStatus.PENDING_AUTHORIZATION,
+                OrderPaymentStatus.UNPAID, receipt.payableAmount(),
+                cash ? receipt.paymentDeadlineAt().toInstant(ZoneOffset.UTC) : null, receipt.termCode(),
+                cash ? null : contractNumber(receipt), cash ? CheckoutNextAction.PAY : CheckoutNextAction.SIGN_CONTRACT,
+                "PENDING"), replayed);
+    }
+}

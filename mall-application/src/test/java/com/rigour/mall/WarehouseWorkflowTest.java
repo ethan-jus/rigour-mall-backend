@@ -107,16 +107,16 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         long there = remote.get("id").asLong();
         // 分仓测试数据只关联虚构单号，两个仓的商品相同，不能通过商品号串到另一仓的开票或退货。
         jdbc.update("""
-                INSERT INTO supply_fulfillment_task (id, task_no, order_id, warehouse_id, status)
-                VALUES (93101, 'LOCAL-TASK', 93001, ?, 'PARTIAL_SHIPPED'),
-                       (93102, 'OTHER-TASK', 93002, ?, 'PARTIAL_SHIPPED')
+                INSERT INTO supply_fulfillment_task (id, task_no, order_no, warehouse_id, status)
+                VALUES (93101, 'LOCAL-TASK', 'DD253650447837593001', ?, 'PARTIAL_SHIPPED'),
+                       (93102, 'OTHER-TASK', 'DD253650447837593002', ?, 'PARTIAL_SHIPPED')
                 """, here, there);
         jdbc.update("""
                 INSERT INTO supply_shipment
-                    (id, shipment_no, task_id, order_id, warehouse_id, status, shipped_at)
-                VALUES (93201, 'LOCAL-SENT', 93101, 93001, ?, 'SHIPPED', UTC_TIMESTAMP(6)),
-                       (93202, 'LOCAL-SIGNED', 93101, 93001, ?, 'DELIVERED', UTC_TIMESTAMP(6)),
-                       (93203, 'OTHER-SENT', 93102, 93002, ?, 'DELIVERED', UTC_TIMESTAMP(6))
+                    (id, shipment_no, task_id, order_no, warehouse_id, status, shipped_at)
+                VALUES (93201, 'LOCAL-SENT', 93101, 'DD253650447837593001', ?, 'SHIPPED', UTC_TIMESTAMP(6)),
+                       (93202, 'LOCAL-SIGNED', 93101, 'DD253650447837593001', ?, 'DELIVERED', UTC_TIMESTAMP(6)),
+                       (93203, 'OTHER-SENT', 93102, 'DD253650447837593002', ?, 'DELIVERED', UTC_TIMESTAMP(6))
                 """, here, here, there);
         jdbc.update("""
                 INSERT INTO supply_shipment_item (id, shipment_id, order_item_id, sku_id, shipped_qty)
@@ -124,27 +124,28 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
                        (93303, 93203, 93012, 8101, 3)
                 """);
         jdbc.update("""
-                INSERT INTO finance_invoice_request (id, request_no, user_id, invoice_type, title, total_amount)
-                VALUES (93401, 'LOCAL-INVOICE', 31, 'VAT_NORMAL', '测试票一', 15),
-                       (93402, 'OTHER-INVOICE', 32, 'VAT_NORMAL', '测试票二', 20)
+                INSERT INTO finance_invoice_request (id, request_no, user_no, invoice_type, title, total_amount)
+                VALUES (93401, 'LOCAL-INVOICE', 'MEMBER-31', 'VAT_NORMAL', '测试票一', 15),
+                       (93402, 'OTHER-INVOICE', 'MEMBER-32', 'VAT_NORMAL', '测试票二', 20)
                 """);
         jdbc.update("""
-                INSERT INTO finance_invoice_order (id, request_id, order_id, applied_amount)
-                VALUES (93501, 93401, 93001, 15), (93502, 93402, 93002, 20)
+                INSERT INTO finance_invoice_order (id, request_no, order_no, applied_amount)
+                VALUES (93501, 'LOCAL-INVOICE', 'DD253650447837593001', 15),
+                       (93502, 'OTHER-INVOICE', 'DD253650447837593002', 20)
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request
-                    (id, aftersale_no, order_id, user_id, aftersale_type, reason_code, status)
-                VALUES (93601, 'LOCAL-AFTER', 93001, 31, 'RETURN_REFUND', 'DAMAGED', 'RETURNING'),
-                       (93602, 'LOCAL-RETURN', 93001, 31, 'RETURN_REFUND', 'DAMAGED', 'COMPLETED'),
-                       (93603, 'OTHER-RETURN', 93002, 32, 'RETURN_REFUND', 'DAMAGED', 'COMPLETED')
+                    (id, aftersale_no, order_no, user_no, aftersale_type, reason_code, status)
+                VALUES (93601, 'LOCAL-AFTER', 'DD253650447837593001', 'MEMBER-31', 'RETURN_REFUND', 'DAMAGED', 'RETURNING'),
+                       (93602, 'LOCAL-RETURN', 'DD253650447837593001', 'MEMBER-31', 'RETURN_REFUND', 'DAMAGED', 'COMPLETED'),
+                       (93603, 'OTHER-RETURN', 'DD253650447837593002', 'MEMBER-32', 'RETURN_REFUND', 'DAMAGED', 'COMPLETED')
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request_item
-                    (id, aftersale_id, order_item_id, shipment_id, sku_id, applied_qty, warehouse_received_qty)
-                VALUES (93701, 93601, 93011, 93202, 8101, 1, 0),
-                       (93702, 93602, 93011, 93202, 8101, 2, 2),
-                       (93703, 93603, 93012, 93203, 8101, 1, 1)
+                    (id, aftersale_no, order_item_id, shipment_no, sku_code, applied_qty, warehouse_received_qty)
+                VALUES (93701, 'LOCAL-AFTER', 93011, 'LOCAL-SIGNED', 'CHECK-A', 1, 0),
+                       (93702, 'LOCAL-RETURN', 93011, 'LOCAL-SIGNED', 'CHECK-A', 2, 2),
+                       (93703, 'OTHER-RETURN', 93012, 'OTHER-SENT', 'CHECK-A', 1, 1)
                 """);
         var data = stock(viewer, local);
         var activities = data.get("activities");

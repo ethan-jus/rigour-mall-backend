@@ -3,7 +3,7 @@
 <mapper namespace="com.rigour.mall.catalog.internal.CatalogPromotionMapper">
     <sql id="ruleColumns">
         id, rule_no, rule_name AS name, rule_type, rule_status AS status,
-        min_order_amount, revision AS version, activated_time
+        min_order_amount, version, activated_time
     </sql>
     <sql id="channelAndActive">
         channel_code = 'MINI_PROGRAM' AND deleted = 0
@@ -19,7 +19,7 @@
     <select id="list" resultType="com.rigour.mall.catalog.internal.model.PromotionRuleRow">
         SELECT <include refid="ruleColumns"/> FROM catalog_promo_gift_rule
         WHERE <include refid="listFilter"/>
-        ORDER BY updated_time DESC, id DESC
+        ORDER BY updated_at DESC, id DESC
         LIMIT #{filters.size} OFFSET #{offset}
     </select>
     <select id="count" resultType="long">
@@ -55,15 +55,15 @@
                i.quantity, i.unit_mode, COALESCE(p.unit_name, '件') AS base_unit, i.pack_qty
         FROM catalog_promo_gift_rule_item i
         LEFT JOIN catalog_sku s ON s.sku_code = i.sku_code
-        LEFT JOIN catalog_spu p ON p.id = s.spu_id
+        LEFT JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
         WHERE i.deleted = 0 AND i.rule_no IN
         <foreach item="ruleNo" collection="ruleNos" open="(" separator="," close=")">#{ruleNo}</foreach>
     </select>
     <select id="lockActiveSku" resultType="com.rigour.mall.catalog.internal.model.PromotionSkuRow">
         SELECT s.sku_code, s.pieces_per_box AS pack_qty
         FROM catalog_sku s
-        JOIN catalog_spu p ON p.id = s.spu_id
-        JOIN catalog_category c ON c.id = p.category_id
+        JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
         WHERE s.sku_code = #{skuCode} AND s.status = 'ENABLED'
             AND p.master_status = 'ACTIVE' AND p.enabled = 1 AND p.deleted = 0 AND c.enabled = 1 AND c.deleted = 0
         FOR SHARE
@@ -77,18 +77,18 @@
         UPDATE catalog_promo_gift_rule
         SET rule_name = #{name}, min_order_amount = #{minimum}, rule_status = #{status},
             enabled = CASE WHEN #{status} = 'ACTIVE' THEN 1 ELSE 0 END,
-            activated_time = #{activatedTime}, updated_by = #{actorId}, updated_time = UTC_TIMESTAMP(6),
-            revision = revision + 1
-        WHERE <include refid="channelAndActive"/> AND rule_no = #{ruleNo} AND revision = #{version}
+            activated_time = #{activatedTime}, updated_by = #{actorId}, updated_at = UTC_TIMESTAMP(6),
+            version = version + 1
+        WHERE <include refid="channelAndActive"/> AND rule_no = #{ruleNo} AND version = #{version}
     </update>
     <update id="deleteRule">
         UPDATE catalog_promo_gift_rule
-        SET deleted = 1, enabled = 0, updated_by = #{actorId}, updated_time = UTC_TIMESTAMP(6), revision = revision + 1
-        WHERE <include refid="channelAndActive"/> AND rule_no = #{ruleNo} AND revision = #{version}
+        SET deleted = 1, enabled = 0, updated_by = #{actorId}, updated_at = UTC_TIMESTAMP(6), version = version + 1
+        WHERE <include refid="channelAndActive"/> AND rule_no = #{ruleNo} AND version = #{version}
     </update>
     <update id="retireLines">
         UPDATE catalog_promo_gift_rule_item
-        SET deleted = 1, updated_by = #{actorId}, updated_time = UTC_TIMESTAMP(6), revision = revision + 1
+        SET deleted = 1, updated_by = #{actorId}, updated_at = UTC_TIMESTAMP(6), version = version + 1
         WHERE rule_no = #{ruleNo} AND deleted = 0
     </update>
     <insert id="insertLine">
@@ -108,7 +108,7 @@
     </select>
     <update id="completeRequest">
         UPDATE catalog_promo_gift_request
-        SET result_json = #{resultJson}, updated_by = #{actorId}, updated_time = UTC_TIMESTAMP(6), revision = revision + 1
+        SET result_json = #{resultJson}, updated_by = #{actorId}, updated_at = UTC_TIMESTAMP(6), version = version + 1
         WHERE actor_id = #{actorId} AND action = #{action} AND request_key = #{requestKey} AND deleted = 0
     </update>
 </mapper>

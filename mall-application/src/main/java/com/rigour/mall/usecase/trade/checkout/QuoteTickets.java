@@ -1,0 +1,129 @@
+package com.rigour.mall.usecase.trade.checkout;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.regex.Pattern;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.ObjectMapper;
+
+/** Redis 仅保存每份报价独立的短期密钥和摘要，避免在客户端暴露地址或会员信息。 */
+@Component
+final class QuoteTickets {
+    private static final Duration TTL = Duration.ofMinutes(10);
+    private static final String PREFIX = "rigour:mall:trade:quote:";
+    private static final Pattern FORMAT = Pattern.compile("[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}");
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Base64.Encoder BASE64 = Base64.getUrlEncoder().withoutPadding();
+    private final StringRedisTemplate redis;
+    private final ObjectMapper json;
+
+    QuoteTickets(StringRedisTemplate redis, ObjectMapper json) {
+        this.redis = redis;
+        this.json = json;
+    }
+
+    QuoteTicket issue(OrderIntention intent, CheckoutFacts facts) {
+        String nonce = randomValue();
+        String key = randomValue();
+        Instant expiry = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(TTL);
+        String gift = facts.pricing().selected() == null ? "" : facts.pricing().selected().ruleNo();
+        String terms = terms(facts);
+        String state = expiry.getEpochSecond() + ":" + digest(intent) + ":" + terms + ":" + gift;
+        String token = nonce + "." + sign(key, nonce, state);
+        redis.opsForValue().set(PREFIX + nonce, key + ":" + state, TTL);
+        return new QuoteTicket(token, expiry, gift.isEmpty() ? null : gift, terms);
+    }
+
+    QuoteTicket read(String token, OrderIntention intent) {
+        if (!FORMAT.matcher(token).matches()) {
+            throw changed();
+        }
+        String nonce = token.substring(0, 43);
+        String value = redis.opsForValue().get(PREFIX + nonce);
+        if (value == null || value.length() < 45 || value.charAt(43) != ':') {
+            throw changed();
+        }
+        String state = value.substring(44);
+        String expected = sign(value.substring(0, 43), nonce, state);
+        if (!MessageDigest.isEqual(bytes(expected), bytes(token.substring(44)))) {
+            throw changed();
+        }
+        String[] parts = state.split(":", 4);
+        Instant expiry = Instant.ofEpochSecond(Long.parseLong(parts[0]));
+        if (!Instant.now().isBefore(expiry)) {
+            throw changed();
+        }
+        if (!digest(intent).equals(parts[1])) {
+            throw new BizException(ErrorCode.QUOTE_SCOPE_MISMATCH, "下单信息与预结算不一致，请重新确认");
+        }
+        return new QuoteTicket(token, expiry, parts[3].isEmpty() ? null : parts[3], parts[2]);
+    }
+
+    void verify(QuoteTicket ticket, CheckoutFacts current) {
+        if (!Instant.now().isBefore(ticket.expiresAt()) || !ticket.termsHash().equals(terms(current))) {
+            throw changed();
+        }
+    }
+
+    // 剩余额度在下单时锁定后单独判断。未选择的促销变化不改变本次已确认的成交条件。
+    private String terms(CheckoutFacts facts) {
+        var credit = facts.credit();
+        var pricing = facts.pricing();
+        return digest(facts.buyer(), facts.club(), facts.address(), pricing.items(), pricing.gifts(), pricing.selected(),
+                pricing.goods(), pricing.rate(), pricing.discount(), pricing.freight(), pricing.payable(), facts.policy(),
+                credit == null ? null : new Object[]{credit.accountId(), credit.termCode(), credit.termVersion(),
+                        credit.termName(), credit.days()}, facts.template());
+    }
+
+    String digest(Object... fields) {
+        return sha256(json.writeValueAsBytes(fields));
+    }
+
+    static String hash(String token) {
+        return sha256(bytes(token));
+    }
+
+    private static String sha256(byte[] value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String randomValue() {
+        byte[] value = new byte[32];
+        RANDOM.nextBytes(value);
+        return BASE64.encodeToString(value);
+    }
+
+    private static String sign(String key, String nonce, String state) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(Base64.getUrlDecoder().decode(key), "HmacSHA256"));
+            return BASE64.encodeToString(mac.doFinal(bytes(nonce + ":" + state)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static byte[] bytes(String value) {
+        return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static BizException changed() {
+        return new BizException(ErrorCode.QUOTE_CHANGED, "报价已失效或成交条件发生变化，请重新预结算");
+    }
+}

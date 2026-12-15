@@ -10,15 +10,22 @@
              ELSE COALESCE(l.case_pack_qty, GREATEST(s.pieces_per_box, 1), 1)
         END AS case_pack_qty,
         s.pieces_per_box AS default_pack_qty, s.min_sale_qty,
-        l.status, l.description, l.revision AS version,
+        l.status, l.description, l.version,
         s.version AS sku_version, p.version AS spu_version, c.version AS category_version,
-        l.first_published_at, l.published_at, l.off_shelf_at, l.updated_time AS updated_at
+        l.first_published_at, l.published_at, l.off_shelf_at, l.updated_at
+    </sql>
+    <!-- 仅按商品和品类编号关联。货架保存的商品编号还必须与 SKU 主档一致。 -->
+    <sql id="skuProductLink">
+        p.code = s.product_code
+    </sql>
+    <sql id="productCategoryLink">
+        c.code = p.category_code
     </sql>
     <sql id="listingTables">
         FROM catalog_listing l
         JOIN catalog_sku s ON s.sku_code = l.sku_code
-        JOIN catalog_spu p ON p.code = l.product_code AND p.id = s.spu_id
-        JOIN catalog_category c ON c.id = p.category_id
+        JOIN catalog_spu p ON p.code = l.product_code AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
     </sql>
     <sql id="liveChannel">
         l.channel_code = 'MINI_PROGRAM' AND l.deleted = 0
@@ -39,9 +46,14 @@
         <if test="filters.status != null">
             AND l.status = #{filters.status}
         </if>
-        <if test="filters.supplierId != null">
-            AND p.supplier_id = #{filters.supplierId}
-        </if>
+        <choose>
+            <when test="filters.supplierMissing">
+                AND 1 = 0
+            </when>
+            <when test="filters.supplierCode != null">
+                AND p.supplier_code = #{filters.supplierCode}
+            </when>
+        </choose>
     </sql>
     <sql id="publicListing">
         <include refid="liveChannel"/> AND l.status = 'ON_SALE' AND <include refid="validCatalogSku"/>
@@ -59,15 +71,15 @@
         </if>
     </sql>
     <sql id="skuColumns">
-        s.id AS sku_id, p.id AS spu_id, p.code AS product_code, p.name AS product_name,
+        p.code AS product_code, p.name AS product_name,
         s.sku_code, s.spec_summary AS spec, c.code AS category_code, c.name AS category_name,
         p.unit_name AS base_unit, s.base_price AS base_sale_price,
         s.pieces_per_box AS default_pack_qty, s.min_sale_qty
     </sql>
     <sql id="skuTables">
         FROM catalog_sku s
-        JOIN catalog_spu p ON p.id = s.spu_id
-        JOIN catalog_category c ON c.id = p.category_id
+        JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
     </sql>
     <sql id="skuOptionsFilters">
         WHERE <include refid="validCatalogSku"/>
@@ -91,7 +103,7 @@
         SELECT <include refid="listingColumns"/>
         <include refid="listingTables"/>
         <include refid="adminFilters"/>
-        ORDER BY l.updated_time DESC, l.id DESC
+        ORDER BY l.updated_at DESC, l.id DESC
         LIMIT #{filters.size} OFFSET #{offset}
     </select>
     <select id="count" resultType="long">
@@ -136,8 +148,8 @@
     </select>
     <update id="deleteDraft">
         UPDATE catalog_listing
-        SET deleted = 1, revision = revision + 1, updated_by = #{staffId}
-        WHERE id = #{id} AND revision = #{version} AND deleted = 0
+        SET deleted = 1, version = version + 1, updated_by = #{staffId}
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
           AND status = 'PENDING' AND first_published_at IS NULL
     </update>
     <select id="importSkuCodes" resultType="com.rigour.mall.catalog.internal.model.ListingImportSkuRow">
@@ -158,15 +170,15 @@
             SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 1 AS exact_sku_code
             FROM input_refs i
             JOIN catalog_sku s ON s.sku_code = i.product_reference
-            JOIN catalog_spu p ON p.id = s.spu_id
-            JOIN catalog_category c ON c.id = p.category_id
+            JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+            JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
             WHERE <include refid="validCatalogSku"/>
             UNION ALL
             SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 0 AS exact_sku_code
             FROM input_refs i
             JOIN catalog_spu p ON p.name = i.product_reference
-            JOIN catalog_sku s ON s.spu_id = p.id
-            JOIN catalog_category c ON c.id = p.category_id
+            JOIN catalog_sku s ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+            JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
             WHERE <include refid="validCatalogSku"/> AND s.sku_code &lt;&gt; i.product_reference
         ), ranked AS (
             SELECT input_ordinal, sku_code, exact_sku_code,
@@ -193,8 +205,8 @@
         SET sale_unit_mode = #{saleUnit}, box_qty = #{boxQty}, case_pack_qty = #{casePackQty},
             description = #{description},
             <if test="status != null"><include refid="listingStateChanges"/></if>
-            revision = revision + 1, updated_by = #{staffId}
-        WHERE id = #{id} AND revision = #{version} AND deleted = 0
+            version = version + 1, updated_by = #{staffId}
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
     </update>
     <sql id="listingStateChanges">
         status = #{status},
@@ -207,26 +219,28 @@
     <update id="updateStatus">
         UPDATE catalog_listing
         SET <include refid="listingStateChanges"/>
-            revision = revision + 1, updated_by = #{staffId}
-        WHERE id = #{id} AND revision = #{version} AND deleted = 0
+            version = version + 1, updated_by = #{staffId}
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
     </update>
     <update id="retireImages">
         UPDATE catalog_listing_image
-        SET deleted = 1, revision = revision + 1, updated_by = #{staffId}
+        SET deleted = 1, version = version + 1, updated_by = #{staffId}
         WHERE sale_product_no = #{saleProductNo} AND deleted = 0
     </update>
     <insert id="insertImages">
         INSERT INTO catalog_listing_image (
-            id, listing_id, sale_product_no, file_key, sort_order, is_cover, created_by, updated_by
+            id, sale_product_no, file_ref, sort_order, is_cover, created_by, updated_by
         )
         VALUES
         <foreach collection="images" item="image" separator=",">
-            (#{image.id}, #{image.listingId}, #{image.saleProductNo}, #{image.fileKey},
+            (#{image.id}, #{image.saleProductNo},
+             JSON_OBJECT('file_key', #{image.fileKey}, 'url', #{image.url}),
              #{image.sortOrder}, #{image.cover}, #{image.staffId}, #{image.staffId})
         </foreach>
     </insert>
     <select id="images" resultType="com.rigour.mall.catalog.internal.model.ImageRow">
-        SELECT id, listing_id, sale_product_no, file_key, sort_order, is_cover AS cover, created_by AS staff_id
+        SELECT id, sale_product_no, file_ref->>'$.file_key' AS file_key,
+               file_ref->>'$.url' AS url, sort_order, is_cover AS cover, created_by AS staff_id
         FROM catalog_listing_image
         WHERE deleted = 0 AND sale_product_no IN
         <foreach collection="listingNumbers" item="id" open="(" separator="," close=")">
@@ -261,9 +275,9 @@
         WHERE c.deleted = 0 AND c.enabled = 1 AND EXISTS (
             SELECT 1
             FROM catalog_spu p
-            JOIN catalog_sku s ON s.spu_id = p.id
+            JOIN catalog_sku s ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
             JOIN catalog_listing l ON l.sku_code = s.sku_code AND l.product_code = p.code
-            WHERE p.category_id = c.id AND <include refid="publicListing"/>
+            WHERE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/> AND <include refid="publicListing"/>
         )
         ORDER BY c.sort_order, c.id
     </select>
@@ -311,7 +325,7 @@
     </select>
     <update id="completeImportRequest">
         UPDATE catalog_listing_request
-        SET result_json = CAST(#{resultJson} AS JSON), revision = revision + 1, updated_by = #{actorId}
+        SET result_json = CAST(#{resultJson} AS JSON), version = version + 1, updated_by = #{actorId}
         WHERE actor_id = #{actorId} AND action = 'IMPORT' AND request_key = #{requestKey} AND deleted = 0
           AND result_json IS NULL
     </update>
@@ -319,7 +333,7 @@
         UPDATE catalog_listing_request
         SET result_json = JSON_OBJECT('saleProductNo', #{saleProductNo}, 'version', #{resultVersion},
             'status', #{resultStatus}, 'changedAt', CAST(#{changedAt} AS CHAR)),
-            revision = revision + 1, updated_by = #{actorId}
+            version = version + 1, updated_by = #{actorId}
         WHERE actor_id = #{actorId} AND action = #{action} AND request_key = #{requestKey} AND deleted = 0
     </update>
 </mapper>

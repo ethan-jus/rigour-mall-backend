@@ -12,6 +12,7 @@ import com.rigour.mall.config.CatalogRequestLogFilter;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.usecase.catalog.ListingImageLinks;
 import com.rigour.mall.usecase.catalog.ListingImageUploads;
 import com.rigour.mall.usecase.catalog.ListingImports;
@@ -40,6 +41,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -103,8 +105,8 @@ public class AdminCatalogController {
         limit(categoryCode, 64, "品类编码");
         limit(supplierCode, 64, "供应商编码");
         var action = manage.actions(actor);
-        var filters = new Filters(productName, categoryCode, status, operations.resolveSupplierId(supplierCode),
-                page, size);
+        var filters = new Filters(productName, categoryCode, status, supplierCode,
+                operations.supplierMissing(supplierCode), page, size);
         var result = imageLinks.attach(catalog.list(filters, action));
         var data = operations.metrics(result.items());
         return new CatalogListingPageResponse(result.items().stream()
@@ -192,6 +194,7 @@ public class AdminCatalogController {
     @ApiResponse(responseCode = "200", description = "在售商品-导入模板.xls",
             headers = @Header(name = "Content-Disposition", description = "UTF-8 下载文件名"),
             content = @Content(mediaType = XLS, schema = @Schema(type = "string", format = "binary")))
+    @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.import') and hasAuthority('onSale.create')")
     @GetMapping(path = "/listings/import-template", produces = XLS)
     ResponseEntity<byte[]> importTemplate(@RequestAttribute Actor actor) {
         byte[] file = imports.template(actor);
@@ -202,8 +205,9 @@ public class AdminCatalogController {
     }
 
     @Operation(operationId = "catalogAdminSubmitListingImport", summary = "批量导入在售商品",
-            description = "支持十列 XLS/XLSX 模板和旧 SKU 编码工作簿。最多处理 500 个非空数据行，文件最大 8 MiB。"
-                    + "十列模板按唯一 SKU 登记待发布草稿并跳过已存在货架，旧模板可按当前版本覆盖。")
+            description = "支持十列 XLSX、XLS、CSV（UTF-8 或 GB18030）和原 SKU 编码工作簿。最多处理 500 个非空数据行，文件最大 8 MiB。"
+                    + "同文件重复 SKU 跳过保留首行，覆盖保留末行。十列模板只新增待发布草稿，已有货架跳过。原 SKU 模板须有编辑权限并提供当前版本才能覆盖。")
+    @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.import') and hasAuthority('onSale.create')")
     @PostMapping(path = "/listings/imports", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     CatalogListingImportResponse importListings(
             @RequestAttribute Actor actor, @RequestPart("file") MultipartFile file,
@@ -219,8 +223,16 @@ public class AdminCatalogController {
         } catch (IllegalArgumentException invalid) {
             throw BizException.badRequest("导入方式或重复处理策略无效");
         }
+        // 只记录允许的扩展名，不把可能包含个人信息的原文件名或文件内容写入日志。
+        String name = file.getOriginalFilename();
+        String extension = name == null ? "" : name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        String format = switch (extension) {
+            case "csv", "xls", "xlsx" -> extension;
+            default -> "unknown";
+        };
         CatalogRequestLogFilter.recordWriteDetails(request,
-                Map.of("importMode", mode, "duplicateStrategy", strategy, "sizeBytes", file.getSize()), null, null);
+                Map.of("importMode", mode, "duplicateStrategy", strategy, "sizeBytes", file.getSize(),
+                        "fileFormat", format), null, null);
         var outcome = imports.submit(actor, file, mode, strategy, requestKey);
         return new CatalogListingImportResponse(outcome.createdCount(), outcome.updatedCount(), outcome.skippedCount(),
                 outcome.failedCount(), outcome.errors().stream()
@@ -256,6 +268,9 @@ public class AdminCatalogController {
         }
         limit(keyword, 100, "选品关键词");
         boolean promotion = "PROMOTION".equals(scene);
+        if (promotion && actor.access().permissions().get("onSale.promotions") != Scope.ALL) {
+            throw BizException.forbidden("没有促销选品权限");
+        }
         if (!promotion) {
             limit(saleProductNo, 40, "在售商品编号");
         }

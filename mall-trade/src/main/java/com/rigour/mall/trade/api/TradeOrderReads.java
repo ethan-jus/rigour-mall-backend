@@ -32,6 +32,6 @@ public interface TradeOrderReads {
     /** 读取订单有效签收记录。 */
     List<OrderAcceptance> acceptances(long orderId);
 
-    /** 按商城用户统计历史订单总数。 */
-    long buyerOrderCount(long buyerId);
+    /** 按下单会员编号累计有效订单。 */
+    long buyerOrderCount(String userNo);
 }

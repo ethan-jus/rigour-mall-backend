@@ -1,6 +1,8 @@
 package com.rigour.mall.usecase.supply;
 
 import com.rigour.mall.aftersale.api.WarehouseReturns;
+import com.rigour.mall.catalog.api.OrderCatalogReads;
+import com.rigour.mall.catalog.api.OrderCatalogReference;
 import com.rigour.mall.finance.api.WarehouseInvoices;
 import com.rigour.mall.supply.api.Inventory;
 import java.time.Instant;
@@ -8,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -18,22 +21,25 @@ public class WarehouseActivity {
     private final WarehouseInvoices invoices;
     private final WarehouseReturns returns;
 
-    WarehouseActivity(Inventory inventory, WarehouseInvoices invoices, WarehouseReturns returns) {
+    private final OrderCatalogReads catalog;
+
+    WarehouseActivity(Inventory inventory, WarehouseInvoices invoices, WarehouseReturns returns, OrderCatalogReads catalog) {
+        this.catalog = catalog;
         this.inventory = inventory;
         this.invoices = invoices;
         this.returns = returns;
     }
 
     public List<Row> list(Set<Long> units, long warehouse) {
-        var orders = new HashSet<Long>();
-        var shipments = new HashSet<Long>();
+        var orders = new HashSet<String>();
+        var shipments = new HashSet<String>();
         var result = new ArrayList<Row>();
-        // 订单可能跨仓。只从授权仓的履约记录取 ID，不将整份订单的商品或客户资料带回。
+        // 订单可能跨仓。只从授权仓的履约记录取订单号和发货单号，不将整份订单的商品或客户资料带回。
         for (var line : inventory.fulfillment(units, warehouse)) {
             result.add(new Row(line.status(), line.no(), line.skuId(), line.qty(), line.trackingNo(), line.occurredAt()));
-            orders.add(line.orderId());
-            if (line.shipmentId() != null) {
-                shipments.add(line.shipmentId());
+            orders.add(line.orderNo());
+            if (line.shipmentNo() != null) {
+                shipments.add(line.shipmentNo());
             }
         }
         if (!orders.isEmpty()) {
@@ -42,8 +48,12 @@ public class WarehouseActivity {
             }
         }
         if (!shipments.isEmpty()) {
-            for (var item : returns.items(shipments)) {
-                result.add(new Row(item.completed() ? "RETURNED" : "AFTERSALE", item.no(), item.skuId(),
+            var items = returns.items(shipments);
+            // 仓库接口沿用内部规格 ID，按售后行的规格编码一次批量还原，包含已停售规格。
+            var skuIds = catalog.references(items.stream().map(WarehouseReturns.Item::skuCode).distinct().toList())
+                    .stream().collect(Collectors.toMap(OrderCatalogReference::skuCode, sku -> Long.toString(sku.id())));
+            for (var item : items) {
+                result.add(new Row(item.completed() ? "RETURNED" : "AFTERSALE", item.no(), skuIds.get(item.skuCode()),
                         item.qty(), item.trackingNo(), item.time()));
             }
         }

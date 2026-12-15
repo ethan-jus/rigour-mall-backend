@@ -161,14 +161,14 @@ class CatalogPromotionWorkflowTest {
     private void seedCatalog() {
         jdbc.update("INSERT INTO catalog_category (id, code, name, enabled) VALUES (931, 'PROMO-CAT', '买赠品类', 1)");
         jdbc.update("""
-                INSERT INTO catalog_spu (id, code, name, category_id, master_status) VALUES
-                    (941, 'PROMO-MASTER-CONDITION', '条件商品', 931, 'ACTIVE'),
-                    (942, 'PROMO-MASTER-GIFT', '赠品', 931, 'ACTIVE')
+                INSERT INTO catalog_spu (id, code, name, category_code, master_status) VALUES
+                    (941, 'PROMO-MASTER-CONDITION', '条件商品', 'PROMO-CAT', 'ACTIVE'),
+                    (942, 'PROMO-MASTER-GIFT', '赠品', 'PROMO-CAT', 'ACTIVE')
                 """);
         jdbc.update("""
-                INSERT INTO catalog_sku (id, spu_id, sku_code, spec_summary, base_price, pieces_per_box, sale_uom, min_sale_qty)
-                VALUES (951, 941, 'PROMO-SKU-CONDITION', '条件商品规格', 12.50, 6, 'BOX', 1),
-                       (952, 942, 'PROMO-SKU-GIFT', '赠品规格', 4.25, 8, 'PIECE', 1)
+                INSERT INTO catalog_sku (id, product_code, sku_code, spec_summary, base_price, pieces_per_box, sale_uom, min_sale_qty)
+                VALUES (951, 'PROMO-MASTER-CONDITION', 'PROMO-SKU-CONDITION', '条件商品规格', 12.50, 6, 'BOX', 1),
+                       (952, 'PROMO-MASTER-GIFT', 'PROMO-SKU-GIFT', '赠品规格', 4.25, 8, 'PIECE', 1)
                 """);
     }
 

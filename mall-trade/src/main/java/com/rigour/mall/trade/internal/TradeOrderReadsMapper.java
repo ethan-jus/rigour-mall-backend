@@ -45,5 +45,5 @@ interface TradeOrderReadsMapper extends TradeOrderReads {
     List<OrderAcceptance> acceptances(@Param("orderId") long orderId);
 
     @Override
-    long buyerOrderCount(@Param("buyerId") long buyerId);
+    long buyerOrderCount(@Param("userNo") String userNo);
 }

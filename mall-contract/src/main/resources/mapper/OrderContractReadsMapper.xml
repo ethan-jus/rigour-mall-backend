@@ -2,7 +2,20 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.contract.internal.OrderContractReadsMapper">
     <select id="agreement" resultType="com.rigour.mall.contract.api.OrderAgreementRead">
-        SELECT contract_no, status, signed_at, signed_pdf_key, due_date
-        FROM contract_order_agreement WHERE order_id = #{orderId} AND status != 'VOID'
+        SELECT contract_no, status, signed_at, signed_pdf->>'$.file_key' AS signed_pdf_key, due_date
+        FROM contract_order_agreement
+        WHERE order_no = #{orderNo}
+          AND deleted = 0 AND status != 'VOID'
+    </select>
+    <select id="agreementsOnPage" resultType="com.rigour.mall.contract.api.OrderAgreementFact">
+        WITH authorized AS (
+            <foreach collection="orders" index="id" item="no" separator=" UNION ALL ">
+                SELECT CAST(#{id} AS UNSIGNED) AS order_id,
+                       CAST(#{no} AS CHAR(32) CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_ai_ci AS order_no
+            </foreach>
+        )
+        SELECT o.order_id, a.status, a.due_date
+        FROM authorized o JOIN contract_order_agreement a
+          ON a.order_no = o.order_no AND a.deleted = 0 AND a.status != 'VOID'
     </select>
 </mapper>

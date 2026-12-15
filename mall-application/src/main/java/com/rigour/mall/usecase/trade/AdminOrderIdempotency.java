@@ -1,0 +1,54 @@
+package com.rigour.mall.usecase.trade;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.trade.api.TradeOrderAdministration;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.regex.Pattern;
+import java.util.function.Supplier;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.ObjectMapper;
+
+/** 按员工、操作和请求键复用同库持久化的首次成功响应。 */
+@Component
+class AdminOrderIdempotency {
+    private static final Pattern REQUEST_KEY = Pattern.compile("[!-~]{1,128}");
+
+    private final TradeOrderAdministration trade;
+    private final ObjectMapper json;
+
+    AdminOrderIdempotency(TradeOrderAdministration trade, ObjectMapper json) {
+        this.trade = trade;
+        this.json = json;
+    }
+
+    <T> T run(long actorId, String action, String key, Object request, Class<T> type, Supplier<T> operation) {
+        if (key == null || !REQUEST_KEY.matcher(key).matches()) {
+            throw BizException.badRequest("Idempotency-Key 必须为 1 至 128 个 ASCII 可见字符");
+        }
+        String hash = digest(json.writeValueAsBytes(request));
+        var reserved = trade.reserveRequest(actorId, action, key, hash);
+        if (reserved == null) {
+            throw new IllegalStateException("后台订单请求占位失败");
+        }
+        if (!hash.equals(reserved.requestHash())) {
+            throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于不同操作内容");
+        }
+        if (reserved.resultJson() != null) {
+            return json.readValue(reserved.resultJson(), type);
+        }
+        T result = operation.get();
+        trade.completeRequest(actorId, action, key, json.writeValueAsString(result));
+        return result;
+    }
+
+    private static String digest(byte[] request) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(request));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 不可用", impossible);
+        }
+    }
+}

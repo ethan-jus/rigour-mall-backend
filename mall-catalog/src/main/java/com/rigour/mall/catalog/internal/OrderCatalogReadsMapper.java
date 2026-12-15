@@ -9,5 +9,5 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 interface OrderCatalogReadsMapper extends OrderCatalogReads {
     @Override
-    List<OrderCatalogReference> references(@Param("ids") List<Long> ids);
+    List<OrderCatalogReference> references(@Param("skuCodes") List<String> skuCodes);
 }

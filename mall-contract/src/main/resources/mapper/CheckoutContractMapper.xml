@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.contract.internal.CheckoutContractMapper">
+    <select id="active" resultType="com.rigour.mall.contract.api.ContractTemplate">
+        SELECT id, template_code, version_no, version
+        FROM contract_template_version
+        WHERE template_code = #{templateCode} AND deleted=0 AND status = 'ACTIVE'
+          AND activated_at &lt;= UTC_TIMESTAMP(6)
+        ORDER BY version_no DESC, id DESC
+        LIMIT 1
+        <if test="lock">
+            FOR SHARE
+        </if>
+    </select>
+</mapper>

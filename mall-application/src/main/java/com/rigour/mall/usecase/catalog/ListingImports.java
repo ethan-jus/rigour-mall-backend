@@ -18,6 +18,7 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.TreeMap;
 import org.springframework.stereotype.Service;
@@ -58,7 +59,9 @@ public final class ListingImports {
                                        ListingDuplicateStrategy strategy, String requestKey) {
         management.requireImport(actor, mode, strategy);
         byte[] data = readFile(file);
-        List<ListingWorkbookRow> rows = workbook.read(data);
+        String filename = Objects.toString(file.getOriginalFilename(), "").toLowerCase(Locale.ROOT);
+        List<ListingWorkbookRow> rows = filename.endsWith(".csv")
+                ? ListingCsv.read(data) : workbook.read(filename, data);
         String requestHash = digest(data, mode, strategy);
 
         return transactions.execute(transaction -> {
@@ -143,7 +146,7 @@ public final class ListingImports {
 
     private static byte[] readFile(MultipartFile file) {
         if (file.isEmpty()) {
-            throw BizException.badRequest("请上传在售商品 XLS 或 XLSX 导入模板");
+            throw BizException.badRequest("请上传在售商品 XLSX、XLS 或 CSV 导入文件");
         }
         if (file.getSize() > ListingWorkbook.MAX_FILE_BYTES) {
             throw new BizException(ErrorCode.PAYLOAD_TOO_LARGE, "导入文件最大为 8 MiB");
@@ -155,7 +158,7 @@ public final class ListingImports {
             }
             return data;
         } catch (IOException unreadable) {
-            throw BizException.badRequest("无法读取上传的在售商品工作簿");
+            throw BizException.badRequest("无法读取上传的在售商品导入文件");
         }
     }
 

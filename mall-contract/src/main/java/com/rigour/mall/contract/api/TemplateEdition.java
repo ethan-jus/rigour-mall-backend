@@ -1,0 +1,21 @@
+package com.rigour.mall.contract.api;
+
+import java.time.Instant;
+
+/**
+ * 合同模板的一个不可变正文版本。
+ *
+ * @param versionId 版本主键字符串。
+ * @param versionNo 模板内递增的版本号。
+ * @param status 确认及生效状态。
+ * @param content 纯文本合同正文，变量在生成合同时替换。
+ * @param sealFileKey 既有企业章对象键，无章为空，不返回临时链接。
+ * @param activatedAt 实际生效时间，未生效为空。
+ */
+public record TemplateEdition(
+        String versionId,
+        int versionNo,
+        TemplateState status,
+        String content,
+        String sealFileKey,
+        Instant activatedAt) {}
