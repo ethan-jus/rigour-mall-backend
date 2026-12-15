@@ -1,0 +1,54 @@
+package com.rigour.mall.trade.api;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+/**
+ * 订单主单与当前报价的只读业务投影。
+ *
+ * @param id 订单内部主键，仅供域间读查询关联。
+ * @param orderNo 稳定订单编号。
+ * @param buyerId 下单商城用户 ID。
+ * @param clubId 俱乐部采购主体 ID，个人单为空。
+ * @param orderType PERSONAL 个人或 CLUB 俱乐部。
+ * @param settlementMode 订单结算方式。
+ * @param displayStatus 对应交易核心状态的展示状态。
+ * @param paymentStatus 交易当前支付/放行状态。
+ * @param paymentStage 支付或放行分组，取消或关闭订单为空。
+ * @param goodsAmount 赠品以外的商品原价总计，人民币元。
+ * @param discountAmount 订单优惠金额，人民币元。
+ * @param payableAmount 当前订单应付金额，人民币元。
+ * @param discountRate 当前成交倍率，来自计价版本。
+ * @param discountVersionSource 当前报价版本来源。
+ * @param version 订单并发版本。
+ * @param createdAt 下单时间，UTC。
+ * @param paidAt 交易支付或放行时间，UTC。
+ * @param completedAt 全部订单完成时间，UTC。
+ * @param closedAt 订单关闭时间，UTC。
+ * @param payExpireAt 现金支付截止时间，UTC。
+ * @param buyerRemark 买家原始留言。
+ * @param cancelReason 订单取消或关闭原因。
+ */
+public record OrderHead(
+        long id,
+        String orderNo,
+        long buyerId,
+        Long clubId,
+        String orderType,
+        OrderSettlementMode settlementMode,
+        OrderDisplayStatus displayStatus,
+        OrderPaymentStatus paymentStatus,
+        OrderPaymentStage paymentStage,
+        BigDecimal goodsAmount,
+        BigDecimal discountAmount,
+        BigDecimal payableAmount,
+        BigDecimal discountRate,
+        String discountVersionSource,
+        long version,
+        LocalDateTime createdAt,
+        LocalDateTime paidAt,
+        LocalDateTime completedAt,
+        LocalDateTime closedAt,
+        LocalDateTime payExpireAt,
+        String buyerRemark,
+        String cancelReason) {}

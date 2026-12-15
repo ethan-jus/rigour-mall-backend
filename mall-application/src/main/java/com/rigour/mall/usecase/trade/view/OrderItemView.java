@@ -1,0 +1,49 @@
+package com.rigour.mall.usecase.trade.view;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import java.math.BigDecimal;
+import java.util.List;
+
+/**
+ * 订单成交商品或赠品。
+ *
+ * @param image 成交图片文件引用，缺少历史资料时为空。
+ * @param productName 成交商品名称。
+ * @param categoryName 可追溯的品类现名。
+ * @param productCode 可追溯的商品编码。
+ * @param skuCode 可追溯的规格编码。
+ * @param skuSpec 成交规格描述，赠品可回读当前规格。
+ * @param unitPrice 成交单价，人民币元。
+ * @param quantity 订购基础件数。
+ * @param saleUnitName 可追溯的基础销售单位。
+ * @param discountRateBps 订单当前报价倍率，基点。
+ * @param discountAmount 逐行优惠金额，无记录时为空。
+ * @param subtotal 成交行应付金额，人民币元。
+ * @param supplierNames 可追溯的供应商名称。
+ * @param warehouseNames 有实际配送记录关联的仓库。
+ * @param itemKind SALE 正常销售或 GIFT 赠品。
+ * @param afterSaleStatus 关联售后状态，无法唯一确定时为空。
+ * @param orderItemId 订单销售或赠品行内部 ID，以十进制字符串传输。
+ * @param itemStatus 按实际签收和售后事实计算的商品状态。
+ * @param afterSaleNo 唯一关联售后单或查询焦点的业务单号。
+ */
+public record OrderItemView(
+        @Schema(description = "成交图片文件引用，缺少历史资料时为空。") OrderFileReference image,
+        @Schema(description = "成交商品名称。") String productName,
+        @Schema(description = "可追溯的品类现名。") String categoryName,
+        @Schema(description = "可追溯的商品编码。") String productCode,
+        @Schema(description = "可追溯的规格编码。") String skuCode,
+        @Schema(description = "成交规格描述，赠品可回读当前规格。") String skuSpec,
+        @Schema(description = "成交单价，人民币元。") BigDecimal unitPrice,
+        @Schema(description = "订购基础件数。") int quantity,
+        @Schema(description = "可追溯的基础销售单位。") String saleUnitName,
+        @Schema(description = "订单当前报价倍率，基点。") Integer discountRateBps,
+        @Schema(description = "逐行优惠金额，无记录时为空。") BigDecimal discountAmount,
+        @Schema(description = "成交行应付金额，人民币元。") BigDecimal subtotal,
+        @Schema(description = "可追溯的供应商名称。") List<String> supplierNames,
+        @Schema(description = "有实际配送记录关联的仓库。") List<String> warehouseNames,
+        @Schema(description = "SALE 正常销售或 GIFT 赠品。") String itemKind,
+        @Schema(description = "关联售后状态，无法唯一确定时为空。") String afterSaleStatus,
+        @Schema(description = "订单销售或赠品行内部 ID，以十进制字符串传输。") String orderItemId,
+        @Schema(description = "按实际签收和售后事实计算的商品状态。") String itemStatus,
+        @Schema(description = "唯一关联售后单或查询焦点的业务单号。") String afterSaleNo) {}

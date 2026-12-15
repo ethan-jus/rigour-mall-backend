@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.catalog.internal.OrderCatalogReadsMapper">
+    <select id="references" resultType="com.rigour.mall.catalog.api.OrderCatalogReference">
+        SELECT s.id, s.sku_code, p.code AS product_code, s.spec_summary AS spec,
+               c.name AS category_name, p.unit_name AS base_unit, p.supplier_id
+        FROM catalog_sku s
+        LEFT JOIN catalog_spu p ON p.id = s.spu_id
+        LEFT JOIN catalog_category c ON c.id = p.category_id
+        WHERE s.id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
+</mapper>

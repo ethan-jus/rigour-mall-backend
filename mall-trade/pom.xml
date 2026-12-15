@@ -15,5 +15,9 @@
             <groupId>com.rigour.mall</groupId>
             <artifactId>mall-foundation</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-core</artifactId>
+        </dependency>
     </dependencies>
 </project>

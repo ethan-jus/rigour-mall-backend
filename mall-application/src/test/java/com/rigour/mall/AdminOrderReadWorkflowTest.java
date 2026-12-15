@@ -1,0 +1,243 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.identity.api.StaffPlatform.Access;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.identity.api.StaffPlatform.Scope;
+import com.rigour.mall.usecase.trade.ManageOrderQueries;
+import com.rigour.mall.usecase.trade.OrderListCriteria;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@Testcontainers
+@ExtendWith(OutputCaptureExtension.class)
+@ActiveProfiles("local")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class AdminOrderReadWorkflowTest {
+    @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
+    @Container static final GenericContainer<?> redis = new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
+    private static final String ORDERS = "/api/admin/v1/trade/orders";
+    private static final String PASSWORD = UUID.randomUUID().toString();
+
+    @DynamicPropertySource
+    static void configure(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", mysql::getJdbcUrl);
+        properties.add("spring.datasource.username", mysql::getUsername);
+        properties.add("spring.datasource.password", mysql::getPassword);
+        properties.add("spring.data.redis.host", redis::getHost);
+        properties.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        properties.add("spring.flyway.enabled", () -> "true");
+        properties.add("mall.dev.username", () -> "qa-order-reader");
+        properties.add("mall.dev.password", () -> PASSWORD);
+    }
+
+    @LocalServerPort int port;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ManageOrderQueries queries;
+    private final HttpClient client = HttpClient.newHttpClient();
+
+    @Test
+    void returnsAuthorizedOrderListAndActualRelatedDetail(CapturedOutput output) throws Exception {
+        seed();
+        assertThat(get(ORDERS, null).statusCode()).isEqualTo(401);
+        var limited = new Actor(new Access(8L, "qa", "局部权限", 1, false, List.of(), Set.of(), Map.of("orders", Scope.SELF)),
+                "127.0.0.1");
+        var empty = new OrderListCriteria(null, null, null, null, null, null, null, 1, 20);
+        assertThatThrownBy(() -> queries.list(limited, empty)).isInstanceOfSatisfying(BizException.class,
+                failure -> assertThat(failure.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+        assertThatThrownBy(() -> queries.detail(limited, "QA-ORDER-CASH", null)).isInstanceOfSatisfying(BizException.class,
+                failure -> assertThat(failure.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+
+        var credentials = json.writeValueAsString(Map.of("username", "qa-order-reader", "password", PASSWORD));
+        var login = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/admin/v1/auth/login"))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(credentials)).build();
+        String token = body(200, client.send(login, HttpResponse.BodyHandlers.ofString())).get("accessToken").asString();
+        var first = body(200, get(ORDERS + "?page=1&size=1", token));
+        assertThat(first.at("/items/0/orderNo").asString()).isEqualTo("QA-ORDER-CREDIT-PAID");
+        assertThat(first.get("size").asInt()).isEqualTo(1);
+        assertThat(first.at("/stats/orderCount").asLong()).isEqualTo(3);
+        assertThat(new BigDecimal(first.at("/stats/totalPayableAmount").asString())).isEqualByComparingTo("911.20");
+
+        var personal = body(200, get(ORDERS + "?keyword=QA-ORDER-CASH", token));
+        assertThat(personal.get("total").asLong()).isEqualTo(1);
+        assertThat(personal.at("/items/0/clubName").isNull()).isTrue();
+        assertThat(personal.at("/items/0/orderStatus").isNull()).isTrue();
+        var expectedDay = body(200, get(ORDERS + "?orderDate=2026-12-15&keyword=%E4%BF%B1%E4%B9%90%E9%83%A8", token));
+        assertThat(expectedDay.get("total").asLong()).isEqualTo(2);
+        var pendingCredit = body(200, get(ORDERS + "?settlementMode=CREDIT&paymentStage=RELEASED"
+                + "&paymentStatus=UNPAID&collectionGroup=OUTSTANDING", token));
+        assertThat(pendingCredit.get("total").asLong()).isEqualTo(1);
+        assertThat(pendingCredit.at("/items/0/orderNo").asString()).isEqualTo("QA-ORDER-CREDIT-OPEN");
+        assertThat(pendingCredit.at("/items/0/paymentStage").asString()).isEqualTo("RELEASED");
+        assertThat(pendingCredit.at("/items/0/paymentStatus").asString()).isEqualTo("UNPAID");
+        assertThat(pendingCredit.at("/items/0/orderStatus").asString()).isEqualTo("PENDING_OUTBOUND");
+        assertThat(pendingCredit.at("/items/0/goods/quantity").asLong()).isEqualTo(3);
+        var paid = body(200, get(ORDERS + "?paymentStatus=PAID", token));
+        assertThat(paid.get("total").asLong()).isEqualTo(2);
+        assertThat(paid.at("/items/1/orderNo").asString()).isEqualTo("QA-ORDER-CASH");
+        assertThat(paid.at("/items/1/displayStatus").asString()).isEqualTo("CLOSED");
+        assertThat(paid.at("/items/1/paymentStatus").asString()).isEqualTo("PAID");
+
+        var response = get(ORDERS + "/QA-ORDER-CREDIT-PAID?focusAfterSaleNo=QA-AS-ONE", token);
+        assertThat(response.headers().firstValue("X-Trace-Id")).isPresent();
+        var detail = body(200, response);
+        assertThat(detail.at("/order/settlementMode").asString()).isEqualTo("CREDIT");
+        assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("COMPLETED");
+        assertThat(detail.at("/buyerAndShipping/receiverPhone").asString()).isEqualTo("138****0000");
+        assertThat(detail.at("/items/0/productName").asString()).isEqualTo("成交台球巧粉");
+        assertThat(detail.at("/items/0/orderItemId").isString()).isTrue();
+        assertThat(detail.at("/items/0/afterSaleNo").asString()).isEqualTo("QA-AS-ONE");
+        assertThat(detail.at("/items/0/warehouseNames/0").asString()).isEqualTo("联调发货仓");
+        assertThat(detail.at("/logistics/legs/0/shipmentNo").asString()).isEqualTo("QA-SHIP-ONE");
+        assertThat(detail.at("/logistics/signStatus").asString()).isEqualTo("SIGNED");
+        assertThat(detail.at("/payment/paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(new BigDecimal(detail.at("/amounts/receivedAmount").asString())).isEqualByComparingTo("400.50");
+        assertThat(detail.at("/invoice/status").asString()).isEqualTo("ISSUED");
+        assertThat(detail.at("/afterSales/0/status").asString()).isEqualTo("RETURNED");
+        assertThat(detail.at("/logs/0/title").asString()).isEqualTo("已完成");
+        assertThat(detail.at("/contractFile/url").isNull()).isTrue();
+        assertThat(get(ORDERS + "/QA-ORDER-CASH?focusAfterSaleNo=QA-AS-ONE", token).statusCode()).isEqualTo(404);
+        assertThat(get(ORDERS + "/MISSING", token).statusCode()).isEqualTo(404);
+        assertThat(get(ORDERS + "?size=101", token).statusCode()).isEqualTo(400);
+        var api = body(200, get("/v3/api-docs", null));
+        assertThat(api.get("paths").get(ORDERS).at("/get/responses/200/content/application~1json/schema/$ref").asString())
+                .isEqualTo("#/components/schemas/OrderListPage");
+        assertThat(api.get("paths").get(ORDERS + "/{orderNo}").at("/get/responses/200/content/application~1json/schema/$ref")
+                .asString()).isEqualTo("#/components/schemas/OrderDetail");
+
+        assertThat(output.getOut()).contains("operation=订单列表", "operation=订单详情", "orderNo=QA-ORDER-CREDIT-PAID")
+                .doesNotContain("13800000000", "街道测试门牌", token);
+    }
+
+    private HttpResponse<String> get(String path, String token) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return client.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode body(int status, HttpResponse<String> response) {
+        assertThat(response.statusCode()).isEqualTo(status);
+        return json.readTree(response.body());
+    }
+
+    private void seed() {
+        jdbc.update("INSERT INTO identity_user (id,user_no,display_name) VALUES (36101,'QA-BUYER','联调买家')");
+        jdbc.update("INSERT INTO customer_club (id,club_code,name) VALUES (36102,'QA-CLUB','联调俱乐部')");
+        jdbc.update("""
+                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_id,club_id,goods_amount,discount_amount,
+                    payable_amount,status,created_at,paid_at,cancelled_at,completed_at)
+                VALUES
+                    (36201,'QA-ORDER-CASH','PERSONAL','CASH',36101,NULL,130.00,0,130.00,'CLOSED',
+                     '2026-12-14 15:59:59',NULL,'2026-12-14 16:03:00',NULL),
+                    (36202,'QA-ORDER-CREDIT-OPEN','CLUB','CREDIT',36101,36102,380.70,0,380.70,'TO_SHIP',
+                     '2026-12-14 16:00:00','2026-12-14 16:02:00',NULL,NULL),
+                    (36203,'QA-ORDER-CREDIT-PAID','CLUB','CREDIT',36101,36102,450.50,50.00,400.50,'COMPLETED',
+                     '2026-12-15 01:00:00','2026-12-15 01:03:00',NULL,'2026-12-15 04:00:00')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_receivable (id,receivable_no,order_id,club_id,receivable_amount,received_amount,due_date,status)
+                VALUES (36221,'QA-REC-OPEN',36202,36102,380.70,0,'2026-12-31','OPEN'),
+                       (36222,'QA-REC-PAID',36203,36102,400.50,400.50,'2026-12-31','PAID')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_payment_txn (id,txn_no,order_id,channel,amount,status,paid_at)
+                VALUES (36220,'QA-PAY-CASH',36201,'WECHAT',130.00,'SUCCEEDED','2026-12-14 16:00:00')
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_address_snapshot
+                    (id,order_id,receiver_name,receiver_phone,province_code,city_code,district_code,detail_address)
+                VALUES (36231,36203,'联调收货人','13800000000','440000','440100','440106','街道测试门牌')
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_item (id,order_id,listing_id,spu_id,sku_id,spu_name_snapshot,sku_spec_snapshot,
+                    ordered_qty,shipped_qty,accepted_qty,unit_price,line_payable_amount)
+                VALUES (36301,36203,36001,36001,36001,'成交台球巧粉','绿色',3,3,3,150.00,400.50),
+                       (36302,36202,36002,36002,36002,'成交杆头','蓝色',3,0,0,126.90,380.70)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_warehouse (id,warehouse_code,name,iam_unit_id,status)
+                VALUES (36310,'QA-WH-ONE','联调发货仓',36310,'ENABLED')
+                """);
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_task (id,task_no,order_id,warehouse_id,status)
+                VALUES (36311,'QA-TASK-ONE',36203,36310,'SHIPPED')
+                """);
+        jdbc.update("""
+                INSERT INTO supply_shipment (id,shipment_no,task_id,order_id,warehouse_id,delivery_mode,status,shipped_at)
+                VALUES (36312,'QA-SHIP-ONE',36311,36203,36310,'EXPRESS','ACCEPTED','2026-12-15 03:00:00')
+                """);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id,shipment_id,order_item_id,sku_id,shipped_qty)
+                VALUES (36313,36312,36301,36001,3)
+                """);
+        jdbc.update("""
+                INSERT INTO trade_delivery_acceptance (id,order_id,shipment_id,accept_mode,accepted_at)
+                VALUES (36314,36203,36312,'BUYER_CONFIRM','2026-12-15 04:00:00')
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_status_log (id,order_id,from_status,to_status,operator_type,occurred_at)
+                VALUES (36315,36203,'SHIPPED','COMPLETED','SYSTEM','2026-12-15 04:00:00')
+                """);
+        jdbc.update("""
+                INSERT INTO aftersale_request (id,aftersale_no,order_id,user_id,club_id,aftersale_type,status,reason_code)
+                VALUES (36316,'QA-AS-ONE',36203,36101,36102,'RETURN_REFUND','COMPLETED','QA')
+                """);
+        jdbc.update("""
+                INSERT INTO aftersale_request_item (id,aftersale_id,order_item_id,shipment_id,sku_id,applied_qty)
+                VALUES (36317,36316,36301,36312,36001,1)
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_request (id,request_no,user_id,club_id,invoice_type,title,total_amount,status)
+                VALUES (36321,'QA-INV-ONE',36101,36102,'VAT_NORMAL','联调发票',400.50,'ISSUED')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_order (id,request_id,order_id,applied_amount)
+                VALUES (36322,36321,36203,400.50)
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_document (id,request_id,invoice_no,amount,status,issued_at)
+                VALUES (36323,36321,'QA-INVOICENO-ONE',400.50,'ISSUED','2026-12-15 05:00:00')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_document_order (id,document_id,order_id,allocated_amount)
+                VALUES (36324,36323,36203,400.50)
+                """);
+        jdbc.update("""
+                INSERT INTO contract_order_agreement (id,contract_no,order_id,club_id,template_version_id,contract_amount,
+                    credit_days,status,signed_at,signed_pdf_key)
+                VALUES (36331,'QA-CONTRACT-ONE',36203,36102,36331,400.50,30,'SIGNED',
+                        '2026-12-15 02:00:00','mall/private/contracts/qa.pdf')
+                """);
+    }
+}
