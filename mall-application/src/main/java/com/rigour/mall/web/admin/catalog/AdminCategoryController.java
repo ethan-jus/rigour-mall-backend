@@ -80,6 +80,7 @@ public class AdminCategoryController {
 
     @Operation(summary = "分页查询品类列表")
     @GetMapping
+    @PreAuthorize("hasAnyAuthority('categories','products','onSale')")
     public PageResponse<CategoryItem> list(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) CategoryStatus status,
