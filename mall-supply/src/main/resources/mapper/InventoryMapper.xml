@@ -20,7 +20,7 @@
         SELECT l.source_no, l.source_type, p.plan_no, d.delivery_no, COALESCE(r.receipt_no, tr.receipt_no),
                t.transfer_no, ti.source_lot_id, t.from_name, COALESCE(t.to_name, pi.receiving_warehouse_name),
                COALESCE(t.receiver_address, pi.receiving_address), COALESCE(t.carrier_name, d.carrier_name),
-               COALESCE(t.tracking_no, d.tracking_no), COALESCE(t.dispatched_at, d.created_at), l.received_at,
+               COALESCE(t.tracking_no, d.tracking_no), t.dispatched_at, d.shipped_on, l.received_at,
                l.created_by, COALESCE(e.reason, ri.diff_reason, r.remark), COALESCE(t.photo_keys_json, d.photo_keys_json)
         FROM supply_inventory_lot l
         LEFT JOIN supply_inventory_ledger e ON e.lot_id = l.id AND e.biz_type = l.source_type AND e.biz_item_id = l.source_item_id

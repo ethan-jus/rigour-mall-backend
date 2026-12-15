@@ -522,6 +522,11 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(partial.get("pendingQty").asInt()).isEqualTo(40);
         assertThat(partial.get("remainingQty").asInt()).isEqualTo(5);
         inventory(warehouseId, 55, 40);
+        String warehouse = "supply/warehouses/" + warehouseId;
+        String lot = admin.read(warehouse + "/inventory").at("/lots/0/id").asString();
+        var source = admin.read(warehouse + "/lots/" + lot + "/source");
+        assertThat(source.get("shippedOn").asString()).isEqualTo("2026-12-10");
+        assertThat(source.get("dispatchedAt").isNull()).isTrue();
         var rest = receipt(5, second, 20, 0, "");
         rest.put("requestKey", accepted.get("requestKey"));
         inspector.write("POST", receiptPath(arrival, second), rest, 409);

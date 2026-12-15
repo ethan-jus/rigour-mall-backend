@@ -178,6 +178,8 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         var received = stock(reader, target).get("lots").get(0);
         var trace = reader.read(path(target) + "/lots/" + received.get("id").asString() + "/source");
         assertThat(trace.get("transferNo").asString()).isEqualTo(order.get("transferNo").asString());
+        assertThat(trace.get("dispatchedAt").asString()).isEqualTo(order.get("dispatchedAt").asString());
+        assertThat(trace.get("shippedOn").isNull()).isTrue();
         assertThat(trace.get("sourceLotId").asString()).isEqualTo(original.get("id").asString());
         assertThat(trace.get("address").asString()).isEqualTo("河南省洛阳市洛龙区验证路1号");
         String originalPath = "/lots/" + original.get("id").asString() + "/source";

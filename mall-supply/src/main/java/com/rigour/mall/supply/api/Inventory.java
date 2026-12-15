@@ -3,6 +3,7 @@ package com.rigour.mall.supply.api;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 
@@ -36,7 +37,7 @@ public interface Inventory {
                        String trackingNo, Instant occurredAt) {}
     record Source(String sourceNo, String sourceType, String planNo, String deliveryNo, String receiptNo,
                   String transferNo, String sourceLotId, String fromName, String toName, String address,
-                  String carrierName, String trackingNo, Instant dispatchedAt, Instant receivedAt,
+                  String carrierName, String trackingNo, Instant dispatchedAt, LocalDate shippedOn, Instant receivedAt,
                   @JsonIgnore Long operatorId, String reason, @JsonIgnore String photoJson) {}
 
     /** 只查本仓已入库批次的来源，越权、停用或批次不存在均返回 404。 */
