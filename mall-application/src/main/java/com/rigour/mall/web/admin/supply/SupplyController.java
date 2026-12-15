@@ -7,6 +7,7 @@ import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.supply.api.EvidenceStore;
 import com.rigour.mall.supply.api.WarehouseDirectory;
+import com.rigour.mall.usecase.catalog.ListingImageLinks;
 import com.rigour.mall.usecase.supply.SupplyAccess;
 import com.rigour.mall.usecase.supply.StockPlanWorkflow;
 import io.swagger.v3.oas.annotations.Operation;
@@ -19,9 +20,6 @@ import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import org.springframework.beans.factory.annotation.Value;
 import java.util.Set;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
@@ -59,23 +57,24 @@ class SupplyController {
 
     record Destination(String id, String name, String address) {}
 
+    record ProductImageLink(@Schema(description = "商品图的公开 HTTPS 地址") String url) {}
+
     private final SkuDirectory skus;
     private final WarehouseDirectory warehouses;
     private final EvidenceStore evidence;
     private final InventoryProducts products;
     private final StockPlanWorkflow plans;
+    private final ListingImageLinks imageLinks;
 
     SupplyController(SkuDirectory skus, WarehouseDirectory warehouses, EvidenceStore evidence,
-                     InventoryProducts products, StockPlanWorkflow plans) {
+                     InventoryProducts products, StockPlanWorkflow plans, ListingImageLinks imageLinks) {
         this.products = products;
         this.plans = plans;
+        this.imageLinks = imageLinks;
         this.skus = skus;
         this.warehouses = warehouses;
         this.evidence = evidence;
     }
-
-    @Value("${mall.catalog.image-root:}")
-    private String imageRoot;
 
     @GetMapping("/carriers")
     @PreAuthorize("hasAuthority('warehouseDetail.transfer') or (hasAuthority('arrivals.ship') and hasAuthority('stockPlans.purchase'))")
@@ -84,30 +83,17 @@ class SupplyController {
         return warehouses.carriers();
     }
 
-    @GetMapping(value = "/product-image", produces = {"image/jpeg", "image/png"})
+    @GetMapping(value = "/product-image", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyAuthority('stockPlans','arrivals','warehouseDetail')")
-    @Operation(summary = "读取商品画廊已登记的封面，未挂载图片目录或对象不存在返回 404")
-    ResponseEntity<byte[]> image(@RequestAttribute Actor actor, @RequestParam String key) {
-        // 商品键不是 URL。只从独立的只读商品图目录读取，禁止越过根目录和访问任意业务附件。
-        if (imageRoot.isBlank() || key.isBlank() || key.length() > 512 || (!skus.hasImage(key) && !plans.hasImage(actor, key))) {
+    @Operation(summary = "获取在售商品画廊或可见计划快照的 COS 预览地址")
+    @ApiResponse(responseCode = "200", description = "公开链接，浏览器直接加载图片", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "404", description = "图片键不可见、无效或未配置公开存储")
+    ResponseEntity<ProductImageLink> image(@RequestAttribute Actor actor, @RequestParam String key) {
+        String url = imageLinks.previewUrl(key);
+        if (url == null || key.length() > 512 || (!skus.hasImage(key) && !plans.hasImage(actor, key))) {
             throw BizException.notFound("商品图片不可用");
         }
-        try {
-            Path root = Path.of(imageRoot).toRealPath();
-            Path candidate = root.resolve(key).normalize();
-            if (!candidate.startsWith(root)) {
-                throw BizException.notFound("商品图片不可用");
-            }
-            Path path = candidate.toRealPath();
-            if (!path.startsWith(root) || !Files.isRegularFile(path) || Files.size(path) > 8 * 1024 * 1024) {
-                throw BizException.notFound("商品图片不可用");
-            }
-            byte[] bytes = Files.readAllBytes(path);
-            return ResponseEntity.ok().header("Cache-Control", "private, no-store")
-                    .contentType(MediaType.parseMediaType(checkImage(bytes))).body(bytes);
-        } catch (IOException | java.nio.file.InvalidPathException ex) {
-            throw BizException.notFound("商品图片不可用");
-        }
+        return ResponseEntity.ok().header("Cache-Control", "private, no-store").body(new ProductImageLink(url));
     }
 
     @Operation(summary = "查询提报或手工入库可选的有效 SKU")

@@ -18,6 +18,11 @@ public final class ListingImageLinks {
         this.storage = storage;
     }
 
+    /** 按原始对象键生成链接，公桶未配置或键无效时返回 null。 */
+    public String previewUrl(String key) {
+        return storage.publicImageUrl(key).orElse(null);
+    }
+
     public ListingPage attach(ListingPage result) {
         return new ListingPage(result.items().stream().map(this::attach).toList(), result.total(),
                 result.page(), result.size(), result.stats());
@@ -56,7 +61,6 @@ public final class ListingImageLinks {
         if (image == null) {
             return null;
         }
-        String url = storage.publicImageUrl(image.file_key()).orElse(null);
-        return new Image(image.file_key(), url, image.sortOrder());
+        return new Image(image.file_key(), previewUrl(image.file_key()), image.sortOrder());
     }
 }
