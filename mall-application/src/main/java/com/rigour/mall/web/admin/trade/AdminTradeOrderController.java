@@ -89,7 +89,8 @@ public class AdminTradeOrderController {
             content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @GetMapping("/{orderNo}")
     OrderDetail detail(@RequestAttribute Actor actor, HttpServletRequest request,
-            @Parameter(description = "稳定订单业务编号") @PathVariable String orderNo,
+            @Parameter(description = "已保存的订单业务编号，支持按原编号查询历史订单", example = "DD126160017817604097")
+            @PathVariable String orderNo,
             @Parameter(description = "可选售后焦点，必须属于当前订单") @RequestParam(required = false) String focusAfterSaleNo) {
         var result = useCase.detail(actor, orderNo, focusAfterSaleNo);
         OrderRequestLogFilter.result(request, Map.of("orderNo", result.order().orderNo(), "version", result.order().version(),

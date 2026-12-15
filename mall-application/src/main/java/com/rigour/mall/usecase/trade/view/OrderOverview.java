@@ -22,7 +22,8 @@ import java.util.List;
  * @param paymentStage 现金结算或账期授权放行的订单分组。
  */
 public record OrderOverview(
-        @Schema(description = "订单业务编号。") String orderNo,
+        @Schema(description = "已保存的订单业务编号。新销售单使用 DD 加十进制雪花 ID，历史单返回原编号。",
+                example = "DD126160017817604097") String orderNo,
         @Schema(description = "下单时间，UTC。") Instant createdAt,
         @Schema(description = "有可验证来源时的订单渠道名称。") String sourceName,
         @Schema(description = "订单业务类型描述。") String orderTypeName,
