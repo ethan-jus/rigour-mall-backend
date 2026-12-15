@@ -1,6 +1,7 @@
 package com.rigour.mall.catalog.internal;
 
 import com.rigour.mall.catalog.api.CategoryDirectory.CategoryItem;
+import com.rigour.mall.catalog.api.CategoryDirectory.CategoryOption;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategorySummary;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -21,6 +22,8 @@ interface CategoryMapper {
             @Param("published") Boolean published);
 
     CategorySummary selectSummary();
+
+    List<CategoryOption> selectOptions(@Param("enabledOnly") boolean enabledOnly);
 
     CategoryItem selectById(@Param("id") long id);
 

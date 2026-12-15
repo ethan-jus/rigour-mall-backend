@@ -70,6 +70,14 @@ public interface ProductDirectory {
 
     record ProductSummary(long total, long active, long inactive) {}
 
+    record SimpleProductOption(
+            long id,
+            String code,
+            String name,
+            String categoryName,
+            BigDecimal minCostPrice,
+            BigDecimal minBasePrice) {}
+
     record ProductFilter(
             String keyword,
             Long categoryId,
@@ -118,6 +126,8 @@ public interface ProductDirectory {
     PageResponse<ProductItem> list(ProductFilter filter);
 
     ProductSummary summary();
+
+    List<SimpleProductOption> simpleOptions();
 
     ProductDetail get(long id);
 

@@ -4,8 +4,10 @@ import com.rigour.mall.supply.api.SupplierDirectory.SupplierBankItem;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierCertItem;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierContactItem;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierItem;
+import com.rigour.mall.supply.api.SupplierDirectory.SupplierOfferItem;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierOption;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierSummary;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -18,6 +20,7 @@ interface SupplierMapper {
             @Param("supplierType") String supplierType,
             @Param("cooperationStatus") String cooperationStatus,
             @Param("supplierLevel") String supplierLevel,
+            @Param("mainCategoryName") String mainCategoryName,
             @Param("enabled") Boolean enabled,
             @Param("limit") int limit,
             @Param("offset") long offset);
@@ -27,6 +30,7 @@ interface SupplierMapper {
             @Param("supplierType") String supplierType,
             @Param("cooperationStatus") String cooperationStatus,
             @Param("supplierLevel") String supplierLevel,
+            @Param("mainCategoryName") String mainCategoryName,
             @Param("enabled") Boolean enabled);
 
     SupplierSummary selectSummary();
@@ -119,11 +123,15 @@ interface SupplierMapper {
 
     List<SupplierCertItem> selectCertificates(@Param("supplierId") long supplierId);
 
+    List<SupplierOfferItem> selectOffers(@Param("supplierId") long supplierId);
+
     void softDeleteContacts(@Param("supplierId") long supplierId, @Param("operatorId") long operatorId);
 
     void softDeleteBanks(@Param("supplierId") long supplierId, @Param("operatorId") long operatorId);
 
     void softDeleteCerts(@Param("supplierId") long supplierId, @Param("operatorId") long operatorId);
+
+    void softDeleteOffers(@Param("supplierId") long supplierId, @Param("operatorId") long operatorId);
 
     void insertContact(
             @Param("id") long id,
@@ -155,5 +163,19 @@ interface SupplierMapper {
             @Param("certNo") String certNo,
             @Param("fileKey") String fileKey,
             @Param("expiresOn") LocalDate expiresOn,
+            @Param("operatorId") long operatorId);
+
+    void insertOffer(
+            @Param("id") long id,
+            @Param("supplierId") long supplierId,
+            @Param("spuId") long spuId,
+            @Param("supplyPrice") BigDecimal supplyPrice,
+            @Param("quoteUnit") String quoteUnit,
+            @Param("minOrderQty") int minOrderQty,
+            @Param("supplyCycleDays") int supplyCycleDays,
+            @Param("validFrom") LocalDate validFrom,
+            @Param("validTo") LocalDate validTo,
+            @Param("remark") String remark,
+            @Param("enabled") boolean enabled,
             @Param("operatorId") long operatorId);
 }

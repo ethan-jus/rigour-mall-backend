@@ -37,6 +37,8 @@ public interface CategoryDirectory {
 
     record CategorySummary(long total, long published, long unpublished) {}
 
+    record CategoryOption(long id, String code, String name, String shortName, boolean enabled, boolean published) {}
+
     record CategoryFilter(String keyword, CategoryStatus status, Boolean published, int page, int size) {}
 
     record CategorySaveCommand(
@@ -56,6 +58,8 @@ public interface CategoryDirectory {
     PageResponse<CategoryItem> list(CategoryFilter filter);
 
     CategorySummary summary();
+
+    java.util.List<CategoryOption> options(boolean enabledOnly);
 
     CategoryItem get(long id);
 

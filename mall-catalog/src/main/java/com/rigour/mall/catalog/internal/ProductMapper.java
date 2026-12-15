@@ -4,6 +4,7 @@ import com.rigour.mall.catalog.api.ProductDirectory.ProductAttributeItem;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductItem;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductSkuItem;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductSummary;
+import com.rigour.mall.catalog.api.ProductDirectory.SimpleProductOption;
 import java.math.BigDecimal;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -28,6 +29,8 @@ interface ProductMapper {
             @Param("enabled") Boolean enabled);
 
     ProductSummary selectSummary();
+
+    List<SimpleProductOption> selectSimpleOptions();
 
     ProductItem selectById(@Param("id") long id);
 

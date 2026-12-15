@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.web.admin.SystemDictMapper">
+
+    <select id="selectActiveItemsByCodes" resultType="com.rigour.mall.web.admin.SystemDictMapper$DictRow">
+        SELECT i.dict_code AS dictCode,
+               i.item_code AS itemCode,
+               i.item_label AS itemLabel,
+               i.sort_order AS sortOrder
+        FROM sys_dict_item i
+        JOIN sys_dict_type t ON t.id = i.dict_type_id
+        WHERE t.deleted = 0
+          AND t.enabled = 1
+          AND i.deleted = 0
+          AND i.enabled = 1
+          AND i.dict_code IN
+          <foreach collection="codes" item="code" open="(" separator="," close=")">
+              #{code}
+          </foreach>
+        ORDER BY i.dict_code ASC, i.sort_order ASC, i.id ASC
+    </select>
+
+</mapper>

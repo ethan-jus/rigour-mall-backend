@@ -57,6 +57,9 @@
         <if test="supplierLevel != null and supplierLevel != ''">
           AND s.supplier_level = #{supplierLevel}
         </if>
+        <if test="mainCategoryName != null and mainCategoryName != ''">
+          AND s.main_category_name = #{mainCategoryName}
+        </if>
         <if test="enabled != null">
           AND s.enabled = #{enabled}
         </if>
@@ -259,6 +262,41 @@
         ) VALUES (
             #{id}, #{supplierId}, #{certType}, #{certName}, #{certNo}, #{fileKey}, #{expiresOn},
             #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+    <select id="selectOffers" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierOfferItem">
+        SELECT o.id,
+               o.spu_id AS spuId,
+               p.code AS productCode,
+               p.name AS productName,
+               o.supply_price AS supplyPrice,
+               o.quote_unit AS quoteUnit,
+               o.min_order_qty AS minOrderQty,
+               o.supply_cycle_days AS supplyCycleDays,
+               o.valid_from AS validFrom,
+               o.valid_to AS validTo,
+               o.remark,
+               o.enabled
+        FROM supply_supplier_offer o
+        LEFT JOIN catalog_spu p ON p.id = o.spu_id
+        WHERE o.supplier_id = #{supplierId} AND o.deleted = 0
+        ORDER BY o.id ASC
+    </select>
+
+    <update id="softDeleteOffers">
+        UPDATE supply_supplier_offer
+        SET deleted = 1, version = version + 1, updated_by = #{operatorId}
+        WHERE supplier_id = #{supplierId} AND deleted = 0
+    </update>
+
+    <insert id="insertOffer">
+        INSERT INTO supply_supplier_offer (
+            id, supplier_id, spu_id, supply_price, quote_unit, min_order_qty,
+            supply_cycle_days, valid_from, valid_to, remark, enabled, created_by, updated_by
+        ) VALUES (
+            #{id}, #{supplierId}, #{spuId}, #{supplyPrice}, #{quoteUnit}, #{minOrderQty},
+            #{supplyCycleDays}, #{validFrom}, #{validTo}, #{remark}, #{enabled}, #{operatorId}, #{operatorId}
         )
     </insert>
 

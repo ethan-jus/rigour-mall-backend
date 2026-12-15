@@ -64,6 +64,16 @@
         WHERE deleted = 0
     </select>
 
+    <select id="selectOptions" resultType="com.rigour.mall.catalog.api.CategoryDirectory$CategoryOption">
+        SELECT id, code, name, short_name AS shortName, enabled, published
+        FROM catalog_category
+        WHERE deleted = 0
+        <if test="enabledOnly">
+          AND enabled = 1
+        </if>
+        ORDER BY sort_order ASC, updated_at DESC, id DESC
+    </select>
+
     <select id="selectById" resultType="com.rigour.mall.catalog.api.CategoryDirectory$CategoryItem">
         SELECT <include refid="categoryColumns"/>
         FROM catalog_category c

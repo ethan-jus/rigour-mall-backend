@@ -8,6 +8,7 @@ import com.rigour.mall.catalog.api.ProductDirectory.ProductFilter;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductItem;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductSaveCommand;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductSummary;
+import com.rigour.mall.catalog.api.ProductDirectory.SimpleProductOption;
 import com.rigour.mall.catalog.api.ProductDirectory.SkuInput;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform;
@@ -95,6 +96,13 @@ public class AdminProductController {
     @GetMapping("/summary")
     public ProductSummary summary() {
         return products.summary();
+    }
+
+    @Operation(summary = "查询商品主档轻量下拉选项（供供应商可供应商品选品）")
+    @GetMapping("/simple-options")
+    @PreAuthorize("hasAnyAuthority('products','suppliers','categories','onSale')")
+    public List<SimpleProductOption> simpleOptions() {
+        return products.simpleOptions();
     }
 
     @Operation(summary = "查询单个商品完整主档（含属性参数与 SKU 列表）")

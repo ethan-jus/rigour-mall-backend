@@ -5,6 +5,8 @@ import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.supply.api.SupplierDirectory;
+import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import org.springframework.stereotype.Service;
@@ -31,6 +33,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                 blankToNull(filter.supplierType()),
                 status,
                 blankToNull(filter.supplierLevel()),
+                blankToNull(filter.mainCategoryName()),
                 filter.enabled(),
                 size,
                 offset);
@@ -39,6 +42,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                 blankToNull(filter.supplierType()),
                 status,
                 blankToNull(filter.supplierLevel()),
+                blankToNull(filter.mainCategoryName()),
                 filter.enabled());
         return PageResponse.of(items, total, page, size);
     }
@@ -64,7 +68,8 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                 supplier,
                 mapper.selectContacts(id),
                 mapper.selectBankAccounts(id),
-                mapper.selectCertificates(id));
+                mapper.selectCertificates(id),
+                mapper.selectOffers(id));
     }
 
     @Override
@@ -179,6 +184,10 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
             mapper.softDeleteCerts(id, operatorId);
             insertCerts(id, cmd.certificates(), operatorId);
         }
+        if (cmd.offers() != null) {
+            mapper.softDeleteOffers(id, operatorId);
+            insertOffers(id, cmd.offers(), operatorId);
+        }
         return get(id);
     }
 
@@ -216,8 +225,8 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         if (mapper.selectById(id) == null) {
             throw BizException.notFound("供应商不存在或已删除");
         }
-        if (mapper.countReferencedDeliveries(id) > 0 || mapper.countActiveOffers(id) > 0) {
-            throw BizException.stateConflict("该供应商已关联采购发货或可供商品报价，不允许删除，可先停用或终止合作");
+        if (mapper.countReferencedDeliveries(id) > 0) {
+            throw BizException.stateConflict("该供应商已关联采购发货单据，不允许删除，可先停用或终止合作");
         }
         int deleted = mapper.softDeleteSupplierByVersion(id, expectedVersion, operatorId);
         if (deleted != 1) {
@@ -226,6 +235,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         mapper.softDeleteContacts(id, operatorId);
         mapper.softDeleteBanks(id, operatorId);
         mapper.softDeleteCerts(id, operatorId);
+        mapper.softDeleteOffers(id, operatorId);
     }
 
     private void saveChildren(long supplierId, SupplierSaveCommand cmd, long operatorId) {
@@ -237,6 +247,9 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         }
         if (cmd.certificates() != null) {
             insertCerts(supplierId, cmd.certificates(), operatorId);
+        }
+        if (cmd.offers() != null) {
+            insertOffers(supplierId, cmd.offers(), operatorId);
         }
     }
 
@@ -287,6 +300,43 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                     optionalText(cert.certNo(), 64, "证照编号"),
                     optionalText(cert.fileKey(), 512, "证照文件Key"),
                     cert.expiresOn(),
+                    operatorId);
+        }
+    }
+
+    private void insertOffers(long supplierId, List<OfferInput> items, long operatorId) {
+        var seenSpuIds = new HashSet<Long>();
+        for (var offer : items) {
+            if (offer.spuId() <= 0) {
+                throw BizException.badRequest("可供应商品必须选择有效商品");
+            }
+            if (!seenSpuIds.add(offer.spuId())) {
+                throw BizException.badRequest("可供应商品列表中存在重复商品，请合并后再保存");
+            }
+            if (offer.supplyPrice() == null || offer.supplyPrice().compareTo(BigDecimal.ZERO) <= 0) {
+                throw BizException.badRequest("供货单价必须大于 0");
+            }
+            int cycle = offer.supplyCycleDays() == null ? 7 : offer.supplyCycleDays();
+            if (cycle < 1 || cycle > 365) {
+                throw BizException.badRequest("供货周期必须在 1 至 365 天之间");
+            }
+            int minQty = offer.minOrderQty() == null ? 1 : offer.minOrderQty();
+            if (minQty < 1) {
+                throw BizException.badRequest("最小起订量必须大于等于 1");
+            }
+            String quoteUnit = optionalText(offer.quoteUnit(), 32, "报价单位");
+            mapper.insertOffer(
+                    idGenerator.nextId(),
+                    supplierId,
+                    offer.spuId(),
+                    offer.supplyPrice(),
+                    quoteUnit == null ? "件" : quoteUnit,
+                    minQty,
+                    cycle,
+                    offer.validFrom(),
+                    offer.validTo(),
+                    optionalText(offer.remark(), 255, "可供商品备注"),
+                    offer.enabled() == null || offer.enabled(),
                     operatorId);
         }
     }

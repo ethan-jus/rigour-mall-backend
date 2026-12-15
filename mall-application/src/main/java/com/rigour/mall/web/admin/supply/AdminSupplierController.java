@@ -8,6 +8,7 @@ import com.rigour.mall.supply.api.SupplierDirectory.BankInput;
 import com.rigour.mall.supply.api.SupplierDirectory.CertInput;
 import com.rigour.mall.supply.api.SupplierDirectory.ContactInput;
 import com.rigour.mall.supply.api.SupplierDirectory.CooperationStatus;
+import com.rigour.mall.supply.api.SupplierDirectory.OfferInput;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierDetail;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierFilter;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierItem;
@@ -74,7 +75,8 @@ public class AdminSupplierController {
             @Size(max = 500) String remark,
             List<ContactInput> contacts,
             List<BankInput> bankAccounts,
-            List<CertInput> certificates) {}
+            List<CertInput> certificates,
+            List<OfferInput> offers) {}
 
     public record UpdateStatusRequest(
             @NotNull(message = "版本号不能为空") @Min(1) Long version,
@@ -96,11 +98,12 @@ public class AdminSupplierController {
             @RequestParam(required = false) String supplierType,
             @RequestParam(required = false) CooperationStatus cooperationStatus,
             @RequestParam(required = false) String supplierLevel,
+            @RequestParam(required = false) String mainCategoryName,
             @RequestParam(required = false) Boolean enabled,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return suppliers.list(
-                new SupplierFilter(keyword, supplierType, cooperationStatus, supplierLevel, enabled, page, size));
+        return suppliers.list(new SupplierFilter(
+                keyword, supplierType, cooperationStatus, supplierLevel, mainCategoryName, enabled, page, size));
     }
 
     @Operation(summary = "查询供应商统计指标")
@@ -223,6 +226,7 @@ public class AdminSupplierController {
                 req.remark(),
                 req.contacts(),
                 req.bankAccounts(),
-                req.certificates());
+                req.certificates(),
+                req.offers());
     }
 }

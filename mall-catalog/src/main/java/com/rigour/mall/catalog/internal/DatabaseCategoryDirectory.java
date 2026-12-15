@@ -38,6 +38,11 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
     }
 
     @Override
+    public java.util.List<CategoryOption> options(boolean enabledOnly) {
+        return mapper.selectOptions(enabledOnly);
+    }
+
+    @Override
     public CategoryItem get(long id) {
         var item = mapper.selectById(id);
         if (item == null) {

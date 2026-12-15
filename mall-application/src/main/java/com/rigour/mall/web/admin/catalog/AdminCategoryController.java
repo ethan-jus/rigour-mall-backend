@@ -3,12 +3,14 @@ package com.rigour.mall.web.admin.catalog;
 import com.rigour.mall.catalog.api.CategoryDirectory;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategoryFilter;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategoryItem;
+import com.rigour.mall.catalog.api.CategoryDirectory.CategoryOption;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategorySaveCommand;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategoryStatus;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategorySummary;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import java.util.List;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -94,6 +96,13 @@ public class AdminCategoryController {
     @GetMapping("/summary")
     public CategorySummary summary() {
         return categories.summary();
+    }
+
+    @Operation(summary = "查询全量品类下拉选项（不分页，供品类/供应商/商品页实时联动）")
+    @GetMapping("/all-options")
+    @PreAuthorize("hasAnyAuthority('categories','suppliers','products','onSale')")
+    public List<CategoryOption> allOptions(@RequestParam(defaultValue = "false") boolean enabledOnly) {
+        return categories.options(enabledOnly);
     }
 
     @Operation(summary = "查询单个品类详情")

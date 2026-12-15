@@ -55,6 +55,11 @@ class DatabaseProductDirectory implements ProductDirectory {
     }
 
     @Override
+    public List<SimpleProductOption> simpleOptions() {
+        return mapper.selectSimpleOptions();
+    }
+
+    @Override
     public ProductDetail get(long id) {
         var product = mapper.selectById(id);
         if (product == null) {

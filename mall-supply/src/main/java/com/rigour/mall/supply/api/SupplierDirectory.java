@@ -1,6 +1,7 @@
 package com.rigour.mall.supply.api;
 
 import com.rigour.mall.foundation.PageResponse;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -42,6 +43,20 @@ public interface SupplierDirectory {
             String fileKey,
             LocalDate expiresOn) {}
 
+    record SupplierOfferItem(
+            long id,
+            long spuId,
+            String productCode,
+            String productName,
+            BigDecimal supplyPrice,
+            String quoteUnit,
+            int minOrderQty,
+            int supplyCycleDays,
+            LocalDate validFrom,
+            LocalDate validTo,
+            String remark,
+            boolean enabled) {}
+
     record SupplierItem(
             long id,
             String supplierCode,
@@ -79,7 +94,8 @@ public interface SupplierDirectory {
             SupplierItem supplier,
             List<SupplierContactItem> contacts,
             List<SupplierBankItem> bankAccounts,
-            List<SupplierCertItem> certificates) {}
+            List<SupplierCertItem> certificates,
+            List<SupplierOfferItem> offers) {}
 
     record SupplierSummary(long total, long cooperating, long stopped) {}
 
@@ -90,6 +106,7 @@ public interface SupplierDirectory {
             String supplierType,
             CooperationStatus cooperationStatus,
             String supplierLevel,
+            String mainCategoryName,
             Boolean enabled,
             int page,
             int size) {}
@@ -116,6 +133,17 @@ public interface SupplierDirectory {
             String certNo,
             String fileKey,
             LocalDate expiresOn) {}
+
+    record OfferInput(
+            long spuId,
+            BigDecimal supplyPrice,
+            String quoteUnit,
+            Integer minOrderQty,
+            Integer supplyCycleDays,
+            LocalDate validFrom,
+            LocalDate validTo,
+            String remark,
+            Boolean enabled) {}
 
     record SupplierSaveCommand(
             String supplierCode,
@@ -146,7 +174,8 @@ public interface SupplierDirectory {
             String remark,
             List<ContactInput> contacts,
             List<BankInput> bankAccounts,
-            List<CertInput> certificates) {}
+            List<CertInput> certificates,
+            List<OfferInput> offers) {}
 
     PageResponse<SupplierItem> list(SupplierFilter filter);
 

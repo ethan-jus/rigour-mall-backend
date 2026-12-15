@@ -82,6 +82,19 @@
         WHERE deleted = 0
     </select>
 
+    <select id="selectSimpleOptions" resultType="com.rigour.mall.catalog.api.ProductDirectory$SimpleProductOption">
+        SELECT p.id,
+               p.code,
+               p.name,
+               c.name AS categoryName,
+               (SELECT MIN(s.cost_price) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0) AS minCostPrice,
+               (SELECT MIN(s.base_price) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0) AS minBasePrice
+        FROM catalog_spu p
+        JOIN catalog_category c ON c.code = p.category_code
+        WHERE p.deleted = 0
+        ORDER BY p.updated_at DESC, p.id DESC
+    </select>
+
     <select id="selectById" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductItem">
         SELECT <include refid="spuColumns"/>
         FROM catalog_spu p
