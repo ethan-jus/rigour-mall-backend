@@ -46,6 +46,8 @@ public interface SupplierDirectory {
     record SupplierOfferItem(
             long id,
             long spuId,
+            Long skuId,
+            String skuCode,
             String productCode,
             String productName,
             BigDecimal supplyPrice,
@@ -66,6 +68,7 @@ public interface SupplierDirectory {
             String supplierLevel,
             String industry,
             String mainCategoryName,
+            String mainCategoryCode,
             String sourceChannel,
             CooperationStatus cooperationStatus,
             boolean enabled,
@@ -88,7 +91,9 @@ public interface SupplierDirectory {
             long offerCount,
             long version,
             LocalDateTime createdAt,
-            LocalDateTime updatedAt) {}
+            LocalDateTime updatedAt,
+            String creatorName,
+            String updaterName) {}
 
     record SupplierDetail(
             SupplierItem supplier,
@@ -107,6 +112,7 @@ public interface SupplierDirectory {
             CooperationStatus cooperationStatus,
             String supplierLevel,
             String mainCategoryName,
+            String mainCategoryCode,
             Boolean enabled,
             int page,
             int size) {}
@@ -135,7 +141,9 @@ public interface SupplierDirectory {
             LocalDate expiresOn) {}
 
     record OfferInput(
+            Long id,
             long spuId,
+            Long skuId,
             BigDecimal supplyPrice,
             String quoteUnit,
             Integer minOrderQty,
@@ -153,6 +161,7 @@ public interface SupplierDirectory {
             String supplierLevel,
             String industry,
             String mainCategoryName,
+            String mainCategoryCode,
             String sourceChannel,
             CooperationStatus cooperationStatus,
             Boolean enabled,

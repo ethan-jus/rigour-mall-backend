@@ -61,7 +61,10 @@ public interface ProductDirectory {
             BigDecimal minCostPrice,
             long version,
             LocalDateTime createdAt,
-            LocalDateTime updatedAt) {}
+            LocalDateTime updatedAt,
+            String creatorName,
+            String updaterName,
+            String supplierName) {}
 
     record ProductDetail(
             ProductItem product,
@@ -75,6 +78,7 @@ public interface ProductDirectory {
             String code,
             String name,
             String categoryName,
+            String unitName,
             BigDecimal minCostPrice,
             BigDecimal minBasePrice) {}
 

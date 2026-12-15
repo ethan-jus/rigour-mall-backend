@@ -33,7 +33,10 @@ public interface CategoryDirectory {
             long productCount,
             long version,
             LocalDateTime createdAt,
-            LocalDateTime updatedAt) {}
+            LocalDateTime updatedAt,
+            String creatorName,
+            String updaterName,
+            String defaultSupplierName) {}
 
     record CategorySummary(long total, long published, long unpublished) {}
 

@@ -63,12 +63,9 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
         int level = resolveLevel(cmd.parentId(), null);
         CategoryStatus status = cmd.status() == null ? CategoryStatus.DRAFT : cmd.status();
         boolean published = Boolean.TRUE.equals(cmd.published());
-        if (published && status != CategoryStatus.ENABLED) {
-            status = CategoryStatus.ENABLED;
-        }
         boolean enabled = status == CategoryStatus.ENABLED;
-        if (!enabled) {
-            published = false;
+        if (published && !enabled) {
+            throw BizException.badRequest("只有启用品类可以发布，请先取消发布或修改品类状态");
         }
         mapper.insert(
                 id,
@@ -97,13 +94,17 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
             throw BizException.badRequest("请提供有效的记录版本号");
         }
         CategoryItem existing = get(id);
+        boolean moved = !java.util.Objects.equals(existing.parentId(), cmd.parentId());
         String name = requiredText(cmd.name(), 80, "品类名称");
         int level = resolveLevel(cmd.parentId(), id);
         CategoryStatus status = cmd.status() == null ? existing.status() : cmd.status();
         boolean published = cmd.published() == null ? existing.published() : cmd.published();
         boolean enabled = status == CategoryStatus.ENABLED;
-        if (!enabled) {
-            published = false;
+        if (published && !enabled) {
+            throw BizException.badRequest("只有启用品类可以发布，请先取消发布或修改品类状态");
+        }
+        if ((existing.published() && !published || existing.enabled() && !enabled) && mapper.hasLiveListings(id)) {
+            throw BizException.stateConflict("品类下有在售商品，请先下架后再停用或取消发布");
         }
         int updated = mapper.updateByVersion(
                 id,
@@ -125,7 +126,20 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
         if (updated != 1) {
             throw BizException.versionConflict("品类已被其他同事修改，请刷新后重试");
         }
+        if (moved) {
+            updateChildren(existing.code(), level, operatorId);
+        }
         return get(id);
+    }
+
+    private void updateChildren(String code, int level, long operatorId) {
+        for (String child : mapper.lockChildren(code)) {
+            if (level >= 3) {
+                throw BizException.badRequest("移动后子品类超过三级，请先调整下级品类");
+            }
+            mapper.updateLevel(child, level + 1, operatorId);
+            updateChildren(child, level + 1, operatorId);
+        }
     }
 
     @Override
@@ -135,6 +149,9 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
             throw BizException.badRequest("请提供有效的记录版本号");
         }
         CategoryItem existing = get(id);
+        if (!published && mapper.hasLiveListings(id)) {
+            throw BizException.stateConflict("品类下有在售商品，请先下架后再取消发布");
+        }
         CategoryStatus nextStatus = existing.status();
         if (published) {
             if (existing.status() == CategoryStatus.ARCHIVED) {
@@ -157,7 +174,10 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
         if (expectedVersion < 1) {
             throw BizException.badRequest("请提供有效的记录版本号");
         }
-        get(id);
+        if (mapper.lockCategory(id) == null) throw BizException.notFound("品类不存在或已删除");
+        if (mapper.hasSuppliers(id)) {
+            throw BizException.stateConflict("该品类仍是供应商的主营品类，请先调整供应商档案");
+        }
         if (mapper.countActiveChildren(id) > 0) {
             throw BizException.stateConflict("该品类下仍存在子品类，请先移走或删除子品类");
         }
@@ -174,24 +194,27 @@ class DatabaseCategoryDirectory implements CategoryDirectory {
         if (parentId == null) {
             return 1;
         }
-        if (selfId != null && selfId.equals(parentId)) {
-            throw BizException.badRequest("上级品类不能选择自己");
+        int level = 1;
+        while (parentId != null) {
+            if (parentId.equals(selfId)) {
+                throw BizException.badRequest("不能将自己或下级品类设为上级");
+            }
+            if (++level > 3) {
+                throw BizException.badRequest("品类最多支持 3 级层级");
+            }
+            var parent = mapper.lockCategory(parentId);
+            if (parent == null) {
+                throw BizException.badRequest("指定的上级品类不存在");
+            }
+            parentId = parent.parentId();
         }
-        CategoryItem parent = mapper.selectById(parentId);
-        if (parent == null) {
-            throw BizException.badRequest("指定的上级品类不存在");
-        }
-        if (parent.level() >= 3) {
-            throw BizException.badRequest("品类最多支持 3 级层级");
-        }
-        return parent.level() + 1;
+        return level;
     }
 
     private String resolveCode(String raw, long id) {
         String value = blankToNull(raw);
         if (value == null) {
-            String suffix = Long.toString(Math.abs(id % 1_000_000L));
-            return "CAT" + String.format(Locale.ROOT, "%06d", Long.parseLong(suffix));
+            return "CAT" + id;
         }
         String normalized = value.toUpperCase(Locale.ROOT);
         if (!normalized.matches("[A-Z0-9][A-Z0-9_-]{1,63}")) {

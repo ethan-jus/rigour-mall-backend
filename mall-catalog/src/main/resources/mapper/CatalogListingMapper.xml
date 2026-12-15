@@ -33,7 +33,7 @@
     <sql id="validCatalogSku">
         c.enabled = 1 AND c.deleted = 0
         AND p.enabled = 1 AND p.deleted = 0 AND p.master_status = 'ACTIVE'
-        AND s.status = 'ENABLED'
+        AND s.status = 'ENABLED' AND s.deleted = 0
     </sql>
     <sql id="adminFilters">
         WHERE <include refid="liveChannel"/>
@@ -82,7 +82,7 @@
         JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
     </sql>
     <sql id="skuOptionsFilters">
-        WHERE <include refid="validCatalogSku"/>
+        WHERE c.published = 1 AND <include refid="validCatalogSku"/>
         <if test="!includeBoundSkus">
               AND NOT EXISTS (
                 SELECT 1 FROM catalog_listing l
@@ -172,14 +172,14 @@
             JOIN catalog_sku s ON s.sku_code = i.product_reference
             JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
             JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-            WHERE <include refid="validCatalogSku"/>
+            WHERE c.published = 1 AND <include refid="validCatalogSku"/>
             UNION ALL
             SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 0 AS exact_sku_code
             FROM input_refs i
             JOIN catalog_spu p ON p.name = i.product_reference
             JOIN catalog_sku s ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
             JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-            WHERE <include refid="validCatalogSku"/> AND s.sku_code &lt;&gt; i.product_reference
+            WHERE c.published = 1 AND <include refid="validCatalogSku"/> AND s.sku_code &lt;&gt; i.product_reference
         ), ranked AS (
             SELECT input_ordinal, sku_code, exact_sku_code,
                    COUNT(*) OVER (PARTITION BY input_ordinal) AS candidate_count,
@@ -194,7 +194,7 @@
     <select id="lockAvailableSku" resultType="com.rigour.mall.catalog.internal.model.SkuRow">
         SELECT <include refid="skuColumns"/>
         <include refid="skuTables"/>
-        WHERE s.sku_code = #{skuCode} AND <include refid="validCatalogSku"/>
+        WHERE s.sku_code = #{skuCode} AND c.published = 1 AND <include refid="validCatalogSku"/>
         <if test="productCode != null">
             AND p.code = #{productCode}
         </if>

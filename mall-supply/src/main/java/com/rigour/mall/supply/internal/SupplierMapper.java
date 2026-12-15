@@ -21,6 +21,7 @@ interface SupplierMapper {
             @Param("cooperationStatus") String cooperationStatus,
             @Param("supplierLevel") String supplierLevel,
             @Param("mainCategoryName") String mainCategoryName,
+            @Param("mainCategoryCode") String mainCategoryCode,
             @Param("enabled") Boolean enabled,
             @Param("limit") int limit,
             @Param("offset") long offset);
@@ -31,6 +32,7 @@ interface SupplierMapper {
             @Param("cooperationStatus") String cooperationStatus,
             @Param("supplierLevel") String supplierLevel,
             @Param("mainCategoryName") String mainCategoryName,
+            @Param("mainCategoryCode") String mainCategoryCode,
             @Param("enabled") Boolean enabled);
 
     SupplierSummary selectSummary();
@@ -50,6 +52,7 @@ interface SupplierMapper {
             @Param("supplierLevel") String supplierLevel,
             @Param("industry") String industry,
             @Param("mainCategoryName") String mainCategoryName,
+            @Param("mainCategoryCode") String mainCategoryCode,
             @Param("sourceChannel") String sourceChannel,
             @Param("cooperationStatus") String cooperationStatus,
             @Param("enabled") boolean enabled,
@@ -80,6 +83,7 @@ interface SupplierMapper {
             @Param("supplierLevel") String supplierLevel,
             @Param("industry") String industry,
             @Param("mainCategoryName") String mainCategoryName,
+            @Param("mainCategoryCode") String mainCategoryCode,
             @Param("sourceChannel") String sourceChannel,
             @Param("cooperationStatus") String cooperationStatus,
             @Param("enabled") boolean enabled,
@@ -108,9 +112,17 @@ interface SupplierMapper {
             @Param("cooperationStatus") String cooperationStatus,
             @Param("operatorId") long operatorId);
 
-    long countReferencedDeliveries(@Param("supplierId") long supplierId);
+    String lockSupplier(@Param("supplierId") long supplierId);
 
-    long countActiveOffers(@Param("supplierId") long supplierId);
+    boolean referenced(@Param("supplierId") long supplierId, @Param("code") String code);
+
+    String categoryName(@Param("code") String code);
+
+    String offerUnit(@Param("spuId") long spuId, @Param("skuId") Long skuId);
+
+    void retireOffer(@Param("id") long id, @Param("operatorId") long operatorId);
+
+    long countValidOffers(@Param("supplierId") long supplierId);
 
     int softDeleteSupplierByVersion(
             @Param("id") long id,
@@ -169,6 +181,7 @@ interface SupplierMapper {
             @Param("id") long id,
             @Param("supplierId") long supplierId,
             @Param("spuId") long spuId,
+            @Param("skuId") Long skuId,
             @Param("supplyPrice") BigDecimal supplyPrice,
             @Param("quoteUnit") String quoteUnit,
             @Param("minOrderQty") int minOrderQty,

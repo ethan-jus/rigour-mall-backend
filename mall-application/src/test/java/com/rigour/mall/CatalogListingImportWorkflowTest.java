@@ -334,7 +334,7 @@ class CatalogListingImportWorkflowTest {
     }
 
     private void seedCatalog() {
-        jdbc.update("INSERT INTO catalog_category (id, code, name) VALUES (801, 'IMPORT-CAT', '导入品类')");
+        jdbc.update("INSERT INTO catalog_category (id, code, name, status, published) VALUES (801, 'IMPORT-CAT', '导入品类', 'ENABLED', 1)");
         jdbc.update("""
                 INSERT INTO catalog_spu (id, code, name, category_code, master_status)
                 VALUES (811, 'IMPORT-SPU', '导入商品', 'IMPORT-CAT', 'ACTIVE')

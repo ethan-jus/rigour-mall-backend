@@ -2,6 +2,12 @@
 
 业务模块通过构造器注入 `com.rigour.mall.foundation.FileStorage`。`mall-application` 提供 COS 实现及 `sys_file_object` 的 MyBatis 映射。无需依赖其他业务模块，也无需在业务代码中拼接桶名、对象键或签名。组件供后端内部调用，未新增可凭文件 ID 直接操作的 HTTP 接口。
 
+## 管理端图片和证照
+
+商品与品类图片用 `master-media/public-image`，在售商品多图用 `catalog/listing-images`。上传后保存公开图片对象键。两种接口复用 `UploadType.validate(file, false)` 校验 JPEG、PNG、WebP 的类型、文件标记和大小。每个文件最多 8 MB，多图每批最多 10 张。代理按单文件 9m、多图 81m 预留表单开销。
+
+供应商证照用 `master-media/supplier-cert`，允许额外上传 PDF。沿用私有文件域 `supplier_cert` 和历史归属 ID 1。页面保存 `file:<文件ID>`，预览时由 `SupplierCertificateFiles` 校验并签发临时地址。未绑定的附件仅上传者可预览及绑定。关联有效供应商后，具备供应商查看权限的员工可预览。其他业务接入私有附件时使用本业务的归属和权限。
+
 ## 按单据上传和读取
 
 先校验调用者对单据的操作权限和数据范围。由业务代码指定可见性、业务域和已核实的单据 ID，从登录身份获取上传者。服务端应校验实际文件格式、大小和用途，避免直接采信客户端提供的 MIME 类型。合同、收据、付款凭证等使用 `PRIVATE`。

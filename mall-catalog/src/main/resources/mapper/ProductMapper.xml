@@ -24,12 +24,15 @@
         p.remark,
         p.master_status AS masterStatus,
         p.enabled,
-        (SELECT COUNT(*) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED') AS skuCount,
-        (SELECT MIN(s.base_price) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED') AS minBasePrice,
-        (SELECT MIN(s.cost_price) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED') AS minCostPrice,
+        (SELECT COUNT(*) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0) AS skuCount,
+        (SELECT MIN(s.base_price) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0) AS minBasePrice,
+        (SELECT MIN(s.cost_price) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0) AS minCostPrice,
         p.version,
         p.created_at AS createdAt,
-        p.updated_at AS updatedAt
+        p.updated_at AS updatedAt,
+        (SELECT display_name FROM iam_account WHERE id = p.created_by) AS creatorName,
+        (SELECT display_name FROM iam_account WHERE id = p.updated_by) AS updaterName,
+        (SELECT sup.name FROM supply_supplier sup WHERE sup.supplier_code = p.supplier_code) AS supplierName
     </sql>
 
     <sql id="spuFilter">
@@ -86,7 +89,7 @@
         SELECT p.id,
                p.code,
                p.name,
-               c.name AS categoryName,
+               c.name AS categoryName, p.unit_name AS unitName,
                (SELECT MIN(s.cost_price) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0) AS minCostPrice,
                (SELECT MIN(s.base_price) FROM catalog_sku s WHERE s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0) AS minBasePrice
         FROM catalog_spu p
@@ -103,7 +106,7 @@
     </select>
 
     <select id="existsCategory" resultType="boolean">
-        SELECT COUNT(*) &gt; 0 FROM catalog_category WHERE id = #{categoryId} AND deleted = 0
+        SELECT COUNT(*) &gt; 0 FROM catalog_category WHERE id = #{categoryId} AND deleted = 0 AND enabled = 1 AND published = 1
     </select>
 
     <select id="existsByCode" resultType="boolean">
@@ -241,7 +244,7 @@
             status = #{status},
             version = version + 1,
             updated_by = #{operatorId}
-        WHERE id = #{id}
+        WHERE id = #{id} AND deleted = 0
           AND product_code = (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1)
     </update>
 

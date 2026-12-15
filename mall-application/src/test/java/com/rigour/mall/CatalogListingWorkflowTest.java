@@ -421,8 +421,8 @@ class CatalogListingWorkflowTest {
 
     private void seedCatalog() {
         jdbc.update("""
-                INSERT INTO catalog_category (id, code, name, enabled) VALUES
-                    (901, 'QA-CATEGORY', '测试品类', 1), (902, 'QA-DISABLED', '停用品类', 0)
+                INSERT INTO catalog_category (id, code, name, enabled, status, published) VALUES
+                    (901, 'QA-CATEGORY', '测试品类', 1, 'ENABLED', 1), (902, 'QA-DISABLED', '停用品类', 0, 'DISABLED', 0)
                 """);
         jdbc.update("""
                 INSERT INTO catalog_spu (id, code, name, category_code, master_status) VALUES

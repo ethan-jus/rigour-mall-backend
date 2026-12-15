@@ -6,9 +6,13 @@ import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.supply.api.SupplierDirectory;
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +38,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                 status,
                 blankToNull(filter.supplierLevel()),
                 blankToNull(filter.mainCategoryName()),
+                blankToNull(filter.mainCategoryCode()),
                 filter.enabled(),
                 size,
                 offset);
@@ -43,6 +48,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                 status,
                 blankToNull(filter.supplierLevel()),
                 blankToNull(filter.mainCategoryName()),
+                blankToNull(filter.mainCategoryCode()),
                 filter.enabled());
         return PageResponse.of(items, total, page, size);
     }
@@ -82,7 +88,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
             throw new BizException(ErrorCode.DUPLICATE_RESOURCE, "供应商编码已存在：" + code);
         }
         CooperationStatus status =
-                cmd.cooperationStatus() == null ? CooperationStatus.COOPERATING : cmd.cooperationStatus();
+                cmd.cooperationStatus() == null ? CooperationStatus.PENDING_REVIEW : cmd.cooperationStatus();
         boolean enabled = cmd.enabled() == null ? status == CooperationStatus.COOPERATING : cmd.enabled();
         int settlementDays = normalizeNonNegative(cmd.settlementDays(), "账期天数");
         Integer leadTimeDays =
@@ -96,7 +102,8 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                 optionalText(cmd.supplierType(), 32, "供应商类型"),
                 optionalText(cmd.supplierLevel(), 32, "供应商等级"),
                 optionalText(cmd.industry(), 64, "所属行业"),
-                optionalText(cmd.mainCategoryName(), 80, "主营供货品类"),
+                mainCategory(cmd),
+                blankToNull(cmd.mainCategoryCode()),
                 optionalText(cmd.sourceChannel(), 32, "供应商来源"),
                 status.name(),
                 enabled,
@@ -119,6 +126,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                 operatorId);
 
         saveChildren(id, cmd, operatorId);
+        validateCooperation(id, status, enabled, cmd.creditCode(), cmd.shortName());
         return get(id);
     }
 
@@ -148,7 +156,8 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                 optionalText(cmd.supplierType(), 32, "供应商类型"),
                 optionalText(cmd.supplierLevel(), 32, "供应商等级"),
                 optionalText(cmd.industry(), 64, "所属行业"),
-                optionalText(cmd.mainCategoryName(), 80, "主营供货品类"),
+                mainCategory(cmd),
+                blankToNull(cmd.mainCategoryCode()),
                 optionalText(cmd.sourceChannel(), 32, "供应商来源"),
                 status.name(),
                 enabled,
@@ -185,9 +194,9 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
             insertCerts(id, cmd.certificates(), operatorId);
         }
         if (cmd.offers() != null) {
-            mapper.softDeleteOffers(id, operatorId);
             insertOffers(id, cmd.offers(), operatorId);
         }
+        validateCooperation(id, status, enabled, cmd.creditCode(), cmd.shortName());
         return get(id);
     }
 
@@ -208,6 +217,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         }
         CooperationStatus nextStatus =
                 cooperationStatus == null ? existing.cooperationStatus() : cooperationStatus;
+        validateCooperation(id, nextStatus, enabled, existing.creditCode(), existing.shortName());
         int updated = mapper.updateStatusByVersion(
                 id, expectedVersion, enabled, nextStatus.name(), operatorId);
         if (updated != 1) {
@@ -222,11 +232,12 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         if (expectedVersion < 1) {
             throw BizException.badRequest("请提供有效的记录版本号");
         }
-        if (mapper.selectById(id) == null) {
+        String code = mapper.lockSupplier(id);
+        if (code == null) {
             throw BizException.notFound("供应商不存在或已删除");
         }
-        if (mapper.countReferencedDeliveries(id) > 0) {
-            throw BizException.stateConflict("该供应商已关联采购发货单据，不允许删除，可先停用或终止合作");
+        if (mapper.referenced(id, code)) {
+            throw BizException.stateConflict("供应商已关联品类、商品、采购或财务单据，请先处理关联或停用供应商");
         }
         int deleted = mapper.softDeleteSupplierByVersion(id, expectedVersion, operatorId);
         if (deleted != 1) {
@@ -305,15 +316,39 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
     }
 
     private void insertOffers(long supplierId, List<OfferInput> items, long operatorId) {
-        var seenSpuIds = new HashSet<Long>();
+        var previous = new HashMap<Long, SupplierOfferItem>();
+        mapper.selectOffers(supplierId).forEach(o -> previous.put(o.id(), o));
+        var seen = new HashSet<String>();
+        var today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         for (var offer : items) {
+            var old = previous.remove(offer.id());
+            if (offer.id() != null && old == null) {
+                throw BizException.badRequest("该报价不存在、重复或不属于当前供应商");
+            }
+            if (!seen.add(offer.spuId() + "/" + offer.skuId())) {
+                throw BizException.badRequest("同一商品规格不能重复报价");
+            }
+            if (old != null && unchanged(old, offer)) {
+                continue;
+            }
+            if (old != null) {
+                if (!Objects.equals(old.skuId(), offer.skuId())) {
+                    throw BizException.badRequest("不可变更已有报价的规格范围");
+                }
+                mapper.retireOffer(old.id(), operatorId);
+            }
             if (offer.spuId() <= 0) {
                 throw BizException.badRequest("可供应商品必须选择有效商品");
             }
-            if (!seenSpuIds.add(offer.spuId())) {
-                throw BizException.badRequest("可供应商品列表中存在重复商品，请合并后再保存");
+            var unit = mapper.offerUnit(offer.spuId(), offer.skuId());
+            if (unit == null || !unit.equals(offer.quoteUnit())) {
+                throw BizException.badRequest("请选择有效商品及规格，报价单位须与商品主单位一致");
             }
-            if (offer.supplyPrice() == null || offer.supplyPrice().compareTo(BigDecimal.ZERO) <= 0) {
+            if (offer.validTo() == null || !offer.validTo().isAfter(today)
+                    || offer.validFrom() != null && offer.validFrom().isAfter(offer.validTo())) {
+                throw BizException.badRequest("报价到期日必须晚于今天，且不能早于生效日");
+            }
+            if (offer.supplyPrice() == null || offer.supplyPrice().compareTo(new BigDecimal("0.01")) < 0 || offer.supplyPrice().scale() > 2) {
                 throw BizException.badRequest("供货单价必须大于 0");
             }
             int cycle = offer.supplyCycleDays() == null ? 7 : offer.supplyCycleDays();
@@ -329,6 +364,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                     idGenerator.nextId(),
                     supplierId,
                     offer.spuId(),
+                    offer.skuId(),
                     offer.supplyPrice(),
                     quoteUnit == null ? "件" : quoteUnit,
                     minQty,
@@ -339,12 +375,56 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                     offer.enabled() == null || offer.enabled(),
                     operatorId);
         }
+        for (var removed : previous.values()) {
+            if (removed.skuId() != null && items.stream().anyMatch(row ->
+                    row.id() == null && row.spuId() == removed.spuId() && row.skuId() == null)) {
+                throw BizException.badRequest("不能将已有规格报价替换为整款报价，请刷新后保留原规格");
+            }
+            mapper.retireOffer(removed.id(), operatorId);
+        }
+    }
+
+    private static boolean unchanged(SupplierOfferItem old, OfferInput row) {
+        return old.spuId() == row.spuId() && Objects.equals(old.skuId(), row.skuId())
+                && row.supplyPrice() != null && old.supplyPrice().compareTo(row.supplyPrice()) == 0
+                && Objects.equals(old.quoteUnit(), row.quoteUnit())
+                && Objects.equals(old.minOrderQty(), row.minOrderQty())
+                && Objects.equals(old.supplyCycleDays(), row.supplyCycleDays())
+                && Objects.equals(old.validFrom(), row.validFrom()) && Objects.equals(old.validTo(), row.validTo())
+                && Objects.equals(old.remark(), blankToNull(row.remark())) && Objects.equals(old.enabled(), row.enabled());
+    }
+
+    private String mainCategory(SupplierSaveCommand cmd) {
+        String code = blankToNull(cmd.mainCategoryCode());
+        if (code == null) {
+            return optionalText(cmd.mainCategoryName(), 80, "主营供货品类");
+        }
+        String name = mapper.categoryName(code);
+        if (name == null) {
+            throw BizException.badRequest("主营供货品类不存在");
+        }
+        return name;
+    }
+
+    private void validateCooperation(long id, CooperationStatus status, boolean enabled, String credit, String shortName) {
+        if (enabled != (status == CooperationStatus.COOPERATING)) {
+            throw BizException.badRequest("只有合作中的供应商可启用，其他状态须停用");
+        }
+        if (enabled) {
+            requiredText(shortName, 64, "供应商简称");
+            if (credit == null || !credit.strip().matches("[A-Za-z0-9]{18}")) {
+                throw BizException.badRequest("合作前请填写 18 位字母或数字的统一社会信用代码");
+            }
+            if (mapper.countValidOffers(id) == 0) {
+                throw BizException.badRequest("合作前请至少维护一条有效报价，可先保存为待审核");
+            }
+        }
     }
 
     private String resolveCode(String raw, long id) {
         String value = blankToNull(raw);
         if (value == null) {
-            return "SUP" + String.format(Locale.ROOT, "%06d", Math.abs(id % 1_000_000L));
+            return "SUP" + id;
         }
         String normalized = value.toUpperCase(Locale.ROOT);
         if (!normalized.matches("[A-Z0-9][A-Z0-9_-]{1,63}")) {

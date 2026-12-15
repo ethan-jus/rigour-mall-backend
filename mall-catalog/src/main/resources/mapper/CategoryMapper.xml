@@ -22,7 +22,10 @@
         (SELECT COUNT(*) FROM catalog_spu s WHERE s.category_code = c.code AND s.deleted = 0) AS productCount,
         c.version,
         c.created_at AS createdAt,
-        c.updated_at AS updatedAt
+        c.updated_at AS updatedAt,
+        (SELECT display_name FROM iam_account WHERE id = c.created_by) AS creatorName,
+        (SELECT display_name FROM iam_account WHERE id = c.updated_by) AS updaterName,
+        (SELECT sup.name FROM supply_supplier sup WHERE sup.id = c.default_supplier_id) AS defaultSupplierName
     </sql>
 
     <sql id="categoryFilter">
@@ -80,6 +83,20 @@
         WHERE c.id = #{id} AND c.deleted = 0
     </select>
 
+    <select id="lockCategory" resultType="com.rigour.mall.catalog.api.CategoryDirectory$CategoryItem">
+        SELECT <include refid="categoryColumns"/> FROM catalog_category c
+        WHERE c.id = #{id} AND c.deleted = 0 FOR UPDATE
+    </select>
+
+    <select id="lockChildren" resultType="string">
+        SELECT code FROM catalog_category WHERE parent_code = #{code} AND deleted = 0 FOR UPDATE
+    </select>
+
+    <update id="updateLevel">
+        UPDATE catalog_category SET level = #{level}, updated_by = #{operatorId}, version = version + 1
+        WHERE code = #{code} AND deleted = 0
+    </update>
+
     <select id="existsByCode" resultType="boolean">
         SELECT COUNT(*) &gt; 0 FROM catalog_category WHERE code = #{code}
     </select>
@@ -126,6 +143,18 @@
             updated_by = #{operatorId}
         WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
     </update>
+
+    <select id="hasLiveListings" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM catalog_listing l
+            JOIN catalog_spu p ON p.code = l.product_code
+            JOIN catalog_category c ON c.code = p.category_code
+            WHERE c.id = #{id} AND l.deleted = 0 AND l.status = 'ON_SALE')
+    </select>
+
+    <select id="hasSuppliers" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM supply_supplier s JOIN catalog_category c ON s.main_category_code = c.code
+                      WHERE c.id = #{categoryId} AND s.deleted = 0)
+    </select>
 
     <select id="countActiveProducts" resultType="long">
         SELECT COUNT(*)

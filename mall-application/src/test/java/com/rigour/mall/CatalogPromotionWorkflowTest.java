@@ -159,7 +159,7 @@ class CatalogPromotionWorkflowTest {
     }
 
     private void seedCatalog() {
-        jdbc.update("INSERT INTO catalog_category (id, code, name, enabled) VALUES (931, 'PROMO-CAT', '买赠品类', 1)");
+        jdbc.update("INSERT INTO catalog_category (id, code, name, enabled, status, published) VALUES (931, 'PROMO-CAT', '买赠品类', 1, 'ENABLED', 1)");
         jdbc.update("""
                 INSERT INTO catalog_spu (id, code, name, category_code, master_status) VALUES
                     (941, 'PROMO-MASTER-CONDITION', '条件商品', 'PROMO-CAT', 'ACTIVE'),

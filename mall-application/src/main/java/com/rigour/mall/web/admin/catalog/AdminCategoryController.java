@@ -1,16 +1,18 @@
 package com.rigour.mall.web.admin.catalog;
 
-import com.rigour.mall.catalog.api.CategoryDirectory;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategoryFilter;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategoryItem;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategoryOption;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategorySaveCommand;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategoryStatus;
 import com.rigour.mall.catalog.api.CategoryDirectory.CategorySummary;
+import com.rigour.mall.catalog.api.CategoryDirectory;
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
-import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
-import java.util.List;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.integration.cos.CosObjectStorage;
+import com.rigour.mall.web.admin.MasterDataMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -18,8 +20,10 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -74,8 +78,13 @@ public class AdminCategoryController {
 
     private final CategoryDirectory categories;
     private final StaffPlatform staff;
+    private final MasterDataMapper references;
+    private final CosObjectStorage images;
 
-    public AdminCategoryController(CategoryDirectory categories, StaffPlatform staff) {
+    public AdminCategoryController(CategoryDirectory categories, StaffPlatform staff, MasterDataMapper references,
+            CosObjectStorage images) {
+        this.images = images;
+        this.references = references;
         this.categories = categories;
         this.staff = staff;
     }
@@ -114,10 +123,18 @@ public class AdminCategoryController {
     @Operation(summary = "新增品类")
     @PostMapping
     @PreAuthorize("hasAuthority('categories.create')")
+    @Transactional
     @ResponseStatus(HttpStatus.CREATED)
     public CategoryItem create(
             @RequestAttribute Actor actor,
             @Valid @RequestBody CreateCategoryRequest req) {
+        if (Boolean.TRUE.equals(req.published()) && !actor.access().permissions().containsKey("categories.publish")) {
+            throw BizException.forbidden("没有发布品类权限");
+        }
+        checkSupplier(req.defaultSupplierId());
+        if (req.iconKey() != null && !req.iconKey().isBlank()) {
+            images.requirePublicImageReference(req.iconKey());
+        }
         var saved = categories.create(
                 new CategorySaveCommand(
                         req.code(),
@@ -138,12 +155,27 @@ public class AdminCategoryController {
     }
 
     @Operation(summary = "编辑品类信息")
+    @Transactional
     @PutMapping("/{id}")
     @PreAuthorize("hasAuthority('categories.edit')")
     public CategoryItem update(
             @RequestAttribute Actor actor,
             @PathVariable long id,
             @Valid @RequestBody UpdateCategoryRequest req) {
+        var existing = categories.get(id);
+        if (existing.version() != req.version()) {
+            throw BizException.versionConflict("品类已被修改，请刷新后重试");
+        }
+        if (req.published() != null && req.published() != existing.published()
+                && !actor.access().permissions().containsKey("categories.publish")) {
+            throw BizException.forbidden("没有发布或取消发布品类权限");
+        }
+        if (!java.util.Objects.equals(req.defaultSupplierId(), existing.defaultSupplierId())) {
+            checkSupplier(req.defaultSupplierId());
+        }
+        if (req.iconKey() != null && !req.iconKey().isBlank() && !req.iconKey().equals(existing.iconKey())) {
+            images.requirePublicImageReference(req.iconKey());
+        }
         var saved = categories.update(
                 id,
                 req.version(),
@@ -154,15 +186,21 @@ public class AdminCategoryController {
                         req.alias(),
                         req.iconKey(),
                         req.description(),
-                        req.parentId(),
-                        req.sortOrder() == null ? 0 : req.sortOrder(),
-                        req.defaultCreditTermCode(),
+                        req.parentId() == null ? existing.parentId() : req.parentId(),
+                        req.sortOrder() == null ? existing.sortOrder() : req.sortOrder(),
+                        req.defaultCreditTermCode() == null ? existing.defaultCreditTermCode() : req.defaultCreditTermCode(),
                         req.defaultSupplierId(),
                         req.status(),
                         req.published()),
                 actor.access().id());
         staff.record(actor, "品类管理", "编辑品类", saved.code() + " · " + saved.name(), true);
         return saved;
+    }
+
+    private void checkSupplier(Long id) {
+        if (id != null && references.lockActiveSupplier(id) == null) {
+            throw BizException.badRequest("请选择已启用且合作中的供应商");
+        }
     }
 
     @Operation(summary = "发布或取消发布品类")

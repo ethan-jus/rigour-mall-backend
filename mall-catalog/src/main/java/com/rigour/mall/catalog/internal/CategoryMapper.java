@@ -27,6 +27,12 @@ interface CategoryMapper {
 
     CategoryItem selectById(@Param("id") long id);
 
+    CategoryItem lockCategory(@Param("id") long id);
+
+    List<String> lockChildren(@Param("code") String code);
+
+    void updateLevel(@Param("code") String code, @Param("level") int level, @Param("operatorId") long operatorId);
+
     boolean existsByCode(@Param("code") String code);
 
     int insert(
@@ -72,6 +78,10 @@ interface CategoryMapper {
             @Param("enabled") boolean enabled,
             @Param("published") boolean published,
             @Param("operatorId") long operatorId);
+
+    boolean hasLiveListings(@Param("id") long id);
+
+    boolean hasSuppliers(@Param("categoryId") long categoryId);
 
     long countActiveProducts(@Param("categoryId") long categoryId);
 

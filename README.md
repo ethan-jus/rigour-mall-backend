@@ -156,3 +156,21 @@ GitHub 的 `main` 已启用分支保护。PR 需要另一位有写权限的同�
 所有者可以在[成员管理入口](https://github.com/ethan-jus/rigour-mall-backend/settings/access)选择 Add people，按 GitHub 用户名或邮箱定向邀请；对方接受后获得协作写入权限。公开代码无需邀请即可阅读，该入口不是免邀请获得写权限的链接。
 
 仓库为公开，代码、提交历史及 Actions 日志可被查看。未发布开源许可证，不代表授予任意使用或再分发权利。
+
+## 供应商、品类与商品主档
+
+先应用 Flyway 迁移 `V202612152070`，再启用配套接口和管理端。迁移增加主营品类编码，只回填名称唯一匹配的未删除品类。上线后用以下只读查询找出需人工选择品类的档案，保留原名称直至核实。
+
+```sql
+SELECT s.supplier_code, s.name, s.main_category_name, COUNT(c.id) AS candidates
+FROM supply_supplier s
+LEFT JOIN catalog_category c ON c.name = s.main_category_name AND c.deleted = 0
+WHERE s.deleted = 0 AND s.main_category_code IS NULL AND TRIM(s.main_category_name) <> ''
+GROUP BY s.supplier_code, s.name, s.main_category_name;
+```
+
+- 普通保存也检查状态和版本。供应商先存停用的待审核档案，正式合作需要简称、18 位信用代码和有效报价。前端回传报价 id、spuId、skuId，保留已有报价范围。历史空到期日按长期处理，新增或改写报价须填晚于上海当天的到期日。
+- 品类和商品默认为草稿。新建商品、启用及上架选品校验启用和已发布的品类，可售且启用的商品至少有一个启用规格。已有上架记录不做批量下架。品类、供应商筛选分别保留原参数和新增的 mainCategoryCode 精确筛选。
+- 管理端前缀 `/api/admin/v1`。GET `/catalog/products/supplier-matches` 按 productId 或新增时的 name 匹配合作供货商。GET `/catalog/products/stock` 仅按 warehouseDetail 的授权仓库汇总可用库存，无仓库范围时 available 为 false。
+- `/master-data/{module}` 支持 suppliers、categories、products。GET /template 和 POST /import 需要页面、.create 与 .import，GET /export 需要页面与 .export。迁移不自动给普通角色授权。POST 使用 multipart 的 file 字段，一份 xlsx 单表最多 2 MB、500 行，整批事务新增，失败返回出错行。GET /export 沿用列表筛选，最多 5 万条，排除银行账号、证照、信用代码、联系人和成本价。
+- 回归入口为 `MasterDataWorkflowTest`、`CatalogListingWorkflowTest`、`CatalogListingImportWorkflowTest` 与 `CatalogPromotionWorkflowTest`。集成测试默认通过 Testcontainers 启动独立 MySQL 和 Redis。

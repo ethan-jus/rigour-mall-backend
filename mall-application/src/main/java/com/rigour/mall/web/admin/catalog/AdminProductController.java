@@ -1,6 +1,5 @@
 package com.rigour.mall.web.admin.catalog;
 
-import com.rigour.mall.catalog.api.ProductDirectory;
 import com.rigour.mall.catalog.api.ProductDirectory.AttributeInput;
 import com.rigour.mall.catalog.api.ProductDirectory.MasterStatus;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductDetail;
@@ -10,9 +9,15 @@ import com.rigour.mall.catalog.api.ProductDirectory.ProductSaveCommand;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductSummary;
 import com.rigour.mall.catalog.api.ProductDirectory.SimpleProductOption;
 import com.rigour.mall.catalog.api.ProductDirectory.SkuInput;
+import com.rigour.mall.catalog.api.ProductDirectory;
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
-import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.supply.api.SupplierDirectory.SupplierOption;
+import com.rigour.mall.usecase.supply.SupplyAccess;
+import com.rigour.mall.integration.cos.CosObjectStorage;
+import com.rigour.mall.web.admin.MasterDataMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -23,6 +28,7 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -73,8 +79,13 @@ public class AdminProductController {
 
     private final ProductDirectory products;
     private final StaffPlatform staff;
+    private final MasterDataMapper references;
+    private final CosObjectStorage images;
 
-    public AdminProductController(ProductDirectory products, StaffPlatform staff) {
+    public AdminProductController(ProductDirectory products, StaffPlatform staff, MasterDataMapper references,
+            CosObjectStorage images) {
+        this.images = images;
+        this.references = references;
         this.products = products;
         this.staff = staff;
     }
@@ -105,6 +116,27 @@ public class AdminProductController {
         return products.simpleOptions();
     }
 
+    @GetMapping("/supplier-matches")
+    public List<SupplierOption> matching(@RequestParam(required = false) Long productId,
+            @RequestParam(defaultValue = "") String name) {
+        return references.matching(productId, name.strip());
+    }
+
+    public record StockView(boolean available, List<MasterDataMapper.Stock> items) {}
+
+    @GetMapping("/stock")
+    public StockView stock(@RequestAttribute Actor actor) {
+        var units = SupplyAccess.optionalUnits(actor, "warehouseDetail");
+        return new StockView(!units.isEmpty(), units.isEmpty() ? List.of() : references.stock(units));
+    }
+
+    private void checkSupplier(Long id, Long productId, String name) {
+        if (id != null && (references.lockActiveSupplier(id) == null
+                || references.matching(productId, name.strip()).stream().noneMatch(s -> s.id() == id))) {
+            throw BizException.badRequest("请选择该商品的有效供货商，无匹配时请先建档并维护报价");
+        }
+    }
+
     @Operation(summary = "查询单个商品完整主档（含属性参数与 SKU 列表）")
     @GetMapping("/{id}")
     public ProductDetail detail(@PathVariable long id) {
@@ -114,10 +146,19 @@ public class AdminProductController {
     @Operation(summary = "新增商品主档及规格 SKU")
     @PostMapping
     @PreAuthorize("hasAuthority('products.create')")
+    @Transactional
     @ResponseStatus(HttpStatus.CREATED)
     public ProductDetail create(
             @RequestAttribute Actor actor,
             @Valid @RequestBody SaveProductRequest req) {
+        if ((Boolean.TRUE.equals(req.enabled()) || req.masterStatus() != null && req.masterStatus() != MasterStatus.DRAFT)
+                && !actor.access().permissions().containsKey("products.status")) {
+            throw BizException.forbidden("没有设置商品状态权限");
+        }
+        checkSupplier(req.supplierId(), null, req.name());
+        if (req.imageKey() != null && !req.imageKey().isBlank()) {
+            images.requirePublicImageReference(req.imageKey());
+        }
         var saved = products.create(toCommand(req), actor.access().id());
         staff.record(
                 actor,
@@ -129,6 +170,7 @@ public class AdminProductController {
     }
 
     @Operation(summary = "编辑商品主档、属性参数及规格 SKU")
+    @Transactional
     @PutMapping("/{id}")
     @PreAuthorize("hasAuthority('products.edit')")
     public ProductDetail update(
@@ -136,6 +178,29 @@ public class AdminProductController {
             @PathVariable long id,
             @Valid @RequestBody SaveProductRequest req) {
         long version = req.version() == null ? 0L : req.version();
+        var detail = products.get(id);
+        var existing = detail.product();
+        if (existing.version() != version) {
+            throw BizException.versionConflict("商品已被修改，请刷新后重试");
+        }
+        if ((req.enabled() != null && req.enabled() != existing.enabled()
+                || req.masterStatus() != null && req.masterStatus() != existing.masterStatus())
+                && !actor.access().permissions().containsKey("products.status")) {
+            throw BizException.forbidden("没有调整商品状态权限");
+        }
+        if (req.skus() != null && !actor.access().permissions().containsKey("products.status")) {
+            for (var old : detail.skus()) {
+                boolean retained = req.skus().stream().anyMatch(row -> row.id() != null && row.id() == old.id()
+                        && (row.status() == null ? ProductDirectory.SkuStatus.ENABLED : row.status()) == old.status());
+                if (!retained) throw BizException.forbidden("没有停用、移除或恢复已有规格的权限");
+            }
+        }
+        if (!java.util.Objects.equals(req.supplierId(), existing.supplierId())) {
+            checkSupplier(req.supplierId(), id, req.name());
+        }
+        if (req.imageKey() != null && !req.imageKey().isBlank() && !req.imageKey().equals(existing.imageKey())) {
+            images.requirePublicImageReference(req.imageKey());
+        }
         var saved = products.update(id, version, toCommand(req), actor.access().id());
         staff.record(
                 actor,
@@ -172,7 +237,8 @@ public class AdminProductController {
             @RequestAttribute Actor actor,
             @PathVariable long id,
             @RequestParam long version) {
-        var existing = products.get(id).product();
+        var detail = products.get(id);
+        var existing = detail.product();
         products.delete(id, version, actor.access().id());
         staff.record(
                 actor,

@@ -45,8 +45,8 @@
                 WHERE quote.supplier_id = supplier.id AND quote.spu_id = p.id
                   AND (quote.sku_id = s.id OR quote.sku_id IS NULL)
                   AND quote.quote_unit = p.unit_name AND quote.enabled = 1 AND quote.deleted = 0
-                  AND (quote.valid_from IS NULL OR quote.valid_from &lt;= CURRENT_DATE())
-                  AND (quote.valid_to IS NULL OR quote.valid_to &gt;= CURRENT_DATE())
+                  AND (quote.valid_from IS NULL OR quote.valid_from &lt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
+                  AND (quote.valid_to IS NULL OR quote.valid_to &gt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
                 ORDER BY (quote.sku_id IS NOT NULL) DESC, quote.valid_from DESC, quote.updated_at DESC, quote.id DESC
                 LIMIT 1) AS cost_price,
                stock.available_qty AS stock_quantity,

@@ -5,6 +5,7 @@ import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.integration.cos.CosObjectStorage;
+import com.rigour.mall.usecase.media.UploadType;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,7 +29,6 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public final class ListingImageUploads {
     private static final int MAX_FILES = 10;
-    private static final long MAX_FILE_BYTES = 8L * 1024 * 1024;
     private static final int BATCH_PARALLELISM = 4;
     private static final int MAX_ACTIVE_UPLOADS = 12;
     private static final Logger log = LoggerFactory.getLogger(ListingImageUploads.class);
@@ -59,7 +59,7 @@ public final class ListingImageUploads {
         }
 
         // 全批通过本地验证后才写入 COS，避免格式错误造成部分上传。
-        List<ListingImageType> types = files.stream().map(ListingImageUploads::validate).toList();
+        List<UploadType> types = files.stream().map(file -> UploadType.validate(file, false)).toList();
         var written = new ArrayList<UploadedListingImage>(files.size());
         Queue<String> attemptedKeys = new ConcurrentLinkedQueue<>();
         try {
@@ -69,7 +69,7 @@ public final class ListingImageUploads {
                 try {
                     for (int index = start; index < end; index++) {
                         MultipartFile file = files.get(index);
-                        ListingImageType type = types.get(index);
+                        UploadType type = types.get(index);
                         wave.add(CompletableFuture.supplyAsync(() -> uploadOne(file, type, attemptedKeys), workers));
                     }
                 } finally {
@@ -94,7 +94,7 @@ public final class ListingImageUploads {
         workers.shutdown();
     }
 
-    private UploadedListingImage uploadOne(MultipartFile file, ListingImageType type, Queue<String> attemptedKeys) {
+    private UploadedListingImage uploadOne(MultipartFile file, UploadType type, Queue<String> attemptedKeys) {
         if (!uploadPermits.tryAcquire()) {
             throw new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "商品效果图上传繁忙，请稍后重试");
         }
@@ -105,7 +105,7 @@ public final class ListingImageUploads {
             // 上游可能在超时后提交成功，补偿也覆盖已发起但结果未知的对象。
             attemptedKeys.add(key);
             storage.putPublicImage(key, type.contentType(), file.getSize(), () -> open(file));
-            return new UploadedListingImage(displayName(file, type), key, url, type.contentType(), file.getSize());
+            return new UploadedListingImage(type.displayName(file), key, url, type.contentType(), file.getSize());
         } finally {
             uploadPermits.release();
         }
@@ -136,46 +136,11 @@ public final class ListingImageUploads {
         }
     }
 
-    private static ListingImageType validate(MultipartFile file) {
-        if (file.getSize() > MAX_FILE_BYTES) {
-            throw new BizException(ErrorCode.PAYLOAD_TOO_LARGE, "每张商品效果图最大为 8 MiB");
-        }
-        ListingImageType type = ListingImageType.fromContentType(file.getContentType());
-        if (file.isEmpty() || type == null) {
-            throw invalidImage();
-        }
-        try (InputStream stream = file.getInputStream()) {
-            if (!type.validContent(stream, file.getSize())) {
-                throw invalidImage();
-            }
-        } catch (IOException unreadable) {
-            throw invalidImage();
-        }
-        return type;
-    }
-
     private static InputStream open(MultipartFile file) {
         try {
             return file.getInputStream();
         } catch (IOException exception) {
             throw new UncheckedIOException(exception);
         }
-    }
-
-    private static String displayName(MultipartFile file, ListingImageType type) {
-        String provided = file.getOriginalFilename();
-        if (provided == null || provided.isBlank()) {
-            return "image." + type.extension();
-        }
-        String normalized = provided.replace('\\', '/');
-        String leaf = normalized.substring(normalized.lastIndexOf('/') + 1);
-        var safe = new StringBuilder();
-        leaf.codePoints().limit(200).filter(point -> !Character.isISOControl(point)).forEach(safe::appendCodePoint);
-        String name = safe.toString().strip();
-        return name.isEmpty() ? "image." + type.extension() : name;
-    }
-
-    private static BizException invalidImage() {
-        return new BizException(ErrorCode.INVALID_IMAGE, "图片内容与 JPEG、PNG 或 WebP 文件格式不符");
     }
 }

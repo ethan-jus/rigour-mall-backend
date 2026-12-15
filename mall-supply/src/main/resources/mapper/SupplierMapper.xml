@@ -11,7 +11,8 @@
         s.supplier_type AS supplierType,
         s.supplier_level AS supplierLevel,
         s.industry,
-        s.main_category_name AS mainCategoryName,
+        COALESCE((SELECT name FROM catalog_category WHERE code = s.main_category_code), s.main_category_name) AS mainCategoryName,
+        s.main_category_code AS mainCategoryCode,
         s.source_channel AS sourceChannel,
         s.cooperation_status AS cooperationStatus,
         s.enabled,
@@ -31,10 +32,13 @@
         s.nda_signed AS ndaSigned,
         s.qa_signed AS qaSigned,
         s.remark,
-        (SELECT COUNT(*) FROM supply_supplier_offer o WHERE o.supplier_id = s.id AND o.deleted = 0) AS offerCount,
+        (SELECT COUNT(*) FROM supply_supplier_offer o JOIN catalog_spu p ON p.id = o.spu_id
+         WHERE o.supplier_id = s.id AND <include refid="validOffer"/>) AS offerCount,
         s.version,
         s.created_at AS createdAt,
-        s.updated_at AS updatedAt
+        s.updated_at AS updatedAt,
+        (SELECT display_name FROM iam_account WHERE id = s.created_by) AS creatorName,
+        (SELECT display_name FROM iam_account WHERE id = s.updated_by) AS updaterName
     </sql>
 
     <sql id="supplierFilter">
@@ -57,8 +61,12 @@
         <if test="supplierLevel != null and supplierLevel != ''">
           AND s.supplier_level = #{supplierLevel}
         </if>
+        <if test="mainCategoryCode != null and mainCategoryCode != ''">
+          AND s.main_category_code = #{mainCategoryCode}
+        </if>
         <if test="mainCategoryName != null and mainCategoryName != ''">
-          AND s.main_category_name = #{mainCategoryName}
+          AND COALESCE((SELECT name FROM catalog_category WHERE code = s.main_category_code),
+                       s.main_category_name) = #{mainCategoryName}
         </if>
         <if test="enabled != null">
           AND s.enabled = #{enabled}
@@ -80,7 +88,7 @@
     <select id="selectSummary" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierSummary">
         SELECT COUNT(*) AS total,
                COALESCE(SUM(CASE WHEN cooperation_status = 'COOPERATING' AND enabled = 1 THEN 1 ELSE 0 END), 0) AS cooperating,
-               COALESCE(SUM(CASE WHEN cooperation_status IN ('PAUSED', 'TERMINATED') OR enabled = 0 THEN 1 ELSE 0 END), 0) AS stopped
+               COALESCE(SUM(CASE WHEN cooperation_status IN ('PAUSED', 'TERMINATED') THEN 1 ELSE 0 END), 0) AS stopped
         FROM supply_supplier
         WHERE deleted = 0
     </select>
@@ -105,14 +113,14 @@
     <insert id="insertSupplier">
         INSERT INTO supply_supplier (
             id, supplier_code, name, short_name, supplier_type, supplier_level,
-            industry, main_category_name, source_channel, cooperation_status, enabled,
+            industry, main_category_name, main_category_code, source_channel, cooperation_status, enabled,
             credit_code, registered_address, province_code, city_code, detail_address,
             legal_person, legal_phone, settlement_mode, settlement_days, invoice_type,
             tax_rate, delivery_mode, lead_time_days, nda_signed, qa_signed, remark,
             created_by, updated_by
         ) VALUES (
             #{id}, #{supplierCode}, #{name}, #{shortName}, #{supplierType}, #{supplierLevel},
-            #{industry}, #{mainCategoryName}, #{sourceChannel}, #{cooperationStatus}, #{enabled},
+            #{industry}, #{mainCategoryName}, #{mainCategoryCode}, #{sourceChannel}, #{cooperationStatus}, #{enabled},
             #{creditCode}, #{registeredAddress}, #{provinceCode}, #{cityCode}, #{detailAddress},
             #{legalPerson}, #{legalPhone}, #{settlementMode}, #{settlementDays}, #{invoiceType},
             #{taxRate}, #{deliveryMode}, #{leadTimeDays}, #{ndaSigned}, #{qaSigned}, #{remark},
@@ -128,13 +136,14 @@
             supplier_level = #{supplierLevel},
             industry = #{industry},
             main_category_name = #{mainCategoryName},
+            main_category_code = #{mainCategoryCode},
             source_channel = #{sourceChannel},
             cooperation_status = #{cooperationStatus},
             enabled = #{enabled},
             credit_code = #{creditCode},
             registered_address = #{registeredAddress},
-            province_code = #{provinceCode},
-            city_code = #{cityCode},
+            province_code = COALESCE(#{provinceCode}, province_code),
+            city_code = COALESCE(#{cityCode}, city_code),
             detail_address = #{detailAddress},
             legal_person = #{legalPerson},
             legal_phone = #{legalPhone},
@@ -161,13 +170,50 @@
         WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
     </update>
 
-    <select id="countReferencedDeliveries" resultType="long">
-        SELECT COUNT(*) FROM supply_purchase_delivery WHERE supplier_id = #{supplierId}
+    <select id="lockSupplier" resultType="string">
+        SELECT supplier_code FROM supply_supplier WHERE id = #{supplierId} AND deleted = 0 FOR UPDATE
     </select>
 
-    <select id="countActiveOffers" resultType="long">
-        SELECT COUNT(*) FROM supply_supplier_offer WHERE supplier_id = #{supplierId} AND deleted = 0
+    <select id="referenced" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM supply_purchase_delivery WHERE supplier_id = #{supplierId})
+            OR EXISTS(SELECT 1 FROM supply_stock_plan_item WHERE supplier_id = #{supplierId})
+            OR EXISTS(SELECT 1 FROM catalog_category WHERE default_supplier_id = #{supplierId} AND deleted = 0)
+            OR EXISTS(SELECT 1 FROM catalog_spu WHERE supplier_code = #{code} AND deleted = 0)
+            OR EXISTS(SELECT 1 FROM finance_supplier_payable WHERE supplier_code = #{code})
+            OR EXISTS(SELECT 1 FROM finance_supplier_invoice WHERE supplier_code = #{code})
+            OR EXISTS(SELECT 1 FROM finance_supplier_payment WHERE supplier_code = #{code})
     </select>
+
+    <select id="categoryName" resultType="string">
+        SELECT name FROM catalog_category WHERE code = #{code} AND deleted = 0 FOR SHARE
+    </select>
+
+    <select id="offerUnit" resultType="string">
+        SELECT p.unit_name FROM catalog_spu p WHERE p.id = #{spuId} AND p.deleted = 0
+        <if test="skuId != null">
+            AND EXISTS (SELECT 1 FROM catalog_sku s WHERE s.id = #{skuId} AND s.product_code = p.code AND s.deleted = 0)
+        </if>
+        FOR SHARE
+    </select>
+
+    <sql id="validOffer">
+          o.deleted = 0 AND o.enabled = 1
+          AND (o.sku_id IS NULL OR EXISTS (SELECT 1 FROM catalog_sku k WHERE k.id = o.sku_id
+               AND k.product_code = p.code AND k.deleted = 0 AND k.status = 'ENABLED'))
+          AND p.deleted = 0 AND o.quote_unit = p.unit_name
+          AND (o.valid_from IS NULL OR o.valid_from &lt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
+          AND (o.valid_to IS NULL OR o.valid_to &gt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
+    </sql>
+
+    <select id="countValidOffers" resultType="long">
+        SELECT COUNT(*) FROM supply_supplier_offer o JOIN catalog_spu p ON p.id = o.spu_id
+        WHERE o.supplier_id = #{supplierId} AND <include refid="validOffer"/>
+    </select>
+
+    <update id="retireOffer">
+        UPDATE supply_supplier_offer SET deleted = 1, version = version + 1, updated_by = #{operatorId}
+        WHERE id = #{id} AND deleted = 0
+    </update>
 
     <update id="softDeleteSupplierByVersion">
         UPDATE supply_supplier
@@ -268,6 +314,8 @@
     <select id="selectOffers" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierOfferItem">
         SELECT o.id,
                o.spu_id AS spuId,
+               o.sku_id AS skuId,
+               (SELECT sku_code FROM catalog_sku WHERE id = o.sku_id) AS skuCode,
                p.code AS productCode,
                p.name AS productName,
                o.supply_price AS supplyPrice,
@@ -292,10 +340,10 @@
 
     <insert id="insertOffer">
         INSERT INTO supply_supplier_offer (
-            id, supplier_id, spu_id, supply_price, quote_unit, min_order_qty,
+            id, supplier_id, spu_id, sku_id, supply_price, quote_unit, min_order_qty,
             supply_cycle_days, valid_from, valid_to, remark, enabled, created_by, updated_by
         ) VALUES (
-            #{id}, #{supplierId}, #{spuId}, #{supplyPrice}, #{quoteUnit}, #{minOrderQty},
+            #{id}, #{supplierId}, #{spuId}, #{skuId}, #{supplyPrice}, #{quoteUnit}, #{minOrderQty},
             #{supplyCycleDays}, #{validFrom}, #{validTo}, #{remark}, #{enabled}, #{operatorId}, #{operatorId}
         )
     </insert>

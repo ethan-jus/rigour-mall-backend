@@ -1,5 +1,6 @@
 package com.rigour.mall.web.admin.supply;
 
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
@@ -15,6 +16,7 @@ import com.rigour.mall.supply.api.SupplierDirectory.SupplierItem;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierOption;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierSaveCommand;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierSummary;
+import com.rigour.mall.usecase.media.SupplierCertificateFiles;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -54,6 +56,7 @@ public class AdminSupplierController {
             @Size(max = 32) String supplierLevel,
             @Size(max = 64) String industry,
             @Size(max = 80) String mainCategoryName,
+            @Size(max = 64) String mainCategoryCode,
             @Size(max = 32) String sourceChannel,
             CooperationStatus cooperationStatus,
             Boolean enabled,
@@ -84,9 +87,11 @@ public class AdminSupplierController {
             CooperationStatus cooperationStatus) {}
 
     private final SupplierDirectory suppliers;
+    private final SupplierCertificateFiles certificates;
     private final StaffPlatform staff;
 
-    public AdminSupplierController(SupplierDirectory suppliers, StaffPlatform staff) {
+    public AdminSupplierController(SupplierDirectory suppliers, StaffPlatform staff, SupplierCertificateFiles certificates) {
+        this.certificates = certificates;
         this.suppliers = suppliers;
         this.staff = staff;
     }
@@ -99,11 +104,12 @@ public class AdminSupplierController {
             @RequestParam(required = false) CooperationStatus cooperationStatus,
             @RequestParam(required = false) String supplierLevel,
             @RequestParam(required = false) String mainCategoryName,
+            @RequestParam(required = false) String mainCategoryCode,
             @RequestParam(required = false) Boolean enabled,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         return suppliers.list(new SupplierFilter(
-                keyword, supplierType, cooperationStatus, supplierLevel, mainCategoryName, enabled, page, size));
+                keyword, supplierType, cooperationStatus, supplierLevel, mainCategoryName, mainCategoryCode, enabled, page, size));
     }
 
     @Operation(summary = "查询供应商统计指标")
@@ -132,6 +138,11 @@ public class AdminSupplierController {
     public SupplierDetail create(
             @RequestAttribute Actor actor,
             @Valid @RequestBody SaveSupplierRequest req) {
+        if ((Boolean.TRUE.equals(req.enabled()) || req.cooperationStatus() != null && req.cooperationStatus() != CooperationStatus.PENDING_REVIEW)
+                && !actor.access().permissions().containsKey("suppliers.status")) {
+            throw BizException.forbidden("没有设置供应商状态权限");
+        }
+        certificates.checkNewFiles(actor, req.certificates(), List.of());
         var saved = suppliers.create(toCommand(req), actor.access().id());
         staff.record(
                 actor,
@@ -150,6 +161,17 @@ public class AdminSupplierController {
             @PathVariable long id,
             @Valid @RequestBody SaveSupplierRequest req) {
         long version = req.version() == null ? 0L : req.version();
+        var detail = suppliers.get(id);
+        var existing = detail.supplier();
+        if (existing.version() != version) {
+            throw BizException.versionConflict("供应商已被修改，请刷新后重试");
+        }
+        if ((req.enabled() != null && req.enabled() != existing.enabled()
+                || req.cooperationStatus() != null && req.cooperationStatus() != existing.cooperationStatus())
+                && !actor.access().permissions().containsKey("suppliers.status")) {
+            throw BizException.forbidden("没有调整供应商状态权限");
+        }
+        certificates.checkNewFiles(actor, req.certificates(), detail.certificates());
         var saved = suppliers.update(id, version, toCommand(req), actor.access().id());
         staff.record(
                 actor,
@@ -205,6 +227,7 @@ public class AdminSupplierController {
                 req.supplierLevel(),
                 req.industry(),
                 req.mainCategoryName(),
+                req.mainCategoryCode(),
                 req.sourceChannel(),
                 req.cooperationStatus(),
                 req.enabled(),

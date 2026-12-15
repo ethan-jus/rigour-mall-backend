@@ -73,7 +73,7 @@ class DatabaseProductDirectory implements ProductDirectory {
     public ProductDetail create(ProductSaveCommand cmd, long operatorId) {
         String name = requiredText(cmd.name(), 160, "商品名称");
         if (!mapper.existsCategory(cmd.categoryId())) {
-            throw BizException.badRequest("所属品类不存在或已删除");
+            throw BizException.badRequest("请选择已启用且已发布的品类");
         }
         if (cmd.skus() == null || cmd.skus().isEmpty()) {
             throw BizException.badRequest("请至少配置 1 条 SKU 规格");
@@ -83,7 +83,7 @@ class DatabaseProductDirectory implements ProductDirectory {
         if (mapper.existsByCode(code)) {
             throw new BizException(ErrorCode.DUPLICATE_RESOURCE, "商品编码已存在：" + code);
         }
-        MasterStatus status = cmd.masterStatus() == null ? MasterStatus.ACTIVE : cmd.masterStatus();
+        MasterStatus status = cmd.masterStatus() == null ? MasterStatus.DRAFT : cmd.masterStatus();
         boolean enabled = cmd.enabled() == null ? status == MasterStatus.ACTIVE : cmd.enabled();
         int boxRatio = normalizePositive(cmd.boxRatio(), 1, 10000, "箱规换算比例");
         String unitName = defaultText(cmd.unitName(), "件", 32, "主计量单位");
@@ -112,7 +112,11 @@ class DatabaseProductDirectory implements ProductDirectory {
 
         saveAttributes(id, cmd.attributes());
         syncSkus(id, cmd.skus(), boxRatio, operatorId);
-        return get(id);
+        var result = get(id);
+        if (enabled && status == MasterStatus.ACTIVE && result.product().skuCount() == 0) {
+            throw BizException.badRequest("可售商品至少需要一条启用规格");
+        }
+        return result;
     }
 
     @Override
@@ -127,7 +131,7 @@ class DatabaseProductDirectory implements ProductDirectory {
         }
         String name = requiredText(cmd.name(), 160, "商品名称");
         if (!mapper.existsCategory(cmd.categoryId())) {
-            throw BizException.badRequest("所属品类不存在或已删除");
+            throw BizException.badRequest("请选择已启用且已发布的品类");
         }
         MasterStatus status = cmd.masterStatus() == null ? existing.masterStatus() : cmd.masterStatus();
         boolean enabled = cmd.enabled() == null ? existing.enabled() : cmd.enabled();
@@ -168,7 +172,11 @@ class DatabaseProductDirectory implements ProductDirectory {
             }
             syncSkus(id, cmd.skus(), boxRatio, operatorId);
         }
-        return get(id);
+        var result = get(id);
+        if (enabled && status == MasterStatus.ACTIVE && result.product().skuCount() == 0) {
+            throw BizException.badRequest("可售商品至少需要一条启用规格");
+        }
+        return result;
     }
 
     @Override
@@ -187,6 +195,10 @@ class DatabaseProductDirectory implements ProductDirectory {
             throw BizException.notFound("商品主档不存在或已删除");
         }
         MasterStatus nextStatus = masterStatus == null ? existing.masterStatus() : masterStatus;
+        if (enabled && nextStatus == MasterStatus.ACTIVE
+                && (existing.skuCount() == 0 || !mapper.existsCategory(existing.categoryId()))) {
+            throw BizException.badRequest("启用可售商品需要已发布的品类及有效规格");
+        }
         int updated = mapper.updateSpuStatusByVersion(id, expectedVersion, enabled, nextStatus.name(), operatorId);
         if (updated != 1) {
             throw BizException.versionConflict("商品主档已被其他同事修改，请刷新后重试");
@@ -222,7 +234,7 @@ class DatabaseProductDirectory implements ProductDirectory {
             String attrName = blankToNull(attr.attrName());
             String attrValue = blankToNull(attr.attrValue());
             if (attrName == null || attrValue == null) {
-                continue;
+                throw BizException.badRequest("请完整填写属性名称和属性值");
             }
             if (attrName.length() > 64 || attrValue.length() > 255) {
                 throw BizException.badRequest("商品属性名称或属性值超长");
@@ -254,7 +266,10 @@ class DatabaseProductDirectory implements ProductDirectory {
             String barcode = optionalText(sku.barcode(), 64, "商品条码");
             SkuStatus skuStatus = sku.status() == null ? SkuStatus.ENABLED : sku.status();
 
-            if (sku.id() != null && sku.id() > 0) {
+            if (sku.id() != null) {
+                if (keepIds.contains(sku.id())) {
+                    throw BizException.badRequest("请勿重复提交同一条规格");
+                }
                 int updated = mapper.updateSku(
                         sku.id(),
                         spuId,
@@ -267,10 +282,11 @@ class DatabaseProductDirectory implements ProductDirectory {
                         barcode,
                         skuStatus.name(),
                         operatorId);
-                if (updated == 1) {
-                    keepIds.add(sku.id());
-                    continue;
+                if (updated != 1) {
+                    throw BizException.badRequest("规格不存在或不属于该商品，请刷新后重试");
                 }
+                keepIds.add(sku.id());
+                continue;
             }
             long newSkuId = idGenerator.nextId();
             String skuCode = resolveCode(sku.skuCode(), "SKU", newSkuId);
@@ -300,7 +316,7 @@ class DatabaseProductDirectory implements ProductDirectory {
     private String resolveCode(String raw, String prefix, long id) {
         String value = blankToNull(raw);
         if (value == null) {
-            return prefix + String.format(Locale.ROOT, "%06d", Math.abs(id % 1_000_000L));
+            return prefix + id;
         }
         String normalized = value.toUpperCase(Locale.ROOT);
         if (!normalized.matches("[A-Z0-9][A-Z0-9_-]{1,63}")) {

@@ -1,5 +1,7 @@
-package com.rigour.mall.usecase.catalog;
+package com.rigour.mall.usecase.media;
 
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -7,15 +9,19 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Locale;
+import org.springframework.web.multipart.MultipartFile;
 
-/** 在售商品效果图接受的二进制图片格式。 */
-enum ListingImageType {
+/** 管理端上传文件的格式及内容校验。 */
+public enum UploadType {
     /** JPEG 照片，检查图像起止标记。 */
     JPEG("image/jpeg", "jpg"),
     /** PNG 位图，检查文件标记、图像头和结束块。 */
     PNG("image/png", "png"),
     /** WebP 位图，检查 RIFF 长度、WebP 标记和首个图像块。 */
-    WEBP("image/webp", "webp");
+    WEBP("image/webp", "webp"),
+    PDF("application/pdf", "pdf");
+
+    private static final long MAX_BYTES = 8L * 1024 * 1024;
 
     private static final byte[] PNG_SIGNATURE = {(byte) 137, 80, 78, 71, 13, 10, 26, 10};
     private static final byte[] PNG_END = {0, 0, 0, 0, 73, 69, 78, 68, (byte) 174, 66, 96, (byte) 130};
@@ -24,20 +30,48 @@ enum ListingImageType {
     /** 保存为 COS 对象时使用的标准扩展名。 */
     private final String extension;
 
-    ListingImageType(String contentType, String extension) {
+    UploadType(String contentType, String extension) {
         this.contentType = contentType;
         this.extension = extension;
     }
 
-    String contentType() {
+    public String contentType() {
         return contentType;
     }
 
-    String extension() {
+    public String extension() {
         return extension;
     }
 
-    static ListingImageType fromContentType(String contentType) {
+    public static UploadType validate(MultipartFile file, boolean allowPdf) {
+        if (file.isEmpty()) throw BizException.badRequest("请选择非空文件");
+        if (file.getSize() > MAX_BYTES) {
+            throw new BizException(ErrorCode.PAYLOAD_TOO_LARGE, "单个文件不能超过 8 MB");
+        }
+        var type = fromContentType(file.getContentType());
+        if (type != null && (type != PDF || allowPdf)) {
+            try (InputStream stream = file.getInputStream()) {
+                if (type.validContent(stream, file.getSize())) return type;
+            } catch (IOException e) {
+                throw BizException.badRequest("文件读取失败，请重新选择");
+            }
+        }
+        if (allowPdf) throw BizException.badRequest("请选择有效的 JPG、PNG、WebP 图片或 PDF 文件");
+        throw new BizException(ErrorCode.INVALID_IMAGE, "图片内容与 JPEG、PNG 或 WebP 文件格式不符");
+    }
+
+    public String displayName(MultipartFile file) {
+        String name = file.getOriginalFilename();
+        if (name == null) return "upload." + extension;
+        String path = name.replace('\\', '/');
+        var safe = new StringBuilder();
+        path.substring(path.lastIndexOf('/') + 1).codePoints().filter(cp -> !Character.isISOControl(cp))
+                .limit(160).forEach(safe::appendCodePoint);
+        String leaf = safe.toString().strip();
+        return leaf.isEmpty() ? "upload." + extension : leaf;
+    }
+
+    private static UploadType fromContentType(String contentType) {
         if (contentType == null) {
             return null;
         }
@@ -45,11 +79,12 @@ enum ListingImageType {
             case "image/jpeg" -> JPEG;
             case "image/png" -> PNG;
             case "image/webp" -> WEBP;
+            case "application/pdf" -> PDF;
             default -> null;
         };
     }
 
-    boolean validContent(InputStream input, long sizeBytes) throws IOException {
+    private boolean validContent(InputStream input, long sizeBytes) throws IOException {
         byte[] header = input.readNBytes(32);
         return switch (this) {
             case JPEG -> header.length >= 4 && header[0] == (byte) 0xff && header[1] == (byte) 0xd8
@@ -60,6 +95,7 @@ enum ListingImageType {
                     && ByteBuffer.wrap(header, 8, 4).getInt() == 13 && matches(header, 12, "IHDR")
                     && ByteBuffer.wrap(header, 16, 4).getInt() > 0 && ByteBuffer.wrap(header, 20, 4).getInt() > 0
                     && hasTail(input, header, sizeBytes, PNG_END);
+            case PDF -> matches(header, 0, "%PDF-");
             case WEBP -> validWebp(header, sizeBytes);
         };
     }
@@ -106,6 +142,7 @@ enum ListingImageType {
 
     private static boolean matches(byte[] bytes, int offset, String expected) {
         byte[] marker = expected.getBytes(StandardCharsets.US_ASCII);
-        return Arrays.equals(bytes, offset, offset + marker.length, marker, 0, marker.length);
+        return offset + marker.length <= bytes.length
+                && Arrays.equals(bytes, offset, offset + marker.length, marker, 0, marker.length);
     }
 }
