@@ -300,6 +300,25 @@ class CatalogListingImportWorkflowTest {
         response(409, send("PATCH", path + "/status", Map.of("status", "ON_SALE", "version", 2),
                 token, "no-image-status"));
         response(400, send("PUT", LISTINGS + "/" + number("IMPORT-SKU-B"), body, token, "reject-empty-gallery"));
+
+        // 无图草稿可覆盖描述和箱规，已有图集不能通过导入清空。
+        byte[] edits = fill(legacyTemplate(), List.of(
+                List.of("PROTOTYPE-SKU-A", "SINGLE", "12", "首行箱规", "", "待发布", "2"),
+                List.of("PROTOTYPE-SKU-A", "SINGLE", "16", "末行箱规", "", "待发布", "2"),
+                List.of("IMPORT-SKU-B", "SINGLE", "1", "已有图片", "", "", "1")));
+        var skip = response(200, upload(token, edits, "CREATE_ONLY", "OVERWRITE", "skip-existing-drafts"));
+        assertThat(skip.get("skippedCount").asInt()).isEqualTo(3);
+        assertThat(skip.get("failedCount").asInt()).isZero();
+        var update = response(200, upload(token, edits, "CREATE_OR_UPDATE", "OVERWRITE", "update-drafts"));
+        assertThat(update.get("updatedCount").asInt()).isEqualTo(1);
+        assertThat(update.get("skippedCount").asInt()).isEqualTo(1);
+        assertThat(update.get("failedCount").asInt()).isEqualTo(1);
+        assertThat(update.get("errors").get(0).get("message").asString()).contains("效果图");
+        var updatedDraft = response(200, send("GET", path, null, token, null));
+        assertThat(updatedDraft.get("casePackQty").asInt()).isEqualTo(16);
+        assertThat(updatedDraft.get("version").asLong()).isEqualTo(3);
+        assertThat(updatedDraft.get("description").asString()).isEqualTo("末行箱规");
+        assertThat(updatedDraft.get("images").size()).isZero();
     }
 
     private static byte[] legacyTemplate() throws Exception {

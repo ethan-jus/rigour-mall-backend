@@ -155,15 +155,20 @@ class CatalogListingService implements ListingCatalog {
         }
         var currentImageKeys = mapper.images(List.of(row.saleProductNo())).stream()
                 .map(ImageRow::fileKey).collect(Collectors.toSet());
-        // 十列模板导入的空图草稿可分次补齐资料，不能借编辑清空图集或绕过发布校验。
-        if (edit.imageFileKeys().isEmpty() && (row.firstPublishedAt() != null || !currentImageKeys.isEmpty()
-                || row.status() != ListingStatus.PENDING || target != null)) {
-            throw BizException.badRequest("发布或编辑已有图片的商品须保留至少一张效果图");
+        if (edit.imageFileKeys().isEmpty()) {
+            requireEmptyDraft(row, target, !currentImageKeys.isEmpty());
         }
         edit.imageFileKeys().stream().filter(key -> !currentImageKeys.contains(key)).forEach(verifyNewImageKey);
         row = updateListing(staffId, row, edit, target);
         complete(staffId, "UPDATE", requestKey, row);
         return new Mutation<>(new Saved(row.saleProductNo(), row.version()), false);
+    }
+
+    // 页面和导入均只允许未发布过的无图草稿继续留空，防止覆盖时清空原图或绕过发布校验。
+    private static void requireEmptyDraft(ListingRow row, ListingStatus target, boolean hasImages) {
+        if (row.firstPublishedAt() != null || hasImages || row.status() != ListingStatus.PENDING || target != null) {
+            throw BizException.badRequest("发布或编辑已有图片的商品须保留至少一张效果图");
+        }
     }
 
     private ListingRow updateListing(long staffId, ListingRow row, Edit edit, ListingStatus target) {
@@ -260,19 +265,23 @@ class CatalogListingService implements ListingCatalog {
     public ListingImportRowAction importRow(long staffId, ListingImportDraft draft, ListingImportMode mode,
                                             ListingDuplicateStrategy duplicateStrategy, boolean publishAllowed,
                                             long listingNumber) {
+        ListingRow existing = mapper.listingBySku(clean(draft.skuCode()));
+        if (existing != null && (mode == ListingImportMode.CREATE_ONLY
+                || duplicateStrategy == ListingDuplicateStrategy.SKIP)) {
+            return ListingImportRowAction.SKIPPED;
+        }
         Edit edit = normalize(new Edit(null, draft.skuCode(), draft.saleUnitMode(), draft.boxQty(),
-                draft.casePackQty(), draft.status(), draft.description(), draft.imageFileKeys()));
-        ListingRow existing = mapper.listingBySku(edit.skuCode());
+                draft.casePackQty(), draft.status(), draft.description(), draft.imageFileKeys()), existing != null);
         if (existing != null) {
-            if (mode == ListingImportMode.CREATE_ONLY || duplicateStrategy == ListingDuplicateStrategy.SKIP) {
-                return ListingImportRowAction.SKIPPED;
-            }
             if (draft.version() == null || draft.version() < 1) {
                 throw BizException.badRequest("覆盖已有货架时须填写其当前版本");
             }
             ListingRow locked = requireVersion(existing.saleProductNo(), draft.version());
             if (edit.status() != null && edit.status() != locked.status()) {
                 throw BizException.stateConflict("导入覆盖不变更货架状态，请在页面发布、取消发布或停售");
+            }
+            if (edit.imageFileKeys().isEmpty()) {
+                requireEmptyDraft(locked, null, !mapper.images(List.of(locked.saleProductNo())).isEmpty());
             }
             updateListing(staffId, locked,
                     new Edit(null, existing.skuCode(), edit.saleUnitMode(), edit.boxQty(), edit.casePackQty(), edit.status(),
