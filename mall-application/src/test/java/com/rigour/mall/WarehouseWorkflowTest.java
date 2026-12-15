@@ -2,6 +2,7 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -10,6 +11,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
@@ -298,6 +300,19 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         assertThat(user.read("auth/me").toString()).doesNotContain("覆盖新名称");
         assertThat(user.get(path(a) + "/inventory").statusCode()).isEqualTo(404);
         admin.write("POST", path(a) + "/receipts", receive(1), 404);
+    }
+
+    @Test
+    void receiptTemplateKeepsSkuCodesAsText() throws Exception {
+        var admin = admin();
+        var target = warehouse(admin, "模板测试仓");
+        var file = admin.download(path(target) + "/receipts/template");
+        assertThat(file.statusCode()).isEqualTo(200);
+        try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(file.body()))) {
+            var sheet = workbook.getSheetAt(0);
+            assertThat(sheet.getColumnStyle(0).getDataFormatString()).isEqualTo("@");
+            assertThat(sheet.getRow(0).getCell(0).getStringCellValue()).isEqualTo("SKU编码");
+        }
     }
 
     @Test

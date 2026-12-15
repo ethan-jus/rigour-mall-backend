@@ -55,6 +55,16 @@ class ReceiptFileTest {
         book.write(bytes);
         assertThat(ReceiptFile.parse(file, bytes.toByteArray()))
                 .containsExactly(new ReceiptFile.Line(2, "0012", "PIECE", 7));
+        var sku = row.getCell(0);
+        var style = book.createCellStyle();
+        style.setDataFormat(book.createDataFormat().getFormat("0000"));
+        sku.setCellStyle(style);
+        sku.setCellValue(12);
+        bytes.reset();
+        book.write(bytes);
+        assertThatThrownBy(() -> ReceiptFile.parse(file, bytes.toByteArray()))
+                .isInstanceOf(BizException.class).hasMessageContaining("SKU").hasMessageContaining("文本");
+        sku.setCellValue("0012");
         bytes.reset();
         qty.setCellFormula("3+4");
         book.write(bytes);

@@ -48,12 +48,14 @@ class ReceiptImportController {
         }
     }
 
-    @Operation(summary = "下载入库商品 Excel 模板")
+    @Operation(summary = "下载入库商品 Excel 模板，SKU 编码列须填写文本")
     @GetMapping(value = "/template", produces = ExcelExport.MIME)
-    void template(@RequestAttribute Actor actor, @PathVariable long id, HttpServletResponse response) throws IOException {
+    void template(@RequestAttribute Actor actor, @PathVariable long id, HttpServletResponse response)
+            throws IOException {
         requireWarehouse(actor, id);
-        try (var excel = new ExcelExport(response, "receive.xlsx", ReceiptFile.HEADER)) {
-            // 模板仅有表头，不提供可能误入账的示例行。
+        try (var excel = new ExcelExport(ReceiptFile.HEADER)) {
+            excel.textColumn(0);
+            excel.write(response, "receive.xlsx");
         }
     }
 
