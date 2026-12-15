@@ -1,82 +1,67 @@
 -- 在售、订单与财务每项业务关联只存一份稳定编号。上线前停止旧版写入，先校验整批，再回填和收紧。
 -- 旧关联不存在、编号不一致或版本串单时，本次迁移在改动业务表之前终止。
 -- 订单行、额度账户、操作员工等没有唯一业务编号的实体继续用主键定位。
-CREATE TEMPORARY TABLE mall_link_check (
-    source_table VARCHAR(64) PRIMARY KEY,
-    invalid_count BIGINT NOT NULL,
-    CONSTRAINT chk_mall_business_links CHECK (invalid_count = 0)
-);
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+-- 仅需查询权限。SELECT INTO 必须恰好返回一行，基准行 OK 加上任一异常行会触发 MySQL 1172。
+-- 排查时单独查询 link_checks 中 invalid_count > 0 的行，即可定位不一致的业务关系。
+WITH link_checks(source_table, invalid_count) AS (
 SELECT 'aftersale_event', COUNT(*) FROM aftersale_event s
 LEFT JOIN aftersale_request r1 ON r1.id = s.aftersale_id
-WHERE (s.aftersale_id IS NOT NULL AND (r1.aftersale_no IS NULL OR TRIM(r1.aftersale_no) = '' OR (s.aftersale_no IS NOT NULL AND CAST(s.aftersale_no AS BINARY) <> CAST(r1.aftersale_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.aftersale_id IS NOT NULL AND (r1.aftersale_no IS NULL OR TRIM(r1.aftersale_no) = '' OR (s.aftersale_no IS NOT NULL AND CAST(s.aftersale_no AS BINARY) <> CAST(r1.aftersale_no AS BINARY))))
+UNION ALL
 SELECT 'aftersale_evidence', COUNT(*) FROM aftersale_evidence s
 LEFT JOIN aftersale_request r1 ON r1.id = s.aftersale_id
-WHERE (s.aftersale_id IS NOT NULL AND (r1.aftersale_no IS NULL OR TRIM(r1.aftersale_no) = '' OR (s.aftersale_no IS NOT NULL AND CAST(s.aftersale_no AS BINARY) <> CAST(r1.aftersale_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.aftersale_id IS NOT NULL AND (r1.aftersale_no IS NULL OR TRIM(r1.aftersale_no) = '' OR (s.aftersale_no IS NOT NULL AND CAST(s.aftersale_no AS BINARY) <> CAST(r1.aftersale_no AS BINARY))))
+UNION ALL
 SELECT 'aftersale_request', COUNT(*) FROM aftersale_request s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
 LEFT JOIN identity_user r2 ON r2.id = s.user_id
 LEFT JOIN customer_club r3 ON r3.id = s.club_id
 WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
    OR (s.user_id IS NOT NULL AND (r2.user_no IS NULL OR TRIM(r2.user_no) = '' OR (s.user_no IS NOT NULL AND CAST(s.user_no AS BINARY) <> CAST(r2.user_no AS BINARY))))
-   OR (s.club_id IS NOT NULL AND (r3.club_code IS NULL OR TRIM(r3.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r3.club_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.club_id IS NOT NULL AND (r3.club_code IS NULL OR TRIM(r3.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r3.club_code AS BINARY))))
+UNION ALL
 SELECT 'aftersale_request_item', COUNT(*) FROM aftersale_request_item s
 LEFT JOIN aftersale_request r1 ON r1.id = s.aftersale_id
 LEFT JOIN supply_shipment r2 ON r2.id = s.shipment_id
 LEFT JOIN catalog_sku r3 ON r3.id = s.sku_id
 WHERE (s.aftersale_id IS NOT NULL AND (r1.aftersale_no IS NULL OR TRIM(r1.aftersale_no) = '' OR (s.aftersale_no IS NOT NULL AND CAST(s.aftersale_no AS BINARY) <> CAST(r1.aftersale_no AS BINARY))))
    OR (s.shipment_id IS NOT NULL AND (r2.shipment_no IS NULL OR TRIM(r2.shipment_no) = '' OR (s.shipment_no IS NOT NULL AND CAST(s.shipment_no AS BINARY) <> CAST(r2.shipment_no AS BINARY))))
-   OR (s.sku_id IS NOT NULL AND (r3.sku_code IS NULL OR TRIM(r3.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r3.sku_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.sku_id IS NOT NULL AND (r3.sku_code IS NULL OR TRIM(r3.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r3.sku_code AS BINARY))))
+UNION ALL
 SELECT 'catalog_category', COUNT(*) FROM catalog_category s
 LEFT JOIN catalog_category r1 ON r1.id = s.parent_id
-WHERE (s.parent_id IS NOT NULL AND (r1.code IS NULL OR TRIM(r1.code) = '' OR (s.parent_code IS NOT NULL AND CAST(s.parent_code AS BINARY) <> CAST(r1.code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.parent_id IS NOT NULL AND (r1.code IS NULL OR TRIM(r1.code) = '' OR (s.parent_code IS NOT NULL AND CAST(s.parent_code AS BINARY) <> CAST(r1.code AS BINARY))))
+UNION ALL
 SELECT 'catalog_listing', COUNT(*) FROM catalog_listing s
 LEFT JOIN catalog_sku r1 ON r1.id = s.sku_id
 LEFT JOIN catalog_spu r2 ON r2.id = s.spu_id
 WHERE (s.sku_id IS NOT NULL AND (r1.sku_code IS NULL OR TRIM(r1.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r1.sku_code AS BINARY))))
-   OR (s.spu_id IS NOT NULL AND (r2.code IS NULL OR TRIM(r2.code) = '' OR (s.product_code IS NOT NULL AND CAST(s.product_code AS BINARY) <> CAST(r2.code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.spu_id IS NOT NULL AND (r2.code IS NULL OR TRIM(r2.code) = '' OR (s.product_code IS NOT NULL AND CAST(s.product_code AS BINARY) <> CAST(r2.code AS BINARY))))
+UNION ALL
 SELECT 'catalog_listing_image', COUNT(*) FROM catalog_listing_image s
 LEFT JOIN catalog_listing r1 ON r1.id = s.listing_id
-WHERE (s.listing_id IS NOT NULL AND (r1.sale_product_no IS NULL OR TRIM(r1.sale_product_no) = '' OR (s.sale_product_no IS NOT NULL AND CAST(s.sale_product_no AS BINARY) <> CAST(r1.sale_product_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.listing_id IS NOT NULL AND (r1.sale_product_no IS NULL OR TRIM(r1.sale_product_no) = '' OR (s.sale_product_no IS NOT NULL AND CAST(s.sale_product_no AS BINARY) <> CAST(r1.sale_product_no AS BINARY))))
+UNION ALL
 SELECT 'catalog_product_attribute', COUNT(*) FROM catalog_product_attribute s
 LEFT JOIN catalog_spu r1 ON r1.id = s.spu_id
-WHERE (s.spu_id IS NOT NULL AND (r1.code IS NULL OR TRIM(r1.code) = '' OR (s.product_code IS NOT NULL AND CAST(s.product_code AS BINARY) <> CAST(r1.code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.spu_id IS NOT NULL AND (r1.code IS NULL OR TRIM(r1.code) = '' OR (s.product_code IS NOT NULL AND CAST(s.product_code AS BINARY) <> CAST(r1.code AS BINARY))))
+UNION ALL
 SELECT 'catalog_promo_gift_rule', COUNT(*) FROM catalog_promo_gift_rule s
 LEFT JOIN catalog_sku r1 ON r1.id = s.trigger_sku_id
 LEFT JOIN catalog_sku r2 ON r2.id = s.gift_sku_id
 WHERE (s.trigger_sku_id IS NOT NULL AND (r1.sku_code IS NULL OR TRIM(r1.sku_code) = ''))
-   OR (s.gift_sku_id IS NOT NULL AND (r2.sku_code IS NULL OR TRIM(r2.sku_code) = ''));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.gift_sku_id IS NOT NULL AND (r2.sku_code IS NULL OR TRIM(r2.sku_code) = ''))
+UNION ALL
 SELECT 'catalog_sku', COUNT(*) FROM catalog_sku s
 LEFT JOIN catalog_spu r1 ON r1.id = s.spu_id
-WHERE (s.spu_id IS NOT NULL AND (r1.code IS NULL OR TRIM(r1.code) = '' OR (s.product_code IS NOT NULL AND CAST(s.product_code AS BINARY) <> CAST(r1.code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.spu_id IS NOT NULL AND (r1.code IS NULL OR TRIM(r1.code) = '' OR (s.product_code IS NOT NULL AND CAST(s.product_code AS BINARY) <> CAST(r1.code AS BINARY))))
+UNION ALL
 SELECT 'catalog_spu', COUNT(*) FROM catalog_spu s
 LEFT JOIN catalog_category r1 ON r1.id = s.category_id
 LEFT JOIN supply_supplier r2 ON r2.id = s.supplier_id
 WHERE (s.category_id IS NOT NULL AND (r1.code IS NULL OR TRIM(r1.code) = '' OR (s.category_code IS NOT NULL AND CAST(s.category_code AS BINARY) <> CAST(r1.code AS BINARY))))
-   OR (s.supplier_id IS NOT NULL AND (r2.supplier_code IS NULL OR TRIM(r2.supplier_code) = '' OR (s.supplier_code IS NOT NULL AND CAST(s.supplier_code AS BINARY) <> CAST(r2.supplier_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.supplier_id IS NOT NULL AND (r2.supplier_code IS NULL OR TRIM(r2.supplier_code) = '' OR (s.supplier_code IS NOT NULL AND CAST(s.supplier_code AS BINARY) <> CAST(r2.supplier_code AS BINARY))))
+UNION ALL
 SELECT 'contract_order_agreement', COUNT(*) FROM contract_order_agreement s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
 LEFT JOIN customer_club r2 ON r2.id = s.club_id
@@ -86,40 +71,34 @@ WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = ''
    OR (s.club_id IS NOT NULL AND (r2.club_code IS NULL OR TRIM(r2.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r2.club_code AS BINARY))))
    OR (s.template_version_id IS NOT NULL AND (r3.template_code IS NULL OR TRIM(r3.template_code) = '' OR (s.template_code IS NOT NULL AND CAST(s.template_code AS BINARY) <> CAST(r3.template_code AS BINARY))))
    OR (s.template_version_id IS NOT NULL AND (r3.version_no IS NULL OR (s.template_version_no IS NOT NULL AND CAST(s.template_version_no AS BINARY) <> CAST(r3.version_no AS BINARY))))
-   OR (s.signer_user_id IS NOT NULL AND (r4.user_no IS NULL OR TRIM(r4.user_no) = '' OR (s.signer_user_no IS NOT NULL AND CAST(s.signer_user_no AS BINARY) <> CAST(r4.user_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.signer_user_id IS NOT NULL AND (r4.user_no IS NULL OR TRIM(r4.user_no) = '' OR (s.signer_user_no IS NOT NULL AND CAST(s.signer_user_no AS BINARY) <> CAST(r4.user_no AS BINARY))))
+UNION ALL
 SELECT 'credit_account', COUNT(*) FROM credit_account s
 LEFT JOIN customer_club r1 ON r1.id = s.club_id
-WHERE (s.club_id IS NOT NULL AND (r1.club_code IS NULL OR TRIM(r1.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r1.club_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.club_id IS NOT NULL AND (r1.club_code IS NULL OR TRIM(r1.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r1.club_code AS BINARY))))
+UNION ALL
 SELECT 'credit_movement', COUNT(*) FROM credit_movement s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
-WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
+UNION ALL
 SELECT 'credit_repayment_reminder', COUNT(*) FROM credit_repayment_reminder s
 LEFT JOIN customer_club r1 ON r1.id = s.club_id
 LEFT JOIN trade_order r2 ON r2.id = s.order_id
 WHERE (s.club_id IS NOT NULL AND (r1.club_code IS NULL OR TRIM(r1.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r1.club_code AS BINARY))))
-   OR (s.order_id IS NOT NULL AND (r2.order_no IS NULL OR TRIM(r2.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r2.order_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.order_id IS NOT NULL AND (r2.order_no IS NULL OR TRIM(r2.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r2.order_no AS BINARY))))
+UNION ALL
 SELECT 'credit_reservation', COUNT(*) FROM credit_reservation s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
-WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
+UNION ALL
 SELECT 'customer_club_order_access_grant', COUNT(*) FROM customer_club_order_access_grant s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
 LEFT JOIN customer_club r2 ON r2.id = s.club_id
 LEFT JOIN identity_user r3 ON r3.id = s.grantee_user_id
 WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
    OR (s.club_id IS NOT NULL AND (r2.club_code IS NULL OR TRIM(r2.club_code) = ''))
-   OR (s.grantee_user_id IS NOT NULL AND (r3.user_no IS NULL OR TRIM(r3.user_no) = ''));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.grantee_user_id IS NOT NULL AND (r3.user_no IS NULL OR TRIM(r3.user_no) = ''))
+UNION ALL
 SELECT 'finance_after_sale_adjustment', COUNT(*) FROM finance_after_sale_adjustment s
 LEFT JOIN aftersale_request r1 ON r1.id = s.aftersale_id
 LEFT JOIN trade_order r2 ON r2.id = s.order_id
@@ -128,47 +107,40 @@ LEFT JOIN finance_refund_txn r4 ON r4.id = s.refund_txn_id
 WHERE (s.aftersale_id IS NOT NULL AND (r1.aftersale_no IS NULL OR TRIM(r1.aftersale_no) = '' OR (s.aftersale_no IS NOT NULL AND CAST(s.aftersale_no AS BINARY) <> CAST(r1.aftersale_no AS BINARY))))
    OR (s.order_id IS NOT NULL AND (r2.order_no IS NULL OR TRIM(r2.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r2.order_no AS BINARY))))
    OR (s.receivable_id IS NOT NULL AND (r3.receivable_no IS NULL OR TRIM(r3.receivable_no) = '' OR (s.receivable_no IS NOT NULL AND CAST(s.receivable_no AS BINARY) <> CAST(r3.receivable_no AS BINARY))))
-   OR (s.refund_txn_id IS NOT NULL AND (r4.refund_no IS NULL OR TRIM(r4.refund_no) = '' OR (s.refund_no IS NOT NULL AND CAST(s.refund_no AS BINARY) <> CAST(r4.refund_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.refund_txn_id IS NOT NULL AND (r4.refund_no IS NULL OR TRIM(r4.refund_no) = '' OR (s.refund_no IS NOT NULL AND CAST(s.refund_no AS BINARY) <> CAST(r4.refund_no AS BINARY))))
+UNION ALL
 SELECT 'finance_invoice_document', COUNT(*) FROM finance_invoice_document s
 LEFT JOIN finance_invoice_request r1 ON r1.id = s.request_id
 LEFT JOIN finance_invoice_document r2 ON r2.id = s.red_for_doc_id
 WHERE (s.request_id IS NOT NULL AND (r1.request_no IS NULL OR TRIM(r1.request_no) = '' OR (s.request_no IS NOT NULL AND CAST(s.request_no AS BINARY) <> CAST(r1.request_no AS BINARY))))
-   OR (s.red_for_doc_id IS NOT NULL AND (r2.invoice_no IS NULL OR TRIM(r2.invoice_no) = '' OR (s.red_for_invoice_no IS NOT NULL AND CAST(s.red_for_invoice_no AS BINARY) <> CAST(r2.invoice_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.red_for_doc_id IS NOT NULL AND (r2.invoice_no IS NULL OR TRIM(r2.invoice_no) = '' OR (s.red_for_invoice_no IS NOT NULL AND CAST(s.red_for_invoice_no AS BINARY) <> CAST(r2.invoice_no AS BINARY))))
+UNION ALL
 SELECT 'finance_invoice_document_order', COUNT(*) FROM finance_invoice_document_order s
 LEFT JOIN finance_invoice_document r1 ON r1.id = s.document_id
 LEFT JOIN trade_order r2 ON r2.id = s.order_id
 WHERE (s.document_id IS NOT NULL AND (r1.invoice_no IS NULL OR TRIM(r1.invoice_no) = '' OR (s.invoice_no IS NOT NULL AND CAST(s.invoice_no AS BINARY) <> CAST(r1.invoice_no AS BINARY))))
-   OR (s.order_id IS NOT NULL AND (r2.order_no IS NULL OR TRIM(r2.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r2.order_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.order_id IS NOT NULL AND (r2.order_no IS NULL OR TRIM(r2.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r2.order_no AS BINARY))))
+UNION ALL
 SELECT 'finance_invoice_file_version', COUNT(*) FROM finance_invoice_file_version s
 LEFT JOIN finance_invoice_document r1 ON r1.id = s.document_id
-WHERE (s.document_id IS NOT NULL AND (r1.invoice_no IS NULL OR TRIM(r1.invoice_no) = '' OR (s.invoice_no IS NOT NULL AND CAST(s.invoice_no AS BINARY) <> CAST(r1.invoice_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.document_id IS NOT NULL AND (r1.invoice_no IS NULL OR TRIM(r1.invoice_no) = '' OR (s.invoice_no IS NOT NULL AND CAST(s.invoice_no AS BINARY) <> CAST(r1.invoice_no AS BINARY))))
+UNION ALL
 SELECT 'finance_invoice_order', COUNT(*) FROM finance_invoice_order s
 LEFT JOIN finance_invoice_request r1 ON r1.id = s.request_id
 LEFT JOIN trade_order r2 ON r2.id = s.order_id
 WHERE (s.request_id IS NOT NULL AND (r1.request_no IS NULL OR TRIM(r1.request_no) = '' OR (s.request_no IS NOT NULL AND CAST(s.request_no AS BINARY) <> CAST(r1.request_no AS BINARY))))
-   OR (s.order_id IS NOT NULL AND (r2.order_no IS NULL OR TRIM(r2.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r2.order_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.order_id IS NOT NULL AND (r2.order_no IS NULL OR TRIM(r2.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r2.order_no AS BINARY))))
+UNION ALL
 SELECT 'finance_invoice_request', COUNT(*) FROM finance_invoice_request s
 LEFT JOIN identity_user r1 ON r1.id = s.user_id
 LEFT JOIN customer_club r2 ON r2.id = s.club_id
 WHERE (s.user_id IS NOT NULL AND (r1.user_no IS NULL OR TRIM(r1.user_no) = '' OR (s.user_no IS NOT NULL AND CAST(s.user_no AS BINARY) <> CAST(r1.user_no AS BINARY))))
-   OR (s.club_id IS NOT NULL AND (r2.club_code IS NULL OR TRIM(r2.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r2.club_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.club_id IS NOT NULL AND (r2.club_code IS NULL OR TRIM(r2.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r2.club_code AS BINARY))))
+UNION ALL
 SELECT 'finance_invoice_request_event', COUNT(*) FROM finance_invoice_request_event s
 LEFT JOIN finance_invoice_request r1 ON r1.id = s.request_id
-WHERE (s.request_id IS NOT NULL AND (r1.request_no IS NULL OR TRIM(r1.request_no) = '' OR (s.request_no IS NOT NULL AND CAST(s.request_no AS BINARY) <> CAST(r1.request_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.request_id IS NOT NULL AND (r1.request_no IS NULL OR TRIM(r1.request_no) = '' OR (s.request_no IS NOT NULL AND CAST(s.request_no AS BINARY) <> CAST(r1.request_no AS BINARY))))
+UNION ALL
 SELECT 'finance_payment_txn', COUNT(*) FROM finance_payment_txn s
 LEFT JOIN trade_order t ON t.id = s.order_id
 LEFT JOIN hawk_renewal_order h ON h.id = s.order_id AND s.biz_type = 'HAWK_RENEWAL'
@@ -183,38 +155,32 @@ WHERE s.biz_type NOT IN ('SALES_ORDER','HAWK_RENEWAL')
    OR (s.biz_type = 'HAWK_RENEWAL' AND (
        NULLIF(TRIM(h.renewal_no),'') IS NULL OR s.price_version_id IS NOT NULL OR s.price_version_no IS NOT NULL
        OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(h.renewal_no AS BINARY)
-           AND (t.order_no IS NULL OR CAST(s.order_no AS BINARY) <> CAST(t.order_no AS BINARY)))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+           AND (t.order_no IS NULL OR CAST(s.order_no AS BINARY) <> CAST(t.order_no AS BINARY)))))
+UNION ALL
 SELECT 'finance_receipt', COUNT(*) FROM finance_receipt s
 LEFT JOIN customer_club r1 ON r1.id = s.club_id
-WHERE (s.club_id IS NOT NULL AND (r1.club_code IS NULL OR TRIM(r1.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r1.club_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.club_id IS NOT NULL AND (r1.club_code IS NULL OR TRIM(r1.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r1.club_code AS BINARY))))
+UNION ALL
 SELECT 'finance_receipt_allocation', COUNT(*) FROM finance_receipt_allocation s
 LEFT JOIN finance_receipt r1 ON r1.id = s.receipt_id
 LEFT JOIN finance_receivable r2 ON r2.id = s.receivable_id
 WHERE (s.receipt_id IS NOT NULL AND (r1.receipt_no IS NULL OR TRIM(r1.receipt_no) = '' OR (s.receipt_no IS NOT NULL AND CAST(s.receipt_no AS BINARY) <> CAST(r1.receipt_no AS BINARY))))
-   OR (s.receivable_id IS NOT NULL AND (r2.receivable_no IS NULL OR TRIM(r2.receivable_no) = '' OR (s.receivable_no IS NOT NULL AND CAST(s.receivable_no AS BINARY) <> CAST(r2.receivable_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.receivable_id IS NOT NULL AND (r2.receivable_no IS NULL OR TRIM(r2.receivable_no) = '' OR (s.receivable_no IS NOT NULL AND CAST(s.receivable_no AS BINARY) <> CAST(r2.receivable_no AS BINARY))))
+UNION ALL
 SELECT 'finance_receipt_attachment', COUNT(*) FROM finance_receipt_attachment s
 LEFT JOIN finance_receipt r1 ON r1.id = s.receipt_id
-WHERE (s.receipt_id IS NOT NULL AND (r1.receipt_no IS NULL OR TRIM(r1.receipt_no) = '' OR (s.receipt_no IS NOT NULL AND CAST(s.receipt_no AS BINARY) <> CAST(r1.receipt_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.receipt_id IS NOT NULL AND (r1.receipt_no IS NULL OR TRIM(r1.receipt_no) = '' OR (s.receipt_no IS NOT NULL AND CAST(s.receipt_no AS BINARY) <> CAST(r1.receipt_no AS BINARY))))
+UNION ALL
 SELECT 'finance_receivable', COUNT(*) FROM finance_receivable s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
 LEFT JOIN customer_club r2 ON r2.id = s.club_id
 WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
-   OR (s.club_id IS NOT NULL AND (r2.club_code IS NULL OR TRIM(r2.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r2.club_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.club_id IS NOT NULL AND (r2.club_code IS NULL OR TRIM(r2.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r2.club_code AS BINARY))))
+UNION ALL
 SELECT 'finance_receivable_part', COUNT(*) FROM finance_receivable_part s
 LEFT JOIN finance_receivable r1 ON r1.id = s.receivable_id
-WHERE (s.receivable_id IS NOT NULL AND (r1.receivable_no IS NULL OR TRIM(r1.receivable_no) = '' OR (s.receivable_no IS NOT NULL AND CAST(s.receivable_no AS BINARY) <> CAST(r1.receivable_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.receivable_id IS NOT NULL AND (r1.receivable_no IS NULL OR TRIM(r1.receivable_no) = '' OR (s.receivable_no IS NOT NULL AND CAST(s.receivable_no AS BINARY) <> CAST(r1.receivable_no AS BINARY))))
+UNION ALL
 SELECT 'finance_refund_txn', COUNT(*) FROM finance_refund_txn s
 LEFT JOIN finance_payment_txn p ON p.id = s.payment_txn_id AND p.order_id = s.order_id
 LEFT JOIN trade_order t ON t.id = s.order_id
@@ -227,74 +193,62 @@ WHERE NULLIF(TRIM(p.txn_no),'') IS NULL
        OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(h.renewal_no AS BINARY)
            AND (t.order_no IS NULL OR CAST(s.order_no AS BINARY) <> CAST(t.order_no AS BINARY)))))
    OR (s.aftersale_id IS NOT NULL AND (NULLIF(TRIM(a.aftersale_no),'') IS NULL
-       OR (s.aftersale_no IS NOT NULL AND CAST(s.aftersale_no AS BINARY) <> CAST(a.aftersale_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+       OR (s.aftersale_no IS NOT NULL AND CAST(s.aftersale_no AS BINARY) <> CAST(a.aftersale_no AS BINARY))))
+UNION ALL
 SELECT 'finance_supplier_invoice', COUNT(*) FROM finance_supplier_invoice s
 LEFT JOIN finance_supplier_payable r1 ON r1.id = s.payable_id
 LEFT JOIN supply_supplier r2 ON r2.id = s.supplier_id
 WHERE (s.payable_id IS NOT NULL AND (r1.payable_no IS NULL OR TRIM(r1.payable_no) = '' OR (s.payable_no IS NOT NULL AND CAST(s.payable_no AS BINARY) <> CAST(r1.payable_no AS BINARY))))
-   OR (s.supplier_id IS NOT NULL AND (r2.supplier_code IS NULL OR TRIM(r2.supplier_code) = '' OR (s.supplier_code IS NOT NULL AND CAST(s.supplier_code AS BINARY) <> CAST(r2.supplier_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.supplier_id IS NOT NULL AND (r2.supplier_code IS NULL OR TRIM(r2.supplier_code) = '' OR (s.supplier_code IS NOT NULL AND CAST(s.supplier_code AS BINARY) <> CAST(r2.supplier_code AS BINARY))))
+UNION ALL
 SELECT 'finance_supplier_payable', COUNT(*) FROM finance_supplier_payable s
 LEFT JOIN supply_supplier r1 ON r1.id = s.supplier_id
 LEFT JOIN supply_purchase_receipt r2 ON r2.id = s.purchase_receipt_id
 WHERE (s.supplier_id IS NOT NULL AND (r1.supplier_code IS NULL OR TRIM(r1.supplier_code) = '' OR (s.supplier_code IS NOT NULL AND CAST(s.supplier_code AS BINARY) <> CAST(r1.supplier_code AS BINARY))))
-   OR (s.purchase_receipt_id IS NOT NULL AND (r2.receipt_no IS NULL OR TRIM(r2.receipt_no) = '' OR (s.purchase_receipt_no IS NOT NULL AND CAST(s.purchase_receipt_no AS BINARY) <> CAST(r2.receipt_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.purchase_receipt_id IS NOT NULL AND (r2.receipt_no IS NULL OR TRIM(r2.receipt_no) = '' OR (s.purchase_receipt_no IS NOT NULL AND CAST(s.purchase_receipt_no AS BINARY) <> CAST(r2.receipt_no AS BINARY))))
+UNION ALL
 SELECT 'finance_supplier_payment', COUNT(*) FROM finance_supplier_payment s
 LEFT JOIN finance_supplier_payable r1 ON r1.id = s.payable_id
 LEFT JOIN supply_supplier r2 ON r2.id = s.supplier_id
 WHERE (s.payable_id IS NOT NULL AND (r1.payable_no IS NULL OR TRIM(r1.payable_no) = '' OR (s.payable_no IS NOT NULL AND CAST(s.payable_no AS BINARY) <> CAST(r1.payable_no AS BINARY))))
-   OR (s.supplier_id IS NOT NULL AND (r2.supplier_code IS NULL OR TRIM(r2.supplier_code) = '' OR (s.supplier_code IS NOT NULL AND CAST(s.supplier_code AS BINARY) <> CAST(r2.supplier_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.supplier_id IS NOT NULL AND (r2.supplier_code IS NULL OR TRIM(r2.supplier_code) = '' OR (s.supplier_code IS NOT NULL AND CAST(s.supplier_code AS BINARY) <> CAST(r2.supplier_code AS BINARY))))
+UNION ALL
 SELECT 'finance_supplier_payment_voucher', COUNT(*) FROM finance_supplier_payment_voucher s
 LEFT JOIN finance_supplier_payment r1 ON r1.id = s.payment_id
-WHERE (s.payment_id IS NOT NULL AND (r1.payment_no IS NULL OR TRIM(r1.payment_no) = '' OR (s.payment_no IS NOT NULL AND CAST(s.payment_no AS BINARY) <> CAST(r1.payment_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.payment_id IS NOT NULL AND (r1.payment_no IS NULL OR TRIM(r1.payment_no) = '' OR (s.payment_no IS NOT NULL AND CAST(s.payment_no AS BINARY) <> CAST(r1.payment_no AS BINARY))))
+UNION ALL
 SELECT 'operations_hot_recommendation', COUNT(*) FROM operations_hot_recommendation s
 LEFT JOIN catalog_listing r1 ON r1.id = s.listing_id
-WHERE (s.listing_id IS NOT NULL AND (r1.sale_product_no IS NULL OR TRIM(r1.sale_product_no) = '' OR (s.sale_product_no IS NOT NULL AND CAST(s.sale_product_no AS BINARY) <> CAST(r1.sale_product_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.listing_id IS NOT NULL AND (r1.sale_product_no IS NULL OR TRIM(r1.sale_product_no) = '' OR (s.sale_product_no IS NOT NULL AND CAST(s.sale_product_no AS BINARY) <> CAST(r1.sale_product_no AS BINARY))))
+UNION ALL
 SELECT 'operations_user_browse_event', COUNT(*) FROM operations_user_browse_event s
 LEFT JOIN catalog_listing r1 ON r1.id = s.listing_id
-WHERE (s.listing_id IS NOT NULL AND (r1.sale_product_no IS NULL OR TRIM(r1.sale_product_no) = '' OR (s.sale_product_no IS NOT NULL AND CAST(s.sale_product_no AS BINARY) <> CAST(r1.sale_product_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.listing_id IS NOT NULL AND (r1.sale_product_no IS NULL OR TRIM(r1.sale_product_no) = '' OR (s.sale_product_no IS NOT NULL AND CAST(s.sale_product_no AS BINARY) <> CAST(r1.sale_product_no AS BINARY))))
+UNION ALL
 SELECT 'supply_delivery_exception', COUNT(*) FROM supply_delivery_exception s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
-WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
+UNION ALL
 SELECT 'supply_fulfillment_task', COUNT(*) FROM supply_fulfillment_task s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
-WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
+UNION ALL
 SELECT 'supply_order_gift_movement', COUNT(*) FROM supply_order_gift_movement s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
 LEFT JOIN aftersale_request r2 ON r2.id = s.aftersale_id
 LEFT JOIN catalog_sku r3 ON r3.id = s.gift_sku_id
 WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
    OR (s.aftersale_id IS NOT NULL AND (r2.aftersale_no IS NULL OR TRIM(r2.aftersale_no) = '' OR (s.aftersale_no IS NOT NULL AND CAST(s.aftersale_no AS BINARY) <> CAST(r2.aftersale_no AS BINARY))))
-   OR (s.gift_sku_id IS NOT NULL AND (r3.sku_code IS NULL OR TRIM(r3.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r3.sku_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.gift_sku_id IS NOT NULL AND (r3.sku_code IS NULL OR TRIM(r3.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r3.sku_code AS BINARY))))
+UNION ALL
 SELECT 'supply_shipment', COUNT(*) FROM supply_shipment s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
-WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
+UNION ALL
 SELECT 'support_ticket', COUNT(*) FROM support_ticket s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
-WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
+UNION ALL
 SELECT 'trade_cart_item', COUNT(*) FROM trade_cart_item s
 LEFT JOIN identity_user r1 ON r1.id = s.user_id
 LEFT JOIN customer_club r2 ON r2.id = s.club_id
@@ -304,25 +258,22 @@ WHERE (s.user_id IS NOT NULL AND (r1.user_no IS NULL OR TRIM(r1.user_no) = '' OR
    OR (s.club_id <> 0 AND (r2.club_code IS NULL OR TRIM(r2.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r2.club_code AS BINARY))))
    OR (s.club_id = 0 AND COALESCE(s.club_code, '') <> '')
    OR (s.listing_id IS NOT NULL AND (r3.sale_product_no IS NULL OR TRIM(r3.sale_product_no) = '' OR (s.sale_product_no IS NOT NULL AND CAST(s.sale_product_no AS BINARY) <> CAST(r3.sale_product_no AS BINARY))))
-   OR (s.sku_id IS NOT NULL AND (r4.sku_code IS NULL OR TRIM(r4.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r4.sku_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.sku_id IS NOT NULL AND (r4.sku_code IS NULL OR TRIM(r4.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r4.sku_code AS BINARY))))
+UNION ALL
 SELECT 'trade_club_order_verification', COUNT(*) FROM trade_club_order_verification s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
 LEFT JOIN customer_club r2 ON r2.id = s.club_id
 LEFT JOIN identity_user r3 ON r3.id = s.buyer_id
 WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
    OR (s.club_id IS NOT NULL AND (r2.club_code IS NULL OR TRIM(r2.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r2.club_code AS BINARY))))
-   OR (s.buyer_id IS NOT NULL AND (r3.user_no IS NULL OR TRIM(r3.user_no) = '' OR (s.buyer_no IS NOT NULL AND CAST(s.buyer_no AS BINARY) <> CAST(r3.user_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.buyer_id IS NOT NULL AND (r3.user_no IS NULL OR TRIM(r3.user_no) = '' OR (s.buyer_no IS NOT NULL AND CAST(s.buyer_no AS BINARY) <> CAST(r3.user_no AS BINARY))))
+UNION ALL
 SELECT 'trade_delivery_acceptance', COUNT(*) FROM trade_delivery_acceptance s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
 LEFT JOIN supply_shipment r2 ON r2.id = s.shipment_id
 WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
-   OR (s.shipment_id IS NOT NULL AND (r2.shipment_no IS NULL OR TRIM(r2.shipment_no) = '' OR (s.shipment_no IS NOT NULL AND CAST(s.shipment_no AS BINARY) <> CAST(r2.shipment_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.shipment_id IS NOT NULL AND (r2.shipment_no IS NULL OR TRIM(r2.shipment_no) = '' OR (s.shipment_no IS NOT NULL AND CAST(s.shipment_no AS BINARY) <> CAST(r2.shipment_no AS BINARY))))
+UNION ALL
 SELECT 'trade_order', COUNT(*) FROM trade_order s
 LEFT JOIN identity_user r1 ON r1.id = s.user_id
 LEFT JOIN customer_club r2 ON r2.id = s.club_id
@@ -331,23 +282,20 @@ LEFT JOIN trade_order_price_version r4 ON r4.id = s.current_price_version_id AND
 WHERE (s.user_id IS NOT NULL AND (r1.user_no IS NULL OR TRIM(r1.user_no) = '' OR (s.user_no IS NOT NULL AND CAST(s.user_no AS BINARY) <> CAST(r1.user_no AS BINARY))))
    OR (s.club_id IS NOT NULL AND (r2.club_code IS NULL OR TRIM(r2.club_code) = '' OR (s.club_code IS NOT NULL AND CAST(s.club_code AS BINARY) <> CAST(r2.club_code AS BINARY))))
    OR (s.policy_version_id IS NOT NULL AND (r3.policy_version IS NULL OR TRIM(r3.policy_version) = '' OR (s.policy_version IS NOT NULL AND CAST(s.policy_version AS BINARY) <> CAST(r3.policy_version AS BINARY))))
-   OR (s.current_price_version_id IS NOT NULL AND (r4.version_no IS NULL OR (s.current_price_version_no IS NOT NULL AND CAST(s.current_price_version_no AS BINARY) <> CAST(r4.version_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.current_price_version_id IS NOT NULL AND (r4.version_no IS NULL OR (s.current_price_version_no IS NOT NULL AND CAST(s.current_price_version_no AS BINARY) <> CAST(r4.version_no AS BINARY))))
+UNION ALL
 SELECT 'trade_order_address_snapshot', COUNT(*) FROM trade_order_address_snapshot s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
-WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
+UNION ALL
 SELECT 'trade_order_gift', COUNT(*) FROM trade_order_gift s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
 LEFT JOIN catalog_promo_gift_rule r2 ON r2.id = s.promo_rule_id
 LEFT JOIN catalog_sku r3 ON r3.id = s.gift_sku_id
 WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
    OR (s.promo_rule_id IS NOT NULL AND (r2.rule_no IS NULL OR TRIM(r2.rule_no) = '' OR (s.rule_no IS NOT NULL AND CAST(s.rule_no AS BINARY) <> CAST(r2.rule_no AS BINARY))))
-   OR (s.gift_sku_id IS NOT NULL AND (r3.sku_code IS NULL OR TRIM(r3.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r3.sku_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.gift_sku_id IS NOT NULL AND (r3.sku_code IS NULL OR TRIM(r3.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r3.sku_code AS BINARY))))
+UNION ALL
 SELECT 'trade_order_item', COUNT(*) FROM trade_order_item s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
 LEFT JOIN catalog_listing r2 ON r2.id = s.listing_id
@@ -356,33 +304,42 @@ LEFT JOIN catalog_sku r4 ON r4.id = s.sku_id
 WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
    OR (s.listing_id IS NOT NULL AND (r2.sale_product_no IS NULL OR TRIM(r2.sale_product_no) = '' OR (s.sale_product_no IS NOT NULL AND CAST(s.sale_product_no AS BINARY) <> CAST(r2.sale_product_no AS BINARY))))
    OR (s.spu_id IS NOT NULL AND (r3.code IS NULL OR TRIM(r3.code) = '' OR (s.product_code IS NOT NULL AND CAST(s.product_code AS BINARY) <> CAST(r3.code AS BINARY))))
-   OR (s.sku_id IS NOT NULL AND (r4.sku_code IS NULL OR TRIM(r4.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r4.sku_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.sku_id IS NOT NULL AND (r4.sku_code IS NULL OR TRIM(r4.sku_code) = '' OR (s.sku_code IS NOT NULL AND CAST(s.sku_code AS BINARY) <> CAST(r4.sku_code AS BINARY))))
+UNION ALL
 SELECT 'trade_order_price_version', COUNT(*) FROM trade_order_price_version s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
 LEFT JOIN catalog_cash_discount_rule r2 ON r2.id = s.sales_rule_id
 WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
-   OR (s.sales_rule_id IS NOT NULL AND (r2.rule_code IS NULL OR TRIM(r2.rule_code) = '' OR (s.sales_rule_code IS NOT NULL AND CAST(s.sales_rule_code AS BINARY) <> CAST(r2.rule_code AS BINARY))));
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+   OR (s.sales_rule_id IS NOT NULL AND (r2.rule_code IS NULL OR TRIM(r2.rule_code) = '' OR (s.sales_rule_code IS NOT NULL AND CAST(s.sales_rule_code AS BINARY) <> CAST(r2.rule_code AS BINARY))))
+UNION ALL
 SELECT 'trade_order_status_log', COUNT(*) FROM trade_order_status_log s
 LEFT JOIN trade_order r1 ON r1.id = s.order_id
-WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))));
-
+WHERE (s.order_id IS NOT NULL AND (r1.order_no IS NULL OR TRIM(r1.order_no) = '' OR (s.order_no IS NOT NULL AND CAST(s.order_no AS BINARY) <> CAST(r1.order_no AS BINARY))))
+UNION ALL
 -- 进项和销项分别按票号唯一，历史重复、空白或带首尾空格的票号需先由业务方核对。
-INSERT INTO mall_link_check (source_table, invalid_count)
 SELECT 'supplier_invoice_number', COUNT(*) FROM (
     SELECT invoice_no FROM finance_supplier_invoice GROUP BY invoice_no
     HAVING COUNT(*) > 1 OR CHAR_LENGTH(TRIM(invoice_no)) = 0
         OR OCTET_LENGTH(TRIM(invoice_no)) <> OCTET_LENGTH(invoice_no)
-) AS invalid_numbers;
-
-INSERT INTO mall_link_check (source_table, invalid_count)
+) AS invalid_numbers
+UNION ALL
 SELECT 'issued_invoice_number', COUNT(*) FROM finance_invoice_document
-WHERE CHAR_LENGTH(TRIM(invoice_no)) = 0 OR OCTET_LENGTH(TRIM(invoice_no)) <> OCTET_LENGTH(invoice_no);
-
-DROP TEMPORARY TABLE mall_link_check;
+WHERE CHAR_LENGTH(TRIM(invoice_no)) = 0 OR OCTET_LENGTH(TRIM(invoice_no)) <> OCTET_LENGTH(invoice_no)
+UNION ALL
+SELECT 'grant_club', COUNT(*) FROM customer_club_order_access_grant g
+JOIN trade_order t ON g.order_id = t.id WHERE NOT (t.club_id <=> g.club_id)
+UNION ALL
+SELECT 'verify_buyer', COUNT(*) FROM trade_club_order_verification v
+JOIN trade_order t ON v.order_id = t.id WHERE NOT (t.club_id <=> v.club_id) OR NOT (t.user_id <=> v.buyer_id)
+UNION ALL
+SELECT 'accept_shipment', COUNT(*) FROM trade_delivery_acceptance a
+JOIN supply_shipment s ON s.id = a.shipment_id WHERE a.order_id <> s.order_id
+)
+SELECT source_table INTO @mall_link_check FROM (
+    SELECT 'OK' AS source_table
+    UNION ALL
+    SELECT source_table FROM link_checks WHERE invalid_count > 0
+) AS verified_links;
 
 -- 仅补空值，保留已存的编号、业务修改时间与版本。
 
