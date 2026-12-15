@@ -20,15 +20,19 @@ public class SystemDictionaries {
 
     /** 调用方先校验菜单权限。按请求顺序返回，停用、删除或不存在的分组返回空列表。 */
     public Map<String, List<DictOption>> options(List<String> codes) {
+        return options(codes, false);
+    }
+
+    public Map<String, List<DictOption>> options(List<String> codes, boolean history) {
         Map<String, List<DictOption>> grouped = new LinkedHashMap<>();
         for (String code : codes) {
             grouped.put(code, new ArrayList<>());
         }
-        for (var row : mapper.selectActiveItemsByCodes(codes)) {
+        for (var row : mapper.selectItems(codes, history)) {
             // MySQL 默认排序规则不区分大小写和重音。只返回精确请求并通过权限校验的分组。
             var group = grouped.get(row.dictCode());
             if (group != null) {
-                group.add(new DictOption(row.itemCode(), row.itemLabel(), row.sortOrder()));
+                group.add(new DictOption(row.itemCode(), row.itemLabel(), row.sortOrder(), row.enabled(), row.days()));
             }
         }
         return grouped;

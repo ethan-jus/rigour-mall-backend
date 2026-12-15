@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.usecase.dictionary.DictionaryAdminMapper">
+    <sql id="groups">
+        SELECT id, dict_code AS code, dict_name AS name, remark, enabled, version FROM sys_dict_type WHERE deleted=0
+    </sql>
+    <select id="groups" resultType="com.rigour.mall.usecase.dictionary.DictionaryAdmin$Group">
+        <include refid="groups"/> ORDER BY id
+    </select>
+    <select id="lock" resultType="com.rigour.mall.usecase.dictionary.DictionaryAdmin$Group">
+        <include refid="groups"/> AND id=#{id} FOR UPDATE
+    </select>
+    <select id="items" resultType="com.rigour.mall.usecase.dictionary.DictionaryAdmin$Row">
+        SELECT i.dict_type_id AS groupId, i.id, i.item_code AS code, i.item_label AS label, i.sort_order AS sortOrder,
+               i.enabled, i.version, JSON_VALUE(i.ext_json,'$.days' RETURNING SIGNED) AS days
+        FROM sys_dict_item i JOIN sys_dict_type t ON i.dict_type_id=t.id AND i.dict_code=t.dict_code
+        WHERE i.deleted=0 AND t.deleted=0
+        <if test="groupId != null">AND i.dict_type_id=#{groupId}</if>
+        ORDER BY i.dict_type_id,i.sort_order,i.id
+    </select>
+    <select id="duplicate" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM sys_dict_item WHERE dict_type_id=#{groupId} AND deleted=0
+            AND (item_code=#{code} OR item_label=#{label} OR item_code=#{label} OR item_label=#{code}) <if test="id != null">AND id != #{id}</if>)
+    </select>
+    <insert id="insertGroup">
+        INSERT INTO sys_dict_type (id,dict_code,dict_name,remark,enabled,created_by,updated_by)
+        VALUES (#{id},#{code},#{name},#{remark},#{enabled},#{actor},#{actor})
+    </insert>
+    <update id="updateGroup">
+        UPDATE sys_dict_type SET dict_name=#{name},remark=#{remark},enabled=#{enabled},version=version+1,updated_by=#{actor}
+        WHERE id=#{id} AND deleted=0
+    </update>
+    <insert id="insertItem">
+        INSERT INTO sys_dict_item (id,dict_type_id,dict_code,item_code,item_label,sort_order,enabled,ext_json,created_by,updated_by)
+        VALUES (#{i.id},#{g.id},#{g.code},#{i.code},#{i.label},#{i.sortOrder},#{i.enabled},
+        <choose><when test="i.days != null">JSON_OBJECT('days',#{i.days})</when><otherwise>NULL</otherwise></choose>,
+        #{actor},#{actor})
+    </insert>
+    <update id="updateItem">
+        UPDATE sys_dict_item SET item_label=#{i.label},sort_order=#{i.sortOrder},enabled=#{i.enabled},
+        <if test="i.days != null">ext_json=JSON_SET(COALESCE(ext_json,JSON_OBJECT()),'$.days',#{i.days}),</if>
+        updated_by=#{actor},version=version+1 WHERE id=#{i.id} AND dict_type_id=#{g.id} AND deleted=0
+    </update>
+</mapper>

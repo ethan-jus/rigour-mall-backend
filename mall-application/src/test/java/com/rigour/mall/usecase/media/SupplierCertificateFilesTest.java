@@ -23,7 +23,7 @@ class SupplierCertificateFilesTest {
     private final FileStorage files = mock(FileStorage.class);
     private final CertificateLinkMapper links = mock(CertificateLinkMapper.class);
     private final SupplierCertificateFiles service = new SupplierCertificateFiles(files, links);
-    private final List<CertInput> certs = List.of(new CertInput("LICENSE", "证照", null, "file:7", null));
+    private final List<CertInput> certs = List.of(new CertInput(null, "LICENSE", "证照", null, "file:7", null));
 
     private Actor actor(long id) {
         return new Actor(new Access(id, "staff", "员工", 1L, false, List.of(), Set.of(), Set.of(), Map.of()),

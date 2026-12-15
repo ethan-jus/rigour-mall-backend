@@ -3,6 +3,8 @@ package com.rigour.mall.web.admin;
 import com.rigour.mall.catalog.api.CategoryDirectory;
 import com.rigour.mall.catalog.api.ProductDirectory;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
+import com.rigour.mall.usecase.dictionary.DictOption;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
@@ -42,9 +44,11 @@ public class AdminMasterWorkbookController {
     private final CategoryDirectory categories;
     private final ProductDirectory products;
     private final StaffPlatform staff;
+    private final SystemDictionaries dictionaries;
 
     public AdminMasterWorkbookController(SupplierDirectory suppliers, CategoryDirectory categories,
-            ProductDirectory products, StaffPlatform staff) {
+            ProductDirectory products, StaffPlatform staff, SystemDictionaries dictionaries) {
+        this.dictionaries = dictionaries;
         this.suppliers = suppliers;
         this.categories = categories;
         this.products = products;
@@ -104,12 +108,18 @@ public class AdminMasterWorkbookController {
                 ? categories.options(true).stream().filter(CategoryDirectory.CategoryOption::published)
                         .collect(Collectors.toMap(CategoryDirectory.CategoryOption::code, CategoryDirectory.CategoryOption::id))
                 : Map.of();
+        var units = module.equals("products") ? dictionaries.options(List.of("product_unit")).get("product_unit") : List.<DictOption>of();
         records.forEach((line, data) -> {
             try {
                 for (int i = 0; i < header.length; i++) {
                     if (header[i].endsWith("*") && data[i].isEmpty()) {
                         throw BizException.badRequest(header[i] + " 不能为空");
                     }
+                }
+                if (module.equals("products")) {
+                    String unit = data[2];
+                    data[2] = units.stream().filter(i -> i.code().equals(unit) || i.label().equals(unit))
+                            .findFirst().orElseThrow(() -> BizException.badRequest("请选择已启用的主计量单位")).code();
                 }
                 create(module, data, actor.access().id(), ids);
             } catch (BizException ex) {
@@ -158,7 +168,7 @@ public class AdminMasterWorkbookController {
                 if (category == null) throw BizException.badRequest("找不到启用且已发布的品类编码");
                 int box = d[6].isBlank() ? 1 : Integer.parseInt(d[6]);
                 var sku = new ProductDirectory.SkuInput(null, d[7], d[3], price(d[4]),
-                        d[5].isBlank() ? null : price(d[5]), box, null, 1, null, ProductDirectory.SkuStatus.ENABLED);
+                        d[5].isBlank() ? null : price(d[5]), box, "PIECE", 1, null, ProductDirectory.SkuStatus.ENABLED);
                 products.create(new ProductDirectory.ProductSaveCommand(null, d[0], null, category, null, null, null,
                         null, d[2], null, box, null, false, null, null, null, ProductDirectory.MasterStatus.DRAFT,
                         false, List.of(), List.of(sku)), operatorId);
@@ -168,7 +178,7 @@ public class AdminMasterWorkbookController {
     }
 
     private static BigDecimal price(String value) {
-        if (!value.matches("[0-9]{1,10}(\\.[0-9]{1,2})?")) throw new NumberFormatException();
+        if (!value.matches("[0-9]{1,16}(\\.[0-9]{1,2})?")) throw new NumberFormatException();
         return new BigDecimal(value);
     }
 
@@ -186,16 +196,15 @@ public class AdminMasterWorkbookController {
             case "categories" -> new ExcelExport("品类编码", "品类名称", "简称", "别名", "排序", "状态", "已发布", "商品数");
             default -> new ExcelExport("商品编码", "商品名称", "简称", "品类", "品牌", "单位", "状态", "启用", "规格数", "最低售价");
         }) {
+            var groups = dictionaries.options(List.of("supplier_type", "supplier_level", "supplier_status", "product_unit"), true);
+            java.util.function.BiFunction<String, String, String> label = (type, code) -> groups.get(type).stream()
+                    .filter(o -> o.code().equals(code)).map(DictOption::label).findFirst().orElse(code);
             long count = switch (module) {
                 case "suppliers" -> write(book, page -> suppliers.list(new SupplierDirectory.SupplierFilter(
                         f.keyword(), f.supplierType(), f.cooperationStatus(), f.supplierLevel(), f.mainCategoryName(), f.mainCategoryCode(),
-                        f.enabled(), page, 100)), s -> new String[]{s.supplierCode(), s.name(), s.shortName(), s.supplierType(),
-                        s.supplierLevel(), s.mainCategoryName(), switch (s.cooperationStatus()) {
-                            case PENDING_REVIEW -> "待审核";
-                            case COOPERATING -> "合作中";
-                            case PAUSED -> "暂停合作";
-                            case TERMINATED -> "终止合作";
-                        }, s.enabled() ? "是" : "否", Long.toString(s.offerCount())});
+                        f.enabled(), page, 100)), s -> new String[]{s.supplierCode(), s.name(), s.shortName(), label.apply("supplier_type", s.supplierType()),
+                        label.apply("supplier_level", s.supplierLevel()), s.mainCategoryName(),
+                        label.apply("supplier_status", s.cooperationStatus().name()), s.enabled() ? "是" : "否", Long.toString(s.offerCount())});
                 case "categories" -> write(book, page -> categories.list(new CategoryDirectory.CategoryFilter(
                         f.keyword(), f.status(), f.published(), page, 100)), c -> new String[]{c.code(), c.name(), c.shortName(),
                         c.alias(), Integer.toString(c.sortOrder()), switch (c.status()) {
@@ -206,7 +215,7 @@ public class AdminMasterWorkbookController {
                         }, c.published() ? "是" : "否", Long.toString(c.productCount())});
                 default -> write(book, page -> products.list(new ProductDirectory.ProductFilter(f.keyword(), f.categoryId(),
                         f.masterStatus(), f.supplierId(), f.enabled(), page, 100)), p -> new String[]{p.code(), p.name(),
-                        p.shortName(), p.categoryName(), p.brandName(), p.unitName(), switch (p.masterStatus()) {
+                        p.shortName(), p.categoryName(), p.brandName(), label.apply("product_unit", p.unitName()), switch (p.masterStatus()) {
                             case DRAFT -> "草稿";
                             case ACTIVE -> "可售";
                             case DISCONTINUED -> "停售";

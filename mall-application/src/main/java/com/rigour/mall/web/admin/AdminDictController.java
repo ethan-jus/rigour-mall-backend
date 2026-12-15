@@ -42,7 +42,7 @@ public class AdminDictController {
         this.dictionaries = dictionaries;
     }
 
-    @Operation(operationId = "adminSystemDicts", summary = "按字典编码批量查询启用字典项",
+    @Operation(operationId = "adminSystemDicts", summary = "按编码查询字典项，history=true 时包含停用的历史值",
             description = "按请求顺序返回启用的字典项，停用、已删除或不存在的类型返回空列表。包含订单字典时须有订单列表全局权限。")
     @ApiResponse(responseCode = "200", description = "按类型编码分组的字典项")
     @ApiResponse(responseCode = "400", description = "字典编码格式或数量错误")
@@ -53,7 +53,8 @@ public class AdminDictController {
             @Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,
             @Parameter(description = "逗号分隔的字典编码，去重后最多 30 个", required = true,
                     example = "trade_order_status,trade_order_pay_mode,trade_order_payment_status,trade_order_item_status")
-            @RequestParam(defaultValue = "") String codes) {
+            @RequestParam(defaultValue = "") String codes,
+            @RequestParam(defaultValue = "false") boolean history) {
         String traceId = UUID.randomUUID().toString();
         response.setHeader("X-Trace-Id", traceId);
         long start = System.nanoTime();
@@ -65,7 +66,7 @@ public class AdminDictController {
             if (requested.stream().anyMatch(SystemDictionaries.ORDER_CODES::contains)) {
                 AdminOrderPermissions.require(actor, AdminOrderPermissions.ORDERS);
             }
-            var result = dictionaries.options(requested);
+            var result = dictionaries.options(requested, history);
             LOG.info("查询后台字典出参 traceId={} 员工编号={} 字典项={} 耗时毫秒={}", traceId, actorId, result,
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             return result;

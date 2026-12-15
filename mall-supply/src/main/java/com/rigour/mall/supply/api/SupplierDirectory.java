@@ -118,6 +118,7 @@ public interface SupplierDirectory {
             int size) {}
 
     record ContactInput(
+            Long id,
             String contactName,
             String contactType,
             String phone,
@@ -134,6 +135,7 @@ public interface SupplierDirectory {
             boolean isDefault) {}
 
     record CertInput(
+            Long id,
             String certType,
             String certName,
             String certNo,

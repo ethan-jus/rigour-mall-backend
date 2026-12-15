@@ -11,6 +11,7 @@ import com.rigour.mall.catalog.api.ProductDirectory.SimpleProductOption;
 import com.rigour.mall.catalog.api.ProductDirectory.SkuInput;
 import com.rigour.mall.catalog.api.ProductDirectory;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.usecase.dictionary.MasterDataOptions;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform;
@@ -73,8 +74,8 @@ public class AdminProductController {
             @Size(max = 500) String remark,
             MasterStatus masterStatus,
             Boolean enabled,
-            List<AttributeInput> attributes,
-            List<SkuInput> skus) {}
+            List<@NotNull AttributeInput> attributes,
+            List<@NotNull SkuInput> skus) {}
 
     public record UpdateStatusRequest(
             @NotNull(message = "版本号不能为空") @Min(1) Long version,
@@ -83,6 +84,7 @@ public class AdminProductController {
 
     private final ProductDirectory products;
     private final StaffPlatform staff;
+    private final MasterDataOptions options;
     private final ManageListings listings;
     private final ListingImageLinks imageLinks;
 
@@ -90,7 +92,8 @@ public class AdminProductController {
     private final CosObjectStorage images;
 
     public AdminProductController(ProductDirectory products, StaffPlatform staff, MasterDataMapper references,
-            CosObjectStorage images, ManageListings listings, ListingImageLinks imageLinks) {
+            CosObjectStorage images, ManageListings listings, ListingImageLinks imageLinks, MasterDataOptions options) {
+        this.options = options;
         this.images = images;
         this.references = references;
         this.products = products;
@@ -178,7 +181,9 @@ public class AdminProductController {
         if (req.imageKey() != null && !req.imageKey().isBlank()) {
             images.requirePublicImageReference(req.imageKey());
         }
-        var saved = products.create(toCommand(req), actor.access().id());
+        var command = toCommand(req);
+        options.product(command, null);
+        var saved = products.create(command, actor.access().id());
         staff.record(
                 actor,
                 "商品列表",
@@ -220,7 +225,9 @@ public class AdminProductController {
         if (req.imageKey() != null && !req.imageKey().isBlank() && !req.imageKey().equals(existing.imageKey())) {
             images.requirePublicImageReference(req.imageKey());
         }
-        var saved = products.update(id, version, toCommand(req), actor.access().id());
+        var command = toCommand(req);
+        options.product(command, detail);
+        var saved = products.update(id, version, command, actor.access().id());
         staff.record(
                 actor,
                 "商品列表",

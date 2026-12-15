@@ -1,6 +1,7 @@
 package com.rigour.mall.web.admin.supply;
 
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.usecase.dictionary.MasterDataOptions;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
@@ -77,9 +78,9 @@ public class AdminSupplierController {
             Boolean qaSigned,
             @Size(max = 500) String remark,
             List<ContactInput> contacts,
-            List<BankInput> bankAccounts,
+            List<@NotNull BankInput> bankAccounts,
             List<CertInput> certificates,
-            List<OfferInput> offers) {}
+            List<@NotNull OfferInput> offers) {}
 
     public record UpdateStatusRequest(
             @NotNull(message = "版本号不能为空") @Min(1) Long version,
@@ -89,8 +90,10 @@ public class AdminSupplierController {
     private final SupplierDirectory suppliers;
     private final SupplierCertificateFiles certificates;
     private final StaffPlatform staff;
+    private final MasterDataOptions options;
 
-    public AdminSupplierController(SupplierDirectory suppliers, StaffPlatform staff, SupplierCertificateFiles certificates) {
+    public AdminSupplierController(SupplierDirectory suppliers, StaffPlatform staff, SupplierCertificateFiles certificates, MasterDataOptions options) {
+        this.options = options;
         this.certificates = certificates;
         this.suppliers = suppliers;
         this.staff = staff;
@@ -142,8 +145,10 @@ public class AdminSupplierController {
                 && !actor.access().permissions().containsKey("suppliers.status")) {
             throw BizException.forbidden("没有设置供应商状态权限");
         }
+        var command = toCommand(req);
+        options.supplier(command, null);
         certificates.checkNewFiles(actor, req.certificates(), List.of());
-        var saved = suppliers.create(toCommand(req), actor.access().id());
+        var saved = suppliers.create(command, actor.access().id());
         staff.record(
                 actor,
                 "供应商管理",
@@ -171,8 +176,10 @@ public class AdminSupplierController {
                 && !actor.access().permissions().containsKey("suppliers.status")) {
             throw BizException.forbidden("没有调整供应商状态权限");
         }
+        var command = toCommand(req);
+        options.supplier(command, detail);
         certificates.checkNewFiles(actor, req.certificates(), detail.certificates());
-        var saved = suppliers.update(id, version, toCommand(req), actor.access().id());
+        var saved = suppliers.update(id, version, command, actor.access().id());
         staff.record(
                 actor,
                 "供应商管理",

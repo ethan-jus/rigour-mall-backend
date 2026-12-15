@@ -81,6 +81,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
     @Override
     @Transactional
     public SupplierDetail create(SupplierSaveCommand cmd, long operatorId) {
+        checkFields(cmd);
         String name = requiredText(cmd.name(), 128, "供应商全称");
         long id = idGenerator.nextId();
         String code = resolveCode(cmd.supplierCode(), id);
@@ -140,6 +141,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         if (existing == null) {
             throw BizException.notFound("供应商不存在或已删除");
         }
+        checkFields(cmd);
         String name = requiredText(cmd.name(), 128, "供应商全称");
         CooperationStatus status =
                 cmd.cooperationStatus() == null ? existing.cooperationStatus() : cmd.cooperationStatus();
@@ -264,10 +266,29 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         }
     }
 
+    private static void checkFields(SupplierSaveCommand cmd) {
+        String credit = blankToNull(cmd.creditCode());
+        if (credit != null && !credit.matches("[A-Za-z0-9]{18}")) throw BizException.badRequest("信用代码须为 18 位字母或数字");
+        String phone = blankToNull(cmd.legalPhone());
+        if (phone != null && (!phone.matches("[+0-9() -]{6,24}") || phone.replaceAll("[^0-9]", "").length() < 6)) {
+            throw BizException.badRequest("请填写有效的法人联系电话");
+        }
+        if (cmd.leadTimeDays() != null && cmd.leadTimeDays() > 365) throw BizException.badRequest("预估交期须为 0 至 365 天");
+        if (cmd.contacts() != null && cmd.contacts().stream().filter(ContactInput::isDefault).count() > 1) {
+            throw BizException.badRequest("仅可设置一个默认联系人");
+        }
+        if (cmd.bankAccounts() != null && cmd.bankAccounts().stream().filter(BankInput::isDefault).count() > 1) {
+            throw BizException.badRequest("仅可设置一个默认结算账户");
+        }
+    }
+
     private void insertContacts(long supplierId, List<ContactInput> items, long operatorId) {
         for (var c : items) {
             String contactName = requiredText(c.contactName(), 80, "联系人姓名");
             String phone = requiredText(c.phone(), 24, "联系人手机号");
+            if (!phone.matches("1[3-9][0-9]{9}")) throw BizException.badRequest("请填写有效的 11 位联系人手机号");
+            String email = blankToNull(c.email());
+            if (email != null && !email.matches("[^ @]+@[^ @.]+(?:[.][^ @.]+)+")) throw BizException.badRequest("联系人邮箱格式不正确");
             mapper.insertContact(
                     idGenerator.nextId(),
                     supplierId,
@@ -283,12 +304,15 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
 
     private void insertBanks(long supplierId, List<BankInput> items, long operatorId) {
         for (var b : items) {
+            String account = requiredText(b.accountNo(), 64, "银行账号");
+            if (!account.matches("[0-9]{6,64}")) throw BizException.badRequest("银行账号须为 6 至 64 位数字");
+            if (blankToNull(b.cnapsCode()) != null && !b.cnapsCode().strip().matches("[0-9]{12}")) throw BizException.badRequest("联行号须为 12 位数字");
             mapper.insertBankAccount(
                     idGenerator.nextId(),
                     supplierId,
                     requiredText(b.accountName(), 128, "开户名称"),
                     requiredText(b.bankName(), 128, "开户银行"),
-                    requiredText(b.accountNo(), 64, "银行账号"),
+                    account,
                     optionalText(b.branchName(), 128, "开户支行"),
                     optionalText(b.cnapsCode(), 32, "联行号"),
                     b.isDefault(),
@@ -298,11 +322,8 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
 
     private void insertCerts(long supplierId, List<CertInput> items, long operatorId) {
         for (var cert : items) {
-            String certType = optionalText(cert.certType(), 32, "证照类型");
-            String certName = optionalText(cert.certName(), 80, "证照名称");
-            if (certType == null) {
-                certType = certName == null ? "LICENSE" : "OTHER";
-            }
+            String certType = requiredText(cert.certType(), 32, "证照类型");
+            String certName = requiredText(cert.certName(), 80, "证照名称");
             mapper.insertCertificate(
                     idGenerator.nextId(),
                     supplierId,
@@ -348,10 +369,11 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                     || offer.validFrom() != null && offer.validFrom().isAfter(offer.validTo())) {
                 throw BizException.badRequest("报价到期日必须晚于今天，且不能早于生效日");
             }
-            if (offer.supplyPrice() == null || offer.supplyPrice().compareTo(new BigDecimal("0.01")) < 0 || offer.supplyPrice().scale() > 2) {
-                throw BizException.badRequest("供货单价必须大于 0");
+            if (offer.supplyPrice() == null || offer.supplyPrice().compareTo(new BigDecimal("0.01")) < 0 || offer.supplyPrice().scale() > 2
+                    || offer.supplyPrice().precision() - offer.supplyPrice().scale() > 16) {
+                throw BizException.badRequest("供货单价须为正数，最多 16 位整数和 2 位小数");
             }
-            int cycle = offer.supplyCycleDays() == null ? 7 : offer.supplyCycleDays();
+            int cycle = offer.supplyCycleDays() == null ? 0 : offer.supplyCycleDays();
             if (cycle < 1 || cycle > 365) {
                 throw BizException.badRequest("供货周期必须在 1 至 365 天之间");
             }
@@ -366,7 +388,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                     offer.spuId(),
                     offer.skuId(),
                     offer.supplyPrice(),
-                    quoteUnit == null ? "件" : quoteUnit,
+                    quoteUnit,
                     minQty,
                     cycle,
                     offer.validFrom(),

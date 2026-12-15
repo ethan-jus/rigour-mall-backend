@@ -6,6 +6,6 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface SystemDictMapper {
-    /** 一次查询所有请求分组，类型和字典项均须处于启用且未删除状态。 */
-    List<DictRow> selectActiveItemsByCodes(@Param("codes") List<String> codes);
+    /** 一次查询所有请求分组，历史回显可包含停用项。 */
+    List<DictRow> selectItems(@Param("codes") List<String> codes, @Param("history") boolean history);
 }

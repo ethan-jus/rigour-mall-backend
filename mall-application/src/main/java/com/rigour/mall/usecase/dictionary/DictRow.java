@@ -8,4 +8,4 @@ package com.rigour.mall.usecase.dictionary;
  * @param itemLabel 字典项展示名称
  * @param sortOrder 同一类型内的显示顺序，数值小的在前
  */
-record DictRow(String dictCode, String itemCode, String itemLabel, int sortOrder) {}
+record DictRow(String dictCode, String itemCode, String itemLabel, int sortOrder, boolean enabled, Integer days) {}

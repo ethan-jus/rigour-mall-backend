@@ -77,7 +77,11 @@ class DatabaseProductDirectory implements ProductDirectory {
     @Override
     @Transactional
     public ProductDetail create(ProductSaveCommand cmd, long operatorId) {
-        String name = requiredText(cmd.name(), 160, "商品名称");
+        String name = requiredText(cmd.name(), 128, "商品名称");
+        if (cmd.leadTimeDays() != null && (cmd.leadTimeDays() < 0 || cmd.leadTimeDays() > 365)) {
+            throw BizException.badRequest("交货周期须为 0 至 365 天");
+        }
+        if (blankToNull(cmd.auxUnitName()) != null && cmd.boxRatio() == null) throw BizException.badRequest("请填写换算比例");
         if (!mapper.existsCategory(cmd.categoryId())) {
             throw BizException.badRequest("请选择已启用且已发布的品类");
         }
@@ -92,7 +96,7 @@ class DatabaseProductDirectory implements ProductDirectory {
         MasterStatus status = cmd.masterStatus() == null ? MasterStatus.DRAFT : cmd.masterStatus();
         boolean enabled = cmd.enabled() == null ? status == MasterStatus.ACTIVE : cmd.enabled();
         int boxRatio = normalizePositive(cmd.boxRatio(), 1, 10000, "箱规换算比例");
-        String unitName = defaultText(cmd.unitName(), "件", 32, "主计量单位");
+        String unitName = requiredText(cmd.unitName(), 32, "主计量单位");
 
         mapper.insertSpu(
                 id,
@@ -135,14 +139,18 @@ class DatabaseProductDirectory implements ProductDirectory {
         if (existing == null) {
             throw BizException.notFound("商品主档不存在或已删除");
         }
-        String name = requiredText(cmd.name(), 160, "商品名称");
+        String name = requiredText(cmd.name(), 128, "商品名称");
+        if (cmd.leadTimeDays() != null && (cmd.leadTimeDays() < 0 || cmd.leadTimeDays() > 365)) {
+            throw BizException.badRequest("交货周期须为 0 至 365 天");
+        }
+        if (blankToNull(cmd.auxUnitName()) != null && cmd.boxRatio() == null) throw BizException.badRequest("请填写换算比例");
         if (!mapper.existsCategory(cmd.categoryId())) {
             throw BizException.badRequest("请选择已启用且已发布的品类");
         }
         MasterStatus status = cmd.masterStatus() == null ? existing.masterStatus() : cmd.masterStatus();
         boolean enabled = cmd.enabled() == null ? existing.enabled() : cmd.enabled();
         int boxRatio = normalizePositive(cmd.boxRatio(), existing.boxRatio(), 10000, "箱规换算比例");
-        String unitName = defaultText(cmd.unitName(), existing.unitName(), 32, "主计量单位");
+        String unitName = requiredText(cmd.unitName(), 32, "主计量单位");
 
         int updated = mapper.updateSpuByVersion(
                 id,
@@ -260,11 +268,11 @@ class DatabaseProductDirectory implements ProductDirectory {
         for (var sku : skus) {
             String specSummary = requiredText(sku.specSummary(), 255, "SKU 规格组合");
             BigDecimal basePrice = sku.basePrice();
-            if (basePrice == null || basePrice.compareTo(BigDecimal.ZERO) <= 0) {
-                throw BizException.badRequest("SKU 基准售价必须大于 0");
+            if (basePrice == null || basePrice.signum() <= 0 || basePrice.scale() > 2 || basePrice.precision() - basePrice.scale() > 16) {
+                throw BizException.badRequest("SKU 售价须为正数，最多 16 位整数和 2 位小数");
             }
-            if (sku.costPrice() != null && sku.costPrice().compareTo(BigDecimal.ZERO) < 0) {
-                throw BizException.badRequest("SKU 参考成本价不能为负数");
+            if (sku.costPrice() != null && (sku.costPrice().signum() < 0 || sku.costPrice().scale() > 2 || sku.costPrice().precision() - sku.costPrice().scale() > 16)) {
+                throw BizException.badRequest("SKU 成本价不能为负，最多 16 位整数和 2 位小数");
             }
             int piecesPerBox = normalizePositive(sku.piecesPerBox(), defaultBoxRatio, 10000, "每箱件数");
             String saleUom = normalizeSaleUom(sku.saleUom());
@@ -355,17 +363,6 @@ class DatabaseProductDirectory implements ProductDirectory {
         String value = blankToNull(raw);
         if (value == null || value.length() > max) {
             throw BizException.badRequest(label + "不能为空且不能超过 " + max + " 个字符");
-        }
-        return value;
-    }
-
-    private static String defaultText(String raw, String fallback, int max, String label) {
-        String value = blankToNull(raw);
-        if (value == null) {
-            return fallback;
-        }
-        if (value.length() > max) {
-            throw BizException.badRequest(label + "不能超过 " + max + " 个字符");
         }
         return value;
     }

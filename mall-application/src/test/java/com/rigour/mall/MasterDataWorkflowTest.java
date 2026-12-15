@@ -26,6 +26,35 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void disabledOptionsAreOnlyValidOnExistingRecords() throws Exception {
+        String path = "system/dicts/manage/11/items";
+        var item = Map.of("code", "TEST_TYPE", "label", "测试类型", "enabled", true, "sortOrder", 50);
+        String id = admin.write("POST", path, item, 200).get("id").asString();
+        admin.write("POST", path, item, 409);
+        var payload = Map.of("name", "原档案", "supplierType", "TEST_TYPE");
+        String supplierId = admin.write("POST", SUPPLIER, payload, 201).get("supplier").get("id").asString();
+        var disabled = Map.of("version", 1, "code", "TEST_TYPE", "label", "旧类型", "enabled", false, "sortOrder", 50);
+        admin.write("PUT", path + "/" + id, disabled, 200);
+        admin.write("PUT", path + "/" + id, disabled, 409);
+        assertThat(admin.read("system/dicts?codes=supplier_type").toString()).doesNotContain("TEST_TYPE");
+        assertThat(admin.read("system/dicts?codes=supplier_type&history=true").toString()).contains("旧类型");
+        admin.write("POST", SUPPLIER, Map.of("name", "新档案", "supplierType", "TEST_TYPE"), 400);
+        admin.write("PUT", SUPPLIER + "/" + supplierId,
+                Map.of("name", "允许改名", "version", 1, "supplierType", "TEST_TYPE"), 200);
+    }
+
+    @Test
+    void supplierValidationAlsoAppliesToDirectRequests() throws Exception {
+        admin.write("POST", SUPPLIER, Map.of("name", " "), 400);
+        admin.write("POST", SUPPLIER, Map.of("name", "无关联", "mainCategoryName", "虚构品类"), 400);
+        admin.write("POST", SUPPLIER, Map.of("name", "账期错误", "settlementMode", "月结 30 天", "settlementDays", 15), 400);
+        admin.write("POST", SUPPLIER, Map.of("name", "联系人错误", "contacts",
+                List.of(Map.of("contactName", "测试", "phone", "123"))), 400);
+        admin.write("POST", SUPPLIER, Map.of("name", "缺报价", "shortName", "测试", "creditCode", "913100000000000001",
+                "enabled", true, "cooperationStatus", "COOPERATING"), 400);
+    }
+
+    @Test
     void renamePreservesHiddenFieldsAndRejectsCycles() throws Exception {
         var top = admin.write("POST", CATEGORY, Map.of("name", "一级"), 201).get("id").asString();
         var child = admin.write("POST", CATEGORY, Map.of("name", "子类", "parentId", top,
@@ -63,7 +92,7 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
         String supplier = SUPPLIER + "/" + admin.write("POST", SUPPLIER, Map.of("name","权限测试",
                 "shortName","权限测试"), 201).get("supplier").get("id").asString();
         editor.write("PUT", supplier, Map.of("version",1,"name","权限测试","cooperationStatus","PAUSED"), 403);
-        editor.write("PUT", PRODUCT + "/8110", Map.of("version",1,"categoryId",8100,
+        editor.write("PUT", PRODUCT + "/8110", Map.of("version",1,"unitName","件","categoryId",8100,
                 "name","权限测试","masterStatus","DISCONTINUED"), 403);
         editor.write("PUT", PRODUCT + "/8110", Map.of("version", 1, "categoryId", 8100,
                 "name", "移除规格", "skus", List.of(Map.of("id", 8101, "specSummary", "标准", "basePrice", 10))), 403);
@@ -76,13 +105,13 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
     @Test
     void invalidSelectionCannotReplaceSkuOrEnterListing() throws Exception {
         var category = admin.write("POST", CATEGORY, Map.of("name","未发布","status","ENABLED"), 201);
-        var sku = Map.of("specSummary","规格","basePrice",10);
-        admin.write("POST", PRODUCT, Map.of("name","不应新增","categoryId",category.get("id").asString(),
+        var sku = Map.of("specSummary","规格","basePrice",10,"piecesPerBox",1,"saleUom","PIECE","minSaleQty",1);
+        admin.write("POST", PRODUCT, Map.of("unitName","件","name","不应新增","categoryId",category.get("id").asString(),
                 "skus",List.of(sku)), 400);
-        admin.write("POST", PRODUCT, Map.of("name","无有效规格","categoryId",8100,"enabled",true,
-                "masterStatus","ACTIVE","skus",List.of(Map.of("specSummary","规格","basePrice",10,"status","DISABLED"))), 400);
-        admin.write("PUT", PRODUCT + "/8110", Map.of("name","错误规格","categoryId",8100,"version",1,
-                "skus",List.of(Map.of("id",999999,"specSummary","规格","basePrice",10))), 400);
+        admin.write("POST", PRODUCT, Map.of("name","无有效规格","unitName","件","categoryId",8100,"enabled",true,
+                "masterStatus","ACTIVE","skus",List.of(Map.of("specSummary","规格","basePrice",10,"piecesPerBox",1,"saleUom","PIECE","minSaleQty",1,"status","DISABLED"))), 400);
+        admin.write("PUT", PRODUCT + "/8110", Map.of("name","错误规格","unitName","件","categoryId",8100,"version",1,
+                "skus",List.of(Map.of("id",999999,"specSummary","规格","basePrice",10,"piecesPerBox",1,"saleUom","PIECE","minSaleQty",1))), 400);
         assertThat(admin.read(PRODUCT + "/8110").get("skus").size()).isEqualTo(2);
     }
 
@@ -95,11 +124,11 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
         command.put("enabled", true);
         command.put("creditCode", "913100000000000001");
         admin.write("POST", SUPPLIER, command, 400);
-        command.put("offers", List.of(Map.of("spuId", 8110, "supplyPrice", 220, "quoteUnit", "件", "validTo", "2001-01-01")));
+        command.put("offers", List.of(Map.of("spuId", 8110, "supplyPrice", 220, "quoteUnit", "件", "supplyCycleDays", 7, "validTo", "2001-01-01")));
         admin.write("POST", SUPPLIER, command, 400);
         command.put("offers", List.of(
-                Map.of("spuId", 8110, "skuId", 8101, "supplyPrice", 220, "quoteUnit", "件", "validTo", "2099-01-01"),
-                Map.of("spuId", 8110, "skuId", 8102, "supplyPrice", 110, "quoteUnit", "件", "validTo", "2099-01-01")));
+                Map.of("spuId", 8110, "skuId", 8101, "supplyPrice", 220, "quoteUnit", "件", "supplyCycleDays", 7, "validTo", "2099-01-01"),
+                Map.of("spuId", 8110, "skuId", 8102, "supplyPrice", 110, "quoteUnit", "件", "supplyCycleDays", 7, "validTo", "2099-01-01")));
         var inserted = admin.write("POST", SUPPLIER, command, 201);
         var id = inserted.get("supplier").get("id").asString();
         String url = SUPPLIER + "/" + id;
@@ -109,15 +138,15 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
         var rows = new java.util.ArrayList<Map<String, Object>>();
         for (var row : offers) {
             rows.add(Map.of("id", row.get("id").asString(), "spuId", 8110, "skuId", row.get("skuId").asString(),
-                    "supplyPrice", row.get("supplyPrice").asInt(), "quoteUnit", "件", "validTo", "2099-01-01",
-                    "minOrderQty", 1, "supplyCycleDays", 7, "enabled", true));
+                    "supplyPrice", row.get("supplyPrice").asInt(), "quoteUnit", "件", "supplyCycleDays", 7, "validTo", "2099-01-01",
+                    "minOrderQty", 1, "enabled", true));
         }
         command.put("offers", rows);
         var saved = admin.write("PUT", url, command, 200);
         assertThat(saved.get("offers")).isEqualTo(offers);
         assertThat(saved.get("offers").get(0).get("skuId").asString()).isEqualTo("8101");
         command.put("version", 2);
-        command.put("offers", List.of(Map.of("spuId", 8110, "supplyPrice", 220, "quoteUnit", "件", "validTo", "2099-01-01")));
+        command.put("offers", List.of(Map.of("spuId", 8110, "supplyPrice", 220, "quoteUnit", "件", "supplyCycleDays", 7, "validTo", "2099-01-01")));
         admin.write("PUT", url, command, 400);
         assertThat(admin.read(url).get("offers")).isEqualTo(offers);
         assertThat(admin.read(PRODUCT + "/supplier-matches?productId=8110").toString()).contains(id);
@@ -142,10 +171,10 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
 
     @Test
     void nullAndZeroCostStayDistinctAfterRename() throws Exception {
-        var product = admin.write("POST", PRODUCT, Map.of("name", "成本测试", "categoryId", 8100, "skus", List.of(
-                Map.of("specSummary", "未知", "basePrice", 20),
-                Map.of("specSummary", "零", "basePrice", 20, "costPrice", 0),
-                Map.of("specSummary", "正", "basePrice", 20, "costPrice", 8))), 201);
+        var product = admin.write("POST", PRODUCT, Map.of("unitName", "件", "name", "成本测试", "categoryId", 8100, "skus", List.of(
+                Map.of("specSummary", "未知", "basePrice", 20, "piecesPerBox", 1, "saleUom", "PIECE", "minSaleQty", 1),
+                Map.of("specSummary", "零", "basePrice", 20, "piecesPerBox", 1, "saleUom", "PIECE", "minSaleQty", 1, "costPrice", 0),
+                Map.of("specSummary", "正", "basePrice", 20, "piecesPerBox", 1, "saleUom", "PIECE", "minSaleQty", 1, "costPrice", 8))), 201);
         var skus = product.get("skus");
         var data = new java.util.ArrayList<Map<String, Object>>();
         for (var sku : skus) {
@@ -153,11 +182,14 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
             row.put("id", sku.get("id").asString());
             row.put("specSummary", sku.get("specSummary").asString());
             row.put("basePrice", 20);
+            row.put("piecesPerBox", 1);
+            row.put("saleUom", "PIECE");
+            row.put("minSaleQty", 1);
             if (!sku.get("costPrice").isNull()) row.put("costPrice", sku.get("costPrice").asInt());
             data.add(row);
         }
         var saved = admin.write("PUT", PRODUCT + "/" + product.get("product").get("id").asString(),
-                Map.of("name", "成本改名", "version", 1, "categoryId", 8100, "skus", data), 200).get("skus");
+                Map.of("unitName", "件", "name", "成本改名", "version", 1, "categoryId", 8100, "skus", data), 200).get("skus");
         assertThat(saved.get(0).get("costPrice").isNull()).isTrue();
         assertThat(saved.get(1).get("costPrice").asInt()).isZero();
         assertThat(saved.get(2).get("costPrice").asInt()).isEqualTo(8);
