@@ -14,7 +14,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
@@ -158,6 +161,26 @@ class CatalogListingImportWorkflowTest {
         assertThat(paths.get(LISTINGS + "/imports").get("post").get("operationId").asString())
                 .isEqualTo("catalogAdminSubmitListingImport");
         assertPrototypeTemplateAndImport(token, template.body());
+        assertCsvImport(token);
+    }
+
+    private void assertCsvImport(String token) throws Exception {
+        String header = "\uFEFF商品名称,品类,售卖价格,成本价,单位,供应商名称,库存,累计销量,商品状态,发布状态\r\n";
+        String row = "PROTOTYPE-SKU-C,台呢,999,299,卷,\"瑞森,纺织\",88,99,待发布,FALSE\r\n";
+        byte[] csv = (header + row + row + "未知商品\r\n").getBytes(StandardCharsets.UTF_8);
+        response(400, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-bad-extension", "test.xls", XLS));
+        var result = response(200, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-import", "test.csv", "text/csv"));
+        assertThat(result.get("createdCount").asInt()).isOne();
+        assertThat(result.get("skippedCount").asInt()).isOne();
+        assertThat(result.get("failedCount").asInt()).isOne();
+        assertThat(result.get("errors").get(0).get("rowNumber").asInt()).isEqualTo(4);
+        assertThat(response(200, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-import", "test.csv", "text/csv")))
+                .isEqualTo(result);
+        String path = LISTINGS + "/" + number("PROTOTYPE-SKU-C");
+        var listing = response(200, send("GET", path, null, token, null));
+        assertThat(listing.get("status").asString()).isEqualTo("PENDING");
+        assertThat(listing.get("baseSalePrice").decimalValue()).isEqualByComparingTo("90.00");
+        assertThat(listing.get("stockQuantity").isNull()).isTrue();
     }
 
     private void assertPrototypeTemplateAndImport(String token, byte[] template) throws Exception {
@@ -183,7 +206,23 @@ class CatalogListingImportWorkflowTest {
             assertThat(java.util.stream.IntStream.range(0, header.getLastCellNum())
                     .mapToObj(index -> header.getCell(index).getStringCellValue()).toList()).containsExactly(
                     "商品名称", "品类", "售卖价格", "成本价", "单位", "供应商名称", "库存", "累计销量", "商品状态", "发布状态");
+            assertThat(sheet.getPhysicalNumberOfRows()).isEqualTo(2);
+            var nameColumn = sheet.getColumnStyle(0);
+            assertThat(nameColumn.getDataFormatString()).isEqualTo("@");
+            assertThat(nameColumn.getBorderBottom()).isEqualTo(BorderStyle.NONE);
+            assertThat(nameColumn.getBorderTop()).isEqualTo(BorderStyle.NONE);
+            assertThat(nameColumn.getBorderLeft()).isEqualTo(BorderStyle.NONE);
+            assertThat(nameColumn.getBorderRight()).isEqualTo(BorderStyle.NONE);
             var example = sheet.getRow(1);
+            for (var cell : header) {
+                var style = cell.getCellStyle();
+                assertThat(style.getAlignment()).isEqualTo(HorizontalAlignment.CENTER);
+                assertThat(style.getFillPattern()).isEqualTo(FillPatternType.NO_FILL);
+                assertThat(workbook.getFontAt(style.getFontIndex()).getBold()).isTrue();
+                assertThat(style.getBorderBottom()).isEqualTo(BorderStyle.THIN);
+                assertThat(example.getCell(cell.getColumnIndex()).getCellStyle().getBorderBottom())
+                        .isEqualTo(BorderStyle.THIN);
+            }
             assertThat(example.getCell(0).getStringCellValue()).isEqualTo("（示例行，导入前请删除）");
             assertThat(example.getCell(1).getStringCellValue()).isEqualTo("台呢 / 台布");
             assertThat(example.getCell(2).getNumericCellValue()).isEqualTo(1280);

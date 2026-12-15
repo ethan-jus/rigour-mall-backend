@@ -41,6 +41,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -204,8 +205,8 @@ public class AdminCatalogController {
     }
 
     @Operation(operationId = "catalogAdminSubmitListingImport", summary = "批量导入在售商品",
-            description = "支持十列 XLS/XLSX 模板和旧 SKU 编码工作簿。最多处理 500 个非空数据行，文件最大 8 MiB。"
-                    + "十列模板按唯一 SKU 登记待发布草稿并跳过已存在货架，旧模板可按当前版本覆盖。")
+            description = "支持十列 XLSX、XLS、CSV（UTF-8 或 GB18030）和原 SKU 编码工作簿。最多处理 500 个非空数据行，文件最大 8 MiB。"
+                    + "同文件重复 SKU 跳过保留首行，覆盖保留末行。十列模板只新增待发布草稿，已有货架跳过。原 SKU 模板须有编辑权限并提供当前版本才能覆盖。")
     @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.import') and hasAuthority('onSale.create')")
     @PostMapping(path = "/listings/imports", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     CatalogListingImportResponse importListings(
@@ -222,8 +223,16 @@ public class AdminCatalogController {
         } catch (IllegalArgumentException invalid) {
             throw BizException.badRequest("导入方式或重复处理策略无效");
         }
+        // 只记录允许的扩展名，不把可能包含个人信息的原文件名或文件内容写入日志。
+        String name = file.getOriginalFilename();
+        String extension = name == null ? "" : name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        String format = switch (extension) {
+            case "csv", "xls", "xlsx" -> extension;
+            default -> "unknown";
+        };
         CatalogRequestLogFilter.recordWriteDetails(request,
-                Map.of("importMode", mode, "duplicateStrategy", strategy, "sizeBytes", file.getSize()), null, null);
+                Map.of("importMode", mode, "duplicateStrategy", strategy, "sizeBytes", file.getSize(),
+                        "fileFormat", format), null, null);
         var outcome = imports.submit(actor, file, mode, strategy, requestKey);
         return new CatalogListingImportResponse(outcome.createdCount(), outcome.updatedCount(), outcome.skippedCount(),
                 outcome.failedCount(), outcome.errors().stream()
