@@ -66,6 +66,10 @@
         WHERE o.id = #{orderId} AND o.deleted = 0 AND d.deleted = 0
     </sql>
     <!-- 仅加载授权批次的订单。跨模块财务筛选在应用层完成。 -->
+    <select id="creditOrders" resultType="string">
+        SELECT order_no FROM trade_order WHERE deleted = 0 AND pay_mode = 'CREDIT' AND order_no IN
+        <foreach collection="orderNos" item="no" open="(" close=")" separator=",">#{no}</foreach>
+    </select>
     <select id="heads" resultType="com.rigour.mall.trade.api.OrderHead">
         SELECT <include refid="headColumns"/>
         FROM trade_order o

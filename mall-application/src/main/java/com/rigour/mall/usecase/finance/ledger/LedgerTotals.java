@@ -2,6 +2,9 @@ package com.rigour.mall.usecase.finance.ledger;
 
 import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
+import com.rigour.mall.finance.api.ledger.LedgerGroup;
+import com.rigour.mall.finance.api.ledger.OpenReceivable;
+import java.time.LocalDate;
 import java.math.BigDecimal;
 import java.util.EnumMap;
 
@@ -13,6 +16,27 @@ final class LedgerTotals {
     private long overdue;
     private long pending;
     private final EnumMap<LedgerStatus, Long> counts = new EnumMap<>(LedgerStatus.class);
+
+    void addGroup(LedgerGroup group, boolean receivable) {
+        counts.put(group.status(), group.count());
+        total = total.add(group.amount());
+        paid = paid.add(group.paid());
+        pending += group.pending();
+        if (!receivable && group.status() != LedgerStatus.CLOSED) {
+            outstanding = outstanding.add(group.amount().subtract(group.paid()));
+        }
+    }
+
+    void addCredit(OpenReceivable row, LocalDate today) {
+        outstanding = outstanding.add(row.unpaid());
+        if (row.open() && row.unpaid().signum() > 0 && row.dueDate() != null && row.dueDate().isBefore(today)) {
+            overdue++;
+        }
+    }
+
+    long count(LedgerStatus status) {
+        return status == null ? counts.values().stream().mapToLong(Long::longValue).sum() : counts.getOrDefault(status, 0L);
+    }
 
     void accept(LedgerRow row) {
         total = total.add(row.amount());

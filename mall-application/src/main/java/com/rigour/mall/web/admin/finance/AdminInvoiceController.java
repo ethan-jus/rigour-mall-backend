@@ -18,7 +18,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
@@ -137,11 +136,11 @@ public class AdminInvoiceController {
     }
 
     @PostMapping(value = "/{requestNo}/issue", consumes = "multipart/form-data")
-    @Operation(operationId = "financeInvoiceIssue", summary = "登记已开票和原件")
+    @Operation(operationId = "financeInvoiceIssue", summary = "登记财务线下已开票原件")
     public InvoiceMutation issue(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
                                  @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
                                  @RequestParam long version, @RequestParam(required = false) String invoiceNo,
-                                 @RequestParam(required = false) LocalDate issuedAt) {
+                                 @RequestParam(required = false) String issuedAt) {
         return commands.issue(actor, requestNo, key, file, version, invoiceNo, issuedAt);
     }
 
@@ -149,8 +148,9 @@ public class AdminInvoiceController {
     @Operation(operationId = "financeInvoiceReplace", summary = "换发票原件并保留历史版本")
     public InvoiceMutation replace(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
                                    @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
-                                   @RequestParam long version) {
-        return commands.replace(actor, requestNo, key, file, version);
+                                   @RequestParam long version, @RequestParam(required = false) String invoiceNo,
+                                   @RequestParam(required = false) String issuedAt) {
+        return commands.replace(actor, requestNo, key, file, version, invoiceNo, issuedAt);
     }
 
     @PreAuthorize("hasAuthority('payables.invoice') and hasAuthority('payables')")
@@ -159,7 +159,7 @@ public class AdminInvoiceController {
     public InvoiceMutation supplier(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String payableNo,
                                     @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
                                     @RequestParam long version, @RequestParam(required = false) String invoiceNo,
-                                    @RequestParam(required = false) LocalDate issuedAt) {
+                                    @RequestParam(required = false) String issuedAt) {
         return commands.supplier(actor, payableNo, key, file, version, invoiceNo, issuedAt);
     }
 }

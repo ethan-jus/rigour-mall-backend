@@ -14,17 +14,24 @@ import com.rigour.mall.usecase.finance.InvoiceCommands;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.JsonNode;
 
 /** 容器 MySQL、Redis 和真实管理端 HTTP。外部私桶在本地测试用替身。 */
 class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private static final String BASE = "finance/invoices";
     private static final InvoiceProfile PROFILE = new InvoiceProfile("台球俱乐部", null, null, "VAT_NORMAL", null);
+    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+    private static final String SALES_NUMBER = "0123456789".repeat(10);
+    private static final String SUPPLIER_NUMBER = "26001234567890123456";
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired InvoiceCommands commands;
     @MockitoBean FinanceObjectStorage storage;
@@ -51,26 +58,130 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         send(token, path, "PUT", edit, 200);
         send(token, path, "PUT", edit, 409);
         when(storage.upload(anyString(), anyString(), anyString(), anyLong(), any()))
-                .thenReturn("local/invoice/a.png", "local/invoice/b.png");
+                .thenAnswer(call -> "local/invoice/" + UUID.randomUUID() + ".png");
         when(storage.sign(anyString())).thenAnswer(call -> "https://test.invalid/" + UUID.randomUUID());
         upload(token, path + "/issue", 2);
         assertThat(admin.read(BASE + "?status=PENDING").get("total").asInt()).isZero();
-        assertThat(admin.read(BASE + "?status=ISSUED").at("/items/0/hasFile").asBoolean()).isTrue();
+        var issued = admin.read(BASE + "?status=ISSUED").at("/items/0");
+        assertThat(issued.get("hasFile").asBoolean()).isTrue();
+        assertBlankFace(issued);
+        assertBlankFace(admin.read(path));
+        assertBlankFace(admin.read(path).at("/files/0"));
         assertThat(admin.read(path).at("/files/0/url").asString()).isNotEqualTo(admin.read(path).at("/files/0/url").asString());
-        upload(token, path + "/file", 3);
+        String salesKey = jdbc.queryForObject("SELECT invoice_no FROM finance_invoice_document WHERE request_no=?", String.class, no);
+        assertThat(salesKey).startsWith("FP");
+        LocalDate date = LocalDate.now(BEIJING).minusDays(1);
+        upload(token, path + "/file", 3, SALES_NUMBER + "0", date, 400);
+        upload(token, path + "/file", 3, SALES_NUMBER, date.plusDays(2), 400);
+        upload(token, path + "/file", 3, SALES_NUMBER, date, 200);
+        assertFace(admin.read(path), SALES_NUMBER, date);
         var history = admin.read(path).get("files");
         assertThat(history.size()).isEqualTo(2);
         assertThat(history.get(0).get("current").asBoolean()).isTrue();
         assertThat(history.get(1).get("current").asBoolean()).isFalse();
+        assertFace(history.get(0), SALES_NUMBER, date);
+        assertBlankFace(history.get(1));
         send(token, path + "?version=4", "DELETE", null, 409);
         assertThat(admin.download(BASE + "/export?status=ISSUED").statusCode()).isEqualTo(200);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_invoice_document_order WHERE order_no='DD-INV-QA'",
                 Integer.class)).isOne();
         jdbc.update("INSERT INTO supply_supplier(id,supplier_code,name,tax_rate,invoice_type) VALUES (3791,'SUP-INV','专业台球器材','13%','增值税普通发票')");
         jdbc.update("INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount) VALUES (3792,'AP-INV','SUP-INV',180)");
-        upload(token, BASE + "/supplier/AP-INV", 1);
-        assertThat(admin.read(BASE + "?status=ISSUED&businessType=SUPPLIER_PAYABLE").at("/items/0/payableNo").asString())
-                .isEqualTo("AP-INV");
+        verifySupplierReplacements(admin, token, date, salesKey);
+        verifySalesReplacements(admin, token, path, date, salesKey);
+        verifySupplierInvoiceViews(admin, token, date);
+    }
+
+    /** 首次登记不填票号仍算已开。换件省略参数沿用，显式空值清空。历史原件保留当时票面。 */
+    private void verifySupplierReplacements(Browser admin, String token, LocalDate date, String salesKey) throws Exception {
+        String uploadPath = BASE + "/supplier/AP-INV";
+        String detail = BASE + "/AP-INV";
+        String bill = "finance/payables/AP-INV";
+        upload(token, uploadPath, 1, SALES_NUMBER, date, 409);
+        upload(token, uploadPath, 1);
+        assertBlankFace(admin.read(detail));
+        var account = admin.read(bill).get("account");
+        assertThat(account.path("invoiceStatus").asString()).isEqualTo("ISSUED");
+        assertThat(account.path("invoiceNo").isNull()).isTrue();
+        String internal = jdbc.queryForObject(
+                "SELECT invoice_no FROM finance_supplier_invoice WHERE payable_no='AP-INV'", String.class);
+        assertThat(internal).startsWith("FP").isNotEqualTo(salesKey);
+        upload(token, uploadPath, 2, SALES_NUMBER, date, 409);
+        upload(token, uploadPath, 2, SUPPLIER_NUMBER, date, 200);
+        assertFace(admin.read(detail), SUPPLIER_NUMBER, date);
+        assertThat(admin.read(bill).at("/account/invoiceNo").asString()).isEqualTo(SUPPLIER_NUMBER);
+        upload(token, uploadPath, 3);
+        assertFace(admin.read(detail), SUPPLIER_NUMBER, date);
+        upload(token, uploadPath, 4, "", null, 200);
+        var cleared = admin.read(detail);
+        assertBlankFace(cleared);
+        assertThat(admin.read(bill).at("/account/invoiceNo").isNull()).isTrue();
+        var history = cleared.get("files");
+        assertThat(history.size()).isEqualTo(4);
+        assertBlankFace(history.get(0));
+        assertFace(history.get(1), SUPPLIER_NUMBER, date);
+        assertFace(history.get(2), SUPPLIER_NUMBER, date);
+        assertBlankFace(history.get(3));
+        assertFileLink(internal);
+        assertThat(jdbc.queryForObject("SELECT invoice_no FROM finance_supplier_invoice WHERE payable_no='AP-INV'",
+                String.class)).isEqualTo(internal);
+    }
+
+    private void verifySalesReplacements(Browser admin, String token, String path, LocalDate date, String key) throws Exception {
+        upload(token, path + "/file", 4);
+        assertFace(admin.read(path), SALES_NUMBER, date);
+        upload(token, path + "/file", 5, "", null, 200);
+        var cleared = admin.read(path);
+        assertBlankFace(cleared);
+        var history = cleared.get("files");
+        assertThat(history.size()).isEqualTo(4);
+        assertBlankFace(history.get(0));
+        assertFace(history.get(1), SALES_NUMBER, date);
+        assertFace(history.get(2), SALES_NUMBER, date);
+        assertBlankFace(history.get(3));
+        assertFileLink(key);
+        assertThat(jdbc.queryForObject(
+                "SELECT invoice_no FROM finance_invoice_document_order WHERE order_no='DD-INV-QA'", String.class))
+                .isEqualTo(key);
+    }
+
+    private void assertFileLink(String key) {
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_invoice_file_version WHERE invoice_no=? AND deleted=0",
+                Integer.class, key)).isEqualTo(4);
+    }
+
+    private static void assertBlankFace(JsonNode value) {
+        assertThat(value.path("invoiceNo").isNull()).isTrue();
+        assertThat(value.path("issuedAt").isNull()).isTrue();
+    }
+
+    private static void assertFace(JsonNode value, String number, LocalDate date) {
+        assertThat(value.path("invoiceNo").asString()).isEqualTo(number);
+        assertThat(Instant.parse(value.path("issuedAt").asString()).atZone(BEIJING).toLocalDate()).isEqualTo(date);
+    }
+
+    /** 旧进项票和新票共用同一展示口径。同号但供应商不符时，两个入口均不得带出别家的票。 */
+    private void verifySupplierInvoiceViews(Browser admin, String token, LocalDate date) throws Exception {
+        String invoices = BASE + "?status=ISSUED&businessType=SUPPLIER_PAYABLE&keyword=AP-INV";
+        String payables = "finance/payables?keyword=AP-INV";
+        assertBlankFace(admin.read(invoices).at("/items/0"));
+        String correctedNumber = "26009876543210123456";
+        upload(token, BASE + "/supplier/AP-INV", 5, correctedNumber, date, 200);
+        for (String state : List.of("ISSUED", "UPLOADED", "VERIFIED")) {
+            jdbc.update("UPDATE finance_supplier_invoice SET status=? WHERE payable_no='AP-INV'", state);
+            var invoice = admin.read(invoices).at("/items/0");
+            var bill = admin.read(payables).at("/items/0");
+            assertThat(invoice.path("payableNo").asString()).isEqualTo("AP-INV");
+            assertThat(invoice.path("status").asString()).isEqualTo("ISSUED");
+            assertThat(bill.path("invoiceStatus").asString()).isEqualTo("ISSUED");
+            assertFace(invoice, correctedNumber, date);
+            assertThat(bill.path("invoiceNo").asString()).isEqualTo(correctedNumber);
+        }
+        jdbc.update("UPDATE finance_supplier_invoice SET supplier_code='SUP-OTHER' WHERE payable_no='AP-INV'");
+        assertThat(admin.read(invoices).path("total").asInt()).isZero();
+        assertThat(admin.get(BASE + "/AP-INV").statusCode()).isEqualTo(404);
+        assertThat(admin.read(payables).at("/items/0/invoiceStatus").asString()).isEqualTo("PENDING");
+        assertThat(admin.read("finance/payables/AP-INV").at("/account/invoiceNo").isNull()).isTrue();
     }
 
     private String apply(String key) {
@@ -87,14 +198,20 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void upload(String token, String path, int version) throws Exception {
+        upload(token, path, version, null, null, 200);
+    }
+
+    /** null 票号表示只换原件而省略两个参数。空字符串表示用户主动清空两个票面字段。 */
+    private void upload(String token, String path, int version, String number, LocalDate date, int status) throws Exception {
         var png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA5kAAAAASUVORK5CYII=");
-        var req = HttpRequest.newBuilder(uri(path + "?version=" + version)).header("Authorization", "Bearer " + token)
+        String parameters = number == null ? "" : "&invoiceNo=" + number + "&issuedAt=" + (date == null ? "" : date);
+        var req = HttpRequest.newBuilder(uri(path + "?version=" + version + parameters)).header("Authorization", "Bearer " + token)
                 .header("Idempotency-Key", UUID.randomUUID().toString()).header("Content-Type", "multipart/form-data; boundary=invoice")
                 .POST(HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(
                         "--invoice\r\nContent-Disposition: form-data; name=\"file\"; filename=\"invoice.png\"\r\nContent-Type: image/png\r\n\r\n"),
                         HttpRequest.BodyPublishers.ofByteArray(png), HttpRequest.BodyPublishers.ofString("\r\n--invoice--\r\n"))).build();
         var result = http.send(req, HttpResponse.BodyHandlers.ofString());
-        assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
+        assertThat(result.statusCode()).as(path + " " + result.body()).isEqualTo(status);
     }
 
     private void seed() {

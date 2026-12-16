@@ -5,6 +5,9 @@ import java.util.List;
 
 /** 所属领域向订单查询开放的只读数据。 */
 public interface TradeOrderReads {
+    /** 从授权应收单关联的非空订单号中筛出账期订单，不加载地址和价格快照。 */
+    List<String> creditOrders(List<String> orderNos);
+
     /** 按授权范围内的非空订单号批量查询，使用下单时间和主键稳定倒序。 */
     List<OrderHead> heads(List<String> orderNos);
 

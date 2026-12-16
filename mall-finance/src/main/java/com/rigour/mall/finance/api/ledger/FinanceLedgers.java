@@ -5,6 +5,15 @@ import java.util.Map;
 
 /** 账款台账。调用者须先检查业务权限，所有锁定读取与写入须在同一事务中完成。 */
 public interface FinanceLedgers {
+    /** 默认列表按状态汇总，收款与付款分开核算。 */
+    List<LedgerGroup> groups(boolean receivable);
+
+    /** 只读取当前页，空状态表示全部。 */
+    List<LedgerBalance> page(boolean receivable, LedgerStatus status, long offset, int size);
+
+    /** 按主键倒序分批读取未关闭且有余额的应收。 */
+    List<OpenReceivable> outstanding(Long before, int size);
+
     /** 按应收编号读取有效账款，不存在返回空。 */
     LedgerBalance receivable(String receivableNo, boolean lock);
 

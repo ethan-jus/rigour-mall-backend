@@ -47,7 +47,7 @@ class LedgerPolicyTest {
 
     private static LedgerBalance open(String club) {
         return new LedgerBalance(1L, "AR", "DD", club, null, null, AMOUNT, BigDecimal.ZERO, null,
-                LedgerStatus.OPEN, 1L, null, null, null);
+                LedgerStatus.OPEN, 1L, null, null, null, null, null);
     }
 
     private static LedgerTransaction transaction(BigDecimal amount, int version) {

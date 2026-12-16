@@ -10,6 +10,8 @@ import java.time.Instant;
  * @param fileName 文件名。
  * @param url 限时预览地址。
  * @param uploadedAt 上传时间。
+ * @param invoiceNo 该版原件票面号码，未登记为空。
+ * @param issuedAt 该版开具日期，未登记为空。
  * @param current 当前原件。
  */
 public record InvoiceFileView(
@@ -17,4 +19,6 @@ public record InvoiceFileView(
         @Schema(description = "文件名。") String fileName,
         @Schema(description = "限时预览地址。") String url,
         @Schema(description = "上传时间。") Instant uploadedAt,
+        @Schema(description = "该版原件票面号码，未登记为空。") String invoiceNo,
+        @Schema(description = "该版开具日期，未登记为空。") Instant issuedAt,
         @Schema(description = "当前原件。") boolean current) {}

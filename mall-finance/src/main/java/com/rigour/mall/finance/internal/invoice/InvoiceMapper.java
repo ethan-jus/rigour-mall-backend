@@ -30,6 +30,7 @@ interface InvoiceMapper extends BaseMapper<InvoiceRequestRow> {
     int touchPayable(@Param("no") String no, @Param("version") long version, @Param("actor") long actor);
     int supplier(@Param("no") String no, @Param("id") long id, @Param("p") InvoiceProfile profile,
                  @Param("s") InvoiceSource source, @Param("actor") long actor);
+    int documentDate(@Param("s") InvoiceSource source, @Param("actor") long actor);
     int supplierFile(@Param("no") String no, @Param("s") InvoiceSource source, @Param("actor") long actor);
     int retire(@Param("no") String no, @Param("actor") long actor);
     boolean existsNumber(@Param("no") String no);

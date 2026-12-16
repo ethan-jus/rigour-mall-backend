@@ -20,7 +20,9 @@ import java.time.LocalDateTime;
  * @param version 账款乐观锁版本。
  * @param confirmedAt 最近核销或付款登记时间，UTC。
  * @param lastPaymentNo 最近一次真实供应商付款单号，仅用于补传。
- * @param invoiceNo 当前有效供应商发票号码。
+ * @param invoiceNo 进项票内部唯一编号，用于判断是否已登记。
+ * @param printedNo 当前有效供应商票面号码，未登记为空。
+ * @param invoiceIssuedAt 进项票登记的开具时间（UTC），未登记为空。
  */
 public record LedgerBalance(
         long id,
@@ -36,4 +38,6 @@ public record LedgerBalance(
         long version,
         LocalDateTime confirmedAt,
         String lastPaymentNo,
-        String invoiceNo) {}
+        String invoiceNo,
+        String printedNo,
+        LocalDateTime invoiceIssuedAt) {}

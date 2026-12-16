@@ -1,9 +1,12 @@
 package com.rigour.mall.finance.internal.ledger;
 
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
+import com.rigour.mall.finance.api.ledger.LedgerGroup;
+import com.rigour.mall.finance.api.ledger.OpenReceivable;
 import com.rigour.mall.finance.api.ledger.LedgerHistoryLine;
 import com.rigour.mall.finance.api.ledger.LedgerPosting;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
+import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -11,11 +14,17 @@ import org.apache.ibatis.annotations.Param;
 /** 账款读模型及带状态和版本条件的核销操作。 */
 @Mapper
 interface LedgerMapper {
+    List<LedgerGroup> groups(@Param("receivable") boolean receivable);
+
+    List<OpenReceivable> outstanding(@Param("before") Long before, @Param("limit") int limit);
+
     List<LedgerBalance> receivables(@Param("numbers") List<String> numbers, @Param("orderNo") String orderNo,
-                                    @Param("before") Long before, @Param("limit") int limit, @Param("lock") boolean lock);
+                                    @Param("before") Long before, @Param("limit") int limit, @Param("lock") boolean lock,
+                                    @Param("status") LedgerStatus status, @Param("offset") long offset);
 
     List<LedgerBalance> payables(@Param("number") String number, @Param("before") Long before,
-                                 @Param("limit") int limit, @Param("lock") boolean lock);
+                                 @Param("limit") int limit, @Param("lock") boolean lock,
+                                 @Param("status") LedgerStatus status, @Param("offset") long offset);
 
     List<LedgerBalance> confirmedOrders(@Param("orderNos") List<String> orderNos);
 

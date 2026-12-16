@@ -21,7 +21,8 @@ import java.time.LocalDate;
  * @param invoiceType 进项开票类型编码。
  * @param invoiceStatus 供应商当前发票状态。
  * @param invoiceRequestNo 进项发票关联业务号，即应付编号。
- * @param invoiceNo 已开进项票号码。
+ * @param invoiceNo 进项票面号码，未登记为空。
+ * @param invoiceIssuedAt 进项票面开具时间，未登记为空。
  * @param canSupplement 当前员工是否可在结清后补传图片。
  * @param amount 合同或采购单对应的应收净额或应付总额，元。
  * @param paidAmount 累计核销金额或已付金额，元。
@@ -44,7 +45,8 @@ public record PayableRow(
         @Schema(description = "进项开票类型编码。") String invoiceType,
         @Schema(description = "供应商当前发票状态。") InvoiceStatus invoiceStatus,
         @Schema(description = "进项发票关联业务号，即应付编号。") String invoiceRequestNo,
-        @Schema(description = "已开进项票号码。") String invoiceNo,
+        @Schema(description = "进项票面号码，未登记为空。") String invoiceNo,
+        @Schema(description = "进项票面开具时间，未登记为空。") Instant invoiceIssuedAt,
         @Schema(description = "当前员工是否可在结清后补传图片。") boolean canSupplement,
         @Schema(description = "合同或采购单对应的应收净额或应付总额，元。") BigDecimal amount,
         @Schema(description = "累计核销金额或已付金额，元。") BigDecimal paidAmount,

@@ -7,6 +7,8 @@ import java.time.LocalDateTime;
  *
  * @param versionNo 文件版本号。
  * @param fileName 文件名。
+ * @param printedNo 该版票面号码，未登记为空。
+ * @param issuedAt 该版开具时间（UTC），未登记为空。
  * @param fileRef 私桶文件引用。
  * @param uploadedAt 上传时间（UTC）。
  * @param current 是否当前原件。
@@ -14,6 +16,8 @@ import java.time.LocalDateTime;
 public record InvoiceAttachment(
         int versionNo,
         String fileName,
+        String printedNo,
+        LocalDateTime issuedAt,
         String fileRef,
         LocalDateTime uploadedAt,
         boolean current) {}

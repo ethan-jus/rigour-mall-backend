@@ -103,6 +103,7 @@ public class DatabaseInvoices implements FinanceInvoices {
         if (!source.invoiceNo().equals(row.invoiceNo())) throw stale();
         if (row.payableNo() == null) {
             changed(mapper.updateRequest(row, null, actor, "ISSUED"));
+            changed(mapper.documentDate(source, actor));
             event(row.requestNo(), actor, "ISSUE", "更换原件并保留历史版本");
         } else {
             changed(mapper.touchPayable(row.payableNo(), row.version(), actor));
@@ -133,7 +134,7 @@ public class DatabaseInvoices implements FinanceInvoices {
         int next = previous.isEmpty() ? 1 : previous.getFirst().versionNo() + 1;
         if (!previous.isEmpty()) changed(mapper.retire(source.invoiceNo(), actor));
         changed(files.insert(new InvoiceFileRow(ids.nextId(), source.invoiceNo(), next, source.fileName(),
-                source.fileRef(), 1, actor, actor)));
+                source.printedNo(), source.issuedAt(), source.fileRef(), 1, actor, actor)));
     }
 
     private void event(String no, long actor, String type, String note) {

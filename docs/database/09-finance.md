@@ -5,7 +5,7 @@
 - 由 `V202612161110`、`V202612161120` 迁移收付流水唯一键、补传时间、税率与供应商票据快照。当前设计按一张应付单登记一份进项票，重传保留原件版本。
 - 订单应收以 `order_no` 关联主单，收款核销以 `receivable_no`、`receipt_no` 分摊，按未冲销的实际核销总额判断结清。财务付款登记以 `payable_no` 关联供应商应付单，凭证按 `payment_no` 关联。
 - 销项申请按 `request_no` 分摊订单并占用可开余额。发票原件由进销项共用，按 `invoice_no` 与 `version_no` 唯一，替换只更换当前版本。未申请从缺少有效票据及申请推导。撤销申请保留原分摊行与经办事件。
-- 单笔收款与付款流水分别唯一。开票登记先检查进销项票号，首版原件唯一键处理并发竞争。涉及银行流水、原件、收件资料的日志不得包含敏感正文或签名链接。
+- 单笔收款与付款流水分别唯一。财务线下开票。V202612161150 分开内部编号与选填票面号，进销项共用当前版本票面号码唯一索引。原件版本按内部编号唯一标记当前版。涉及银行流水、原件、收件资料的日志不得包含敏感正文或签名链接。
 
 
 基于 1207 后台原型（`receivable-vouchers.js`、`supplier-invoices.js`、`invoice-uploads.js`）与小程序原型（`order-invoice.js`）重构，**重点纠偏 12月11日旧 HTML 完全缺失「供应商应付账款、供应商付款凭证与进项发票」的严重遗漏**。
@@ -208,10 +208,14 @@ erDiagram
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(32) payable_no "应付单号，逻辑关联 finance_supplier_payable.payable_no"
         varchar(64) supplier_code "供应商编码，逻辑关联 supply_supplier.supplier_code"
-        varchar(64) invoice_no UK "进项发票号码"
+        varchar(64) invoice_no UK "进项发票内部唯一编号"
         decimal invoice_amount "DECIMAL(18,2)，发票金额"
         json file_ref "供应商发票文件引用，file_key 为私桶对象键，url 固定为空串，读取时按权限签发"
-        varchar(32) status "状态(UPLOADED/VERIFIED)"
+        varchar(32) status "已上传 UPLOADED、已核实 VERIFIED、已登记 ISSUED"
+        datetime(6) issued_at "供应商票据开具时间（UTC），可空"
+        varchar(128) title "供应商名称快照，可空"
+        varchar(24) invoice_type "票种，可空"
+        varchar(32) tax_rate "税率快照，可空"
         datetime(6) uploaded_at "上传时间(UTC)"
         bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
         datetime(6) created_at "创建时间(UTC)"
@@ -227,6 +231,7 @@ erDiagram
         varchar(32) user_no "用户编号，逻辑关联 identity_user.user_no"
         varchar(64) club_code "俱乐部编码，逻辑关联 customer_club.club_code，可空"
         varchar(24) invoice_type "票种(VAT_NORMAL普票/VAT_SPECIAL专票)"
+        varchar(32) tax_rate "开票税率，按申请记录，可空"
         varchar(128) title "发票抬头"
         varchar(64) tax_no "纳税人识别号，可空"
         varchar(128) receive_email "电子票接收邮箱，可空"
@@ -257,11 +262,11 @@ erDiagram
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(32) request_no "开票申请单号，逻辑关联 finance_invoice_request.request_no"
         varchar(16) doc_type "票据方向(BLUE蓝字/RED红字冲销)"
-        varchar(64) invoice_no UK "正式发票号码"
+        varchar(64) invoice_no UK "发票内部唯一编号"
         decimal amount "DECIMAL(18,2)，票面含税金额"
-        varchar(64) red_for_invoice_no "被红冲的蓝字发票号，逻辑关联 finance_invoice_document.invoice_no，可空"
+        varchar(64) red_for_invoice_no "被红冲的蓝字发票内部编号，逻辑关联 finance_invoice_document.invoice_no，可空"
         varchar(32) status "状态(ISSUED/RED_REVERSED)"
-        datetime(6) issued_at "开票时间(UTC)"
+        datetime(6) issued_at "财务登记的开票日期，转 UTC，可空"
         bigint version "BIGINT UNSIGNED，乐观锁版本号"
         bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
         bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
@@ -272,7 +277,7 @@ erDiagram
 
     finance_invoice_document_order {
         bigint id PK "BIGINT UNSIGNED，主键ID"
-        varchar(64) invoice_no "发票号码，逻辑关联 finance_invoice_document.invoice_no"
+        varchar(64) invoice_no "发票内部编号，逻辑关联 finance_invoice_document.invoice_no"
         varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
         decimal allocated_amount "DECIMAL(18,2)，分摊到本单的开票额"
         datetime(6) created_at "创建时间(UTC)"
@@ -285,7 +290,9 @@ erDiagram
 
     finance_invoice_file_version {
         bigint id PK "BIGINT UNSIGNED，主键ID"
-        varchar(64) invoice_no "发票号码，逻辑关联 finance_invoice_document.invoice_no"
+        varchar(64) invoice_no "发票内部编号，关联销项票据或供应商进项票"
+        varchar(100) printed_no "本版票面号码，可空"
+        datetime(6) issued_at "本版开具时间（UTC），可空"
         int version_no "文件版本号"
         varchar(200) file_name "原始文件名"
         json file_ref "开票文件版本引用，file_key 为私桶对象键，url 固定为空串，读取时按权限签发"

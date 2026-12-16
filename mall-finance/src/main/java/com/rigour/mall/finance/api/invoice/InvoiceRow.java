@@ -20,6 +20,7 @@ import java.time.LocalDateTime;
  * @param taxRate 税率字典编码。
  * @param status 有效开票状态。
  * @param invoiceNo 发票编号。
+ * @param printedNo 线下票面号码，未登记为空。
  * @param issuedAt 票据开具时间（UTC）。
  * @param version 操作版本。
  * @param hasFile 是否有可用原件。
@@ -38,6 +39,7 @@ public record InvoiceRow(
         String taxRate,
         InvoiceStatus status,
         String invoiceNo,
+        String printedNo,
         LocalDateTime issuedAt,
         long version,
         boolean hasFile) {}

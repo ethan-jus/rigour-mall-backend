@@ -7,6 +7,7 @@ import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerHistoryLine;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
+import com.rigour.mall.finance.api.ledger.OpenReceivable;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.OrderBuyerIdentity;
 import com.rigour.mall.identity.api.OrderIdentityReads;
@@ -25,6 +26,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -100,6 +102,18 @@ public class LedgerQueries {
                 actor.access().id(), menu, filter.status(), keyword.length(), filter.page(), filter.size(), sink != null);
         var totals = new LedgerTotals();
         long offset = ((long) filter.page() - 1) * filter.size();
+        // 默认查询和状态页签在库内分页，只有涉及跨模块字段的筛选和导出才遍历明细。
+        if (sink == null && keyword.isEmpty() && (filter.payMode() == null || filter.payMode().isBlank())
+                && (filter.settlementMode() == null || filter.settlementMode().isBlank())) {
+            boolean receivable = "receivables".equals(menu);
+            finance.groups(receivable).forEach(group -> totals.addGroup(group, receivable));
+            if (receivable) addOutstandingCredit(totals);
+            long count = totals.count(filter.status());
+            List<T> items = offset >= count ? List.of()
+                    : project.apply(finance.page(receivable, filter.status(), offset, filter.size()));
+            LOG.info("账款分页结果，菜单={}，匹配笔数={}，当前页笔数={}", menu, count, items.size());
+            return new LedgerPage<>(items, count, filter.page(), filter.size(), totals.summary());
+        }
         var page = new ArrayList<T>(filter.size());
         long total = 0;
         Long before = null;
@@ -130,6 +144,22 @@ public class LedgerQueries {
         }
         LOG.info("账款查询结果，菜单={}，匹配笔数={}，当前页笔数={}，导出={}", menu, total, page.size(), sink != null);
         return new LedgerPage<>(page, total, filter.page(), filter.size(), totals.summary());
+    }
+
+    private void addOutstandingCredit(LedgerTotals totals) {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        Long before = null;
+        while (true) {
+            var batch = finance.outstanding(before, BATCH);
+            if (batch.isEmpty()) return;
+            var numbers = batch.stream().map(OpenReceivable::orderNo).toList();
+            var credit = new HashSet<>(trade.creditOrders(numbers));
+            for (var row : batch) {
+                if (credit.contains(row.orderNo())) totals.addCredit(row, today);
+            }
+            if (batch.size() < BATCH) return;
+            before = batch.getLast().id();
+        }
     }
 
     private static boolean matches(LedgerRow row, LedgerFilter filter, String keyword) {
@@ -199,7 +229,8 @@ public class LedgerQueries {
             return new PayableRow(row.accountNo(), row.purchaseNo(), row.supplierCode(), supplier == null ? null : supplier.name(),
                     supplier == null ? null : supplier.shortName(), names, supplier == null ? null : supplier.settlementMode(),
                     supplier == null ? null : supplier.taxRate(), supplier == null ? null : supplier.invoiceType(),
-                    row.invoiceNo() == null ? InvoiceStatus.PENDING : InvoiceStatus.ISSUED, row.accountNo(), row.invoiceNo(),
+                    row.invoiceNo() == null ? InvoiceStatus.PENDING : InvoiceStatus.ISSUED, row.accountNo(),
+                    row.printedNo(), utc(row.invoiceIssuedAt()),
                     LedgerPolicy.granted(actor, "payables.supplement") && LedgerPolicy.supplementable(row),
                     row.amount(), row.paidAmount(), LedgerPolicy.unpaid(row), row.dueDate(), row.status(), utc(row.confirmedAt()),
                     row.version(), LedgerPolicy.granted(actor, "payables.confirm") && LedgerPolicy.open(row));

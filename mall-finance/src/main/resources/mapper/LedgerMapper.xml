@@ -31,7 +31,7 @@
                (SELECT MAX(a.allocated_at) FROM finance_receipt_allocation a
                 JOIN finance_receipt c ON c.receipt_no = a.receipt_no
                 WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>) AS confirmed_at,
-               NULL AS last_payment_no, NULL AS invoice_no
+               NULL AS last_payment_no, NULL AS invoice_no, NULL AS printed_no, NULL AS invoice_issued_at
         FROM finance_receivable r
     </sql>
 
@@ -43,6 +43,34 @@
         ORDER BY r.id DESC FOR UPDATE
     </select>
 
+    <sql id="validSupplierInvoice">
+        i.payable_no = p.payable_no AND i.supplier_code = p.supplier_code
+        AND i.deleted = 0 AND i.status IN ('ISSUED', 'UPLOADED', 'VERIFIED')
+    </sql>
+    <select id="groups" resultType="com.rigour.mall.finance.api.ledger.LedgerGroup">
+        <choose>
+            <when test="receivable">
+                SELECT status, COUNT(*) AS count, SUM(receivable_amount - adjusted_amount) AS amount,
+                       SUM(received_amount) AS paid, 0 AS pending
+                FROM finance_receivable WHERE deleted = 0 GROUP BY status
+            </when>
+            <otherwise>
+                SELECT p.status, COUNT(*) AS count, SUM(p.payable_amount) AS amount, SUM(p.paid_amount) AS paid,
+                       SUM(NOT EXISTS (SELECT 1 FROM finance_supplier_invoice i
+                                       WHERE <include refid="validSupplierInvoice"/>)) AS pending
+                FROM finance_supplier_payable p WHERE p.deleted = 0 GROUP BY p.status
+            </otherwise>
+        </choose>
+    </select>
+    <select id="outstanding" resultType="com.rigour.mall.finance.api.ledger.OpenReceivable">
+        SELECT id, order_no, receivable_amount - adjusted_amount - received_amount AS unpaid, due_date,
+               status IN ('OPEN','PARTIAL_PAID') AND received_amount >= 0 AS open
+        FROM finance_receivable WHERE deleted = 0 AND status != 'CLOSED'
+          AND receivable_amount - adjusted_amount != received_amount
+        <if test="before != null">AND id &lt; #{before}</if>
+        ORDER BY id DESC LIMIT #{limit}
+    </select>
+
     <select id="receivables" resultType="com.rigour.mall.finance.api.ledger.LedgerBalance">
         <include refid="receivableColumns"/>
         WHERE r.deleted = 0
@@ -52,7 +80,8 @@
         </if>
         <if test="orderNo != null">AND r.order_no = #{orderNo}</if>
         <if test="before != null">AND r.id &lt; #{before}</if>
-        ORDER BY r.id DESC LIMIT #{limit}
+        <if test="status != null">AND r.status = #{status}</if>
+        ORDER BY r.id DESC LIMIT #{limit} OFFSET #{offset}
         <if test="lock">FOR UPDATE</if>
     </select>
 
@@ -60,10 +89,15 @@
         SELECT p.id, p.payable_no AS account_no, NULL AS order_no, NULL AS club_code, p.supplier_code,
                p.purchase_receipt_no AS purchase_no, p.payable_amount AS amount, p.paid_amount, p.due_date,
                p.status, p.version, t.paid_at AS confirmed_at, t.payment_no AS last_payment_no,
-               (SELECT i.invoice_no FROM finance_supplier_invoice i
-                WHERE i.payable_no = p.payable_no AND i.supplier_code = p.supplier_code
-                  AND i.deleted = 0 AND i.status = 'ISSUED' ORDER BY i.uploaded_at DESC, i.id DESC LIMIT 1) AS invoice_no
+               inv.invoice_no, v.printed_no, inv.issued_at AS invoice_issued_at
         FROM finance_supplier_payable p
+        LEFT JOIN finance_supplier_invoice inv ON inv.id = (
+            SELECT i.id FROM finance_supplier_invoice i
+            WHERE <include refid="validSupplierInvoice"/>
+            ORDER BY i.uploaded_at DESC, i.id DESC LIMIT 1
+        )
+        LEFT JOIN finance_invoice_file_version v
+            ON v.invoice_no = inv.invoice_no AND v.deleted = 0 AND v.is_current = 1
         LEFT JOIN finance_supplier_payment t ON t.id = (
             SELECT s.id FROM finance_supplier_payment s
             WHERE s.payable_no = p.payable_no AND s.supplier_code = p.supplier_code AND s.deleted = 0
@@ -72,7 +106,8 @@
         WHERE p.deleted = 0
         <if test="number != null">AND p.payable_no = #{number}</if>
         <if test="before != null">AND p.id &lt; #{before}</if>
-        ORDER BY p.id DESC LIMIT #{limit}
+        <if test="status != null">AND p.status = #{status}</if>
+        ORDER BY p.id DESC LIMIT #{limit} OFFSET #{offset}
         <if test="lock">FOR UPDATE OF p</if>
     </select>
 

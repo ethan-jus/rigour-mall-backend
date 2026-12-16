@@ -2,6 +2,8 @@ package com.rigour.mall.finance.internal.ledger;
 
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
+import com.rigour.mall.finance.api.ledger.LedgerGroup;
+import com.rigour.mall.finance.api.ledger.OpenReceivable;
 import com.rigour.mall.finance.api.ledger.LedgerHistoryLine;
 import com.rigour.mall.finance.api.ledger.LedgerPosting;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
@@ -39,18 +41,34 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     }
 
     @Override
+    public List<LedgerGroup> groups(boolean receivable) {
+        return ledger.groups(receivable);
+    }
+
+    @Override
+    public List<LedgerBalance> page(boolean receivable, LedgerStatus status, long offset, int size) {
+        return receivable ? ledger.receivables(null, null, null, size, false, status, offset)
+                : ledger.payables(null, null, size, false, status, offset);
+    }
+
+    @Override
+    public List<OpenReceivable> outstanding(Long before, int size) {
+        return ledger.outstanding(before, size);
+    }
+
+    @Override
     public LedgerBalance receivable(String no, boolean lock) {
-        return ledger.receivables(List.of(no), null, null, 1, lock).stream().findFirst().orElse(null);
+        return ledger.receivables(List.of(no), null, null, 1, lock, null, 0).stream().findFirst().orElse(null);
     }
 
     @Override
     public LedgerBalance receivableByOrder(String no, boolean lock) {
-        return no == null ? null : ledger.receivables(null, no, null, 1, lock).stream().findFirst().orElse(null);
+        return no == null ? null : ledger.receivables(null, no, null, 1, lock, null, 0).stream().findFirst().orElse(null);
     }
 
     @Override
     public LedgerBalance payable(String no, boolean lock) {
-        return no == null ? null : ledger.payables(no, null, 1, lock).stream().findFirst().orElse(null);
+        return no == null ? null : ledger.payables(no, null, 1, lock, null, 0).stream().findFirst().orElse(null);
     }
 
     @Override
@@ -66,7 +84,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public List<LedgerBalance> lockReceivables(List<String> numbers) {
-        return numbers.isEmpty() ? List.of() : ledger.receivables(numbers, null, null, numbers.size(), true);
+        return numbers.isEmpty() ? List.of() : ledger.receivables(numbers, null, null, numbers.size(), true, null, 0);
     }
 
     @Override
@@ -78,12 +96,12 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     @Override
     public List<LedgerBalance> receivables(Long before, int limit) {
-        return ledger.receivables(null, null, before, limit, false);
+        return ledger.receivables(null, null, before, limit, false, null, 0);
     }
 
     @Override
     public List<LedgerBalance> payables(Long before, int limit) {
-        return ledger.payables(null, before, limit, false);
+        return ledger.payables(null, before, limit, false, null, 0);
     }
 
     @Override

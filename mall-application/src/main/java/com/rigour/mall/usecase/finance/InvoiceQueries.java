@@ -137,11 +137,12 @@ public class InvoiceQueries {
                     .filter(code -> InvoicePolicy.allowed(actor, code)).toList();
             var history = detail && actions.contains("invoiceDone.preview") ? invoices.files(r.invoiceNo()).stream()
                     .map(f -> new InvoiceFileView(f.versionNo(), f.fileName(), files.url(f.fileRef()),
-                            f.uploadedAt().toInstant(ZoneOffset.UTC), f.current())).toList() : List.<InvoiceFileView>of();
+                            f.uploadedAt().toInstant(ZoneOffset.UTC), f.printedNo(),
+                            f.issuedAt() == null ? null : f.issuedAt().toInstant(ZoneOffset.UTC), f.current())).toList() : List.<InvoiceFileView>of();
             result.add(new InvoiceView(r.requestNo(), r.createdAt().toInstant(ZoneOffset.UTC), r.businessType(),
                     r.payableNo() == null ? names.getOrDefault(r.applicant(), r.applicant()) : r.applicant(),
                     r.payableNo(), r.title(), r.taxNo(), r.receiveEmail(), r.totalAmount(), r.invoiceType(), r.taxRate(),
-                    r.status(), r.invoiceNo(), r.issuedAt() == null ? null : r.issuedAt().toInstant(ZoneOffset.UTC),
+                    r.status(), r.printedNo(), r.issuedAt() == null ? null : r.issuedAt().toInstant(ZoneOffset.UTC),
                     r.version(), r.hasFile(), byRequest.getOrDefault(r.requestNo(), List.of()), actions, history));
         }
         return result;

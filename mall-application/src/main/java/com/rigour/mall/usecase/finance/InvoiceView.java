@@ -21,7 +21,7 @@ import java.util.List;
  * @param invoiceType 票种字典编码。
  * @param taxRate 税率字典编码。
  * @param status 有效开票状态。
- * @param invoiceNo 发票编号。
+ * @param invoiceNo 线下票面号码，未登记为空。
  * @param issuedAt 票据开具时间（UTC）。
  * @param version 操作版本。
  * @param hasFile 是否有可用原件。
@@ -42,7 +42,7 @@ public record InvoiceView(
         @Schema(description = "票种字典编码。") String invoiceType,
         @Schema(description = "税率字典编码。") String taxRate,
         @Schema(description = "有效开票状态。") InvoiceStatus status,
-        @Schema(description = "发票编号。") String invoiceNo,
+        @Schema(description = "线下票面号码，未登记为空。") String invoiceNo,
         @Schema(description = "票据开具时间（UTC）。") Instant issuedAt,
         @Schema(description = "操作版本。") long version,
         @Schema(description = "是否有可用原件。") boolean hasFile,

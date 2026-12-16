@@ -66,6 +66,12 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(accounts.get("total").asInt()).isEqualTo(2);
         assertThat(accounts.at("/summary/unpaidAmount").asDouble()).isEqualTo(180);
         assertThat(accounts.at("/summary/openCount").asInt()).isEqualTo(2);
+        var first = admin.read(AR + "?size=1");
+        var second = admin.read(AR + "?size=1&page=2&status=OPEN");
+        assertThat(first.get("summary")).isEqualTo(accounts.get("summary"));
+        assertThat(second.get("summary")).isEqualTo(first.get("summary"));
+        assertThat(second.at("/items/0/receivableNo")).isNotEqualTo(first.at("/items/0/receivableNo"));
+        assertThat(admin.read(AR + "?page=3&size=1").path("items").isEmpty()).isTrue();
         assertThat(admin.read(AR + "/AR-CASH").at("/account/canConfirm").asBoolean()).isFalse();
         post(token, AR + "/AR-CASH/confirm", "no-channel", confirmation(1, "WX-QA-001", 180), 409);
         jdbc.update("""
@@ -112,6 +118,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         var account = AP + "/AP-QA";
         var confirm = account + "/confirm";
         assertThat(admin.read(AP + "?keyword=AP-QA").at("/items/0/supplierName").asString()).isEqualTo("洛阳台球器材厂");
+        assertThat(admin.read(AP).get("summary")).isEqualTo(admin.read(AP + "?keyword=AP-QA").get("summary"));
         post(token, confirm, "too-much", confirmation(1, "BK-PAY-001", 181), 400);
         var image = upload(token, account);
         post(token, confirm, "bad-image", Map.of("version", 1, "transactionNo", "BK-PAY-001",

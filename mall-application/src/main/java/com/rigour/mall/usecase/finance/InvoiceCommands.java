@@ -123,33 +123,40 @@ public class InvoiceCommands {
     }
 
     public InvoiceMutation issue(Actor actor, String no, String key, MultipartFile file, long version,
-                                 String number, LocalDate date) {
+                                 String number, String dateText) {
         InvoicePolicy.require(actor, "invoicePending.issue");
-        return upload(actor, no, key, "INV_ISSUE", file, version, number, date);
+        return upload(actor, no, key, "INV_ISSUE", file, version, number, dateText);
     }
 
     public InvoiceMutation supplier(Actor actor, String no, String key, MultipartFile file, long version,
-                                    String number, LocalDate date) {
+                                    String number, String dateText) {
         InvoicePolicy.require(actor, "payables.invoice");
-        return upload(actor, no, key, "INV_SUPPLIER", file, version, number, date);
+        return upload(actor, no, key, "INV_SUPPLIER", file, version, number, dateText);
     }
 
-    public InvoiceMutation replace(Actor actor, String no, String key, MultipartFile file, long version) {
+    public InvoiceMutation replace(Actor actor, String no, String key, MultipartFile file, long version,
+                                   String number, String dateText) {
         InvoicePolicy.require(actor, "invoiceDone.replace");
-        return upload(actor, no, key, "INV_REPLACE", file, version, null, null);
+        return upload(actor, no, key, "INV_REPLACE", file, version, number, dateText);
     }
 
     private InvoiceMutation upload(Actor actor, String no, String key, String action, MultipartFile file,
-                                   long version, String number, LocalDate date) {
+                                   long version, String number, String dateText) {
         var type = "INV_SUPPLIER".equals(action) ? UploadType.validate(file, false) : UploadType.invoice(file);
-        String invoiceNo = InvoicePolicy.clean(number, 64);
+        String invoiceNo = InvoicePolicy.clean(number, 100);
+        LocalDate date;
+        try {
+            date = dateText == null || dateText.isBlank() ? null : LocalDate.parse(dateText);
+        } catch (java.time.format.DateTimeParseException ex) {
+            throw BizException.badRequest("开票日期应为有效的年-月-日");
+        }
         if (!type.displayName(file).toLowerCase(java.util.Locale.ROOT).endsWith("." + type.extension())
                 && !(type == UploadType.JPEG && type.displayName(file).toLowerCase(java.util.Locale.ROOT).endsWith(".jpeg"))) {
             throw BizException.badRequest("文件扩展名和实际内容不符");
         }
-        if (invoiceNo != null && !invoiceNo.matches("[A-Za-z0-9-]{1,64}")) throw BizException.badRequest("发票号码格式错误");
         if (date != null && date.isAfter(LocalDate.now(ZONE))) throw BizException.badRequest("开票日期不能晚于今天");
-        var input = new InvoiceUpload(invoiceNo, date, type.displayName(file), hash(file), version);
+        var input = new InvoiceUpload(invoiceNo, date, number != null, dateText != null,
+                type.displayName(file), hash(file), version);
         String ref = files.upload("invoice", file);
         var saved = new AtomicBoolean();
         try {
@@ -171,7 +178,7 @@ public class InvoiceCommands {
         if ("INV_ISSUE".equals(action)) {
             var row = pending(no, input.version());
             var rows = eligibility.recheck(no, row.totalAmount());
-            invoices.issue(row, rows, source(input, ref), user);
+            invoices.issue(row, rows, source(input, ref, null), user);
             return "登记开票";
         }
         var bill = ledgers.payable(no, true);
@@ -184,10 +191,7 @@ public class InvoiceCommands {
         var existing = invoices.find(no);
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
             if (existing.version() != input.version()) throw BizException.versionConflict("发票已更新");
-            if (input.invoiceNo() != null && !input.invoiceNo().equals(existing.invoiceNo())) {
-                throw BizException.stateConflict("更换文件不能修改已登记票号");
-            }
-            invoices.replace(existing, new InvoiceSource(existing.invoiceNo(), existing.issuedAt(), input.fileName(), ref), user);
+            invoices.replace(existing, source(input, ref, existing), user);
             return "替换发票原件";
         }
         if (!"INV_SUPPLIER".equals(action) || bill == null) throw BizException.stateConflict("未找到已开票记录");
@@ -199,15 +203,18 @@ public class InvoiceCommands {
             case null, default -> null;
         };
         var profile = new InvoiceProfile(supplier.name(), null, null, type, supplier.taxRate());
-        invoices.supplier(no, input.version(), profile, source(input, ref), user);
+        invoices.supplier(no, input.version(), profile, source(input, ref, null), user);
         return "登记供应商发票";
     }
 
-    private InvoiceSource source(InvoiceUpload input, String ref) {
-        String number = input.invoiceNo() == null ? "FP" + ids.nextId() : input.invoiceNo();
-        var issued = input.issuedAt() == null ? LocalDateTime.now(ZoneOffset.UTC)
+    /** 内部编号仅用于关联原件和订单。旧客户端换件未传字段时沿用原值，显式留空才清除。 */
+    private InvoiceSource source(InvoiceUpload input, String ref, InvoiceRow previous) {
+        String code = previous == null ? "FP" + ids.nextId() : previous.invoiceNo();
+        String printed = previous != null && !input.numberProvided() ? previous.printedNo() : input.invoiceNo();
+        LocalDateTime issued = input.issuedAt() == null ? null
                 : input.issuedAt().atStartOfDay(ZONE).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
-        return new InvoiceSource(number, issued, input.fileName(), ref);
+        if (previous != null && !input.dateProvided()) issued = previous.issuedAt();
+        return new InvoiceSource(code, printed, issued, input.fileName(), ref);
     }
 
     private InvoiceMutation write(Actor actor, String no, String action, String key, Object input, Supplier<String> run) {
