@@ -1,0 +1,149 @@
+package com.rigour.mall.usecase.finance;
+
+import com.rigour.mall.customer.api.OrderClubReads;
+import com.rigour.mall.finance.api.InvoiceStatus;
+import com.rigour.mall.finance.api.invoice.FinanceInvoices;
+import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
+import com.rigour.mall.finance.api.invoice.InvoiceAttachment;
+import com.rigour.mall.finance.api.invoice.InvoiceGroup;
+import com.rigour.mall.finance.api.invoice.InvoiceQuery;
+import com.rigour.mall.finance.api.invoice.InvoiceRow;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.identity.api.OrderIdentityReads;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import java.math.BigDecimal;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 财务页面按同一过滤条件做聚合和分页。列表不签发原件地址。 */
+@Service
+public class InvoiceQueries {
+    private static final Logger LOG = LoggerFactory.getLogger(InvoiceQueries.class);
+    private final FinanceInvoices invoices;
+    private final FinanceFiles files;
+    private final OrderClubReads clubs;
+    private final OrderIdentityReads buyers;
+    private final StaffPlatform staff;
+
+    InvoiceQueries(FinanceInvoices invoices, FinanceFiles files, OrderClubReads clubs,
+                   OrderIdentityReads buyers, StaffPlatform staff) {
+        this.invoices = invoices;
+        this.files = files;
+        this.clubs = clubs;
+        this.buyers = buyers;
+        this.staff = staff;
+    }
+
+    @Transactional(readOnly = true)
+    public InvoicePage page(Actor actor, InvoiceStatus status, String keyword, String business,
+                            String invoiceType, int page, int size) {
+        InvoicePolicy.require(actor, InvoicePolicy.menu(status));
+        var query = InvoicePolicy.filter(status, keyword, business, invoiceType);
+        if (page < 1 || size < 1 || size > 100) throw BizException.badRequest("页码从 1 开始，每页 1 至 100 条");
+        var stats = summarize(invoices.groups(query));
+        long count = stats.orderCount() + stats.supplierCount();
+        long offset = (page - 1L) * size;
+        var rows = offset >= count ? List.<InvoiceView>of() : views(actor, invoices.page(query, offset, size), false);
+        LOG.info("查询开票台账 员工={} 状态={} 业务={} 票种={} 有关键词={} 页码={} 页长={} 总数={} 返回={} 合计={}",
+                actor.access().id(), status, query.businessType(), query.invoiceType(), query.keyword() != null,
+                page, size, count, rows.size(), stats.totalAmount());
+        return new InvoicePage(rows, count, page, size, stats);
+    }
+
+    public InvoiceQuery exportQuery(Actor actor, InvoiceStatus status, String keyword, String business, String type) {
+        InvoicePolicy.require(actor, InvoicePolicy.menu(status) + ".export");
+        return InvoicePolicy.filter(status, keyword, business, type);
+    }
+
+    public List<InvoiceView> exportRows(Actor actor, InvoiceQuery query, long offset) {
+        InvoicePolicy.require(actor, InvoicePolicy.menu(query.status()) + ".export");
+        return views(actor, invoices.page(query, offset, 500), false);
+    }
+
+    public void exported(Actor actor, InvoiceQuery query, long count) {
+        staff.record(actor, "财务管理", "导出发票", query.status() + " 共 " + count + " 条", true);
+        LOG.info("导出发票 员工={} 状态={} 业务={} 票种={} 条数={}", actor.access().id(), query.status(),
+                query.businessType(), query.invoiceType(), count);
+    }
+
+    static InvoiceStats summarize(List<InvoiceGroup> groups) {
+        long orders = 0;
+        long suppliers = 0;
+        BigDecimal amount = BigDecimal.ZERO;
+        Map<String, Long> rates = new TreeMap<>();
+        for (var row : groups) {
+            if ("MERCHANT_ORDER".equals(row.businessType())) orders += row.count();
+            else suppliers += row.count();
+            amount = amount.add(row.amount());
+            rates.merge(row.taxRate() == null ? "—" : row.taxRate(), row.count(), Long::sum);
+        }
+        var taxes = rates.entrySet().stream().map(e -> new TaxRateCount(e.getKey(), e.getValue())).toList();
+        return new InvoiceStats(orders, suppliers, amount, taxes);
+    }
+
+    @Transactional(readOnly = true)
+    public InvoiceView detail(Actor actor, String requestNo) {
+        var row = visible(actor, requestNo);
+        var result = views(actor, List.of(row), true).getFirst();
+        LOG.info("开票详情 员工={} 申请={} 状态={} 关联订单数={} 原件版本数={}", actor.access().id(),
+                requestNo, result.status(), result.orderNos().size(), result.files().size());
+        return result;
+    }
+
+    public InvoiceAttachment original(Actor actor, String requestNo, int versionNo) {
+        InvoicePolicy.require(actor, "invoiceDone.preview");
+        var row = visible(actor, requestNo);
+        var original = invoices.files(row.invoiceNo()).stream().filter(f -> f.versionNo() == versionNo)
+                .findFirst().orElseThrow(() -> BizException.notFound("未找到该版本原件"));
+        staff.record(actor, "财务管理", "读取发票原件", requestNo + " 版本 " + versionNo, true);
+        LOG.info("读取发票原件 员工={} 申请={} 版本={} 当前版本={}", actor.access().id(), requestNo, versionNo, original.current());
+        return original;
+    }
+
+    private InvoiceRow visible(Actor actor, String no) {
+        var row = invoices.find(no);
+        if (row == null || !InvoicePolicy.allowed(actor, InvoicePolicy.menu(row.status()))) {
+            throw BizException.notFound("发票不存在或无权查看");
+        }
+        return row;
+    }
+
+    private List<InvoiceView> views(Actor actor, List<InvoiceRow> rows, boolean detail) {
+        var merchant = rows.stream().filter(r -> r.payableNo() == null).toList();
+        var byRequest = invoices.allocations(merchant.stream().map(InvoiceRow::requestNo).toList()).stream()
+                .collect(Collectors.groupingBy(InvoiceAllocation::requestNo,
+                        Collectors.mapping(InvoiceAllocation::orderNo, Collectors.toList())));
+        var codes = merchant.stream().map(InvoiceRow::applicant).distinct().toList();
+        Map<String, String> names = new HashMap<>();
+        if (!codes.isEmpty()) {
+            clubs.clubs(codes).forEach(c -> names.put(c.clubCode(), c.name()));
+            buyers.buyers(codes).forEach(b -> names.putIfAbsent(b.userNo(), b.displayName()));
+        }
+        var result = new ArrayList<InvoiceView>();
+        for (var r : rows) {
+            var actions = (r.status() == InvoiceStatus.PENDING
+                    ? List.of("invoicePending.edit", "invoicePending.delete", "invoicePending.issue")
+                    : List.of("invoiceDone.preview", "invoiceDone.replace")).stream()
+                    .filter(code -> InvoicePolicy.allowed(actor, code)).toList();
+            var history = detail && actions.contains("invoiceDone.preview") ? invoices.files(r.invoiceNo()).stream()
+                    .map(f -> new InvoiceFileView(f.versionNo(), f.fileName(), files.url(f.fileRef()),
+                            f.uploadedAt().toInstant(ZoneOffset.UTC), f.current())).toList() : List.<InvoiceFileView>of();
+            result.add(new InvoiceView(r.requestNo(), r.createdAt().toInstant(ZoneOffset.UTC), r.businessType(),
+                    r.payableNo() == null ? names.getOrDefault(r.applicant(), r.applicant()) : r.applicant(),
+                    r.payableNo(), r.title(), r.taxNo(), r.receiveEmail(), r.totalAmount(), r.invoiceType(), r.taxRate(),
+                    r.status(), r.invoiceNo(), r.issuedAt() == null ? null : r.issuedAt().toInstant(ZoneOffset.UTC),
+                    r.version(), r.hasFile(), byRequest.getOrDefault(r.requestNo(), List.of()), actions, history));
+        }
+        return result;
+    }
+}

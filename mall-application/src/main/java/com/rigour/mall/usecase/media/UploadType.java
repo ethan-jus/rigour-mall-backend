@@ -19,6 +19,7 @@ public enum UploadType {
     PNG("image/png", "png"),
     /** WebP 位图，检查 RIFF 长度、WebP 标记和首个图像块。 */
     WEBP("image/webp", "webp"),
+    /** 电子票据及文档。 */
     PDF("application/pdf", "pdf");
 
     private static final long MAX_BYTES = 8L * 1024 * 1024;
@@ -44,9 +45,19 @@ public enum UploadType {
     }
 
     public static UploadType validate(MultipartFile file, boolean allowPdf) {
+        return validate(file, allowPdf, MAX_BYTES);
+    }
+
+    /** 仅开票原件支持 20 MiB PDF，其他图片继续使用 8 MiB 上限。 */
+    public static UploadType invoice(MultipartFile file) {
+        return validate(file, true, 20L * 1024 * 1024);
+    }
+
+    private static UploadType validate(MultipartFile file, boolean allowPdf, long pdfLimit) {
         if (file.isEmpty()) throw BizException.badRequest("请选择非空文件");
-        if (file.getSize() > MAX_BYTES) {
-            throw new BizException(ErrorCode.PAYLOAD_TOO_LARGE, "单个文件不能超过 8 MB");
+        long limit = fromContentType(file.getContentType()) == PDF ? pdfLimit : MAX_BYTES;
+        if (file.getSize() > limit) {
+            throw new BizException(ErrorCode.PAYLOAD_TOO_LARGE, "单个文件不能超过 " + (limit >> 20) + " MiB");
         }
         var type = fromContentType(file.getContentType());
         if (type != null && (type != PDF || allowPdf)) {

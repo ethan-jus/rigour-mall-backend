@@ -6,7 +6,7 @@
         FROM credit_risk_policy WHERE policy_version='ORDER-WARNING' AND deleted=0 AND status='ACTIVE'
     </select>
     <select id="tiers" resultType="com.rigour.mall.credit.internal.model.AccountTierRow">
-        SELECT t.rule_code AS code, t.credit_days AS days, w.tier_no, w.tier_name,
+        SELECT t.rule_code AS code, t.term_code, t.credit_days AS days, w.tier_no, w.tier_name,
                CASE WHEN w.tier_no=1 THEN t.credit_days ELSE w.upper_days END AS upper_days, w.color
         FROM credit_payment_term_option t
         JOIN credit_warning_tier w ON w.rule_code=t.rule_code AND w.deleted=0

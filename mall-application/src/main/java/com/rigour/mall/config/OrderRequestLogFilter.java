@@ -38,7 +38,8 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getServletPath();
-        return !(path.equals(MINI) || path.equals(MINI + "/quote") || path.equals(CREDIT)
+        return !(resource(path, "/api/admin/v1/finance") || resource(path, "/api/mini/v1/finance")
+                || path.equals(MINI) || path.equals(MINI + "/quote") || path.equals(CREDIT)
                 || path.equals(CLUBS) || path.equals(ADDRESSES)
                 || resource(path, BASE) || resource(path, RULES) || resource(path, TEMPLATES));
     }
@@ -48,6 +49,9 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     }
 
     private static String operation(String path, String method) {
+        if (path.contains("/finance/")) {
+            return method + (path.contains("/invoices") ? " 发票管理" : path.contains("/payables") ? " 供应商账款" : " 订单账款");
+        }
         if (resource(path, RULES)) {
             if (path.equals(RULES + "/regions")) {
                 return "查询折扣省市范围";
@@ -123,6 +127,14 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
         }
         fields.put("请求方法", request.getMethod());
         fields.put("提供请求号", request.getHeader("Idempotency-Key") != null);
+        if (path.contains("/finance/")) {
+            String[] parts = path.substring(path.indexOf("/finance/") + 9).split("/");
+            for (int index = 0; index < parts.length; index++) {
+                if (BUSINESS_NUMBER.matcher(parts[index]).matches()) fields.put("业务路径" + index, parts[index]);
+            }
+            // 文件由控制器校验，过滤器不提前解析 multipart，也不记录原件和临时链接。
+            if (request.getContentType() != null && request.getContentType().startsWith("multipart/")) return fields;
+        }
         for (String root : new String[]{BASE, RULES, TEMPLATES}) {
             if (path.startsWith(root + "/") && !path.equals(BASE + "/export")) {
                 String[] parts = path.substring(root.length() + 1).split("/");
@@ -140,7 +152,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
         if (request.getParameter("focusAfterSaleNo") != null) {
             fields.put("focusAfterSaleNoPresent", true);
         }
-        for (String name : new String[]{"settlementMode", "displayStatus", "paymentStatus", "orderDate",
+        for (String name : new String[]{"invoiceType", "businessType", "settlementMode", "displayStatus", "paymentStatus", "orderDate",
                 "paymentStage", "collectionGroup", "page", "size", "version", "status"}) {
             String value = request.getParameter(name);
             if (value != null && QUERY_VALUE.matcher(value).matches()) {

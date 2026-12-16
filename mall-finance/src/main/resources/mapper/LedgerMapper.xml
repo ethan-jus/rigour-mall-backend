@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.finance.internal.ledger.LedgerMapper">
+    <!-- 有效核销必须同时满足收款单有效、存在流水且分配未冲回。 -->
+    <sql id="allocated">
+        a.deleted = 0 AND a.alloc_type = 'ALLOCATE'
+        AND c.deleted = 0 AND c.status = 'CONFIRMED' AND TRIM(c.bank_serial_no) != ''
+        AND NOT EXISTS (SELECT 1 FROM finance_receipt_allocation x
+                        WHERE x.reversed_from_id = a.id AND x.alloc_type = 'REVERSE' AND x.deleted = 0)
+    </sql>
+    <sql id="fullyConfirmed">
+        r.deleted = 0 AND r.status = 'PAID'
+              AND r.receivable_amount > r.adjusted_amount
+              AND r.received_amount = r.receivable_amount - r.adjusted_amount
+              AND r.received_amount = (
+                  SELECT SUM(a.allocated_amount)
+                  FROM finance_receipt_allocation a JOIN finance_receipt c ON c.receipt_no = a.receipt_no
+                  WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>
+                    AND a.allocated_amount > 0 AND a.allocated_amount &lt;= c.amount - c.unallocated_amount
+              )
+    </sql>
+    <select id="confirmed" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM finance_receivable r WHERE r.receivable_no = #{number}
+                       AND <include refid="fullyConfirmed"/>)
+    </select>
+
+    <sql id="receivableColumns">
+        SELECT r.id, r.receivable_no AS account_no, r.order_no, r.club_code, NULL AS supplier_code,
+               NULL AS purchase_no, r.receivable_amount - r.adjusted_amount AS amount,
+               r.received_amount AS paid_amount, r.due_date, r.status, r.version,
+               (SELECT MAX(a.allocated_at) FROM finance_receipt_allocation a
+                JOIN finance_receipt c ON c.receipt_no = a.receipt_no
+                WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>) AS confirmed_at,
+               NULL AS last_payment_no, NULL AS invoice_no
+        FROM finance_receivable r
+    </sql>
+
+    <select id="confirmedOrders" resultType="com.rigour.mall.finance.api.ledger.LedgerBalance">
+        <include refid="receivableColumns"/>
+        WHERE r.order_no IN
+        <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
+          AND <include refid="fullyConfirmed"/>
+        ORDER BY r.id DESC FOR UPDATE
+    </select>
+
+    <select id="receivables" resultType="com.rigour.mall.finance.api.ledger.LedgerBalance">
+        <include refid="receivableColumns"/>
+        WHERE r.deleted = 0
+        <if test="numbers != null">
+            AND r.receivable_no IN
+            <foreach collection="numbers" item="no" open="(" separator="," close=")">#{no}</foreach>
+        </if>
+        <if test="orderNo != null">AND r.order_no = #{orderNo}</if>
+        <if test="before != null">AND r.id &lt; #{before}</if>
+        ORDER BY r.id DESC LIMIT #{limit}
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <select id="payables" resultType="com.rigour.mall.finance.api.ledger.LedgerBalance">
+        SELECT p.id, p.payable_no AS account_no, NULL AS order_no, NULL AS club_code, p.supplier_code,
+               p.purchase_receipt_no AS purchase_no, p.payable_amount AS amount, p.paid_amount, p.due_date,
+               p.status, p.version, t.paid_at AS confirmed_at, t.payment_no AS last_payment_no,
+               (SELECT i.invoice_no FROM finance_supplier_invoice i
+                WHERE i.payable_no = p.payable_no AND i.supplier_code = p.supplier_code
+                  AND i.deleted = 0 AND i.status = 'ISSUED' ORDER BY i.uploaded_at DESC, i.id DESC LIMIT 1) AS invoice_no
+        FROM finance_supplier_payable p
+        LEFT JOIN finance_supplier_payment t ON t.id = (
+            SELECT s.id FROM finance_supplier_payment s
+            WHERE s.payable_no = p.payable_no AND s.supplier_code = p.supplier_code AND s.deleted = 0
+            ORDER BY s.paid_at DESC, s.id DESC LIMIT 1
+        )
+        WHERE p.deleted = 0
+        <if test="number != null">AND p.payable_no = #{number}</if>
+        <if test="before != null">AND p.id &lt; #{before}</if>
+        ORDER BY p.id DESC LIMIT #{limit}
+        <if test="lock">FOR UPDATE OF p</if>
+    </select>
+
+    <select id="transactions" resultType="com.rigour.mall.finance.api.ledger.LedgerTransaction">
+        SELECT p.order_no, p.channel_txn_no AS transaction_no, p.channel, p.amount,
+               p.price_version_no AS pricing_version, p.paid_at
+        FROM finance_payment_txn p
+        WHERE p.biz_type = 'SALES_ORDER' AND p.status = 'SUCCEEDED' AND p.deleted = 0
+          AND p.currency = 'CNY' AND p.paid_at IS NOT NULL AND TRIM(p.channel_txn_no) != ''
+          AND p.order_no IN
+          <foreach collection="orders" item="no" open="(" separator="," close=")">#{no}</foreach>
+          AND NOT EXISTS (SELECT 1 FROM finance_refund_txn f
+                          WHERE f.payment_txn_no = p.txn_no AND f.order_no = p.order_no
+                            AND f.deleted = 0 AND f.status IN ('PENDING','SUCCEEDED'))
+          AND NOT EXISTS (SELECT 1 FROM finance_receipt c WHERE c.bank_serial_no = p.channel_txn_no)
+        ORDER BY p.order_no, p.id
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <select id="receipts" resultType="com.rigour.mall.finance.api.ledger.LedgerHistoryLine">
+        SELECT c.receipt_no AS voucher_no, c.bank_serial_no AS transaction_no, a.allocated_amount AS amount,
+               a.allocated_at AS confirmed_at, a.created_by AS operator_id, i.file_ref,
+               NULL AS supplemented_at, NULL AS supplemented_by
+        FROM finance_receipt_allocation a
+        JOIN finance_receipt c ON c.receipt_no = a.receipt_no
+        LEFT JOIN finance_receipt_attachment i ON i.receipt_no = c.receipt_no AND i.deleted = 0
+        WHERE a.receivable_no = #{number} AND <include refid="allocated"/>
+        ORDER BY a.allocated_at DESC, a.id DESC, i.id
+    </select>
+    <select id="payments" resultType="com.rigour.mall.finance.api.ledger.LedgerHistoryLine">
+        SELECT t.payment_no AS voucher_no, t.bank_serial_no AS transaction_no, t.amount,
+               t.paid_at AS confirmed_at, t.operator_id, i.file_ref, i.supplemented_at, i.created_by AS supplemented_by
+        FROM finance_supplier_payment t
+        JOIN finance_supplier_payable p ON p.payable_no = t.payable_no AND p.supplier_code = t.supplier_code
+        LEFT JOIN finance_supplier_payment_voucher i ON i.payment_no = t.payment_no AND i.deleted = 0
+        WHERE t.payable_no = #{number} AND t.deleted = 0 AND p.deleted = 0
+        ORDER BY t.paid_at DESC, t.id DESC, i.supplemented_at DESC, i.id
+    </select>
+
+    <select id="orderNumbers" resultType="string">
+        SELECT order_no FROM finance_receivable
+        WHERE deleted = 0 AND receivable_no IN
+        <foreach collection="numbers" item="no" open="(" separator="," close=")">#{no}</foreach>
+        ORDER BY order_no
+    </select>
+    <select id="lockParts" resultType="com.rigour.mall.finance.internal.ledger.LedgerPart">
+        SELECT receivable_no, part_amount, paid_amount, status FROM finance_receivable_part
+        WHERE deleted = 0 AND status != 'CLOSED' AND receivable_no IN
+        <foreach collection="numbers" item="no" open="(" separator="," close=")">#{no}</foreach>
+        ORDER BY receivable_no, id FOR UPDATE
+    </select>
+    <update id="settleParts">
+        UPDATE finance_receivable_part SET paid_amount = part_amount, status = 'PAID',
+            version = version + 1, updated_by = #{actor}, updated_at = UTC_TIMESTAMP(6)
+        WHERE deleted = 0 AND status = 'OPEN' AND receivable_no IN
+        <foreach collection="numbers" item="no" open="(" separator="," close=")">#{no}</foreach>
+    </update>
+    <select id="existingTransaction" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM finance_payment_txn WHERE channel_txn_no IN
+            <foreach collection="serials" item="no" open="(" separator="," close=")">#{no}</foreach>)
+    </select>
+    <update id="receive">
+        UPDATE finance_receivable
+        SET status = 'PAID', received_amount = received_amount + #{post.amount}, version = version + 1,
+            updated_by = #{post.actorId}, updated_at = UTC_TIMESTAMP(6)
+        WHERE receivable_no = #{post.balance.accountNo} AND version = #{post.balance.version}
+          AND deleted = 0 AND status IN ('OPEN', 'PARTIAL_PAID')
+          AND receivable_amount - adjusted_amount - received_amount = #{post.amount} AND #{post.amount} > 0
+    </update>
+    <update id="pay">
+        UPDATE finance_supplier_payable
+        SET status = CASE WHEN paid_amount + #{post.amount} = payable_amount THEN 'PAID' ELSE 'PARTIAL_PAID' END,
+            paid_amount = paid_amount + #{post.amount}, version = version + 1,
+            updated_by = #{post.actorId}, updated_at = UTC_TIMESTAMP(6)
+        WHERE payable_no = #{post.balance.accountNo} AND version = #{post.balance.version}
+          AND deleted = 0 AND status IN ('OPEN', 'PARTIAL_PAID')
+          AND payable_amount - paid_amount >= #{post.amount} AND #{post.amount} > 0
+    </update>
+    <update id="bumpVersion">
+        UPDATE finance_supplier_payable
+        SET version = version + 1, updated_by = #{actor}, updated_at = UTC_TIMESTAMP(6)
+        WHERE payable_no = #{balance.accountNo} AND version = #{balance.version}
+          AND deleted = 0 AND status = 'PAID' AND payable_amount = paid_amount AND paid_amount > 0
+    </update>
+
+    <insert id="receiptImages">
+        INSERT INTO finance_receipt_attachment (id, receipt_no, file_name, file_ref, created_by, updated_by)
+        VALUES
+        <foreach collection="images" item="image" separator=",">
+            (#{image.id}, #{image.voucherNo}, #{image.fileName}, #{image.fileRef}, #{image.actor}, #{image.actor})
+        </foreach>
+    </insert>
+    <insert id="paymentImages">
+        INSERT INTO finance_supplier_payment_voucher
+            (id, payment_no, file_name, file_ref, created_by, updated_by, supplemented_at)
+        VALUES
+        <foreach collection="images" item="image" separator=",">
+            (#{image.id}, #{image.voucherNo}, #{image.fileName}, #{image.fileRef},
+             #{image.actor}, #{image.actor}, #{image.supplementedAt})
+        </foreach>
+    </insert>
+</mapper>

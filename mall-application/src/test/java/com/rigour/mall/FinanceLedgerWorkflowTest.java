@@ -1,0 +1,221 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
+
+import com.rigour.mall.finance.api.ledger.FinanceLedgers;
+import com.rigour.mall.integration.cos.FinanceObjectStorage;
+import java.io.ByteArrayInputStream;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+
+/** 真实 HTTP、MySQL、Redis 联动，私有对象存储使用内存替身，避免上传测试文件到公司桶。 */
+class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
+    private static final String AR = "finance/receivables";
+    private static final String AP = "finance/payables";
+    private final HttpClient http = HttpClient.newHttpClient();
+    @Autowired FinanceLedgers ledgers;
+    @Autowired TransactionTemplate transactions;
+    @MockitoBean FinanceObjectStorage storage;
+
+    @Test
+    void postingReconcilesRealTransactionsAndRetainsPrivateEvidence() throws Exception {
+        seed();
+        var signatures = new AtomicInteger();
+        when(storage.upload(anyString(), anyString(), anyString(), anyLong(), any()))
+                .thenReturn("local/payable/receipt.png", "local/payable/supplement.png");
+        when(storage.sign(anyString())).thenAnswer(call -> "https://test.invalid/" + signatures.incrementAndGet());
+        var admin = new Browser();
+        assertThat(admin.get(AR).statusCode()).isEqualTo(401);
+        admin.login("developer", BOOTSTRAP, 200);
+        var token = login("developer", BOOTSTRAP);
+        permissions(admin);
+        collect(admin, token);
+        pay(admin, token);
+    }
+
+    private void permissions(Browser admin) throws Exception {
+        admin.write("POST", "system/roles", Map.of("code", "AR_VIEW", "name", "应收查看", "enabled", true,
+                "grants", List.of(grant("receivables", "ALL"))), 201);
+        admin.write("POST", "system/accounts", account("ar-view", 1L, "AR_VIEW"), 201);
+        var reader = new Browser();
+        reader.login("ar-view", EMPLOYEE_PASSWORD, 200);
+        assertThat(reader.read(AR + "/AR-CREDIT").at("/account/canConfirm").asBoolean()).isFalse();
+        assertThat(reader.get(AP).statusCode()).isEqualTo(403);
+        assertThat(reader.get(AR + "/export").statusCode()).isEqualTo(403);
+        post(login("ar-view", EMPLOYEE_PASSWORD), AR + "/AR-CREDIT/confirm", "reader",
+                confirmation(1, "BK-QA-001", 180), 403);
+    }
+
+    private void collect(Browser admin, String token) throws Exception {
+        var accounts = admin.read(AR + "?keyword=AR-&size=1");
+        assertThat(accounts.get("total").asInt()).isEqualTo(2);
+        assertThat(accounts.at("/summary/unpaidAmount").asDouble()).isEqualTo(180);
+        assertThat(accounts.at("/summary/openCount").asInt()).isEqualTo(2);
+        assertThat(admin.read(AR + "/AR-CASH").at("/account/canConfirm").asBoolean()).isFalse();
+        post(token, AR + "/AR-CASH/confirm", "no-channel", confirmation(1, "WX-QA-001", 180), 409);
+        jdbc.update("""
+                INSERT INTO finance_payment_txn
+                    (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                VALUES (39650,'QA-TXN','DD-QA-CASH','WECHAT','WX-QA-001',180,'SUCCEEDED',UTC_TIMESTAMP(6),1)
+                """);
+        assertThat(admin.read(AR + "/AR-CASH").at("/account/transactionNo").asString()).isEqualTo("WX-QA-001");
+        post(token, AR + "/AR-CREDIT/confirm", "partial", confirmation(1, "BK-QA-001", 1), 400);
+        post(token, AR + "/AR-CREDIT/confirm", "wrong-channel", confirmation(1, "WX-QA-001", 180), 409);
+        var credit = Map.of("receivableNo", "AR-CREDIT", "version", 1, "transactionNo", "BK-QA-001", "amount", 180);
+        var wrong = Map.of("receivableNo", "AR-CASH", "version", 1, "transactionNo", "WRONG", "amount", 180);
+        post(token, AR + "/batch-confirm", "wrong", Map.of("items", List.of(credit, wrong)), 409);
+        assertThat(ledgers.confirmed("AR-CREDIT")).isFalse();
+        var numbers = List.of("DD-QA-CASH", "DD-QA-CREDIT");
+        transactions.executeWithoutResult(tx -> assertThat(ledgers.lockByOrders(numbers)).isEmpty());
+        var cash = Map.of("receivableNo", "AR-CASH", "version", 1, "transactionNo", "WX-QA-001", "amount", 180);
+        var batch = Map.of("items", List.of(credit, cash));
+        jdbc.update("""
+                INSERT INTO finance_receivable_part(id,receivable_no,part_amount,due_date)
+                VALUES (39633,'AR-CREDIT',60,UTC_DATE()),(39634,'AR-CREDIT',119,UTC_DATE())
+                """);
+        post(token, AR + "/batch-confirm", "mismatch", batch, 409);
+        assertThat(count("finance_receipt")).isZero();
+        jdbc.update("UPDATE finance_receivable_part SET part_amount=120 WHERE id=39634");
+        assertThat(post(token, AR + "/batch-confirm", "valid", batch, 200).get("confirmedCount").asInt()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finance_receivable_part WHERE receivable_no='AR-CREDIT'
+                  AND status='PAID' AND part_amount=paid_amount AND updated_by IS NOT NULL
+                """, Long.class)).isEqualTo(2L);
+        post(token, AR + "/batch-confirm", "valid", batch, 200);
+        post(token, AR + "/batch-confirm", "valid", Map.of("items", List.of(credit)), 409);
+        assertThat(count("finance_payment_txn")).isEqualTo(1);
+        assertThat(count("finance_receipt")).isEqualTo(2);
+        assertThat(ledgers.confirmed("AR-CREDIT")).isTrue();
+        assertThat(ledgers.confirmed("AR-CASH")).isTrue();
+        transactions.executeWithoutResult(tx -> assertThat(ledgers.lockByOrders(numbers)).containsOnlyKeys(numbers));
+        assertThat(admin.read(AR + "/AR-CREDIT").at("/history/0/transactionNo").asString()).isEqualTo("BK-QA-001");
+        assertThat(admin.read(AR + "?status=OPEN").at("/summary/paidCount").asInt()).isEqualTo(2);
+        export(admin, AR + "/export?payMode=CREDIT&status=PAID");
+    }
+
+    private void pay(Browser admin, String token) throws Exception {
+        var account = AP + "/AP-QA";
+        var confirm = account + "/confirm";
+        assertThat(admin.read(AP + "?keyword=AP-QA").at("/items/0/supplierName").asString()).isEqualTo("洛阳台球器材厂");
+        post(token, confirm, "too-much", confirmation(1, "BK-PAY-001", 181), 400);
+        var image = upload(token, account);
+        post(token, confirm, "bad-image", Map.of("version", 1, "transactionNo", "BK-PAY-001",
+                "amount", 60, "fileKeys", List.of("untrusted.png")), 409);
+        post(token, confirm, "first", Map.of("version", 1, "transactionNo", "BK-PAY-001",
+                "amount", 60, "fileKeys", List.of(image)), 200);
+        assertThat(admin.read(account).at("/account/status").asString()).isEqualTo("PARTIAL_PAID");
+        post(token, confirm, "repeat-no", confirmation(2, "BK-PAY-001", 120), 409);
+        post(token, confirm, "old-ticket", Map.of("version", 2, "transactionNo", "BK-PAY-002",
+                "amount", 120, "fileKeys", List.of(image)), 409);
+        var left = http.sendAsync(request(token, confirm, "left", confirmation(2, "BK-PAY-002", 120)),
+                HttpResponse.BodyHandlers.ofString());
+        var right = http.sendAsync(request(token, confirm, "right", confirmation(2, "BK-PAY-003", 120)),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(List.of(left.join().statusCode(), right.join().statusCode())).containsExactlyInAnyOrder(200, 409);
+        assertThat(admin.read(account).at("/account/status").asString()).isEqualTo("PAID");
+        var supplement = upload(token, account);
+        post(token, account + "/vouchers", "supplement", Map.of("version", 3, "fileKeys", List.of(supplement)), 200);
+        var details = admin.read(account);
+        assertThat(details.at("/account/paidAmount").asDouble()).isEqualTo(180);
+        assertThat(details.path("history").size()).isEqualTo(3);
+        var signed = details.at("/history/0/attachments/0/url").asString();
+        assertThat(signed).startsWith("https://test.invalid/").isNotEqualTo(admin.read(account).at("/history/0/attachments/0/url").asString());
+        assertThat(count("finance_supplier_payment")).isEqualTo(2);
+        assertThat(count("finance_supplier_payment_voucher")).isEqualTo(2);
+        assertThat(jdbc.queryForList("SELECT file_ref FROM finance_supplier_payment_voucher", String.class))
+                .allSatisfy(ref -> assertThat(ref).contains("file_key").doesNotContain("https://"));
+        export(admin, AP + "/export?status=PAID");
+    }
+
+    private void export(Browser admin, String path) throws Exception {
+        var download = admin.download(path);
+        assertThat(download.statusCode()).isEqualTo(200);
+        try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(download.body()))) {
+            assertThat(workbook.getSheetAt(0).getLastRowNum()).isEqualTo(1);
+        }
+    }
+
+    private long count(String table) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
+    }
+
+    private String login(String username, String password) throws Exception {
+        return new Browser().write("POST", "auth/login", Map.of("username", username, "password", password), 200)
+                .get("accessToken").asString();
+    }
+
+    private static Map<String, Object> confirmation(int version, String number, int amount) {
+        return Map.of("version", version, "transactionNo", number, "amount", amount);
+    }
+
+    private HttpRequest request(String token, String path, String key, Object body) {
+        return HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + token).header("Idempotency-Key", key)
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+    }
+
+    private JsonNode post(String token, String path, String key, Object body, int expected) throws Exception {
+        var result = http.send(request(token, path, key, body), HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).as(path + " " + result.body()).isEqualTo(expected);
+        return json.readTree(result.body());
+    }
+
+    private String upload(String token, String path) throws Exception {
+        var png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        var request = HttpRequest.newBuilder(uri(path + "/attachments")).header("Authorization", "Bearer " + token)
+                .header("Content-Type", "multipart/form-data; boundary=ledger")
+                .POST(HttpRequest.BodyPublishers.concat(
+                        HttpRequest.BodyPublishers.ofString("--ledger\r\nContent-Disposition: form-data; name=\"file\";"
+                                + " filename=\"voucher.png\"\r\nContent-Type: image/png\r\n\r\n"),
+                        HttpRequest.BodyPublishers.ofByteArray(png), HttpRequest.BodyPublishers.ofString("\r\n--ledger--\r\n")))
+                .build();
+        var result = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
+        return json.readTree(result.body()).get("file_key").asString();
+    }
+
+    private void seed() {
+        jdbc.update("INSERT INTO identity_user(id,user_no,display_name) VALUES (39601,'QA-LEDGER-USER','台球馆店长')");
+        jdbc.update("""
+                INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
+                    payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
+                VALUES (39611,'DD-QA-CASH','PERSONAL','CASH','QA-LEDGER-USER',NULL,180,0,180,'COMPLETED',
+                        UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,0),
+                       (39612,'DD-QA-CREDIT','CLUB','CREDIT','QA-LEDGER-USER','CLUB-QA',180,0,180,'COMPLETED',
+                        UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,0)
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_price_version (id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
+                VALUES (39625,'DD-QA-CASH',1,'SYSTEM_QUOTE',180,1,180),
+                       (39626,'DD-QA-CREDIT',1,'SYSTEM_QUOTE',180,1,180)
+                """);
+        jdbc.update("""
+                INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,due_date)
+                VALUES (39631,'AR-CASH','DD-QA-CASH',NULL,180,NULL),
+                       (39632,'AR-CREDIT','DD-QA-CREDIT','CLUB-QA',180,UTC_DATE() + INTERVAL 30 DAY)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_supplier(id,supplier_code,name,short_name,tax_rate,invoice_type,settlement_mode)
+                VALUES (39641,'SUP-QA','洛阳台球器材厂','洛阳器材','13%','SPECIAL','CREDIT')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount)
+                VALUES (39642,'AP-QA','SUP-QA',180)
+                """);
+    }
+}

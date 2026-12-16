@@ -1,0 +1,234 @@
+package com.rigour.mall.usecase.finance;
+
+import com.rigour.mall.finance.api.InvoiceStatus;
+import com.rigour.mall.finance.api.invoice.FinanceInvoices;
+import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
+import com.rigour.mall.finance.api.invoice.InvoiceMutation;
+import com.rigour.mall.finance.api.invoice.InvoiceProfile;
+import com.rigour.mall.finance.api.invoice.InvoiceRow;
+import com.rigour.mall.finance.api.invoice.InvoiceSource;
+import com.rigour.mall.finance.api.ledger.FinanceLedgers;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.identity.api.CheckoutBuyerReads;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.supply.api.LedgerSupplyReads;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
+import com.rigour.mall.usecase.media.UploadType;
+import com.rigour.mall.usecase.trade.AdminOrderIdempotency;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
+
+/** 开票登记只接收已开具原件，不代替税务开票。文件网络传输在数据库事务外完成。 */
+@Service
+public class InvoiceCommands {
+    private static final Logger LOG = LoggerFactory.getLogger(InvoiceCommands.class);
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    private final FinanceInvoices invoices;
+    private final InvoiceEligibility eligibility;
+    private final CheckoutBuyerReads buyers;
+    private final FinanceLedgers ledgers;
+    private final LedgerSupplyReads supply;
+    private final SystemDictionaries dictionaries;
+    private final AdminOrderIdempotency retries;
+    private final StaffPlatform staff;
+    private final IdGenerator ids;
+    private final FinanceFiles files;
+    private final TransactionTemplate tx;
+
+    InvoiceCommands(FinanceInvoices invoices, InvoiceEligibility eligibility, CheckoutBuyerReads buyers,
+                    FinanceLedgers ledgers, LedgerSupplyReads supply, SystemDictionaries dictionaries,
+                    AdminOrderIdempotency retries, StaffPlatform staff, IdGenerator ids, FinanceFiles files,
+                    PlatformTransactionManager transactions) {
+        this.invoices = invoices;
+        this.eligibility = eligibility;
+        this.buyers = buyers;
+        this.ledgers = ledgers;
+        this.supply = supply;
+        this.dictionaries = dictionaries;
+        this.retries = retries;
+        this.staff = staff;
+        this.ids = ids;
+        this.files = files;
+        this.tx = new TransactionTemplate(transactions);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    public InvoiceMutation apply(long buyerId, String key, List<String> orders, InvoiceProfile input) {
+        var profile = InvoicePolicy.validate(input);
+        if (orders == null) throw BizException.badRequest("请选择需要开票的订单");
+        return tx.execute(status -> retries.run(buyerId, "MINI_INVOICE", key, List.of(orders, profile),
+                InvoiceMutation.class, () -> {
+                    var buyer = buyers.findActiveBuyer(buyerId);
+                    if (buyer == null) throw BizException.forbidden("会员已停用");
+                    var heads = eligibility.lock(orders, buyer.userNo());
+                    String no = "KP" + ids.nextId();
+                    var available = eligibility.available(heads, null);
+                    var rows = heads.stream().map(h -> new InvoiceAllocation(no, h.orderNo(),
+                            available.get(h.orderNo()))).toList();
+                    invoices.apply(no, buyer.userNo(), heads.getFirst().clubCode(), profile, rows, buyerId);
+                    LOG.info("提交开票申请 用户={} 订单={} 票种={} 申请号={} 单数={}", buyerId, orders, profile.invoiceType(), no, rows.size());
+                    return new InvoiceMutation(no);
+                }));
+    }
+
+    public InvoiceMutation edit(Actor actor, String no, long version, InvoiceProfile data, String key) {
+        InvoicePolicy.require(actor, "invoicePending.edit");
+        var profile = InvoicePolicy.validate(data);
+        if (profile.taxRate() != null && dictionaries.options(List.of("tax_rate")).get("tax_rate").stream()
+                .noneMatch(v -> profile.taxRate().equals(v.code()))) throw BizException.badRequest("请重新选择有效税率");
+        return write(actor, no, "INV_EDIT", key, List.of(no, version, profile), () -> {
+            var row = pending(no, version);
+            invoices.revise(row, profile, actor.access().id());
+            return "编辑待开票资料";
+        });
+    }
+
+    public InvoiceMutation cancel(Actor actor, String no, long version, String key) {
+        InvoicePolicy.require(actor, "invoicePending.delete");
+        return write(actor, no, "INV_CANCEL", key, List.of(no, version), () -> {
+            var row = pending(no, version);
+            invoices.cancel(row, actor.access().id());
+            return "撤销开票申请";
+        });
+    }
+
+    private InvoiceRow pending(String no, long version) {
+        invoices.lock(no, version);
+        var row = invoices.find(no);
+        if (row == null || row.status() != InvoiceStatus.PENDING || row.payableNo() != null) {
+            throw BizException.stateConflict("仅允许操作有效待开票申请");
+        }
+        return row;
+    }
+
+    public InvoiceMutation issue(Actor actor, String no, String key, MultipartFile file, long version,
+                                 String number, LocalDate date) {
+        InvoicePolicy.require(actor, "invoicePending.issue");
+        return upload(actor, no, key, "INV_ISSUE", file, version, number, date);
+    }
+
+    public InvoiceMutation supplier(Actor actor, String no, String key, MultipartFile file, long version,
+                                    String number, LocalDate date) {
+        InvoicePolicy.require(actor, "payables.invoice");
+        return upload(actor, no, key, "INV_SUPPLIER", file, version, number, date);
+    }
+
+    public InvoiceMutation replace(Actor actor, String no, String key, MultipartFile file, long version) {
+        InvoicePolicy.require(actor, "invoiceDone.replace");
+        return upload(actor, no, key, "INV_REPLACE", file, version, null, null);
+    }
+
+    private InvoiceMutation upload(Actor actor, String no, String key, String action, MultipartFile file,
+                                   long version, String number, LocalDate date) {
+        var type = "INV_SUPPLIER".equals(action) ? UploadType.validate(file, false) : UploadType.invoice(file);
+        String invoiceNo = InvoicePolicy.clean(number, 64);
+        if (!type.displayName(file).toLowerCase(java.util.Locale.ROOT).endsWith("." + type.extension())
+                && !(type == UploadType.JPEG && type.displayName(file).toLowerCase(java.util.Locale.ROOT).endsWith(".jpeg"))) {
+            throw BizException.badRequest("文件扩展名和实际内容不符");
+        }
+        if (invoiceNo != null && !invoiceNo.matches("[A-Za-z0-9-]{1,64}")) throw BizException.badRequest("发票号码格式错误");
+        if (date != null && date.isAfter(LocalDate.now(ZONE))) throw BizException.badRequest("开票日期不能晚于今天");
+        var input = new InvoiceUpload(invoiceNo, date, type.displayName(file), hash(file), version);
+        String ref = files.upload("invoice", file);
+        var saved = new AtomicBoolean();
+        try {
+            var result = write(actor, no, action, key, List.of(no, input), () -> {
+                String note = register(actor, no, action, input, ref);
+                saved.set(true);
+                return note;
+            });
+            if (!saved.get()) files.discard(ref);
+            return result;
+        } catch (RuntimeException e) {
+            files.discard(ref);
+            throw e;
+        }
+    }
+
+    private String register(Actor actor, String no, String action, InvoiceUpload input, String ref) {
+        long user = actor.access().id();
+        if ("INV_ISSUE".equals(action)) {
+            var row = pending(no, input.version());
+            var rows = eligibility.recheck(no, row.totalAmount());
+            invoices.issue(row, rows, source(input, ref), user);
+            return "登记开票";
+        }
+        var bill = ledgers.payable(no, true);
+        if (bill == null) {
+            if ("INV_SUPPLIER".equals(action)) throw BizException.notFound("供应商账款不存在");
+            invoices.lock(no, input.version());
+        } else if (bill.version() != input.version()) {
+            throw BizException.versionConflict("应付账款发生变化，请刷新");
+        }
+        var existing = invoices.find(no);
+        if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
+            if (existing.version() != input.version()) throw BizException.versionConflict("发票已更新");
+            if (input.invoiceNo() != null && !input.invoiceNo().equals(existing.invoiceNo())) {
+                throw BizException.stateConflict("更换文件不能修改已登记票号");
+            }
+            invoices.replace(existing, new InvoiceSource(existing.invoiceNo(), existing.issuedAt(), input.fileName(), ref), user);
+            return "替换发票原件";
+        }
+        if (!"INV_SUPPLIER".equals(action) || bill == null) throw BizException.stateConflict("未找到已开票记录");
+        var supplier = supply.suppliers(List.of(bill.supplierCode())).stream().findFirst()
+                .orElseThrow(() -> BizException.stateConflict("未找到关联供应商"));
+        String type = switch (supplier.invoiceType()) {
+            case "增值税普通发票", "VAT_NORMAL" -> "VAT_NORMAL";
+            case "增值税专用发票", "VAT_SPECIAL" -> "VAT_SPECIAL";
+            case null, default -> null;
+        };
+        var profile = new InvoiceProfile(supplier.name(), null, null, type, supplier.taxRate());
+        invoices.supplier(no, input.version(), profile, source(input, ref), user);
+        return "登记供应商发票";
+    }
+
+    private InvoiceSource source(InvoiceUpload input, String ref) {
+        String number = input.invoiceNo() == null ? "FP" + ids.nextId() : input.invoiceNo();
+        var issued = input.issuedAt() == null ? LocalDateTime.now(ZoneOffset.UTC)
+                : input.issuedAt().atStartOfDay(ZONE).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        return new InvoiceSource(number, issued, input.fileName(), ref);
+    }
+
+    private InvoiceMutation write(Actor actor, String no, String action, String key, Object input, Supplier<String> run) {
+        try {
+            return tx.execute(status -> retries.run(actor.access().id(), action, key, input, InvoiceMutation.class, () -> {
+                String note = run.get();
+                staff.record(actor, "财务管理", note, no, true);
+                LOG.info("发票经办 员工={} 操作={} 输入单号={} 输出申请号={}", actor.access().id(), note, no, no);
+                return new InvoiceMutation(no);
+            }));
+        } catch (DuplicateKeyException e) {
+            throw BizException.duplicate("发票号码或原件版本重复，请刷新核对");
+        }
+    }
+
+    private static String hash(MultipartFile file) {
+        try (var in = new DigestInputStream(file.getInputStream(), MessageDigest.getInstance("SHA-256"))) {
+            in.transferTo(OutputStream.nullOutputStream());
+            return HexFormat.of().formatHex(in.getMessageDigest().digest());
+        } catch (IOException | NoSuchAlgorithmException e) {
+            throw BizException.badRequest("文件校验失败");
+        }
+    }
+}

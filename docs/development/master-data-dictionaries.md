@@ -91,6 +91,8 @@ Excel、CSV 导入兼容原始名称、业务编码与当前字典名。十列�
 | `finance_invoice_status` | 发票状态 | `NOT_APPLIED` 未申请、`PENDING` 待开票、`ISSUED` 已开票 |
 | `finance_invoice_type` | 销项发票类型 | `VAT_NORMAL` 增值税普通发票、`VAT_SPECIAL` 增值税专用发票 |
 | `finance_invoice_document_type` | 发票票据方向 | `BLUE` 蓝字发票、`RED` 红字发票 |
+| `finance_receivable_status` | 订单账款 | `OPEN` 待收款、`PARTIAL_PAID` 部分收款、`PAID` 已收款、`CLOSED` 已关闭 |
+| `finance_payable_status` | 供应商账款 | `OPEN` 待付款、`PARTIAL_PAID` 部分付款、`PAID` 已付款、`CLOSED` 已关闭 |
 | `finance_invoice_business_type` | 发票业务类型 | `MERCHANT_ORDER` 商户订单、`SUPPLIER_PAYABLE` 供应商账款 |
 | `member_order_status` | 会员订单履约状态 | `TO_SHIP` 待出库、`PARTIAL_SHIPPED` 部分出库、`SHIPPED` 待签收、`COMPLETED` 已完成 |
 | `member_payment_status` | 会员订单支付状态 | `UNPAID` 待支付、`PAID` 已支付、`CANCELED` 已取消 |

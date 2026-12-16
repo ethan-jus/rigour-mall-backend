@@ -1,0 +1,199 @@
+package com.rigour.mall.usecase.finance.ledger;
+
+import com.rigour.mall.finance.api.ledger.FinanceLedgers;
+import com.rigour.mall.finance.api.ledger.LedgerBalance;
+import com.rigour.mall.finance.api.ledger.LedgerPosting;
+import com.rigour.mall.finance.api.ledger.LedgerTransaction;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.trade.api.OrderHead;
+import com.rigour.mall.trade.api.TradeOrderAdministration;
+import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.trade.AdminOrderIdempotency;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 收款与付款的应用事务。请求防重、财务流水、核销、附件引用和操作审计原子提交。 */
+@Service
+public class LedgerCommands {
+    private static final Logger LOG = LoggerFactory.getLogger(LedgerCommands.class);
+    private final FinanceLedgers ledgers;
+    private final TradeOrderReads orders;
+    private final TradeOrderAdministration orderWrites;
+    private final AdminOrderIdempotency requests;
+    private final StaffPlatform staff;
+    private final LedgerEvidence evidence;
+
+    LedgerCommands(FinanceLedgers ledgers, TradeOrderReads orders, TradeOrderAdministration orderWrites,
+                   AdminOrderIdempotency requests, StaffPlatform staff, LedgerEvidence evidence) {
+        this.ledgers = ledgers;
+        this.orders = orders;
+        this.orderWrites = orderWrites;
+        this.requests = requests;
+        this.staff = staff;
+        this.evidence = evidence;
+    }
+
+    /** 单笔确认与批量确认走相同的锁、版本和支付校验，单笔权限不自动授予批量操作。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public LedgerResult receive(Actor actor, String key, String no, LedgerConfirmation input) {
+        LedgerPolicy.require(actor, "receivables", "confirm");
+        var item = new ReceivableItem(no, input.version(), input.transactionNo(), input.amount(), input.fileKeys());
+        return run(actor, key, "LEDGER_RECEIVE", List.of(item), () -> allocate(actor, List.of(item)));
+    }
+
+    /** 批量确认整批成功或整批回滚。先锁同批订单再锁应收，避免逐行读用户和商品。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public LedgerResult batch(Actor actor, String key, ReceivableBatch input) {
+        LedgerPolicy.require(actor, "receivables", "batchConfirm");
+        if (input.items() == null || input.items().isEmpty() || input.items().size() > 100) {
+            throw BizException.badRequest("每次批量确认 1 至 100 笔账款");
+        }
+        return run(actor, key, "LEDGER_RECEIVE_BATCH", input, () -> allocate(actor, input.items()));
+    }
+
+    private LedgerResult allocate(Actor actor, List<ReceivableItem> items) {
+        var numbers = new HashSet<String>();
+        var serials = new HashSet<String>();
+        for (var item : items) {
+            if (item == null || item.receivableNo() == null || item.receivableNo().isBlank()
+                    || item.receivableNo().length() > 32 || !numbers.add(item.receivableNo())) {
+                throw BizException.badRequest("批量确认时账款编号须有效且不能重复");
+            }
+            validate(item.confirmation());
+            if (!serials.add(item.transactionNo())) {
+                throw BizException.badRequest("本批次有重复交易流水号");
+            }
+        }
+        LOG.info("核验收款，员工={}，应收笔数={}，确认合计={}", actor.access().id(), items.size(),
+                items.stream().map(ReceivableItem::amount).reduce(BigDecimal.ZERO, BigDecimal::add));
+        // 与开票共用锁顺序。第一次查询只定位订单，锁定后按最新提交结果复核。
+        var orderNos = ledgers.orderNumbers(List.copyOf(numbers)).stream().sorted().toList();
+        if (orderNos.size() != numbers.size()) {
+            throw BizException.notFound("部分应收单不存在，请刷新核对");
+        }
+        for (String orderNo : orderNos) {
+            if (orderWrites.lockOrder(orderNo) == null) {
+                throw BizException.stateConflict("关联销售订单已失效");
+            }
+        }
+        var balances = ledgers.lockReceivables(List.copyOf(numbers)).stream()
+                .collect(Collectors.toMap(LedgerBalance::accountNo, Function.identity()));
+        if (!balances.keySet().equals(numbers)
+                || !balances.values().stream().map(LedgerBalance::orderNo).sorted().toList().equals(orderNos)) {
+            throw BizException.stateConflict("应收单关联订单已变化，请刷新核对");
+        }
+        var heads = orders.heads(orderNos).stream().collect(Collectors.toMap(OrderHead::orderNo, Function.identity()));
+        var payments = ledgers.transactions(orderNos, true).stream().collect(Collectors.groupingBy(LedgerTransaction::orderNo));
+        var postings = new ArrayList<LedgerPosting>();
+        for (var item : items) {
+            var row = balances.get(item.receivableNo());
+            checkVersion(row, item.version());
+            var order = heads.get(row.orderNo());
+            var matches = payments.getOrDefault(row.orderNo(), List.of());
+            if (!LedgerPolicy.collectible(row, order, matches)) {
+                throw BizException.stateConflict("订单未放行、已结清或渠道流水与实际应收不匹配，请核对后再确认");
+            }
+            if (LedgerPolicy.unpaid(row).compareTo(item.amount()) != 0) {
+                throw BizException.badRequest("订单收款必须一次核销全部未收金额");
+            }
+            LedgerTransaction txn = matches.isEmpty() ? null : matches.getFirst();
+            if (txn != null && !txn.transactionNo().equals(item.transactionNo())) {
+                throw BizException.stateConflict("交易流水号与订单到账记录不一致");
+            }
+            postings.add(new LedgerPosting(row, actor.access().id(), item.transactionNo(),
+                    txn == null ? "BANK_TRANSFER" : txn.channel(), txn == null, item.amount(),
+                    txn == null ? LocalDateTime.now(ZoneOffset.UTC) : txn.paidAt(),
+                    evidence.resolve(actor, row, item.fileKeys())));
+        }
+        ledgers.receive(postings);
+        staff.record(actor, "订单账款", "确认收款", "核销 " + items.size() + " 笔，首单 " + items.getFirst().receivableNo(), true);
+        return new LedgerResult(items.size());
+    }
+
+    /** 付款只登记真实银行流水，不能超出本单当前未付余额。 */
+    @Transactional
+    public LedgerResult pay(Actor actor, String key, String no, LedgerConfirmation input) {
+        LedgerPolicy.require(actor, "payables", "confirm");
+        validate(input);
+        return run(actor, key, "LEDGER_PAY", List.of(no, input), () -> {
+            LOG.info("确认付款，员工={}，账款版本={}，登记金额={}", actor.access().id(), input.version(), input.amount());
+            var balance = LedgerPolicy.existing(ledgers.payable(no, true));
+            checkVersion(balance, input.version());
+            if (!LedgerPolicy.open(balance)) {
+                throw BizException.stateConflict("该应付单已关闭或已结清");
+            }
+            if (input.amount().compareTo(LedgerPolicy.unpaid(balance)) > 0) {
+                throw BizException.badRequest("本次付款不能超过未付余额");
+            }
+            ledgers.pay(new LedgerPosting(balance, actor.access().id(), input.transactionNo(), null, false, input.amount(),
+                    LocalDateTime.now(ZoneOffset.UTC), evidence.resolve(actor, balance, input.fileKeys())));
+            staff.record(actor, "供应商账款", "确认付款", balance.accountNo(), true);
+            return new LedgerResult(1);
+        });
+    }
+
+    /** 已结清账款补传图片只追加凭证，不重复确认付款。 */
+    @Transactional
+    public LedgerResult supplement(Actor actor, String key, String no, PaymentSupplement input) {
+        LedgerPolicy.require(actor, "payables", "supplement");
+        if (input.fileKeys() == null || input.fileKeys().isEmpty()) {
+            throw BizException.badRequest("补传请至少选择一张凭证图片");
+        }
+        return run(actor, key, "LEDGER_SUPPLEMENT", List.of(no, input), () -> {
+            LOG.info("补传付款凭证，员工={}，版本={}，照片数={}", actor.access().id(), input.version(), input.fileKeys().size());
+            var balance = LedgerPolicy.existing(ledgers.payable(no, true));
+            checkVersion(balance, input.version());
+            if (!LedgerPolicy.supplementable(balance)) {
+                throw BizException.stateConflict("仅有真实付款记录的已结清应付单可补传凭证");
+            }
+            ledgers.supplement(balance, actor.access().id(), evidence.resolve(actor, balance, input.fileKeys()));
+            staff.record(actor, "供应商账款", "补传付款凭证", balance.accountNo(), true);
+            return new LedgerResult(1);
+        });
+    }
+
+    private LedgerResult run(Actor actor, String key, String action, Object input, Supplier<LedgerResult> operation) {
+        try {
+            LedgerResult result = requests.run(actor.access().id(), action, key, input, LedgerResult.class, operation);
+            LOG.info("财务账款处理结果，员工={}，动作={}，确认笔数={}", actor.access().id(), action, result.confirmedCount());
+            return result;
+        } catch (DuplicateKeyException duplicate) {
+            LOG.warn("财务流水重复登记，员工={}，动作={}", actor.access().id(), action);
+            throw BizException.stateConflict("交易流水或凭证已登记，请核对收付款历史");
+        }
+    }
+
+    private static void checkVersion(LedgerBalance row, long version) {
+        if (version != row.version()) {
+            throw BizException.versionConflict("账款已变化，请刷新后重新核对");
+        }
+    }
+
+    private static void validate(LedgerConfirmation input) {
+        if (input.version() < 1) throw BizException.badRequest("请指定有效账款版本");
+        String no = input.transactionNo();
+        if (no == null || no.isBlank() || no.length() > 128 || no.codePoints().anyMatch(
+                c -> Character.isWhitespace(c) || Character.isSpaceChar(c) || Character.isISOControl(c))) {
+            throw BizException.badRequest("请填写 1 至 128 位有效交易流水号，不得包含空白或控制字符");
+        }
+        BigDecimal amount = input.amount();
+        if (amount == null || amount.signum() <= 0 || amount.scale() > 2 || amount.precision() - (long) amount.scale() > 16) {
+            throw BizException.badRequest("请填写大于 0 且至多两位小数的有效金额");
+        }
+    }
+}

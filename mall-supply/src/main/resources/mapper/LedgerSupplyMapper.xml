@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.supply.internal.LedgerSupplyMapper">
+    <select id="suppliers" resultType="com.rigour.mall.supply.api.LedgerSupplier">
+        SELECT supplier_code, name, short_name, settlement_mode, tax_rate, invoice_type
+        FROM supply_supplier WHERE supplier_code IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+    </select>
+
+    <!-- 验收单按业务号关联。采购域内部沿用发货明细和备货行的原主键关系。 -->
+    <select id="purchases" resultType="com.rigour.mall.supply.api.LedgerPurchase">
+        SELECT r.receipt_no, s.supplier_code, i.product_name, a.qualified_qty AS quantity
+        FROM supply_purchase_receipt r
+        JOIN supply_purchase_delivery d ON d.id = r.delivery_id AND d.deleted = 0
+        LEFT JOIN supply_supplier s ON s.id = d.supplier_id
+        JOIN supply_purchase_receipt_item a ON a.receipt_id = r.id AND a.deleted = 0
+        JOIN supply_purchase_delivery_item l ON l.id = a.delivery_item_id AND l.delivery_id = d.id AND l.deleted = 0
+        JOIN supply_stock_plan_item i ON i.id = l.plan_item_id AND i.plan_id = d.plan_id
+        WHERE r.deleted = 0 AND r.status = 'COMPLETED' AND a.qualified_qty > 0 AND r.receipt_no IN
+        <foreach collection="receiptNos" item="no" open="(" separator="," close=")">#{no}</foreach>
+        ORDER BY r.receipt_no, a.id
+    </select>
+</mapper>

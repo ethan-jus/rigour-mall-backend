@@ -1,0 +1,165 @@
+package com.rigour.mall.web.admin.finance;
+
+import com.rigour.mall.finance.api.InvoiceStatus;
+import com.rigour.mall.finance.api.invoice.InvoiceMutation;
+import com.rigour.mall.finance.api.invoice.InvoiceProfile;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
+import com.rigour.mall.usecase.finance.FinanceFiles;
+import com.rigour.mall.usecase.finance.InvoiceCommands;
+import com.rigour.mall.usecase.finance.InvoicePage;
+import com.rigour.mall.usecase.finance.InvoiceQueries;
+import com.rigour.mall.usecase.finance.InvoiceView;
+import com.rigour.mall.web.admin.ExcelExport;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.http.ContentDisposition;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+/** 财务开票台账。列表和明细分别按请求的阶段与实际单据的阶段授权。 */
+@RestController
+@ApiResponse(responseCode = "400", description = "字段、筛选或附件无效")
+@ApiResponse(responseCode = "401", description = "登录会话无效")
+@ApiResponse(responseCode = "403", description = "未授予对应业务权限")
+@ApiResponse(responseCode = "404", description = "单据不存在或不在可见范围内")
+@ApiResponse(responseCode = "409", description = "账款、版本或请求重放冲突")
+@Tag(name = "财务发票管理")
+@RequestMapping("/api/admin/v1/finance/invoices")
+@PreAuthorize("hasAnyAuthority('invoicePending','invoiceDone')")
+public class AdminInvoiceController {
+    private final InvoiceQueries queries;
+    private final InvoiceCommands commands;
+    private final FinanceFiles files;
+    private final SystemDictionaries dictionaries;
+
+    AdminInvoiceController(InvoiceQueries queries, InvoiceCommands commands, FinanceFiles files,
+                           SystemDictionaries dictionaries) {
+        this.queries = queries;
+        this.commands = commands;
+        this.files = files;
+        this.dictionaries = dictionaries;
+    }
+
+    @GetMapping
+    @Operation(operationId = "financeInvoices", summary = "查询待开票或已开票列表与汇总")
+    public InvoicePage list(@Parameter(hidden = true) @RequestAttribute Actor actor, @RequestParam InvoiceStatus status,
+                            @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
+                            @RequestParam(required = false) String invoiceType, @RequestParam(defaultValue = "1") int page,
+                            @RequestParam(defaultValue = "20") int size) {
+        return queries.page(actor, status, keyword, businessType, invoiceType, page, size);
+    }
+
+    @GetMapping("/{requestNo}")
+    @Operation(operationId = "financeInvoiceDetail", summary = "查看关联单据与已授权的原件历史")
+    public InvoiceView detail(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "private, no-store");
+        return queries.detail(actor, requestNo);
+    }
+
+    @GetMapping("/{requestNo}/files/{versionNo}")
+    @Operation(operationId = "financeInvoiceOriginal", summary = "下载指定版本发票原件")
+    public void file(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo, @PathVariable int versionNo,
+                     HttpServletResponse response) throws IOException {
+        var file = queries.original(actor, requestNo, versionNo);
+        response.setHeader("Cache-Control", "private, no-store");
+        response.setHeader("Content-Disposition", ContentDisposition.attachment()
+                .filename(file.fileName(), StandardCharsets.UTF_8).build().toString());
+        String key = file.fileRef();
+        response.setContentType(key.contains(".png\"") ? "image/png" : key.contains(".jpg\"") ? "image/jpeg"
+                : key.contains(".webp\"") ? "image/webp" : "application/pdf");
+        files.download(file.fileRef(), response.getOutputStream());
+    }
+
+    @GetMapping("/export")
+    @Operation(operationId = "financeInvoiceExport", summary = "按当前筛选范围导出开票台账")
+    public void export(@Parameter(hidden = true) @RequestAttribute Actor actor, @RequestParam InvoiceStatus status,
+                       @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
+                       @RequestParam(required = false) String invoiceType, HttpServletResponse response) throws IOException {
+        var query = queries.exportQuery(actor, status, keyword, businessType, invoiceType);
+        Map<String, String> labels = new HashMap<>();
+        dictionaries.options(List.of("finance_invoice_status", "finance_invoice_type", "finance_invoice_business_type",
+                "tax_rate"), true).values().forEach(items -> items.forEach(i -> labels.put(i.code(), i.label())));
+        long count = 0;
+        try (var sheet = new ExcelExport("序号", "发票申请单", "申请时间", "业务类型", "申请方", "关联单号", "发票抬头",
+                "纳税人识别号", "开票金额", "发票类型", "税率", "发票号码", "状态")) {
+            for (int index : List.of(1, 5, 7, 11)) sheet.textColumn(index);
+            while (true) {
+                var rows = queries.exportRows(actor, query, count);
+                for (var r : rows) {
+                    sheet.row(Long.toString(++count), r.requestNo(), r.createdAt().atZone(ZoneId.of("Asia/Shanghai"))
+                            .toLocalDateTime().toString().replace('T', ' '), labels.get(r.businessType()), r.applicant(),
+                            r.payableNo() == null ? String.join("、", r.orderNos()) : r.payableNo(), r.title(), r.taxNo(),
+                            r.totalAmount().toPlainString(), labels.get(r.invoiceType()), labels.getOrDefault(r.taxRate(), r.taxRate()),
+                            r.invoiceNo(), labels.get(r.status().name()));
+                }
+                if (rows.size() < 500) break;
+            }
+            sheet.write(response, "invoices.xlsx");
+        }
+        queries.exported(actor, query, count);
+    }
+
+    @PutMapping("/{requestNo}")
+    @Operation(operationId = "financeInvoiceEdit", summary = "修改待开票资料")
+    public InvoiceMutation edit(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
+                                @RequestHeader("Idempotency-Key") String key, @RequestBody InvoiceEditInput body) {
+        return commands.edit(actor, requestNo, body.version(), new InvoiceProfile(body.title(), body.taxNo(),
+                body.receiveEmail(), body.invoiceType(), body.taxRate()), key);
+    }
+
+    @DeleteMapping("/{requestNo}")
+    @Operation(operationId = "financeInvoiceCancel", summary = "撤销待开票申请并释放额度")
+    public InvoiceMutation cancel(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
+                                  @RequestHeader("Idempotency-Key") String key, @RequestParam long version) {
+        return commands.cancel(actor, requestNo, version, key);
+    }
+
+    @PostMapping(value = "/{requestNo}/issue", consumes = "multipart/form-data")
+    @Operation(operationId = "financeInvoiceIssue", summary = "登记已开票和原件")
+    public InvoiceMutation issue(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
+                                 @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
+                                 @RequestParam long version, @RequestParam(required = false) String invoiceNo,
+                                 @RequestParam(required = false) LocalDate issuedAt) {
+        return commands.issue(actor, requestNo, key, file, version, invoiceNo, issuedAt);
+    }
+
+    @PostMapping(value = "/{requestNo}/file", consumes = "multipart/form-data")
+    @Operation(operationId = "financeInvoiceReplace", summary = "换发票原件并保留历史版本")
+    public InvoiceMutation replace(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
+                                   @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
+                                   @RequestParam long version) {
+        return commands.replace(actor, requestNo, key, file, version);
+    }
+
+    @PreAuthorize("hasAuthority('payables.invoice') and hasAuthority('payables')")
+    @PostMapping(value = "/supplier/{payableNo}", consumes = "multipart/form-data")
+    @Operation(operationId = "financeSupplierInvoice", summary = "从供应商账款登记或更换进项发票图片")
+    public InvoiceMutation supplier(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String payableNo,
+                                    @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
+                                    @RequestParam long version, @RequestParam(required = false) String invoiceNo,
+                                    @RequestParam(required = false) LocalDate issuedAt) {
+        return commands.supplier(actor, payableNo, key, file, version, invoiceNo, issuedAt);
+    }
+}

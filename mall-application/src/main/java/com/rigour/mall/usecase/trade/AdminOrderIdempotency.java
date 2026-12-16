@@ -13,7 +13,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** 按员工、操作和请求键复用同库持久化的首次成功响应。 */
 @Component
-class AdminOrderIdempotency {
+public class AdminOrderIdempotency {
     private static final Pattern REQUEST_KEY = Pattern.compile("[!-~]{1,128}");
 
     private final TradeOrderAdministration trade;
@@ -24,14 +24,15 @@ class AdminOrderIdempotency {
         this.json = json;
     }
 
-    <T> T run(long actorId, String action, String key, Object request, Class<T> type, Supplier<T> operation) {
+    /** 调用方开启事务并完成鉴权，按业务动作隔离订单与财务写请求。同键异参拒绝处理。 */
+    public <T> T run(long actorId, String action, String key, Object request, Class<T> type, Supplier<T> operation) {
         if (key == null || !REQUEST_KEY.matcher(key).matches()) {
             throw BizException.badRequest("Idempotency-Key 必须为 1 至 128 个 ASCII 可见字符");
         }
         String hash = digest(json.writeValueAsBytes(request));
         var reserved = trade.reserveRequest(actorId, action, key, hash);
         if (reserved == null) {
-            throw new IllegalStateException("后台订单请求占位失败");
+            throw new IllegalStateException("后台业务请求占位失败");
         }
         if (!hash.equals(reserved.requestHash())) {
             throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于不同操作内容");

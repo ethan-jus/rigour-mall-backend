@@ -35,6 +35,8 @@ public class SystemDictionaries {
     public static final List<String> INVOICE_CODES = List.of(
             "finance_invoice_status", "finance_invoice_type", "finance_invoice_document_type",
             "finance_invoice_business_type");
+    /** 收付方向中文名称不同，分别授权与维护。 */
+    public static final List<String> LEDGER_CODES = List.of("finance_receivable_status", "finance_payable_status");
     /** 会员档案使用原始交易单据编码，与订单页的展示投影分开。 */
     public static final List<String> MEMBER_CODES = List.of(
             "member_order_status", "member_payment_status", "member_sign_status",
@@ -44,7 +46,7 @@ public class SystemDictionaries {
     static boolean fixed(String code) {
         return BANNER_CODES.contains(code) || ORDER_EVENT.equals(code)
                 || ORDER_CODES.contains(code) || LISTING_CODES.contains(code)
-                || INVOICE_CODES.contains(code) || MEMBER_CODES.contains(code);
+                || INVOICE_CODES.contains(code) || LEDGER_CODES.contains(code) || MEMBER_CODES.contains(code);
     }
 
     /** 管理需要对应菜单全局范围，会员记录额外只读票种和发票状态，不开放票据操作权限。 */
@@ -53,10 +55,13 @@ public class SystemDictionaries {
         if (BANNER_CODES.contains(code)) {
             return access.get("banners") == Scope.ALL;
         }
+        if ("finance_receivable_status".equals(code)) return access.get("receivables") == Scope.ALL;
+        if ("finance_payable_status".equals(code)) return access.get("payables") == Scope.ALL;
+        if ("trade_order_pay_mode".equals(code) && access.get("receivables") == Scope.ALL) return true;
         if (ORDER_EVENT.equals(code) || ORDER_CODES.contains(code)) return access.get("orders") == Scope.ALL;
         if (LISTING_CODES.contains(code)) return access.get("onSale") == Scope.ALL;
         if (INVOICE_CODES.contains(code)) {
-            return access.get("invoicePending") == Scope.ALL || access.get("invoiceDone") == Scope.ALL
+            return access.get("payables") == Scope.ALL || access.get("invoicePending") == Scope.ALL || access.get("invoiceDone") == Scope.ALL
                     || access.get("orders") == Scope.ALL;
         }
         return !MEMBER_CODES.contains(code) || memberAccess(actor);

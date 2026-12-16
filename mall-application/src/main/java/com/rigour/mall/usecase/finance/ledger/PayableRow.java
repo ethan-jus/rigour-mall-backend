@@ -1,0 +1,56 @@
+package com.rigour.mall.usecase.finance.ledger;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import com.rigour.mall.finance.api.InvoiceStatus;
+import com.rigour.mall.finance.api.ledger.LedgerStatus;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+
+/**
+ * 供应商采购账款行。
+ *
+ * @param payableNo 供应商应付单号。
+ * @param purchaseNo 采购验收单号。
+ * @param supplierCode 供应商编号。
+ * @param supplierName 供应商全称。
+ * @param supplierShortName 供应商简称。
+ * @param goods 本次采购验收合格商品摘要。
+ * @param settlementMode 供应商结算方式编码。
+ * @param taxRate 供应商税率编码。
+ * @param invoiceType 进项开票类型编码。
+ * @param invoiceStatus 供应商当前发票状态。
+ * @param invoiceRequestNo 进项发票关联业务号，即应付编号。
+ * @param invoiceNo 已开进项票号码。
+ * @param canSupplement 当前员工是否可在结清后补传图片。
+ * @param amount 合同或采购单对应的应收净额或应付总额，元。
+ * @param paidAmount 累计核销金额或已付金额，元。
+ * @param unpaidAmount 剩余待结清金额，元。
+ * @param dueDate 约定自然日，未约定时为空。
+ * @param status 结算状态编码。
+ * @param confirmedAt 最近财务确认时间。
+ * @param version 账款乐观锁版本。
+ * @param canConfirm 当前员工和单据是否允许确认。
+ */
+public record PayableRow(
+        @Schema(description = "供应商应付单号。") String payableNo,
+        @Schema(description = "采购验收单号。") String purchaseNo,
+        @Schema(description = "供应商编号。") String supplierCode,
+        @Schema(description = "供应商全称。") String supplierName,
+        @Schema(description = "供应商简称。") String supplierShortName,
+        @Schema(description = "本次采购验收合格商品摘要。") String goods,
+        @Schema(description = "供应商结算方式编码。") String settlementMode,
+        @Schema(description = "供应商税率编码。") String taxRate,
+        @Schema(description = "进项开票类型编码。") String invoiceType,
+        @Schema(description = "供应商当前发票状态。") InvoiceStatus invoiceStatus,
+        @Schema(description = "进项发票关联业务号，即应付编号。") String invoiceRequestNo,
+        @Schema(description = "已开进项票号码。") String invoiceNo,
+        @Schema(description = "当前员工是否可在结清后补传图片。") boolean canSupplement,
+        @Schema(description = "合同或采购单对应的应收净额或应付总额，元。") BigDecimal amount,
+        @Schema(description = "累计核销金额或已付金额，元。") BigDecimal paidAmount,
+        @Schema(description = "剩余待结清金额，元。") BigDecimal unpaidAmount,
+        @Schema(description = "约定自然日，未约定时为空。") LocalDate dueDate,
+        @Schema(description = "结算状态编码。") LedgerStatus status,
+        @Schema(description = "最近财务确认时间。") Instant confirmedAt,
+        @Schema(description = "账款乐观锁版本。") long version,
+        @Schema(description = "当前员工和单据是否允许确认。") boolean canConfirm) implements LedgerRow {}

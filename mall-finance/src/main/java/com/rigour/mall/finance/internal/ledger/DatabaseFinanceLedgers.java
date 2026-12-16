@@ -1,0 +1,188 @@
+package com.rigour.mall.finance.internal.ledger;
+
+import com.rigour.mall.finance.api.ledger.FinanceLedgers;
+import com.rigour.mall.finance.api.ledger.LedgerBalance;
+import com.rigour.mall.finance.api.ledger.LedgerHistoryLine;
+import com.rigour.mall.finance.api.ledger.LedgerPosting;
+import com.rigour.mall.finance.api.ledger.LedgerStatus;
+import com.rigour.mall.finance.api.ledger.LedgerTransaction;
+import com.rigour.mall.finance.api.ledger.LedgerVoucherFile;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.IdGenerator;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 账款领域内收付款入账。资金与附件同事务，任何行未更新都回滚。 */
+@Service
+class DatabaseFinanceLedgers implements FinanceLedgers {
+    private final LedgerMapper ledger;
+    private final LedgerReceiptMapper receipts;
+    private final LedgerAllocationMapper allocations;
+    private final LedgerPaymentMapper payments;
+    private final IdGenerator ids;
+
+    DatabaseFinanceLedgers(LedgerMapper ledger, LedgerReceiptMapper receipts, LedgerAllocationMapper allocations,
+                           LedgerPaymentMapper payments, IdGenerator ids) {
+        this.ledger = ledger;
+        this.receipts = receipts;
+        this.allocations = allocations;
+        this.payments = payments;
+        this.ids = ids;
+    }
+
+    @Override
+    public LedgerBalance receivable(String no, boolean lock) {
+        return ledger.receivables(List.of(no), null, null, 1, lock).stream().findFirst().orElse(null);
+    }
+
+    @Override
+    public LedgerBalance receivableByOrder(String no, boolean lock) {
+        return no == null ? null : ledger.receivables(null, no, null, 1, lock).stream().findFirst().orElse(null);
+    }
+
+    @Override
+    public LedgerBalance payable(String no, boolean lock) {
+        return no == null ? null : ledger.payables(no, null, 1, lock).stream().findFirst().orElse(null);
+    }
+
+    @Override
+    public boolean confirmed(String no) {
+        return ledger.confirmed(no);
+    }
+
+    @Override
+    public List<String> orderNumbers(List<String> receivableNos) {
+        return receivableNos.isEmpty() ? List.of() : ledger.orderNumbers(receivableNos);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<LedgerBalance> lockReceivables(List<String> numbers) {
+        return numbers.isEmpty() ? List.of() : ledger.receivables(numbers, null, null, numbers.size(), true);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Map<String, LedgerBalance> lockByOrders(List<String> orderNos) {
+        return orderNos.isEmpty() ? Map.of() : ledger.confirmedOrders(orderNos).stream()
+                .collect(Collectors.toMap(LedgerBalance::orderNo, Function.identity()));
+    }
+
+    @Override
+    public List<LedgerBalance> receivables(Long before, int limit) {
+        return ledger.receivables(null, null, before, limit, false);
+    }
+
+    @Override
+    public List<LedgerBalance> payables(Long before, int limit) {
+        return ledger.payables(null, before, limit, false);
+    }
+
+    @Override
+    public List<LedgerTransaction> transactions(List<String> numbers, boolean lock) {
+        return numbers.isEmpty() ? List.of() : ledger.transactions(numbers, lock);
+    }
+
+    @Override
+    public List<LedgerHistoryLine> receipts(String no) {
+        return ledger.receipts(no);
+    }
+
+    @Override
+    public List<LedgerHistoryLine> payments(String no) {
+        return ledger.payments(no);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void receive(List<LedgerPosting> postings) {
+        if (postings.isEmpty()) return;
+        var manual = postings.stream().filter(post -> post.manual()).map(LedgerPosting::transactionNo).toList();
+        if (!manual.isEmpty() && ledger.existingTransaction(manual)) {
+            throw BizException.stateConflict("该流水属于线上支付，请核对订单、支付状态及退款记录");
+        }
+        settleParts(postings);
+        postings.forEach(this::postReceipt);
+    }
+
+    /** 老订单可能已按签收批次生成分批到期明细，金额不符时保留全单待核对。 */
+    private void settleParts(List<LedgerPosting> postings) {
+        var numbers = postings.stream().map(post -> post.balance().accountNo()).toList();
+        var parts = ledger.lockParts(numbers);
+        if (parts.isEmpty()) return;
+        var byBill = parts.stream().collect(Collectors.groupingBy(LedgerPart::receivableNo));
+        for (var post : postings) {
+            var balance = post.balance();
+            var lines = byBill.get(balance.accountNo());
+            if (lines == null) continue;
+            var total = lines.stream().map(LedgerPart::partAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            var paid = lines.stream().map(LedgerPart::paidAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (balance.amount().compareTo(total) != 0 || balance.paidAmount().compareTo(paid) != 0
+                    || lines.stream().anyMatch(line -> line.partAmount().signum() <= 0 || line.paidAmount().signum() < 0
+                    || line.partAmount().compareTo(line.paidAmount()) < 0
+                    || (line.status() == LedgerStatus.PAID && line.partAmount().compareTo(line.paidAmount()) != 0))) {
+                throw BizException.stateConflict("分批到期明细与应收账款不一致，请财务核对后再收款");
+            }
+        }
+        int open = (int) parts.stream().filter(line -> line.status() == LedgerStatus.OPEN).count();
+        expect(ledger.settleParts(numbers, postings.getFirst().actorId()), open);
+    }
+
+    private void postReceipt(LedgerPosting post) {
+        long id = ids.nextId();
+        long actor = post.actorId();
+        String no = "RCPT" + id;
+        expect(ledger.receive(post), 1);
+        expect(receipts.insert(new LedgerReceipt(id, no, post.balance().clubCode(), post.channel(),
+                post.transactionNo(), post.amount(), BigDecimal.ZERO, post.receivedAt(), actor, actor)), 1);
+        expect(allocations.insert(new LedgerAllocation(ids.nextId(), no, post.balance().accountNo(),
+                post.amount(), actor, actor)), 1);
+        if (!post.files().isEmpty()) {
+            expect(ledger.receiptImages(images(no, actor, post.files(), null)), post.files().size());
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void pay(LedgerPosting post) {
+        long id = ids.nextId();
+        long actor = post.actorId();
+        String no = "PMT" + id;
+        expect(ledger.pay(post), 1);
+        expect(payments.insert(new LedgerPayment(id, no, post.balance().accountNo(), post.balance().supplierCode(),
+                post.amount(), post.transactionNo(), actor, post.receivedAt(), actor, actor)), 1);
+        if (!post.files().isEmpty()) {
+            expect(ledger.paymentImages(images(no, actor, post.files(), null)), post.files().size());
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void supplement(LedgerBalance balance, long actor, List<LedgerVoucherFile> files) {
+        if (balance.lastPaymentNo() == null || files.isEmpty()) {
+            throw BizException.stateConflict("请核对已结清的付款记录和待补传图片");
+        }
+        expect(ledger.bumpVersion(balance, actor), 1);
+        var images = images(balance.lastPaymentNo(), actor, files, LocalDateTime.now(ZoneOffset.UTC));
+        expect(ledger.paymentImages(images), files.size());
+    }
+
+    private List<LedgerImage> images(String no, long actor, List<LedgerVoucherFile> files, LocalDateTime supplement) {
+        return files.stream().map(file -> new LedgerImage(ids.nextId(), no, file.fileName(), file.fileRef(),
+                actor, supplement)).toList();
+    }
+
+    private static void expect(int actual, int expected) {
+        if (actual != expected) {
+            throw BizException.stateConflict("账款已变更或凭证未完整保存，请刷新后核对");
+        }
+    }
+}

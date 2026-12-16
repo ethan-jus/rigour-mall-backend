@@ -11,6 +11,7 @@ import com.rigour.mall.contract.api.OrderContractReads;
 import com.rigour.mall.customer.api.OrderClubIdentity;
 import com.rigour.mall.customer.api.OrderClubReads;
 import com.rigour.mall.finance.api.InvoiceStatus;
+import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.OrderCollectionsRead;
 import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.finance.api.OrderInvoiceRead;
@@ -103,6 +104,7 @@ public class ManageOrderQueries {
     private final OrderCatalogReads catalog;
     private final OrderSupplyReads supply;
     private final OrderFinanceReads finance;
+    private final FinanceLedgers ledgers;
     private final OrderAfterSaleReads afterSale;
     private final OrderContractReads contract;
     private final CosObjectStorage storage;
@@ -111,7 +113,7 @@ public class ManageOrderQueries {
     private final TradeOrderAdministration administration;
 
     ManageOrderQueries(TradeOrderReads trade, OrderIdentityReads identity, OrderClubReads customer,
-                       OrderCatalogReads catalog, OrderSupplyReads supply, OrderFinanceReads finance,
+                       OrderCatalogReads catalog, OrderSupplyReads supply, OrderFinanceReads finance, FinanceLedgers ledgers,
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
                        OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files,
                        SystemDictionaries dictionaries) {
@@ -122,6 +124,7 @@ public class ManageOrderQueries {
         this.catalog = catalog;
         this.supply = supply;
         this.finance = finance;
+        this.ledgers = ledgers;
         this.afterSale = afterSale;
         this.contract = contract;
         this.storage = storage;
@@ -365,15 +368,17 @@ public class ManageOrderQueries {
                 ? receipts.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant()
                 : agreement != null && agreement.dueDate() != null
                         ? agreement.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant() : utc(order.payExpireAt());
+        var ledger = receipts == null ? null : ledgers.receivableByOrder(order.orderNo(), false);
+        boolean confirmed = ledger != null && ledgers.confirmed(ledger.accountNo());
         var payment = new OrderPayment(paymentStatus,
-                received != null && received.signum() > 0 ? "CONFIRMED" : "NOT_CONFIRMED", due,
+                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due,
                 refunds == null ? "NOT_REQUIRED" : switch (refunds.status()) {
                     case "SUCCEEDED" -> "SUCCESS";
                     case "FAILED" -> "FAILED";
                     default -> "PROCESSING";
                 }, refunds == null ? null : refunds.refundNo());
 
-        var invoiceView = invoiceView(order, invoice, pendingAfterSale);
+        var invoiceView = invoiceView(order, invoice, pendingAfterSale, confirmed);
         String status = enumName(order.displayStatus());
         boolean related = operations.blocked(actor, orderKey).contains(id);
         Instant now = Instant.now();
@@ -647,15 +652,16 @@ public class ManageOrderQueries {
                 ? order.payableAmount().subtract(received).max(BigDecimal.ZERO) : null;
     }
 
-    private static OrderInvoice invoiceView(OrderHead order, OrderInvoiceRead facts, boolean pendingAfterSale) {
+    private static OrderInvoice invoiceView(OrderHead order, OrderInvoiceRead facts, boolean pendingAfterSale, boolean confirmed) {
         if (facts != null) {
             return new OrderInvoice(facts.status(), "MERCHANT_ORDER", facts.invoiceType(), facts.documentType(), utc(facts.appliedAt()),
-                    utc(facts.issuedAt()), null, null, null);
+                    utc(facts.issuedAt()), null, null, null, facts.requestNo(), facts.hasFile());
         }
         // 申请条件只解释为什么不能申请，不产生额外的发票状态。
         String reason = pendingAfterSale ? "该订单有尚未处理完的售后"
-                : order.displayStatus() != OrderFulfillmentStatus.COMPLETED ? "订单尚未完成" : null;
-        return new OrderInvoice(InvoiceStatus.NOT_APPLIED, null, null, null, null, null, null, null, reason);
+                : order.displayStatus() != OrderFulfillmentStatus.COMPLETED ? "订单尚未完成"
+                : !confirmed ? "财务尚未确认全额收款" : null;
+        return new OrderInvoice(InvoiceStatus.NOT_APPLIED, null, null, null, null, null, null, null, reason, null, false);
     }
 
     private static String discountSource(OrderHead order) {

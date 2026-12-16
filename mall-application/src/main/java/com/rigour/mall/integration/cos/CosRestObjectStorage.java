@@ -126,6 +126,14 @@ final class CosRestObjectStorage implements CosObjectStorage {
         return datedKey(properties.publicBucket().keyPrefix().strip() + "/", extension);
     }
 
+    /** 仅允许从服务端选择财务子目录。 */
+    String financeKey(String module, String extension) {
+        if (!Set.of("invoice", "payable", "receivable").contains(module) || privateEndpoint == null) {
+            throw unavailable();
+        }
+        return datedKey(properties.privateBucket().keyPrefix().strip() + "/" + module + "/", extension);
+    }
+
     private String datedKey(String directory, String extension) {
         return directory + BUSINESS_DAY.format(clock.instant()) + "/" + UUID.randomUUID()
                 + (extension.matches("[a-z0-9]{1,10}") ? "." + extension : "");

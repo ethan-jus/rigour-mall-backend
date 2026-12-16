@@ -5,6 +5,8 @@ import java.time.LocalDateTime;
 /**
  * 订单当前有效开票事实，票种与申请时间来自同一份申请。
  *
+ * @param hasFile 是否存在可预览的当前原件。
+ * @param requestNo 有效申请号，用于按权限重新查询原件。
  * @param orderId 本次授权的订单内部 ID，用于批量归并。
  * @param status PENDING 待开票或 ISSUED 已开票。
  * @param invoiceType 申请票种，VAT_NORMAL 普票、VAT_SPECIAL 专票。
@@ -18,4 +20,6 @@ public record OrderInvoiceRead(
         String invoiceType,
         String documentType,
         LocalDateTime appliedAt,
-        LocalDateTime issuedAt) {}
+        LocalDateTime issuedAt,
+        String requestNo,
+        boolean hasFile) {}

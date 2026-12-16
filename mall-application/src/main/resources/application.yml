@@ -15,7 +15,7 @@ spring:
       port: ${MALL_REDIS_PORT:36379}
   servlet:
     multipart:
-      max-file-size: 8MB
+      max-file-size: 20MB
       max-request-size: 81MB
   flyway:
     enabled: ${MALL_RUN_MIGRATIONS:false}

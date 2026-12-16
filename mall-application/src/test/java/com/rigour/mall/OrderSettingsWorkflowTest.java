@@ -29,6 +29,8 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         assertThat(response.headers().firstValue("X-Trace-Id")).isPresent();
         var settings = json.readTree(response.body());
         assertThat(settings.get("rules").size()).isEqualTo(2);
+        assertThat(settings.at("/rules/0/termCode").asString()).isEqualTo("APR-30");
+        assertThat(settings.at("/rules/1/termCode").asString()).isEqualTo("APR-60");
         var invalid = Map.of("version", 1, "cashDiscount", 8, "accountLimit", 50000, "remindDays", 7,
                 "rules", List.of(settings.at("/rules/0"), settings.at("/rules/0")));
         client.write("PUT", SETTINGS, invalid, 400);
@@ -39,6 +41,7 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var update = boundarySettings(365, 40, ruleB);
         var saved = client.write("PUT", SETTINGS, update, 200);
         assertThat(saved.at("/rules/0/days").asInt()).isEqualTo(365);
+        assertThat(saved.at("/rules/0/termCode").asString()).isEqualTo("APR-30");
         assertThat(saved.at("/rules/0/tiers/0/name").asString()).isEqualTo("正".repeat(40));
         assertThat(saved.get("remindDays").asInt()).isEqualTo(7);
         assertThat(saved.get("version").asInt()).isEqualTo(2);

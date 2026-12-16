@@ -30,4 +30,6 @@ public record OrderInvoice(
         @Schema(description = "有效票据开具时间。") Instant issuedAt,
         @Schema(description = "当前有访问授权时的预览文件。") OrderFileReference previewRef,
         @Schema(description = "当前有访问授权时的下载文件。") OrderFileReference downloadRef,
-        @Schema(description = "可确认的开票阻止原因。") String blockedReason) {}
+        @Schema(description = "可确认的开票阻止原因。") String blockedReason,
+        @Schema(description = "有效开票申请编号。") String requestNo,
+        @Schema(description = "存在有效的开票原件。") boolean hasFile) {}

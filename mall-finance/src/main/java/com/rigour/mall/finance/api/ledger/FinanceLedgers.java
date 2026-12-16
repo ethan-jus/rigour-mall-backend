@@ -1,0 +1,52 @@
+package com.rigour.mall.finance.api.ledger;
+
+import java.util.List;
+import java.util.Map;
+
+/** 账款台账。调用者须先检查业务权限，所有锁定读取与写入须在同一事务中完成。 */
+public interface FinanceLedgers {
+    /** 按应收编号读取有效账款，不存在返回空。 */
+    LedgerBalance receivable(String receivableNo, boolean lock);
+
+    /** 按销售订单号定位唯一应收，不存在返回空。 */
+    LedgerBalance receivableByOrder(String orderNo, boolean lock);
+
+    /** 按应付编号读取有效账款，不存在返回空。 */
+    LedgerBalance payable(String payableNo, boolean lock);
+
+    /** 仅当实际有效收款核销覆盖净应收且账款已付清时返回真，交易放行不能替代财务确认。 */
+    boolean confirmed(String receivableNo);
+
+    /** 只用于确定订单锁顺序，锁定后必须再次读取账款核对。 */
+    List<String> orderNumbers(List<String> receivableNos);
+
+    /** 按账款编号批量锁定待核销的应收，同一事务内复核版本。 */
+    List<LedgerBalance> lockReceivables(List<String> numbers);
+
+    /** 开票申请按销售订单号批量锁定已全额核销的应收。无有效核销的订单不在结果内。 */
+    Map<String, LedgerBalance> lockByOrders(List<String> orderNos);
+
+    /** 按主键倒序读取一批应收，首次查询 before 为空。 */
+    List<LedgerBalance> receivables(Long before, int limit);
+
+    /** 按主键倒序读取一批应付，首次查询 before 为空。 */
+    List<LedgerBalance> payables(Long before, int limit);
+
+    /** 批量读取本次授权订单未核销、无退款、具备流水号的成功支付。 */
+    List<LedgerTransaction> transactions(List<String> orderNos, boolean lock);
+
+    /** 按业务编号查看收款及凭证。 */
+    List<LedgerHistoryLine> receipts(String receivableNo);
+
+    /** 按业务编号查看付款及凭证。 */
+    List<LedgerHistoryLine> payments(String payableNo);
+
+    /** 收款、分配和应收核销同事务写入，版本或流水冲突则拒绝。 */
+    void receive(List<LedgerPosting> postings);
+
+    /** 供应商付款及其凭证同事务写入，版本或流水冲突则拒绝。 */
+    void pay(LedgerPosting posting);
+
+    /** 追加结清凭证，不改动结清金额或付款时间。 */
+    void supplement(LedgerBalance balance, long actorId, List<LedgerVoucherFile> files);
+}
