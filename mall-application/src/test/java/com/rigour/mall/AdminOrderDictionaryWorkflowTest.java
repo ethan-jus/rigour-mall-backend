@@ -60,6 +60,8 @@ class AdminOrderDictionaryWorkflowTest extends AdminHttpTestSupport {
         SystemDictionaries.ORDER_CODES.forEach(code -> assertThat(orders.get(code).size()).as(code).isPositive());
         verify(listings, "catalog_listing_status", "ON_SALE=在售", "OFF_SHELF=停售", "PENDING=待发布");
         verify(orders, "trade_order_type", "PERSONAL=个人订单", "CLUB=俱乐部订单");
+        verify(orders, "trade_order_delivery_method", "EXPRESS=快递配送", "SELF=自送",
+                "SELF_DELIVERY=自送", "INSTALL=配送含安装");
         verify(orders, "trade_cash_region_mode", "NATIONWIDE=全国", "PROVINCE=按省份多选");
         verify(invoices, "finance_invoice_business_type", "MERCHANT_ORDER=商户订单", "SUPPLIER_PAYABLE=供应商账款");
         assertThat(orders.size()).isEqualTo(30);
