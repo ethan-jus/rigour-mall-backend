@@ -1,6 +1,7 @@
 .git
 .github
 .idea
+docs-local/
 .env
 .env.*
 **/target
