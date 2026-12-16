@@ -1,0 +1,324 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.customer.internal.ClubMapper">
+
+    <sql id="clubColumns">
+        c.id,
+        c.club_code AS clubCode,
+        c.coord_code AS coordCode,
+        c.name,
+        c.status,
+        c.level_code AS levelCode,
+        c.total_completed_amount AS totalCompletedAmount,
+        c.province_code AS provinceCode,
+        (SELECT r.name FROM sys_region r WHERE r.region_code = c.province_code LIMIT 1) AS provinceName,
+        c.city_code AS cityCode,
+        (SELECT r.name FROM sys_region r WHERE r.region_code = c.city_code LIMIT 1) AS cityName,
+        c.district_code AS districtCode,
+        (SELECT r.name FROM sys_region r WHERE r.region_code = c.district_code LIMIT 1) AS districtName,
+        c.detail_address AS detailAddress,
+        (SELECT pr.member_name
+         FROM customer_club_purchase_role pr
+         WHERE pr.club_id = c.id AND pr.role_type = 'OWNER' AND pr.status = 'ACTIVE' AND pr.deleted = 0
+         ORDER BY pr.effective_at DESC, pr.id DESC LIMIT 1) AS ownerName,
+        (SELECT pr.member_phone
+         FROM customer_club_purchase_role pr
+         WHERE pr.club_id = c.id AND pr.role_type = 'OWNER' AND pr.status = 'ACTIVE' AND pr.deleted = 0
+         ORDER BY pr.effective_at DESC, pr.id DESC LIMIT 1) AS ownerPhone,
+        c.invoice_title AS invoiceTitle,
+        c.tax_no AS taxNo,
+        c.remark,
+        COALESCE((SELECT SUM(oi.ordered_qty)
+                  FROM trade_order_item oi JOIN trade_order o ON o.order_no = oi.order_no
+                  WHERE o.club_code = c.club_code AND <include refid="memberTrade.paid"/> AND oi.deleted = 0), 0) AS goodsCount,
+        COALESCE((SELECT SUM(o.payable_amount) FROM trade_order o
+                  WHERE o.club_code = c.club_code AND <include refid="memberTrade.paid"/>), 0.00) AS paidAmount,
+        (SELECT COUNT(*) FROM trade_order o WHERE o.club_code = c.club_code AND <include refid="memberTrade.paid"/>) AS paidOrderCount,
+        (SELECT COUNT(*) FROM trade_order o WHERE o.club_code = c.club_code AND <include refid="memberTrade.credit"/>) AS accountOrderCount,
+        <include refid="memberTrade.contracts"><property name="subject" value="o.club_code = c.club_code"/></include> AS contractCount,
+        <include refid="memberTrade.balance"><property name="subject" value="o.club_code = c.club_code"/></include> AS accountUnpaidAmount,
+        (SELECT COUNT(*)
+         FROM aftersale_request a
+         WHERE a.club_code = c.club_code AND a.deleted = 0) AS afterSaleCount,
+        (SELECT COUNT(*)
+         FROM finance_invoice_request iv
+         WHERE iv.club_code = c.club_code AND iv.deleted = 0) AS invoiceCount,
+        c.version,
+        c.created_at AS createdAt,
+        c.updated_at AS updatedAt
+    </sql>
+
+    <sql id="clubFilter">
+        FROM customer_club c
+        WHERE c.deleted = 0
+        <if test="keyword != null and keyword != ''">
+          AND (
+              c.name LIKE CONCAT('%', #{keyword}, '%')
+              OR c.club_code LIKE CONCAT('%', #{keyword}, '%')
+              OR EXISTS (
+                  SELECT 1 FROM customer_club_purchase_role pr
+                  WHERE pr.club_id = c.id AND pr.deleted = 0 AND pr.status = 'ACTIVE'
+                    AND (pr.member_name LIKE CONCAT('%', #{keyword}, '%')
+                         OR pr.member_phone LIKE CONCAT('%', #{keyword}, '%'))
+              )
+          )
+        </if>
+        <if test="levelCode != null and levelCode != ''">
+          AND c.level_code = #{levelCode}
+        </if>
+        <if test="cityCode != null and cityCode != ''">
+          AND c.city_code = #{cityCode}
+        </if>
+        <if test="status != null and status != ''">
+          AND c.status = #{status}
+        </if>
+        <if test="ordered != null">
+          <choose>
+            <when test="ordered">
+              AND EXISTS (SELECT 1 FROM trade_order o WHERE o.club_code = c.club_code
+                  AND o.created_at &gt;= UTC_TIMESTAMP() - INTERVAL 12 MONTH AND <include refid="memberTrade.paid"/>)
+            </when>
+            <otherwise>
+              AND NOT EXISTS (SELECT 1 FROM trade_order o WHERE o.club_code = c.club_code
+                  AND o.created_at &gt;= UTC_TIMESTAMP() - INTERVAL 12 MONTH AND <include refid="memberTrade.paid"/>)
+            </otherwise>
+          </choose>
+        </if>
+    </sql>
+
+    <select id="selectPage" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubItem">
+        SELECT <include refid="clubColumns"/>
+        <include refid="clubFilter"/>
+        ORDER BY c.updated_at DESC, c.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countPage" resultType="long">
+        SELECT COUNT(*)
+        <include refid="clubFilter"/>
+    </select>
+
+    <select id="selectSummary" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubSummary">
+        SELECT
+            COUNT(*) AS totalClubs,
+            COALESCE(SUM(CASE WHEN EXISTS (
+                SELECT 1 FROM trade_order o WHERE o.club_code = c.club_code
+                  AND o.created_at &gt;= UTC_TIMESTAMP() - INTERVAL 12 MONTH AND <include refid="memberTrade.paid"/>
+            ) THEN 1 ELSE 0 END), 0) AS orderedClubs,
+            COALESCE(SUM(CASE WHEN NOT EXISTS (
+                SELECT 1 FROM trade_order o WHERE o.club_code = c.club_code
+                  AND o.created_at &gt;= UTC_TIMESTAMP() - INTERVAL 12 MONTH AND <include refid="memberTrade.paid"/>
+            ) THEN 1 ELSE 0 END), 0) AS unorderedClubs
+        FROM customer_club c
+        WHERE c.deleted = 0
+    </select>
+
+    <select id="selectOptions" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubOption">
+        SELECT id, club_code AS clubCode, name, level_code AS levelCode
+        FROM customer_club
+        WHERE deleted = 0 AND status = 'ENABLED'
+        ORDER BY name ASC, id ASC
+    </select>
+
+    <select id="selectById" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubItem">
+        SELECT <include refid="clubColumns"/>
+        FROM customer_club c
+        WHERE c.id = #{id} AND c.deleted = 0
+    </select>
+
+    <select id="existsByCode" resultType="boolean">
+        SELECT COUNT(*) &gt; 0 FROM customer_club WHERE club_code = #{clubCode}
+    </select>
+
+    <select id="countOrders" resultType="long">
+        SELECT COUNT(*) FROM trade_order WHERE club_code = #{clubCode} AND deleted = 0
+    </select>
+
+    <insert id="insertClub">
+        INSERT INTO customer_club (
+            id, club_code, coord_code, name, status, level_code,
+            province_code, city_code, district_code, detail_address,
+            invoice_title, tax_no, remark, created_by, updated_by
+        ) VALUES (
+            #{id}, #{clubCode}, #{coordCode}, #{name}, #{status}, #{levelCode},
+            #{provinceCode}, #{cityCode}, #{districtCode}, #{detailAddress},
+            #{invoiceTitle}, #{taxNo}, #{remark}, #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+    <update id="updateClubByVersion">
+        UPDATE customer_club
+        SET coord_code = #{coordCode},
+            name = #{name},
+            status = #{status},
+            level_code = #{levelCode},
+            province_code = #{provinceCode},
+            city_code = #{cityCode},
+            district_code = #{districtCode},
+            detail_address = #{detailAddress},
+            invoice_title = #{invoiceTitle},
+            tax_no = #{taxNo},
+            remark = #{remark},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <update id="updateStatusByVersion">
+        UPDATE customer_club
+        SET status = #{status},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <update id="softDeleteByVersion">
+        UPDATE customer_club
+        SET deleted = 1,
+            status = 'DISABLED',
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <select id="selectManagers" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubManagerItem">
+        SELECT id, role_type AS roleType, member_name AS memberName, member_phone AS memberPhone, status
+        FROM customer_club_purchase_role
+        WHERE club_id = #{clubId} AND deleted = 0 AND status = 'ACTIVE' AND role_type = 'MANAGER'
+        ORDER BY id ASC
+    </select>
+
+    <select id="hasAssignedUsers" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM identity_user WHERE primary_club_id = #{clubId} AND deleted = 0)
+    </select>
+
+    <select id="activeRoles" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubManagerItem">
+        SELECT id, role_type AS roleType, member_name AS memberName, member_phone AS memberPhone, status
+        FROM customer_club_purchase_role
+        WHERE club_id = #{clubId} AND deleted = 0 AND status = 'ACTIVE' AND role_type IN ('OWNER','MANAGER')
+        FOR UPDATE
+    </select>
+
+    <update id="revokeRole">
+        UPDATE customer_club_purchase_role SET deleted = 1, status = 'REVOKED', revoked_at = UTC_TIMESTAMP(6),
+            version = version + 1, updated_by = #{operatorId} WHERE id = #{id}
+    </update>
+
+    <update id="updateRole">
+        UPDATE customer_club_purchase_role SET role_type = #{type}, member_name = #{name},
+            version = version + 1, updated_by = #{operatorId} WHERE id = #{id}
+    </update>
+
+    <update id="softDeleteRoles">
+        UPDATE customer_club_purchase_role
+        SET deleted = 1, status = 'REVOKED', revoked_at = UTC_TIMESTAMP(6), version = version + 1, updated_by = #{operatorId}
+        WHERE club_id = #{clubId} AND deleted = 0
+    </update>
+
+    <insert id="insertRole">
+        INSERT INTO customer_club_purchase_role (
+            id, club_id, role_type, member_name, member_phone, status, effective_at, created_by, updated_by
+        ) VALUES (
+            #{id}, #{clubId}, #{roleType}, #{memberName}, #{memberPhone}, 'ACTIVE', UTC_TIMESTAMP(6), #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+    <select id="selectAttachments" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubAttachmentItem">
+        SELECT id, category, file_name AS fileName, file_key AS fileKey
+        FROM customer_club_attachment
+        WHERE club_id = #{clubId} AND deleted = 0
+        ORDER BY id ASC
+    </select>
+
+    <update id="softDeleteAttachments">
+        UPDATE customer_club_attachment
+        SET deleted = 1, version = version + 1, updated_by = #{operatorId}
+        WHERE club_id = #{clubId} AND deleted = 0 AND category IN ('LICENSE','PHOTO')
+    </update>
+
+    <insert id="insertAttachment">
+        INSERT INTO customer_club_attachment (
+            id, club_id, category, file_name, file_key, created_by, updated_by
+        ) VALUES (
+            #{id}, #{clubId}, #{category}, #{fileName}, #{fileKey}, #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+    <insert id="insertLevelChange">
+        INSERT INTO customer_club_level_change (
+            id, club_id, from_level_code, to_level_code, change_reason, snapshot_amount, created_by
+        ) VALUES (
+            #{id}, #{clubId}, #{fromLevel}, #{toLevel}, #{reason}, #{snapshotAmount}, #{operatorId}
+        )
+    </insert>
+
+    <select id="selectOrders" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubOrderItem">
+        <include refid="memberTrade.orders"><property name="subject" value="o.club_code = #{clubCode}"/></include>
+    </select>
+
+    <select id="selectAfterSales" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubAfterSaleItem">
+        SELECT a.aftersale_no AS aftersaleNo,
+               a.order_no AS orderNo,
+               a.aftersale_type AS aftersaleType,
+               a.status,
+               a.reason_detail AS reasonDetail,
+               a.refund_amount AS refundAmount,
+               a.created_at AS createdAt,
+               (SELECT GROUP_CONCAT(CONCAT(i.spu_name_snapshot, ' × ', ai.applied_qty) ORDER BY ai.id SEPARATOR '；')
+                FROM aftersale_request_item ai JOIN trade_order_item i ON i.id = ai.order_item_id AND i.order_no = a.order_no
+                WHERE ai.aftersale_no = a.aftersale_no AND ai.deleted = 0 AND i.deleted = 0) AS goodsSummary,
+               a.return_tracking_no AS returnTrackingNo
+        FROM aftersale_request a
+        WHERE a.club_code = #{clubCode} AND a.deleted = 0
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT 50 OFFSET #{offset}
+    </select>
+
+    <select id="selectInvoices" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubInvoiceItem">
+        SELECT iv.request_no AS requestNo,
+               iv.title,
+               iv.total_amount AS totalAmount,
+               iv.invoice_type AS invoiceType,
+               iv.status,
+               iv.created_at AS createdAt,
+               (SELECT GROUP_CONCAT(DISTINCT io.order_no ORDER BY io.order_no) FROM finance_invoice_order io
+                 JOIN trade_order o ON o.order_no = io.order_no AND o.deleted = 0
+                 WHERE io.request_no = iv.request_no AND io.deleted = 0 AND o.club_code = iv.club_code) AS orderNos
+        FROM finance_invoice_request iv
+        WHERE iv.club_code = #{clubCode} AND iv.deleted = 0
+        ORDER BY iv.created_at DESC, iv.id DESC
+        LIMIT 50 OFFSET #{offset}
+    </select>
+
+    <select id="selectActiveLevelRules" resultType="com.rigour.mall.customer.api.ClubDirectory$ClubLevelRuleItem">
+        SELECT id,
+               rule_version AS ruleVersion,
+               level_code AS levelCode,
+               level_name AS levelName,
+               min_completed_amount AS minCompletedAmount,
+               discount_rate AS discountRate,
+               status,
+               version
+        FROM customer_club_level_rule
+        WHERE status = 'ACTIVE' AND deleted = 0
+        ORDER BY min_completed_amount ASC, id ASC
+    </select>
+
+    <update id="retireActiveLevelRules">
+        UPDATE customer_club_level_rule
+        SET status = 'RETIRED', version = version + 1, updated_by = #{operatorId}
+        WHERE status = 'ACTIVE' AND deleted = 0
+    </update>
+
+    <insert id="insertLevelRule">
+        INSERT INTO customer_club_level_rule (
+            id, rule_version, level_code, level_name, min_completed_amount, discount_rate,
+            status, effective_at, created_by, updated_by
+        ) VALUES (
+            #{id}, #{ruleVersion}, #{levelCode}, #{levelName}, #{minCompletedAmount}, #{discountRate},
+            'ACTIVE', UTC_TIMESTAMP(6), #{operatorId}, #{operatorId}
+        )
+    </insert>
+
+</mapper>

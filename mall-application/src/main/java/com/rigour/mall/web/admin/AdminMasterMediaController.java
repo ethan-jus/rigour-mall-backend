@@ -9,6 +9,7 @@ import com.rigour.mall.foundation.FileStorage.Uploader;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.integration.cos.CosObjectStorage;
+import com.rigour.mall.usecase.media.ClubLicenseFiles;
 import com.rigour.mall.usecase.media.SupplierCertificateFiles;
 import com.rigour.mall.usecase.media.UploadType;
 import io.swagger.v3.oas.annotations.Operation;
@@ -37,6 +38,8 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/admin/v1/master-media")
 public class AdminMasterMediaController {
 
+    private final ClubLicenseFiles licenses;
+
     public record PublicImageResponse(String fileKey, String url, String fileName, String contentType, long sizeBytes) {}
 
     public record PrivateCertResponse(
@@ -48,16 +51,17 @@ public class AdminMasterMediaController {
     private final SupplierCertificateFiles certificates;
 
     public AdminMasterMediaController(CosObjectStorage cos, FileStorage fileStorage, StaffPlatform staff,
-            SupplierCertificateFiles certificates) {
+            SupplierCertificateFiles certificates, ClubLicenseFiles licenses) {
+        this.licenses = licenses;
         this.certificates = certificates;
         this.cos = cos;
         this.fileStorage = fileStorage;
         this.staff = staff;
     }
 
-    @Operation(summary = "上传主数据公开图片（品类图 / 商品效果图）至公桶 COS")
+    @Operation(summary = "上传主数据公开图片（品类图 / 商品效果图 / 俱乐部门店照）至公桶 COS")
     @PostMapping(path = "/public-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyAuthority('categories.create','categories.edit','products.create','products.edit')")
+    @PreAuthorize("hasAnyAuthority('categories.create','categories.edit','products.create','products.edit','clubs.create','clubs.edit')")
     public PublicImageResponse uploadPublicImage(
             @RequestAttribute Actor actor,
             @RequestPart("file") MultipartFile file) {
@@ -122,6 +126,42 @@ public class AdminMasterMediaController {
     @PreAuthorize("hasAuthority('suppliers')")
     public Map<String, String> signSupplierCertUrl(@RequestAttribute Actor actor, @PathVariable long fileId) {
         return Map.of("url", certificates.preview(actor, fileId));
+    }
+
+    @Operation(summary = "上传俱乐部营业执照（图片或 PDF）至私桶 COS")
+    @PostMapping(path = "/club-license", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyAuthority('clubs.create','clubs.edit')")
+    public PrivateCertResponse uploadClubLicense(
+            @RequestAttribute Actor actor,
+            @RequestPart("file") MultipartFile file) {
+        var type = UploadType.validate(file, true);
+        var upload = new Upload(Bucket.PRIVATE, ClubLicenseFiles.OWNER, Uploader.STAFF, actor.access().id(),
+                type.displayName(file), type.contentType(), file.getSize());
+        try (var stream = file.getInputStream()) {
+            var meta = fileStorage.upload(upload, stream);
+            try {
+                String url = fileStorage.downloadUrl(ClubLicenseFiles.OWNER, meta.id());
+                staff.record(actor, "俱乐部管理", "上传营业执照", meta.originalName(), true);
+                return new PrivateCertResponse(meta.id(), "file:" + meta.id(), meta.originalName(),
+                        meta.mimeType(), meta.size(), url);
+            } catch (RuntimeException failure) {
+                try {
+                    fileStorage.delete(ClubLicenseFiles.OWNER, meta.id());
+                } catch (RuntimeException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
+        } catch (IOException e) {
+            throw BizException.badRequest("读取文件失败，请重新选择");
+        }
+    }
+
+    @Operation(summary = "签发俱乐部私桶营业执照的短期预览/下载地址")
+    @GetMapping("/club-license/{fileId}/url")
+    @PreAuthorize("hasAuthority('clubs')")
+    public Map<String, String> signClubLicenseUrl(@RequestAttribute Actor actor, @PathVariable long fileId) {
+        return Map.of("url", licenses.preview(actor, fileId));
     }
 
     private static InputStream open(MultipartFile file) {

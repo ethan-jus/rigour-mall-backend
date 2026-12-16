@@ -2232,6 +2232,7 @@ Table operations_user_browse_event [headercolor: #dc2626, note: '商城用户浏
   spu_id "bigint unsigned" [not null, note: '商品主档ID']
   source_page varchar(32) [note: '来源页面(HOME/CATEGORY/SEARCH/BANNER)']
   browsed_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '浏览时间(UTC)']
+  duration_seconds "mediumint unsigned" [note: '本次前台停留秒数，未采集为空']
   version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
   created_by "bigint unsigned" [note: '创建人员工ID，未知或无员工时为空']
   created_at datetime(6) [default: `CURRENT_TIMESTAMP(6)`, note: '创建时间（UTC），未知历史值为空']

@@ -9,6 +9,7 @@ CREATE TABLE `operations_user_browse_event` (
     `spu_id` BIGINT UNSIGNED NOT NULL COMMENT '商品主档ID',
     `source_page` VARCHAR(32) NULL COMMENT '来源页面(HOME/CATEGORY/SEARCH/BANNER)',
     `browsed_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '浏览时间(UTC)',
+    `duration_seconds` MEDIUMINT UNSIGNED NULL COMMENT '本次前台停留秒数，未采集为空',
     PRIMARY KEY (`id`),
     KEY `idx_browse_user_time` (`user_id`, `browsed_at`, `id`),
     KEY `idx_browse_spu_time` (`spu_id`, `browsed_at`)

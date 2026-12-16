@@ -22,6 +22,7 @@ erDiagram
         bigint spu_id "BIGINT UNSIGNED，商品主档ID"
         varchar(32) source_page "来源页面(HOME/CATEGORY/SEARCH/BANNER)，可空"
         datetime(6) browsed_at "浏览时间(UTC)"
+        mediumint duration_seconds "本次前台停留秒数，未采集为空"
         bigint version "BIGINT UNSIGNED，乐观锁版本号"
         bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
         datetime(6) created_at "创建时间（UTC），未知历史值为空，可空"
@@ -71,6 +72,7 @@ erDiagram
 | `spu_id` | `BIGINT UNSIGNED` | 是 | 商品主档 ID（逻辑引用 `catalog_spu.id`） |
 | `source_page` | `VARCHAR(32)` | 否 | 来源入口（`HOME` / `CATEGORY` / `SEARCH` / `BANNER`） |
 | `browsed_at` | `DATETIME(6)` | 是 | 浏览时间（UTC） |
+| `duration_seconds` | `MEDIUMINT UNSIGNED` | 否 | 本次前台停留秒数，未采集为空 |
 | `version` | `BIGINT UNSIGNED` | 是 | 乐观锁版本号 |
 | `created_by` | `BIGINT UNSIGNED` | 否 | 创建人员工ID，未知或无员工时为空 |
 | `created_at` | `DATETIME(6)` | 否 | 创建时间（UTC），未知历史值为空 |

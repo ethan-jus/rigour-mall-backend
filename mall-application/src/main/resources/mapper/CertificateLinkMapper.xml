@@ -6,4 +6,10 @@
                       JOIN supply_supplier s ON c.supplier_id = s.id AND s.deleted = 0
                       WHERE c.file_key = #{fileKey} AND c.deleted = 0)
     </select>
+    <select id="clubLicense" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM customer_club_attachment a
+                      JOIN customer_club c ON c.id = a.club_id AND c.deleted = 0
+                      WHERE a.category = 'LICENSE' AND a.file_key = #{key} AND a.deleted = 0
+                      <if test="clubId != null">AND a.club_id = #{clubId}</if>)
+    </select>
 </mapper>

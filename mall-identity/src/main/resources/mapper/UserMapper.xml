@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.identity.internal.UserMapper">
+
+    <sql id="resolvedClubIdExpr">
+        COALESCE(
+            (SELECT c.id FROM customer_club c WHERE c.id = u.primary_club_id AND c.deleted = 0),
+            (SELECT cc.id
+             FROM trade_order o
+             JOIN customer_club cc ON cc.club_code = o.club_code AND cc.deleted = 0
+             WHERE o.user_no = u.user_no AND <include refid="memberTrade.valid"/> AND o.club_code IS NOT NULL
+             ORDER BY o.created_at DESC, o.id DESC
+             LIMIT 1),
+            (SELECT r.club_id
+             FROM customer_club_purchase_role r
+             JOIN customer_club c ON c.id = r.club_id AND c.deleted = 0 AND c.status = 'ENABLED'
+             WHERE r.deleted = 0 AND r.status = 'ACTIVE'
+               AND r.effective_at &lt;= UTC_TIMESTAMP(6) AND (r.revoked_at IS NULL OR r.revoked_at &gt; UTC_TIMESTAMP(6))
+               AND u.phone_verified_at IS NOT NULL AND r.member_phone = u.verified_phone
+               AND (r.user_id IS NULL OR r.user_id = u.id)
+             ORDER BY CASE r.role_type WHEN 'OWNER' THEN 0 ELSE 1 END, r.effective_at DESC, r.id DESC
+             LIMIT 1)
+        )
+    </sql>
+
+    <sql id="userColumns">
+        u.id,
+        u.user_no AS userNo,
+        u.display_name AS displayName,
+        u.verified_phone AS verifiedPhone,
+        u.status,
+        u.primary_club_id AS primaryClubId,
+        <include refid="resolvedClubIdExpr"/> AS clubId,
+        (SELECT c.name FROM customer_club c WHERE c.id = <include refid="resolvedClubIdExpr"/> AND c.deleted = 0 LIMIT 1) AS clubName,
+        CASE WHEN u.source_channel NOT IN ('','瑞盖体育商城小程序') THEN u.source_channel
+             WHEN EXISTS (SELECT 1 FROM identity_wechat_binding w WHERE w.user_id = u.id AND w.deleted = 0)
+             THEN '瑞盖体育商城小程序' END AS sourceChannel,
+        u.remark,
+        (SELECT COUNT(*) FROM operations_user_browse_event b WHERE b.user_id = u.id AND b.deleted = 0) AS browseCount,
+        COALESCE((SELECT SUM(oi.ordered_qty)
+                  FROM trade_order_item oi JOIN trade_order o ON o.order_no = oi.order_no
+                  WHERE o.user_no = u.user_no AND <include refid="memberTrade.valid"/> AND oi.deleted = 0), 0) AS orderGoodsCount,
+        COALESCE((SELECT SUM(o.payable_amount) FROM trade_order o
+                  WHERE o.user_no = u.user_no AND <include refid="memberTrade.paid"/>), 0.00) AS paidAmount,
+        (SELECT COUNT(*) FROM trade_order o WHERE o.user_no = u.user_no AND <include refid="memberTrade.paid"/>) AS paidOrderCount,
+        (SELECT COUNT(*) FROM trade_order o WHERE o.user_no = u.user_no AND <include refid="memberTrade.credit"/>) AS accountOrderCount,
+        <include refid="memberTrade.contracts"><property name="subject" value="o.user_no = u.user_no"/></include> AS contractCount,
+        <include refid="memberTrade.balance"><property name="subject" value="o.user_no = u.user_no"/></include> AS accountUnpaidAmount,
+        (SELECT COUNT(*)
+         FROM aftersale_request a
+         WHERE a.user_no = u.user_no AND a.deleted = 0) AS afterSaleCount,
+        (SELECT COUNT(*)
+         FROM finance_invoice_request iv
+         WHERE iv.user_no = u.user_no AND iv.deleted = 0) AS invoiceCount,
+        u.last_login_at AS lastLoginAt,
+        u.version,
+        u.created_at AS createdAt,
+        u.updated_at AS updatedAt
+    </sql>
+
+    <sql id="userFilter">
+        FROM identity_user u
+        WHERE u.deleted = 0
+        <if test="keyword != null and keyword != ''">
+          AND (
+              COALESCE(u.display_name, '') LIKE CONCAT('%', #{keyword}, '%')
+              OR COALESCE(u.verified_phone, '') LIKE CONCAT('%', #{keyword}, '%')
+              OR u.user_no LIKE CONCAT('%', #{keyword}, '%')
+          )
+        </if>
+        <if test="status != null and status != ''">
+          AND u.status = #{status}
+        </if>
+        <if test="clubId != null">
+          AND <include refid="resolvedClubIdExpr"/> = #{clubId}
+        </if>
+        <if test="regStart != null">
+          AND u.created_at &gt;= #{regStart}
+        </if>
+        <if test="regEnd != null">
+          AND u.created_at &lt; #{regEnd}
+        </if>
+    </sql>
+
+    <select id="selectPage" resultType="com.rigour.mall.identity.api.UserDirectory$UserItem">
+        SELECT <include refid="userColumns"/>
+        <include refid="userFilter"/>
+        ORDER BY u.created_at DESC, u.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countPage" resultType="long">
+        SELECT COUNT(*)
+        <include refid="userFilter"/>
+    </select>
+
+    <select id="selectSummary" resultType="com.rigour.mall.identity.api.UserDirectory$UserSummary">
+        SELECT
+            (SELECT COUNT(*) FROM identity_user WHERE deleted = 0) AS totalUsers,
+            (SELECT COUNT(*) FROM identity_user u
+             WHERE u.deleted = 0
+               AND (EXISTS (SELECT 1 FROM trade_order o WHERE o.user_no = u.user_no AND <include refid="memberTrade.valid"/> AND o.created_at &gt;= #{since30Days})
+                    OR EXISTS (SELECT 1 FROM operations_user_browse_event b WHERE b.user_id = u.id AND b.deleted = 0 AND b.browsed_at &gt;= #{since30Days}))
+            ) AS activeLast30Days,
+            <include refid="memberTrade.balance"><property name="subject" value="EXISTS (SELECT 1 FROM identity_user u WHERE u.user_no=o.user_no AND u.deleted=0)"/></include> AS accountUnpaidAmount,
+            (SELECT COUNT(*) FROM aftersale_request a
+             WHERE a.deleted = 0 AND a.status IN ('PENDING_REVIEW','APPROVED','RETURNING','INSPECTING','PROCESSING','IN_PROGRESS')
+               AND EXISTS (SELECT 1 FROM identity_user u WHERE u.user_no=a.user_no AND u.deleted=0)) AS pendingAfterSales
+    </select>
+
+    <select id="selectById" resultType="com.rigour.mall.identity.api.UserDirectory$UserItem">
+        SELECT <include refid="userColumns"/>
+        FROM identity_user u
+        WHERE u.id = #{id} AND u.deleted = 0
+    </select>
+
+    <select id="enabledClub" resultType="long">
+        SELECT id FROM customer_club WHERE id = #{id} AND deleted = 0 AND status = 'ENABLED' FOR SHARE
+    </select>
+
+    <update id="updateByVersion">
+        UPDATE identity_user
+        SET display_name = #{displayName},
+            primary_club_id = #{primaryClubId},
+            status = #{status},
+            remark = #{remark},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <update id="updateStatusByVersion">
+        UPDATE identity_user
+        SET status = #{status},
+            version = version + 1,
+            updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <select id="selectBrowseLogs" resultType="com.rigour.mall.identity.api.UserDirectory$UserBrowseLogItem">
+        SELECT b.id,
+               b.source_page AS sourcePage,
+               COALESCE(p.name, CONCAT('商品#', b.spu_id)) AS productName,
+               b.browsed_at AS browsedAt,
+               b.duration_seconds AS durationSeconds
+        FROM operations_user_browse_event b
+        LEFT JOIN catalog_spu p ON p.id = b.spu_id
+        WHERE b.user_id = #{userId} AND b.deleted = 0
+        ORDER BY b.browsed_at DESC, b.id DESC
+        LIMIT 50 OFFSET #{offset}
+    </select>
+
+    <select id="selectOrders" resultType="com.rigour.mall.identity.api.UserDirectory$UserOrderItem">
+        <include refid="memberTrade.orders"><property name="subject" value="o.user_no = #{userNo}"/></include>
+    </select>
+
+    <select id="selectAfterSales" resultType="com.rigour.mall.identity.api.UserDirectory$UserAfterSaleItem">
+        SELECT a.aftersale_no AS aftersaleNo,
+               a.order_no AS orderNo,
+               a.aftersale_type AS aftersaleType,
+               a.status,
+               a.reason_detail AS reasonDetail,
+               a.refund_amount AS refundAmount,
+               a.created_at AS createdAt,
+               (SELECT GROUP_CONCAT(CONCAT(i.spu_name_snapshot, ' × ', ai.applied_qty) ORDER BY ai.id SEPARATOR '；')
+                FROM aftersale_request_item ai JOIN trade_order_item i ON i.id = ai.order_item_id AND i.order_no = a.order_no
+                WHERE ai.aftersale_no = a.aftersale_no AND ai.deleted = 0 AND i.deleted = 0) AS goodsSummary,
+               a.return_tracking_no AS returnTrackingNo
+        FROM aftersale_request a
+        WHERE a.user_no = #{userNo} AND a.deleted = 0
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT 50 OFFSET #{offset}
+    </select>
+
+    <select id="selectInvoices" resultType="com.rigour.mall.identity.api.UserDirectory$UserInvoiceItem">
+        SELECT iv.request_no AS requestNo,
+               iv.title,
+               iv.total_amount AS totalAmount,
+               iv.invoice_type AS invoiceType,
+               iv.status,
+               iv.created_at AS createdAt,
+               (SELECT GROUP_CONCAT(DISTINCT io.order_no ORDER BY io.order_no) FROM finance_invoice_order io
+                 JOIN trade_order o ON o.order_no = io.order_no AND o.deleted = 0
+                 WHERE io.request_no = iv.request_no AND io.deleted = 0 AND o.user_no = iv.user_no) AS orderNos
+        FROM finance_invoice_request iv
+        WHERE iv.user_no = #{userNo} AND iv.deleted = 0
+        ORDER BY iv.created_at DESC, iv.id DESC
+        LIMIT 50 OFFSET #{offset}
+    </select>
+
+</mapper>
