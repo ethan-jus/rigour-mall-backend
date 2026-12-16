@@ -30,6 +30,10 @@ public enum ErrorCode {
     RATE_LIMITED(429),
     ACCOUNT_LOCKED(429),
     INTERNAL_ERROR(500),
+    /** 台球查询超时、认证失败或响应与协议不符。 */
+    HAWK_UPSTREAM_FAILURE(502),
+    /** 鹰眼查询缺少所需的服务地址或密钥。 */
+    HAWK_UNAVAILABLE(503),
     /** 商城已尝试调用对象存储，上游未成功完成操作。 */
     OBJECT_STORAGE_UPSTREAM_FAILURE(502),
     /** 所需存储桶未启用或配置缺失。 */
