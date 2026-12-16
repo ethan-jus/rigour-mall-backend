@@ -14,7 +14,7 @@ import com.rigour.mall.catalog.api.dto.ListingPage;
 import com.rigour.mall.catalog.api.dto.Mutation;
 import com.rigour.mall.catalog.api.dto.Offer;
 import com.rigour.mall.catalog.api.dto.Product;
-import com.rigour.mall.catalog.api.dto.ProductDetail;
+import com.rigour.mall.catalog.api.dto.MiniProductDetail;
 import com.rigour.mall.catalog.api.dto.ProductSearch;
 import com.rigour.mall.catalog.api.dto.Saved;
 import com.rigour.mall.catalog.api.dto.SkuOption;
@@ -420,10 +420,10 @@ class CatalogListingService implements ListingCatalog {
 
     @Override
     @Transactional(readOnly = true)
-    public ProductDetail publishedProduct(String saleProductNo) {
+    public MiniProductDetail publishedProduct(String saleProductNo) {
         ListingRow row = requireListing(mapper.publishedProduct(saleProductNo));
         Offer offer = offer(row);
-        return new ProductDetail(row.saleProductNo(), row.productCode(), row.productName(), row.categoryCode(),
+        return new MiniProductDetail(row.saleProductNo(), row.productCode(), row.productName(), row.categoryCode(),
                 row.categoryName(), offer.listPrice(), row.description(),
                 mapper.images(List.of(row.saleProductNo())).stream().map(CatalogListingService::image).toList(),
                 List.of(offer), offer.buyable());

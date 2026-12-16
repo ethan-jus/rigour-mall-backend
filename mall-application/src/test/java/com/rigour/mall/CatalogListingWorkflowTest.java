@@ -369,6 +369,16 @@ class CatalogListingWorkflowTest {
         assertThat(response(200, send("GET", redPath, null, token, null)).get("status").asString()).isEqualTo("OFF_SHELF");
 
         JsonNode openApi = response(200, send("GET", "/v3/api-docs", null, null, null));
+        // 小程序公开详情与后台主档详情必须分别生成模型，防止同名类型相互覆盖。
+        var productSchema = openApi.get("paths").get(MINI + "/products/{saleProductNo}")
+                .at("/get/responses/200/content/*~1*/schema/$ref").asString();
+        assertThat(productSchema).isEqualTo("#/components/schemas/MiniProductDetail");
+        assertThat(openApi.at("/components/schemas/MiniProductDetail/properties").propertyNames())
+                .contains("saleProductNo", "offers", "buyable").doesNotContain("skus", "attributes");
+        assertThat(openApi.at("/components/schemas/ProductDetail/properties").propertyNames())
+                .contains("product", "attributes", "skus");
+        assertThat(openApi.get("paths").get(LISTINGS + "/export").at("/get/description").asString())
+                .contains("字典名称");
         var saleableOperation = openApi.get("paths").get(SALEABLE).get("get");
         assertThat(saleableOperation.get("operationId").asString()).isEqualTo("catalogAdminSaleableProducts");
         assertThat(saleableOperation.path("parameters").size()).isZero();

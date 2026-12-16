@@ -17,6 +17,6 @@ import java.util.List;
  * @param offers 该货架当前公开的售卖规格，当前设计每个在售 SKU 对应一个规格。
  * @param buyable 当前货架及主档是否通过公开可购检查。停用或停售商品无公开详情。
  */
-public record ProductDetail(
+public record MiniProductDetail(
         String saleProductNo, String productCode, String name, String categoryCode, String categoryName,
         BigDecimal priceFrom, String description, List<Image> images, List<Offer> offers, boolean buyable) {}

@@ -4,7 +4,7 @@ import com.rigour.mall.catalog.api.dto.Category;
 import com.rigour.mall.catalog.api.dto.Listing;
 import com.rigour.mall.catalog.api.dto.ListingPage;
 import com.rigour.mall.catalog.api.dto.Product;
-import com.rigour.mall.catalog.api.dto.ProductDetail;
+import com.rigour.mall.catalog.api.dto.MiniProductDetail;
 import com.rigour.mall.catalog.api.dto.Saved;
 import com.rigour.mall.catalog.api.dto.SkuOption;
 import com.rigour.mall.catalog.api.dto.StatusChange;
@@ -108,7 +108,7 @@ class CatalogResponseLog implements ResponseBodyAdvice<Object> {
                 details.put("status", data.status());
                 details.put("version", data.version());
             }
-            case ProductDetail data -> {
+            case MiniProductDetail data -> {
                 details.put("buyable", data.buyable());
                 details.put("imageCount", data.images().size());
                 details.put("offerCount", data.offers().size());
@@ -162,7 +162,7 @@ class CatalogResponseLog implements ResponseBodyAdvice<Object> {
             case StatusChange data -> CatalogRequestLogFilter.putSaleProductNo(details, data.saleProductNo());
             case Product data -> listingCodes(
                     details, data.saleProductNo(), data.productCode(), data.defaultOffer().skuCode());
-            case ProductDetail data -> {
+            case MiniProductDetail data -> {
                 String skuCode = data.offers().isEmpty() ? null : data.offers().getFirst().skuCode();
                 listingCodes(details, data.saleProductNo(), data.productCode(), skuCode);
             }

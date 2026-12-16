@@ -4,7 +4,7 @@ import com.rigour.mall.catalog.api.dto.Image;
 import com.rigour.mall.catalog.api.dto.Listing;
 import com.rigour.mall.catalog.api.dto.ListingPage;
 import com.rigour.mall.catalog.api.dto.Product;
-import com.rigour.mall.catalog.api.dto.ProductDetail;
+import com.rigour.mall.catalog.api.dto.MiniProductDetail;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.integration.cos.CosObjectStorage;
 import java.util.Objects;
@@ -45,8 +45,8 @@ public final class ListingImageLinks {
                 result.page(), result.size());
     }
 
-    public ProductDetail attach(ProductDetail product) {
-        return new ProductDetail(
+    public MiniProductDetail attach(MiniProductDetail product) {
+        return new MiniProductDetail(
                 product.saleProductNo(), product.productCode(), product.name(), product.categoryCode(),
                 product.categoryName(), product.priceFrom(), product.description(),
                 product.images().stream().map(this::publicImage).filter(Objects::nonNull).toList(), product.offers(), product.buyable());

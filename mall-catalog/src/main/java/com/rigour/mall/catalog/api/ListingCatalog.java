@@ -11,7 +11,7 @@ import com.rigour.mall.catalog.api.dto.ListingImportSkuResolution;
 import com.rigour.mall.catalog.api.dto.ListingPage;
 import com.rigour.mall.catalog.api.dto.Mutation;
 import com.rigour.mall.catalog.api.dto.Product;
-import com.rigour.mall.catalog.api.dto.ProductDetail;
+import com.rigour.mall.catalog.api.dto.MiniProductDetail;
 import com.rigour.mall.catalog.api.dto.ProductSearch;
 import com.rigour.mall.catalog.api.dto.Saved;
 import com.rigour.mall.catalog.api.dto.SkuOption;
@@ -94,5 +94,5 @@ public interface ListingCatalog {
     PageResponse<Product> publishedProducts(ProductSearch search);
 
     /** 只对外提供当前有效且在售的货架详情。 */
-    ProductDetail publishedProduct(String saleProductNo);
+    MiniProductDetail publishedProduct(String saleProductNo);
 }

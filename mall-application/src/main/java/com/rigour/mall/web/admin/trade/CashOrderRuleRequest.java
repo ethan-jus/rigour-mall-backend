@@ -23,7 +23,9 @@ public record CashOrderRuleRequest(
         @Schema(description = "适用收货城市，空表示已选省内全部城市。") @Size(max = 400) List<String> cityCodes,
         @Schema(description = "折前金额门槛，人民币元。新设销售授权时必须大于零。") @NotNull @DecimalMin("0") @Digits(integer = 16, fraction = 2)
         BigDecimal minOrderAmount,
-        @Schema(description = "自动现金折扣成交倍率基点，范围 1 至 10000。") @Min(1) @Max(10000) int discountRateBps,
+        @Schema(description = "自动现金折扣成交倍率基点，范围 1 至 10000。无自动折扣时传 10000。",
+                requiredMode = Schema.RequiredMode.REQUIRED, example = "10000")
+        @Min(1) @Max(10000) int discountRateBps,
         @Schema(description = "最低销售折扣基点（1 至 10 折，步长 0.1 折），上下限均为空时仅参与自动折扣。",
                 minimum = "1000", maximum = "10000", multipleOf = 100, example = "9100") Integer salesMinRateBps,
         @Schema(description = "最高销售折扣基点。销售可选档位为授权区间与 9.5 至 9.9 折档位的交集。",
