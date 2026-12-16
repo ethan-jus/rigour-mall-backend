@@ -112,6 +112,12 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
+    public int assignMissingWarehouses(String orderNo, String warehouseCode) {
+        return mapper.assignItems(orderNo, warehouseCode) + mapper.assignGifts(orderNo, warehouseCode);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public void release(com.rigour.mall.trade.api.OrderHead order, java.time.LocalDateTime releasedAt) {
         if (mapper.release(order, releasedAt) != 1 || mapper.logRelease(ids.nextId(), order) != 1
                 || mapper.enqueueFulfillment(ids.nextId(), order.orderNo()) != 1) {

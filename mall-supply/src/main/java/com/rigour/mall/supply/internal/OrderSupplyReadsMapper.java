@@ -27,6 +27,9 @@ interface OrderSupplyReadsMapper extends OrderSupplyReads {
     List<OrderWarehouseTask> tasks(@Param("orders") Map<Long, String> orders);
 
     @Override
+    ShipmentOrigin lockShipmentOrigin(@Param("orderNo") String orderNo, @Param("shipmentNo") String shipmentNo);
+
+    @Override
     List<OrderDeliveryShipment> shipments(@Param("orderNo") String orderNo);
 
     @Override

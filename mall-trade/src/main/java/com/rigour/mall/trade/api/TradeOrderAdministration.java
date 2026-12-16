@@ -40,6 +40,9 @@ public interface TradeOrderAdministration {
     /** 在接单事务内锁定待推凭据和有效待出库订单，已被处理或占用时返回空。 */
     Long lockPendingFulfillment(String orderNo);
 
+    /** 锁定有效待推订单后，仅为未发货且尚未分仓的实购、赠品明细补齐总部仓，返回更新总行数。 */
+    int assignMissingWarehouses(String orderNo, String warehouseCode);
+
     /** 首次放行时按原交易状态、版本及报价条件更新，和状态日志、待推凭据原子提交。 */
     void release(OrderHead order, java.time.LocalDateTime releasedAt);
 }

@@ -33,5 +33,5 @@ public record SubmittedOrder(
         CheckoutNextAction nextAction,
         @Schema(description = "结算授权状态，建单时为 PENDING 待授权。")
         String settlementAuthorizationStatus,
-        @Schema(description = "销售行和赠品的下单默认仓编码，去重排序，重试沿用原单。")
+        @Schema(description = "实购与赠品已确定的发货仓编码，去重排序，均待分配时为空数组。重试读取原单当前仓码。")
         List<String> defaultWarehouseCodes) {}

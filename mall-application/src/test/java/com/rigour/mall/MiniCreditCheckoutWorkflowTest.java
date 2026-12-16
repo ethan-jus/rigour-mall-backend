@@ -137,6 +137,7 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE id=39761");
         var quote = post(200, ORDERS + "/quote", checkout, token, null);
         assertThat(quote.get("clubId").asString()).isEqualTo("39710");
+        assertThat(quote.at("/items/0/defaultWarehouseCode").asString()).isEqualTo("QA-CREDIT-HQ");
         assertThat(quote.get("approvalRequired").asBoolean()).isTrue();
         assertThat(quote.get("creditTermDays").asInt()).isEqualTo(30);
         assertThat(new BigDecimal(quote.get("payableAmount").asString())).isEqualByComparingTo("40.00");
@@ -180,14 +181,10 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(usedCredit()).isEqualByComparingTo("120.00");
 
         jdbc.update("UPDATE credit_account SET used_amount=10.00 WHERE id=39752");
-        // 洛阳无可用城市仓，且总部仓暂停时，不能挪用郑州仓、消耗凭证或占用额度。
+        // 洛阳无同城仓，总部仓在报价后暂停。允许按已确认的金额下单，不挪用郑州仓。
         jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
-        post(409, ORDERS, submission, token, ORDER_KEY);
-        assertNoCommittedOrder();
-        assertThat(usedCredit()).isEqualByComparingTo("10.00");
-        assertThat(cartQuantity()).isEqualTo(3);
-        jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
         var created = post(201, ORDERS, submission, token, ORDER_KEY);
+        assertThat(created.get("defaultWarehouseCodes").isEmpty()).isTrue();
         assertThat(created.get("displayStatus").isNull()).isTrue();
         assertThat(created.get("paymentStatus").asString()).isEqualTo("UNPAID");
         assertThat(created.get("settlementAuthorizationStatus").asString()).isEqualTo("PENDING");
@@ -205,9 +202,9 @@ class MiniCreditCheckoutWorkflowTest {
         post(409, ORDERS, submission, token, "qa-credit-new-key");
 
         String orderNo = created.get("orderNo").asString();
-        // 俱乐部账期单待签约时就要保存总部兜底仓，重复提交不重复创建履约记录。
+        // 待签约期间保留未分配状态，重复提交不创建履约记录。
         assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_item WHERE order_no=?",
-                String.class, orderNo)).isEqualTo("QA-CREDIT-HQ");
+                String.class, orderNo)).isNull();
         assertThat(count("SELECT COUNT(*) FROM supply_fulfillment_task")).isZero();
         long orderId = jdbc.queryForObject("SELECT id FROM trade_order WHERE order_no=?", Long.class, orderNo);
         assertThat(orderNo).isEqualTo("DD" + orderId);
@@ -308,8 +305,14 @@ class MiniCreditCheckoutWorkflowTest {
         assertThatThrownBy(() -> release.releaseCredit(orderNo, "OTHER")).isInstanceOf(BizException.class);
         assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='TO_SHIP'")).isOne();
 
-        // 不手动触发补推，由真实调度线程在首次超时后再次接单并提交回执。
+        // 即使签约已放行，缺仓时也不能发送不完整的接单请求。
+        assertThat(orderCommands.pendingFulfillments(null, 50)).containsExactly(orderNo);
+        verifyNoInteractions(warehouse);
+        // 总部仓恢复后由真实调度线程补齐默认仓，首次超时后再次接单并提交回执。
+        jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
         await().atMost(Duration.ofSeconds(10)).until(() -> orderCommands.pendingFulfillments(null, 50).isEmpty());
+        assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_item WHERE order_no=?",
+                String.class, orderNo)).isEqualTo("QA-CREDIT-HQ");
         assertThat(dispatcher.dispatch(orderNo)).isFalse();
         assertThat(orderCommands.pendingFulfillments(null, 50)).isEmpty();
         assertThat(accepted).containsOnlyKeys("release-" + orderNo);

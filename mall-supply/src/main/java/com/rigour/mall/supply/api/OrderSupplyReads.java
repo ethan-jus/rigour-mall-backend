@@ -12,7 +12,7 @@ public interface OrderSupplyReads {
     /** 查询当前生效的总部直发品类编码数组，提交时锁定策略。 */
     String headquartersCategories(LocalDateTime now, boolean lock);
 
-    /** 按收货城市查询可用城市仓及总部仓，提交时锁定仓库。 */
+    /** 按收货城市查询可用城市仓及总部仓，按仓库主键升序稳定返回，提交时锁定仓库。 */
     List<DispatchWarehouse> dispatchCandidates(String cityCode, boolean lock);
 
     /** 按非空仓库编码集合批量回显历史订单仓名，保留已停用仓。 */
@@ -20,6 +20,15 @@ public interface OrderSupplyReads {
 
     /** 批量读取订单的未取消履约任务。 */
     List<OrderWarehouseTask> tasks(Map<Long, String> orders);
+
+    /** 在出库事务内按订单号与配送批次号锁读同订单、同实际仓的有效履约任务。无匹配时为空。 */
+    ShipmentOrigin lockShipmentOrigin(String orderNo, String shipmentNo);
+
+    /**
+     * @param taskNo 本批客户配送对应的履约任务编号
+     * @param warehouseCode 实际出库仓业务编码，允许与订单默认仓不同
+     */
+    record ShipmentOrigin(String taskNo, String warehouseCode) {}
 
     /** 查询订单的实际发货批次。 */
     List<OrderDeliveryShipment> shipments(String orderNo);

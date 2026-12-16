@@ -23,7 +23,7 @@ import java.math.BigDecimal;
  * @param saleUnit 下单时选择的销售单位。
  * @param saleQuantity 按销售单位选择的数量。
  * @param saleUnitPrice 成交销售单位单价，人民币元。
- * @param defaultWarehouseCode 按成交时品类与收货城市确定的默认发货仓编码，历史未分仓为空。
+ * @param defaultWarehouseCode 按成交时品类与收货城市确定的默认发货仓编码，等待总部仓分配或历史未分仓时为空。
  */
 public record OrderReadLine(
         long orderId,

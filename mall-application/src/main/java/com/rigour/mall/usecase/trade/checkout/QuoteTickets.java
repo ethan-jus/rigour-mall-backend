@@ -17,6 +17,8 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** Redis 仅保存每份报价独立的短期密钥和摘要，避免在客户端暴露地址或会员信息。 */
 @Component
@@ -39,7 +41,7 @@ final class QuoteTickets {
         String key = randomValue();
         Instant expiry = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(TTL);
         String gift = facts.pricing().selected() == null ? "" : facts.pricing().selected().ruleNo();
-        String terms = terms(facts);
+        String terms = terms(facts, false);
         String state = expiry.getEpochSecond() + ":" + digest(intent) + ":" + terms + ":" + gift;
         String token = nonce + "." + sign(key, nonce, state);
         redis.opsForValue().set(PREFIX + nonce, key + ":" + state, TTL);
@@ -72,19 +74,30 @@ final class QuoteTickets {
     }
 
     void verify(QuoteTicket ticket, CheckoutFacts current) {
-        if (!Instant.now().isBefore(ticket.expiresAt()) || !ticket.termsHash().equals(terms(current))) {
+        // 发布前签发、尚在十分钟有效期内的报价仍可按原版完整摘要校验。
+        if (!Instant.now().isBefore(ticket.expiresAt()) || (!ticket.termsHash().equals(terms(current, false))
+                && !ticket.termsHash().equals(terms(current, true)))) {
             throw changed();
         }
     }
 
     // 剩余额度在下单时锁定后单独判断。未选择的促销变化不改变本次已确认的成交条件。
-    private String terms(CheckoutFacts facts) {
+    private String terms(CheckoutFacts facts, boolean legacy) {
         var credit = facts.credit();
         var pricing = facts.pricing();
-        return digest(facts.buyer(), facts.club(), facts.address(), pricing.items(), pricing.gifts(), pricing.selected(),
+        return digest(facts.buyer(), facts.club(), facts.address(),
+                legacy ? pricing.items() : commercialLines(pricing.items()),
+                legacy ? pricing.gifts() : commercialLines(pricing.gifts()), pricing.selected(),
                 pricing.goods(), pricing.rate(), pricing.discount(), pricing.freight(), pricing.payable(), facts.policy(),
                 credit == null ? null : new Object[]{credit.accountId(), credit.termCode(), credit.termVersion(),
                         credit.termName(), credit.days()}, facts.template());
+    }
+
+    // 仓库由服务端在提交时复核。仅排除仓码，保留商品、赠品、成交金额与版本的完整校验。
+    private ArrayNode commercialLines(java.util.List<?> lines) {
+        ArrayNode rows = json.valueToTree(lines);
+        for (var row : rows) ((ObjectNode) row).remove("defaultWarehouseCode");
+        return rows;
     }
 
     String digest(Object... fields) {

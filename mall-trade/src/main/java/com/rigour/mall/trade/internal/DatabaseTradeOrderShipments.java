@@ -33,10 +33,12 @@ class DatabaseTradeOrderShipments implements TradeOrderShipments {
 
     private final TradeOrderShipmentMapper mapper;
     private final IdGenerator ids;
+    private final OriginLookup origins;
 
-    DatabaseTradeOrderShipments(TradeOrderShipmentMapper mapper, IdGenerator ids) {
+    DatabaseTradeOrderShipments(TradeOrderShipmentMapper mapper, IdGenerator ids, OriginLookup origins) {
         this.mapper = mapper;
         this.ids = ids;
+        this.origins = origins;
     }
 
     @Override
@@ -79,11 +81,25 @@ class DatabaseTradeOrderShipments implements TradeOrderShipments {
         if (!hash.equals(receipt.requestHash())) {
             throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "配送批次已使用，请核对原订单、时间、员工与明细");
         }
-        if (receipt.resultJson() != null) {
-            return "原批次重放，未重复累计";
+        // 历史已完成批次未留仓库、任务快照，只允许原请求摘要完全一致的无副作用重放。
+        if (receipt.completed() && receipt.taskNo() == null && receipt.warehouseCode() == null) {
+            return "历史原批次重放，未重复累计";
         }
-        if (!"TO_SHIP".equals(previous) && !"PARTIAL_SHIPPED".equals(previous)) {
+        if (!receipt.completed() && !"TO_SHIP".equals(previous) && !"PARTIAL_SHIPPED".equals(previous)) {
             throw BizException.stateConflict("当前订单状态不允许出库");
+        }
+        var origin = origins.lock(shipment.orderNo(), shipment.shipmentNo());
+        if (origin == null || origin.taskNo() == null || origin.taskNo().isBlank()
+                || origin.warehouseCode() == null || origin.warehouseCode().isBlank()) {
+            throw BizException.stateConflict("缺少有效的客户配送单，或配送单与履约任务的订单、发货仓不一致");
+        }
+        LOG.log(System.Logger.Level.INFO, "recordShipment 核对配送归属，订单={0} 批次={1} 任务={2} 实际仓={3}",
+                shipment.orderNo(), shipment.shipmentNo(), origin.taskNo(), origin.warehouseCode());
+        if (receipt.completed()) {
+            if (!origin.taskNo().equals(receipt.taskNo()) || !origin.warehouseCode().equals(receipt.warehouseCode())) {
+                throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "配送批次对应的任务或发货仓与首次回执不同");
+            }
+            return "原批次重放，未重复累计";
         }
 
         var sales = shipment.lines().stream().filter(l -> "SALE".equals(l.itemKind())).toList();
@@ -103,7 +119,7 @@ class DatabaseTradeOrderShipments implements TradeOrderShipments {
         var event = new ShipmentStatusEvent(ids.nextId(), shipment.orderNo(), previous, next, "STAFF",
                 shipment.actorId(), "客户配送批次 " + shipment.shipmentNo() + " 实发 " + quantity + " 件",
                 utc, shipment.actorId());
-        if (mapper.insert(event) != 1 || mapper.complete(shipment, utc) != 1) {
+        if (mapper.insert(event) != 1 || mapper.complete(shipment, utc, origin) != 1) {
             throw new IllegalStateException("配送批次日志或回执保存失败");
         }
         return previous + " → " + next + "，实发 " + quantity + " 件";

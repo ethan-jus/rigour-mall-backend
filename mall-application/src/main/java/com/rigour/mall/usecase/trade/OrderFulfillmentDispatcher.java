@@ -1,7 +1,9 @@
 package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.supply.api.DispatchWarehouse;
 import com.rigour.mall.supply.api.OrderFulfillment;
+import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import org.slf4j.Logger;
@@ -20,13 +22,15 @@ public class OrderFulfillmentDispatcher {
     private final TradeOrderAdministration writes;
     private final TradeOrderReads orders;
     private final ObjectProvider<OrderFulfillment> supply;
+    private final OrderSupplyReads routes;
     private final ObjectMapper json;
 
     OrderFulfillmentDispatcher(TradeOrderAdministration writes, TradeOrderReads orders,
-                               ObjectProvider<OrderFulfillment> supply, ObjectMapper json) {
+                               ObjectProvider<OrderFulfillment> supply, OrderSupplyReads routes, ObjectMapper json) {
         this.writes = writes;
         this.orders = orders;
         this.supply = supply;
+        this.routes = routes;
         this.json = json;
     }
 
@@ -42,8 +46,24 @@ public class OrderFulfillmentDispatcher {
                 || lines.stream().anyMatch(l -> !("SALE".equals(l.itemKind()) || "GIFT".equals(l.itemKind()))
                 || l.orderId() != orderId || l.id() <= 0 || l.quantity() <= 0
                 || l.shippedQty() != 0 || l.acceptedQty() != 0 || l.skuCode() == null || l.skuCode().isBlank()
-                || l.defaultWarehouseCode() == null || l.defaultWarehouseCode().isBlank())) {
+                || (l.defaultWarehouseCode() != null && l.defaultWarehouseCode().isBlank()))) {
             throw BizException.stateConflict("订单成交明细、数量或默认发货仓不完整");
+        }
+        long missing = lines.stream().filter(l -> l.defaultWarehouseCode() == null).count();
+        if (missing > 0) {
+            // 仅补齐下单时未分配的总部仓。先提交仓码，下一轮才请求仓储，避免超时重试同键异参。
+            var address = orders.address(orderId);
+            if (address == null) throw BizException.stateConflict("待分仓订单缺少收货地址快照");
+            String code = DispatchWarehouse.preferredHeadquarters(routes.dispatchCandidates(address.cityCode(), true));
+            if (code == null) {
+                LOG.warn("暂无可用总部仓，保留待推请求，订单号={} 待分配行数={}", no, missing);
+                return false;
+            }
+            if (writes.assignMissingWarehouses(no, code) != missing) {
+                throw BizException.stateConflict("待分配的订单明细已变化，请重新核对");
+            }
+            LOG.info("补齐订单缺失总部仓，下一轮推送，订单号={} 总部仓={} 明细行数={}", no, code, missing);
+            return false;
         }
         var sources = lines.stream().map(line -> new OrderFulfillment.Line(line.itemKind(), line.id(),
                 line.skuCode(), line.defaultWarehouseCode(), line.quantity())).toList();

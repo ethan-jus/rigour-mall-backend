@@ -1,7 +1,7 @@
 package com.rigour.mall.trade.internal;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.rigour.mall.trade.api.AdminOrderRequestFact;
+import com.rigour.mall.trade.api.TradeOrderShipments.Origin;
 import com.rigour.mall.trade.api.TradeOrderShipments.Shipment;
 import com.rigour.mall.trade.api.TradeOrderShipments.ShippedLine;
 import com.rigour.mall.trade.internal.model.ShipmentStatusEvent;
@@ -17,7 +17,15 @@ interface TradeOrderShipmentMapper extends BaseMapper<ShipmentStatusEvent> {
 
     void reserve(@Param("id") long id, @Param("shipment") Shipment shipment, @Param("hash") String hash);
 
-    AdminOrderRequestFact reservation(@Param("shipmentNo") String shipmentNo);
+    Reservation reservation(@Param("shipmentNo") String shipmentNo);
+
+    /**
+     * @param requestHash 原始调用字段规范化摘要，兼容未保存任务和仓库的历史批次
+     * @param completed 是否已写入回执
+     * @param taskNo 首次实发履约任务编号
+     * @param warehouseCode 首次实际出库仓编码
+     */
+    record Reservation(String requestHash, boolean completed, String taskNo, String warehouseCode) {}
 
     int shipItems(@Param("shipment") Shipment shipment, @Param("lines") List<ShippedLine> lines);
 
@@ -25,7 +33,7 @@ interface TradeOrderShipmentMapper extends BaseMapper<ShipmentStatusEvent> {
 
     int advance(@Param("shipment") Shipment shipment, @Param("previous") String previous);
 
-    int complete(@Param("shipment") Shipment shipment, @Param("utc") LocalDateTime utc);
+    int complete(@Param("shipment") Shipment shipment, @Param("utc") LocalDateTime utc, @Param("origin") Origin origin);
 
     /** 签收前按订单与批次精确锁定已登记的出库时间，UTC。未登记返回空。 */
     LocalDateTime recordedAt(@Param("orderNo") String orderNo, @Param("shipmentNo") String shipmentNo);

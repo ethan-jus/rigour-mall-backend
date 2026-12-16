@@ -48,6 +48,19 @@
         WHERE f.status != 'CANCELLED'
         ORDER BY o.order_id, f.id
     </select>
+    <!-- 本批配送与任务必须同单同仓。调拨单不能替代客户配送，禁止按订单默认仓猜测实际仓。 -->
+    <select id="lockShipmentOrigin" resultType="com.rigour.mall.supply.api.OrderSupplyReads$ShipmentOrigin">
+        SELECT t.task_no, w.warehouse_code
+        FROM supply_shipment s
+        JOIN supply_fulfillment_task t ON t.id = s.task_id AND t.warehouse_id = s.warehouse_id
+            AND CAST(t.order_no AS BINARY) = CAST(s.order_no AS BINARY)
+            AND t.deleted = 0 AND t.status != 'CANCELLED'
+        JOIN supply_warehouse w ON w.id = s.warehouse_id AND w.deleted = 0
+        WHERE s.shipment_no = #{shipmentNo} AND CAST(s.shipment_no AS BINARY) = CAST(#{shipmentNo} AS BINARY)
+          AND CAST(s.order_no AS BINARY) = CAST(#{orderNo} AS BINARY) AND s.deleted = 0
+          AND s.status IN ('SHIPPED', 'DELIVERED', 'ACCEPTED', 'EXCEPTION')
+        FOR SHARE
+    </select>
     <select id="shipments" resultType="com.rigour.mall.supply.api.OrderDeliveryShipment">
         SELECT s.id, s.shipment_no, w.name AS warehouse_name, s.delivery_mode,
                carrier.name AS carrier_name, s.tracking_no, s.status, s.shipped_at

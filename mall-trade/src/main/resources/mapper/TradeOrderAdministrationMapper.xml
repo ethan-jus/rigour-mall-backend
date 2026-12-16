@@ -123,6 +123,17 @@
         FOR UPDATE SKIP LOCKED
     </select>
 
+    <sql id="assignMissing">
+        SET default_warehouse_code=#{code}, version=version+1, updated_at=UTC_TIMESTAMP(6), updated_by=0
+        WHERE order_no=#{orderNo} AND deleted=0 AND default_warehouse_code IS NULL
+    </sql>
+    <update id="assignItems">
+        UPDATE trade_order_item <include refid="assignMissing"/> AND shipped_qty=0 AND accepted_qty=0
+    </update>
+    <update id="assignGifts">
+        UPDATE trade_order_gift <include refid="assignMissing"/> AND delivered_qty=0
+    </update>
+
     <update id="release">
         UPDATE trade_order SET status='TO_SHIP', paid_at=#{at}, version=version+1,
                                updated_at=UTC_TIMESTAMP(6), updated_by=NULL

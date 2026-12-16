@@ -166,7 +166,7 @@ class MiniOrderCheckoutWorkflowTest {
                 .filter(item -> CASE_OFFER.equals(item.get("offerId").asString())).findFirst().orElseThrow();
         assertThat(caseLine.get("quantity").asInt()).isEqualTo(2);
         assertThat(caseLine.get("saleUnitName").asString()).isEqualTo("整件箱");
-        assertThat(caseLine.get("defaultWarehouseCode").asString()).isIn("QA-WH-HQ", "QA-WH-LY");
+        assertThat(caseLine.get("defaultWarehouseCode").asString()).isEqualTo("QA-WH-HQ");
         assertThat(caseLine.get("packQty").asInt()).isEqualTo(6);
         assertThat(caseLine.get("baseUnitQuantity").asInt()).isEqualTo(12);
         assertMoney(caseLine, "/unitPrice", "75.00");
@@ -186,7 +186,6 @@ class MiniOrderCheckoutWorkflowTest {
         body(409, send("POST", ORDERS, submission(purchase, tampered, null), buyerToken, "qa-tampered"));
         assertThat(countOrders()).isZero();
 
-        verifyWarehouseConflicts(buyerToken, purchase, payload);
         var request = request("POST", ORDERS, payload, buyerToken, "qa-parallel");
         var first = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         var second = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
@@ -305,23 +304,31 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=? AND to_status='CANCELLED'
                 """, Long.class, orderNo)).isEqualTo(1);
+        verifyWarehouseFallbacks(buyerToken, purchase);
     }
 
-    private void verifyWarehouseConflicts(String buyerToken, Map<String, Object> purchase,
-                                          Map<String, Object> payload) throws Exception {
-        // 同城多仓不能任取一座。预结算后仓库变化，提交时也要复核。
+    private void verifyWarehouseFallbacks(String buyerToken, Map<String, Object> purchase) throws Exception {
+        // 报价后同城新增第二座仓，提交按最新候选改派总部，商品、价格和赠品未变，无须重新确认。
+        var before = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        assertThat(before.get("items").valueStream().map(i -> i.get("defaultWarehouseCode").asString()).toList())
+                .containsExactlyInAnyOrder("QA-WH-HQ", "QA-WH-LY");
         jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE warehouse_code='QA-WH-LY-SECOND'");
-        body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
-        body(409, send("POST", ORDERS, payload, buyerToken, "qa-parallel"));
-        jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-WH-LY-SECOND'");
-
-        // 台呢的上级品类要求总部直发，即使洛阳仓仍在营业也不能代发。
-        jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-WH-HQ'");
-        body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
-        body(409, send("POST", ORDERS, payload, buyerToken, "qa-parallel"));
-        jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE warehouse_code='QA-WH-HQ'");
-        assertThat(countOrders()).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_submission", Long.class)).isZero();
+        var quote = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        assertThat(quote.get("items").valueStream().map(i -> i.get("defaultWarehouseCode").asString()).toList())
+                .containsExactly("QA-WH-HQ", "QA-WH-HQ");
+        for (var ticket : List.of(before, quote)) {
+            var created = body(201, send("POST", ORDERS, submission(purchase, quoteToken(ticket), null),
+                    buyerToken, ticket == before ? "qa-route-refresh" : "qa-route-multi"));
+            assertThat(created.get("defaultWarehouseCodes").valueStream().map(JsonNode::asString).toList())
+                    .containsExactly("QA-WH-HQ");
+            assertMoney(created, "/payableAmount", "152.00");
+        }
+        // 无同城仓且总部仓有多家时，按仓储接口的稳定顺序选首个总部仓。
+        jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-WH-LY'");
+        jdbc.update("UPDATE supply_warehouse SET warehouse_type='HQ' WHERE warehouse_code='QA-WH-LY-SECOND'");
+        var multipleHq = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        assertThat(multipleHq.get("items").valueStream().map(i -> i.get("defaultWarehouseCode").asString()).toList())
+                .containsExactly("QA-WH-HQ", "QA-WH-HQ");
     }
 
     @Test
@@ -369,6 +376,8 @@ class MiniOrderCheckoutWorkflowTest {
         assertCartConflict(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
 
         jdbc.update("UPDATE trade_cart_item SET quantity=15 WHERE id=39681");
+        // 总部暂停时允许直发商品及赠品暂缺仓，普通商品仍按唯一城市仓结算。
+        jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-WH-HQ'");
         var quote = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
         var submit = submission(purchase, quoteToken(quote), "验证写入回滚");
         jdbc.update("UPDATE trade_cart_item SET quantity=1 WHERE id=39682");
@@ -406,9 +415,9 @@ class MiniOrderCheckoutWorkflowTest {
         String orderNo = created.get("orderNo").asString();
         assertThat(jdbc.queryForList("""
                 SELECT default_warehouse_code FROM trade_order_item WHERE order_no=? ORDER BY sku_code
-                """, String.class, orderNo)).containsExactly("QA-WH-HQ", "QA-WH-LY");
+                """, String.class, orderNo)).containsExactly(null, "QA-WH-LY");
         assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_gift WHERE order_no=?",
-                String.class, orderNo)).isEqualTo("QA-WH-HQ");
+                String.class, orderNo)).isNull();
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_cart_item WHERE id=39682", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39683", Integer.class)).isEqualTo(20);
@@ -443,6 +452,20 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(orderCommands.pendingFulfillments(null, 50)).containsExactly(orderNo);
         assertThat(orderCommands.pendingFulfillments(orderNo, 50)).isEmpty();
         assertThat(fulfillmentResult(orderNo)).isNull();
+        // 总部缺仓只暂停推送，不回滚核销。恢复后先独立提交缺失的仓码，后续重试不可再改派。
+        assertThat(dispatcher.dispatch(orderNo)).isFalse();
+        assertState(orderNo, "TO_SHIP");
+        assertThat(jdbc.queryForObject("SELECT status FROM finance_receivable WHERE order_no=?",
+                String.class, orderNo)).isEqualTo("PAID");
+        jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE warehouse_code='QA-WH-HQ'");
+        assertThat(dispatcher.dispatch(orderNo)).isFalse();
+        assertThat(jdbc.queryForList("""
+                SELECT default_warehouse_code FROM trade_order_item WHERE order_no=? ORDER BY sku_code
+                """, String.class, orderNo)).containsExactly("QA-WH-HQ", "QA-WH-LY");
+        assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_gift WHERE order_no=?",
+                String.class, orderNo)).isEqualTo("QA-WH-HQ");
+        assertThat(fulfillmentResult(orderNo)).isNull();
+        verify(warehouse, never()).createFulfillment(any());
 
         // 已被其他操作关闭或已开始出库的订单，即使有遗留的待推记录，也不能补建。
         jdbc.update("UPDATE trade_order SET status='PARTIAL_SHIPPED' WHERE order_no=?", orderNo);
@@ -523,7 +546,10 @@ class MiniOrderCheckoutWorkflowTest {
             String batch = "SHIP-" + code;
             var shipment = new TradeOrderShipments.Shipment(orderNo, batch, Instant.now(), 39691,
                     lines.stream().map(l -> new TradeOrderShipments.ShippedLine(l.itemKind(), l.lineId(), l.quantity())).toList());
-            tx.executeWithoutResult(s -> shipments.recordShipment(shipment));
+            tx.executeWithoutResult(s -> {
+                OrderShipmentFixture.save(jdbc, shipment, code);
+                shipments.recordShipment(shipment);
+            });
             boolean last = code.equals("QA-WH-HQ");
             assertState(orderNo, last ? "SHIPPED" : "PARTIAL_SHIPPED");
             assertThat(send("POST", invoices, request, buyerToken, "qa-early-" + code).statusCode()).isEqualTo(409);
