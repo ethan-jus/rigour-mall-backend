@@ -1,0 +1,1 @@
+ALTER TABLE iam_role ADD COLUMN description VARCHAR(500) NULL COMMENT '角色描述';

@@ -42,15 +42,28 @@
         SELECT id FROM iam_unit WHERE code = #{code}
     </select>
 
+    <!-- 在账号管理写锁内核对现用名、已删除账号和成功改名时留存的旧名。 -->
+    <select id="loginTaken" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM iam_account WHERE username = #{username})
+            OR EXISTS(SELECT 1 FROM iam_audit
+                      WHERE area = '账号管理' AND action_name = #{renameAction}
+                        AND result = 'SUCCESS' AND target = #{username})
+    </select>
+
     <insert id="insertAccount">
         INSERT INTO iam_account (id, username, display_name, phone, password_hash, status)
-        VALUES (#{id}, #{username}, #{name}, #{phone}, #{hash}, 'ENABLED')
+        VALUES (#{id}, #{username}, #{name}, #{phone}, #{hash}, #{status})
     </insert>
 
     <update id="editAccount">
         UPDATE iam_account
         SET display_name = #{name},
             phone = #{phone},
+            <if test="username != null">username = #{username},</if>
+            <if test="status != null">status = #{status},</if>
+            <if test="username != null or status != null">
+                credential_version = credential_version + 1,
+            </if>
             version = version + 1
         WHERE id = #{id} AND version = #{version} AND deleted = 0
     </update>
@@ -150,9 +163,8 @@
         SELECT unit_id FROM iam_account_unit WHERE account_id = #{accountId}
     </select>
 
-    <sql id="accountFilter">
-        FROM iam_account a
-        WHERE a.deleted = 0
+    <sql id="accountVisibility">
+        a.deleted = 0
           AND (
               #{scope} = 'ALL'
               OR a.id = #{actor}
@@ -163,6 +175,11 @@
                   WHERE x.account_id = a.id AND y.account_id = #{actor}
               ))
           )
+    </sql>
+
+    <sql id="accountFilter">
+        FROM iam_account a
+        WHERE <include refid="accountVisibility"/>
         <if test="keyword != null and keyword != ''">
           AND (a.display_name LIKE CONCAT('%', #{keyword}, '%') OR a.username LIKE CONCAT('%', #{keyword}, '%'))
         </if>
@@ -198,23 +215,18 @@
         <include refid="accountFilter"/>
     </select>
 
-    <select id="visibleRoles" resultType="com.rigour.mall.identity.api.StaffPlatform$RoleRef">
-        SELECT DISTINCT r.code, r.name
+    <select id="visibleRoles" resultType="com.rigour.mall.identity.api.StaffPlatform$RoleFilter">
+        SELECT r.code, r.name, COUNT(DISTINCT a.id) AS accountCount
         FROM iam_role r
-        JOIN iam_account_role ar ON ar.role_id = r.id
-        JOIN iam_account a ON a.id = ar.account_id
+        LEFT JOIN iam_account_role ar ON ar.role_id = r.id
+        LEFT JOIN iam_account a ON a.id = ar.account_id AND <include refid="accountVisibility"/>
         WHERE r.deleted = 0
-          AND a.deleted = 0
-          AND (
-              a.id = #{actor}
-              OR (#{scope} = 'UNIT' AND EXISTS (
-                  SELECT 1
-                  FROM iam_account_unit x
-                  JOIN iam_account_unit y ON y.unit_id = x.unit_id
-                  WHERE x.account_id = a.id AND y.account_id = #{actor}
-              ))
-          )
-        ORDER BY r.name
+        <if test="scope != 'ALL'">AND a.id IS NOT NULL</if>
+        GROUP BY r.id, r.code, r.name, r.builtin
+        <choose>
+            <when test="scope == 'ALL'">ORDER BY r.builtin DESC, r.code</when>
+            <otherwise>ORDER BY r.name</otherwise>
+        </choose>
     </select>
 
     <select id="units" resultType="com.rigour.mall.identity.api.StaffPlatform$Unit">
@@ -239,7 +251,7 @@
     </insert>
 
     <select id="roles" resultType="com.rigour.mall.identity.internal.IdentityMapper$RoleRow">
-        SELECT code, name, builtin, enabled, version
+        SELECT code, name, builtin, enabled, version, description
         FROM iam_role
         WHERE deleted = 0
         ORDER BY builtin DESC, code
@@ -262,8 +274,8 @@
     </select>
 
     <insert id="insertRole">
-        INSERT INTO iam_role (id, code, name, builtin, enabled)
-        VALUES (#{id}, #{code}, #{name}, 0, #{enabled})
+        INSERT INTO iam_role (id, code, name, builtin, enabled, description)
+        VALUES (#{id}, #{code}, #{name}, 0, #{enabled}, #{description})
     </insert>
 
     <update id="editRole">

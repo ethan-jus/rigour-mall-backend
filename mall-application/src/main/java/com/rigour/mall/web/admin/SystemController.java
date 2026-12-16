@@ -2,6 +2,7 @@ package com.rigour.mall.web.admin;
 
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.supply.api.WarehouseDirectory;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.identity.api.StaffPlatform.*;
 
 import jakarta.servlet.http.HttpServletResponse;
@@ -31,9 +32,11 @@ class SystemController {
 
     private final StaffPlatform staff;
     private final WarehouseDirectory warehouses;
+    private final SystemDictionaries dictionaries;
 
-    SystemController(StaffPlatform staff, WarehouseDirectory warehouses) {
+    SystemController(StaffPlatform staff, WarehouseDirectory warehouses, SystemDictionaries dictionaries) {
         this.staff = staff;
+        this.dictionaries = dictionaries;
         this.warehouses = warehouses;
     }
 
@@ -78,6 +81,7 @@ class SystemController {
             @RequestParam(required = false) Boolean enabled,
             HttpServletResponse response)
             throws IOException {
+        var statuses = dictionaries.accountStatusLabels();
         var csv =
                 new CsvExport(
                         response,
@@ -96,7 +100,8 @@ class SystemController {
             page =
                     staff.accounts(
                             actor.access(), "accounts.export", keyword, role, enabled, index, 100);
-            for (var account : page.items())
+            for (var account : page.items()) {
+                String status = account.enabled() ? "ENABLED" : "DISABLED";
                 csv.row(
                         account.name(),
                         account.username(),
@@ -107,7 +112,8 @@ class SystemController {
                         account.phone(),
                         CsvExport.time(account.lastLogin()),
                         CsvExport.time(account.createdAt()),
-                        account.enabled() ? "启用" : "停用");
+                        statuses.getOrDefault(status, status));
+            }
             index++;
         } while ((long) (index - 1) * 100 < page.total());
         staff.record(actor, "账号管理", "导出账号列表", page.total() + " 条", true);
@@ -198,8 +204,8 @@ class SystemController {
     @PostMapping("/system/roles")
     @PreAuthorize("hasAuthority('roles.create')")
     @ResponseStatus(HttpStatus.CREATED)
-    void role(@RequestAttribute Actor actor, @RequestBody RoleInput input) {
-        staff.saveRole(actor, null, input);
+    RoleRef role(@RequestAttribute Actor actor, @RequestBody RoleInput input) {
+        return staff.saveRole(actor, null, input);
     }
 
     @PutMapping("/system/roles/{code}")

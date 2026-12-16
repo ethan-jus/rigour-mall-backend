@@ -9,12 +9,10 @@ import com.rigour.mall.operations.api.Banners.Image;
 import com.rigour.mall.usecase.operations.BannerCleanupMapper.Job;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
-@EnableScheduling
 public class BannerCleanup {
     private static final Logger log = LoggerFactory.getLogger(BannerCleanup.class);
     private final BannerCleanupMapper jobs;

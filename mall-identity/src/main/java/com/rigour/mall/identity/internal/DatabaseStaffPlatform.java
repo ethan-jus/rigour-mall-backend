@@ -14,6 +14,7 @@ import java.util.stream.Collectors;
 @Service
 @Transactional
 class DatabaseStaffPlatform implements StaffPlatform {
+    private static final String RENAME_LOGIN = "修改登录账号";
     private static final String ROOT = "SUPER_ADMIN";
     private final IdentityMapper db;
     private final NavigationMapper nav;
@@ -83,6 +84,10 @@ class DatabaseStaffPlatform implements StaffPlatform {
         return login;
     }
 
+    private void checkLoginAvailable(String login) {
+        if (db.loginTaken(login, RENAME_LOGIN)) throw new Problem(409, "该登录账号已使用，请更换");
+    }
+
     private static void pageBounds(int page, int size) {
         if (page < 1 || size < 1 || size > 100) throw new Problem(400, "分页参数无效");
     }
@@ -94,7 +99,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
     private Actor writer(Actor actor, String permission) {
         db.lockAdministration();
         Access live = access(actor.access().username());
-        require(live != null && live.epoch() == actor.access().epoch(), "会话已失效");
+        require(live != null && live.id() == actor.access().id() && live.epoch() == actor.access().epoch(), "会话已失效");
         live.scope(permission);
         return new Actor(live, actor.ip());
     }
@@ -108,7 +113,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
         db.lockAdministration();
         if (db.countAllAccounts() != 0) return;
         long id = idGenerator.nextId();
-        db.insertAccount(id, loginName(login), "系统管理员", null, hash(password));
+        db.insertAccount(id, loginName(login), "系统管理员", null, hash(password), "ENABLED");
         db.bindRole(id, ROOT);
         Long hqId = db.unitIdByCode("HQ");
         if (hqId != null) {
@@ -349,7 +354,8 @@ class DatabaseStaffPlatform implements StaffPlatform {
                                         r.builtin(),
                                         r.enabled(),
                                         r.version(),
-                                        byRole.getOrDefault(r.code(), List.of())))
+                                        byRole.getOrDefault(r.code(), List.of()),
+                                        r.description()))
                 .toList();
     }
 
@@ -388,11 +394,15 @@ class DatabaseStaffPlatform implements StaffPlatform {
             require(a.units().containsAll(p.units()), "不能向其他组织转授权");
     }
 
-    private void bind(long id, AccountInput p) {
-        db.clearRoles(id);
-        db.clearUnits(id);
-        p.roles().forEach(r -> db.bindRole(id, r));
-        p.units().forEach(u -> db.bindUnit(id, u));
+    private void bind(long id, AccountInput p, Account previous) {
+        if (previous == null || !p.roles().equals(previous.roles().stream().map(RoleRef::code).collect(Collectors.toSet()))) {
+            if (previous != null) db.clearRoles(id);
+            p.roles().forEach(r -> db.bindRole(id, r));
+        }
+        if (previous == null || !p.units().equals(previous.units().stream().map(Unit::id).collect(Collectors.toSet()))) {
+            if (previous != null) db.clearUnits(id);
+            p.units().forEach(u -> db.bindUnit(id, u));
+        }
     }
 
     private static String phone(String phone) {
@@ -406,25 +416,38 @@ class DatabaseStaffPlatform implements StaffPlatform {
         actor = writer(actor, "accounts.create");
         long id = idGenerator.nextId();
         checkAssignments(actor.access(), p, "accounts.create", id);
+        boolean enabled = !Boolean.FALSE.equals(p.enabled());
+        if (!enabled)
+            require(canManageScope(actor.access(), "accounts.status", p.units()),
+                    "没有在该范围内停用账号的权限");
+        String login = loginName(p.username());
+        checkLoginAvailable(login);
         db.insertAccount(
                 id,
-                loginName(p.username()),
+                login,
                 text(p.name(), 80, "姓名"),
                 phone(p.phone()),
-                staffPassword(p.password()));
-        bind(id, p);
-        record(actor, "账号管理", "新增员工账号", p.username(), true);
+                staffPassword(p.password()),
+                statusOf(enabled));
+        bind(id, p, null);
+        record(actor, "账号管理", "新增员工账号", p.username(), true, "初始状态 " + statusOf(enabled));
         return id;
+    }
+
+    private static boolean canManageScope(Access access, String action, Collection<Long> units) {
+        Scope scope = access.permissions().get(action);
+        return scope == Scope.ALL
+                || scope == Scope.UNIT && !units.isEmpty() && access.units().containsAll(units);
     }
 
     private Set<String> accountActions(
             Access a, long id, List<RoleRef> roles, List<Unit> units, Map<String, Role> policy) {
         if (a.id() == id) return Set.of();
-        var outside = !a.units().containsAll(units.stream().map(Unit::id).toList());
+        var unitIds = units.stream().map(Unit::id).toList();
         if (!a.root()) {
             var assigned = roles.stream().map(r -> policy.get(r.code())).toList();
             if (assigned.stream().anyMatch(r -> !delegable(a, r))) return Set.of();
-            if (outside
+            if (!a.units().containsAll(unitIds)
                     && assigned.stream()
                             .flatMap(r -> r.grants().stream())
                             .anyMatch(
@@ -434,9 +457,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
         var result = new HashSet<String>();
         for (String op :
                 List.of("accounts.edit", "accounts.status", "accounts.reset", "accounts.delete")) {
-            Scope scope = a.permissions().get(op);
-            if (scope == Scope.ALL || scope == Scope.UNIT && !outside && !units.isEmpty())
-                result.add(op);
+            if (canManageScope(a, op, unitIds)) result.add(op);
         }
         return Set.copyOf(result);
     }
@@ -452,20 +473,32 @@ class DatabaseStaffPlatform implements StaffPlatform {
         actor = writer(actor, "accounts.edit");
         var target = manageable(actor.access(), "accounts.edit", id);
         checkAssignments(actor.access(), p, "accounts.edit", id);
+        String login = p.username() == null ? target.username() : loginName(p.username());
+        boolean rename = !login.equals(target.username());
+        if (rename) checkLoginAvailable(login);
+        boolean changeStatus = p.enabled() != null && p.enabled() != target.enabled();
+        if (changeStatus)
+            require(target.actions().contains("accounts.status")
+                            && canManageScope(actor.access(), "accounts.status", p.units()),
+                    "没有在该范围内启停账号的权限");
         changed(
                 db.editAccount(
                         id,
                         version(p.version(), false),
                         text(p.name(), 80, "姓名"),
-                        phone(p.phone())));
-        bind(id, p);
+                        phone(p.phone()),
+                        rename ? login : null,
+                        changeStatus ? statusOf(p.enabled()) : null));
+        bind(id, p, target);
         record(
                 actor,
                 "账号管理",
-                "编辑账号与授权",
+                rename ? RENAME_LOGIN : "编辑账号与授权",
                 target.username(),
                 true,
-                "原角色 "
+                (rename ? "登录账号 " + target.username() + " → " + login + "\n" : "")
+                        + (changeStatus ? "状态 " + statusOf(target.enabled()) + " → " + statusOf(p.enabled()) + "\n" : "")
+                        + "原角色 "
                         + target.roles().stream().map(RoleRef::code).toList()
                         + "，原组织 "
                         + target.units().stream().map(Unit::name).toList()
@@ -513,13 +546,9 @@ class DatabaseStaffPlatform implements StaffPlatform {
                         .map(r -> new RoleRef(r.code(), r.name()))
                         .toList();
         boolean all = a.scope("accounts") == Scope.ALL;
-        var filters =
-                all
-                        ? db.roles().stream().map(r -> new RoleRef(r.code(), r.name())).toList()
-                        : db.visibleRoles(a.id(), a.scope("accounts").name());
         return new Options(
                 roles,
-                filters,
+                db.visibleRoles(a.id(), a.scope("accounts").name()),
                 db.units().stream().filter(u -> all || a.units().contains(u.id())).toList());
     }
 
@@ -591,18 +620,42 @@ class DatabaseStaffPlatform implements StaffPlatform {
         return allRoles();
     }
 
+    private List<Grant> roleGrants(Access access, boolean creating, RoleInput input) {
+        if (input.copyFrom() == null || input.copyFrom().isBlank()) {
+            if (input.grants() != null) return input.grants();
+            if (creating) return List.of();
+            throw new Problem(400, "请指定角色授权");
+        }
+        if (!creating || (input.grants() != null && !input.grants().isEmpty()))
+            throw new Problem(400, "仅新增角色时可复制权限，不能同时指定授权");
+        var source =
+                allRoles().stream()
+                        .filter(r -> r.code().equals(input.copyFrom()))
+                        .findFirst()
+                        .orElseThrow(() -> new Problem(404, "要复制的角色不存在"));
+        require(source.enabled() && !ROOT.equals(source.code()) && delegable(access, source),
+                "不能复制该角色的权限");
+        return source.grants();
+    }
+
     @Override
-    public void saveRole(Actor actor, String code, RoleInput input) {
+    public RoleRef saveRole(Actor actor, String code, RoleInput input) {
         String op = code == null ? "roles.create" : "roles.edit";
         actor = writer(actor, op);
         var a = actor.access();
         global(a, op);
-        String key = code == null ? text(input.code(), 64, "角色编码").toUpperCase(Locale.ROOT) : code;
+        long id = code == null ? idGenerator.nextId() : 0;
+        String key = code;
+        if (code == null)
+            key = input.code() == null || input.code().isBlank()
+                    ? "ROLE_" + id
+                    : text(input.code(), 64, "角色编码").toUpperCase(Locale.ROOT);
         if (!key.matches("[A-Z][A-Z0-9_]{1,63}")) throw new Problem(400, "角色编码使用大写字母、数字和下划线");
         require(!key.equals(ROOT), "超级管理员的系统恢复权限受保护");
         String name = text(input.name(), 80, "角色名称");
-        var grants = input.grants();
-        if (grants == null) throw new Problem(400, "请指定角色授权");
+        String description = input.description() == null || input.description().isBlank()
+                ? null : text(input.description(), 500, "角色描述");
+        var grants = roleGrants(a, code == null, input);
         var newRole =
                 new Role(
                         key,
@@ -610,7 +663,8 @@ class DatabaseStaffPlatform implements StaffPlatform {
                         false,
                         input.enabled(),
                         version(input.version(), code == null),
-                        grants);
+                        grants,
+                        description);
         var defs =
                 nav.capabilities().stream()
                         .collect(Collectors.toMap(Capability::code, Function.identity()));
@@ -637,23 +691,23 @@ class DatabaseStaffPlatform implements StaffPlatform {
         require(delegable(a, newRole), "不能授予超过自身权限或数据范围的授权");
         String previous = "无";
         if (code == null) {
-            db.insertRole(idGenerator.nextId(), key, name, input.enabled());
+            db.insertRole(id, key, name, input.enabled(), description);
         } else {
             Role old = checkRoleTarget(a, key);
             previous = describe(old);
             if (old.builtin() && (!old.name().equals(name) || !input.enabled()))
                 throw new Problem(400, "内置角色名称和启用状态固定");
             if (!a.root())
-                for (Long id : db.members(key))
+                for (Long member : db.members(key))
                     require(
-                            a.units().containsAll(db.unitIds(id))
+                            a.units().containsAll(db.unitIds(member))
                                     || grants.stream()
                                             .allMatch(g -> a.scope(g.code()) == Scope.ALL),
                             "角色含有其他范围的成员");
             changed(db.editRole(key, name, input.enabled(), input.version()));
         }
         db.clearGrants(key);
-        grants.forEach(g -> db.grant(key, g.code(), g.scope()));
+        for (Grant g : grants) db.grant(key, g.code(), g.scope());
         record(
                 actor,
                 "角色授权",
@@ -661,6 +715,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
                 name,
                 true,
                 "变更前 " + previous + "\n变更后 " + describe(newRole));
+        return new RoleRef(key, name);
     }
 
     private static String describe(Role r) {

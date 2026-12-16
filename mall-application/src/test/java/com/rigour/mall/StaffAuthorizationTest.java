@@ -158,6 +158,26 @@ class StaffAuthorizationTest {
     }
 
     @Test
+    void changingLoginInvalidatesPreviousSessionsAndReservesOldName() throws Exception {
+        var admin = new Browser();
+        admin.login("developer", BOOTSTRAP, 204);
+        var before = account("rename-before", 1L, "WAREHOUSE");
+        var id = admin.write("POST", "system/accounts", before, 201).get("id").asString();
+        var employee = new Browser();
+        employee.login("rename-before", EMPLOYEE_PASSWORD, 204);
+
+        var edit = new HashMap<>(before);
+        edit.remove("password");
+        edit.put("version", 1);
+        edit.put("username", "rename-after");
+        admin.write("PUT", "system/accounts/" + id, edit, 204);
+
+        assertThat(employee.get("session/me").statusCode()).isEqualTo(401);
+        employee.login("rename-after", EMPLOYEE_PASSWORD, 204);
+        admin.write("POST", "system/accounts", before, 409);
+    }
+
+    @Test
     void prototypeBusinessPagesHaveDedicatedRoutesAndFollowRoleGrants() throws Exception {
         var admin = new Browser();
         admin.login("developer", BOOTSTRAP, 204);
@@ -352,6 +372,12 @@ class StaffAuthorizationTest {
                 .contains(northStr)
                 .doesNotContain(southStr, "/system/menus");
         assertThat(reader.read("system/accounts").get("total").asLong()).isEqualTo(2);
+        var filters = reader.read("system/account-options").get("filterRoles");
+        assertThat(filters.size()).isEqualTo(2);
+        for (var filter : filters) {
+            assertThat(filter.get("code").asString()).isIn("TEAM_REVIEW", "WAREHOUSE");
+            assertThat(filter.get("accountCount").asLong()).isEqualTo(1);
+        }
         var accountExport = reader.get("system/accounts/export");
         assertThat(accountExport.statusCode()).isEqualTo(200);
         assertThat(accountExport.body())
@@ -396,6 +422,9 @@ class StaffAuthorizationTest {
 
         admin.write("PUT", "system/roles/TEAM_REVIEW", role("SELF", 1), 204);
         admin.write("PUT", "system/roles/TEAM_REVIEW", role("UNIT", 1), 409);
+        var ownRoles = reader.read("system/account-options").get("filterRoles");
+        assertThat(ownRoles.size()).isEqualTo(1);
+        assertThat(ownRoles.get(0).get("code").asString()).isEqualTo("TEAM_REVIEW");
         assertThat(reader.read("system/accounts").get("items").size()).isEqualTo(1);
         assertThat(reader.read("system/accounts").get("items").get(0).get("id").asString())
                 .isEqualTo(readerId);
