@@ -143,8 +143,7 @@ public class MiniMemberOrders {
                 line.itemKind(), line.saleProductNo(), line.skuCode(), line.productName(), line.skuSpec(),
                 line.coverFileKey() == null ? null : images.publicImageUrl(line.coverFileKey()).orElse(null),
                 line.saleUnit(), line.saleQuantity(), line.saleUnitPrice(), line.quantity(), line.shippedQty(),
-                line.acceptedQty(), line.subtotal(), order.displayStatus() == null || "GIFT".equals(line.itemKind())
-                ? null : ManageOrderQueries.lineStatus(line, sales.getOrDefault(line.id(), List.of())),
+                line.acceptedQty(), line.subtotal(), ManageOrderQueries.lineStatus(order, line, sales.getOrDefault(line.id(), List.of())),
                 line.defaultWarehouseCode())).toList();
         boolean confirmed = bill != null && ledgers.confirmed(bill.receivableNo());
         boolean eligible = summary.mine() && confirmed && invoice == null

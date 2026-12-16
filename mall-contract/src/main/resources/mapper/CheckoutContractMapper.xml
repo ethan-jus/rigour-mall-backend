@@ -38,5 +38,12 @@
           AND ((a.status = 'PENDING_SIGN' AND a.signed_at IS NULL
                 AND (a.signer_user_no IS NULL OR a.signer_user_no = #{userNo}))
             OR (a.status = 'SIGNED' AND a.signed_at IS NOT NULL AND a.signer_user_no = #{userNo}))
+        <if test="lock">FOR UPDATE OF a</if>
+    </select>
+
+    <select id="signedOrders" resultType="com.rigour.mall.contract.api.CheckoutContracts$SignedOrder">
+        SELECT order_no, contract_no FROM contract_order_agreement WHERE status='SIGNED'
+          AND signed_at IS NOT NULL AND deleted=0 AND order_no IN
+        <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
     </select>
 </mapper>

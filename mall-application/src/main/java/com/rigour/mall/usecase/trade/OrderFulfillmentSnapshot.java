@@ -1,0 +1,93 @@
+package com.rigour.mall.usecase.trade;
+
+import com.rigour.mall.supply.api.OrderFulfillment.LineProgress;
+import com.rigour.mall.supply.api.OrderFulfillment.Progress;
+import com.rigour.mall.supply.api.OrderFulfillment.Stage;
+import com.rigour.mall.trade.api.OrderReadLine;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
+import com.rigour.mall.usecase.trade.view.OrderFulfillmentView;
+import com.rigour.mall.usecase.trade.view.OrderFulfillmentView.OrderFulfillmentLine;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+/** 单次后台详情请求内，将仓库进度与已授权订单的成交行核对，校验通过后才能对外展示。 */
+final class OrderFulfillmentSnapshot {
+    /** 实购和赠品的主键来自不同表，不能仅按行号或 SKU 合并。 */
+    private record LineKey(String itemKind, long lineId) {}
+    private record Row(OrderReadLine source, LineProgress progress) {}
+
+    private final Stage stage;
+    private final List<Row> rows;
+
+    private OrderFulfillmentSnapshot(Stage stage, List<Row> rows) {
+        this.stage = stage;
+        this.rows = rows;
+    }
+
+    /** 首次放行只接受按下单默认仓接单的未出库整单，缺货为正常接单结果。 */
+    static boolean created(String orderNo, long orderId, List<OrderReadLine> lines, Progress result) {
+        var snapshot = match(orderNo, orderId, lines, result);
+        return snapshot != null && (snapshot.stage == Stage.WAITING_STOCK || snapshot.stage == Stage.READY_TO_SHIP)
+                && snapshot.rows.stream().allMatch(row -> row.progress().warehouseCode().equals(row.source().defaultWarehouseCode()));
+    }
+
+    static OrderFulfillmentSnapshot match(String orderNo, long orderId, List<OrderReadLine> lines, Progress result) {
+        if (result == null || !orderNo.equals(result.orderNo()) || result.stage() == null || result.lines() == null) {
+            return null;
+        }
+        if (result.stage() == Stage.NOT_STARTED || result.stage() == Stage.CANCELLED) {
+            return result.lines().isEmpty() ? new OrderFulfillmentSnapshot(result.stage(), List.of()) : null;
+        }
+        if (lines.isEmpty() || result.lines().size() != lines.size()) {
+            return null;
+        }
+        var byLine = new HashMap<LineKey, LineProgress>();
+        for (var detail : result.lines()) {
+            if (detail == null || (!"SALE".equals(detail.itemKind()) && !"GIFT".equals(detail.itemKind()))
+                    || detail.taskNo() == null || detail.taskNo().isBlank()
+                    || detail.warehouseCode() == null || detail.warehouseCode().isBlank()
+                    || detail.quantity() <= 0 || detail.reservedQty() < 0 || detail.shortageQty() < 0 || detail.shippedQty() < 0
+                    || (long) detail.reservedQty() + detail.shortageQty() + detail.shippedQty() != detail.quantity()
+                    || byLine.put(new LineKey(detail.itemKind(), detail.lineId()), detail) != null) {
+                return null;
+            }
+        }
+        boolean shipped = false;
+        boolean pending = false;
+        boolean shortage = false;
+        var rows = new ArrayList<Row>(lines.size());
+        for (var source : lines) {
+            var detail = byLine.remove(new LineKey(source.itemKind(), source.id()));
+            if (source.orderId() != orderId || detail == null || source.quantity() != detail.quantity()
+                    || source.shippedQty() != detail.shippedQty()) {
+                return null;
+            }
+            rows.add(new Row(source, detail));
+            shipped |= detail.shippedQty() > 0;
+            pending |= detail.shippedQty() < detail.quantity();
+            shortage |= detail.shortageQty() > 0;
+        }
+        // 已出库一部分时优先显示部分出库，仍缺货的行继续展示缺口。
+        Stage expected = shipped ? (pending ? Stage.PARTIAL_SHIPPED : Stage.SHIPPED)
+                : (shortage ? Stage.WAITING_STOCK : Stage.READY_TO_SHIP);
+        return expected == result.stage() ? new OrderFulfillmentSnapshot(result.stage(), rows) : null;
+    }
+
+    Stream<String> warehouseCodes() {
+        return rows.stream().map(row -> row.progress().warehouseCode());
+    }
+
+    OrderFulfillmentView view(Map<String, String> warehouses, OrderDetailLabels display, boolean canViewPlans) {
+        var details = rows.stream().map(row -> {
+            var line = row.progress();
+            return new OrderFulfillmentLine(line.itemKind(), Long.toString(line.lineId()), row.source().productName(),
+                    row.source().skuCode(), line.taskNo(), line.warehouseCode(), warehouses.get(line.warehouseCode()),
+                    line.quantity(), line.reservedQty(), line.shortageQty(), line.shippedQty(),
+                    canViewPlans ? line.urgentPlanNo() : null);
+        }).toList();
+        return new OrderFulfillmentView(stage.name(), display.label(SystemDictionaries.FULFILLMENT_STAGE, stage.name()), details);
+    }
+}

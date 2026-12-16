@@ -26,4 +26,7 @@ public interface CheckoutCredit {
      * @param amount 本单占用额，人民币元。
      */
     void reserve(CreditConditions conditions, String orderNo, BigDecimal amount);
+
+    /** 在放行事务内核验下单时真实预占的俱乐部、金额和账户，不重新套用最新档位。 */
+    boolean lockReservation(String orderNo, String clubCode, BigDecimal amount);
 }

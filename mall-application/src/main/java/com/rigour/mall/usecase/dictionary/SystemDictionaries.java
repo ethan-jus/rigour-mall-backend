@@ -37,6 +37,8 @@ public class SystemDictionaries {
             "trade_credit_risk_basis", "trade_contract_template_status", "trade_credit_due_status");
     /** 时间线事件仅供详情、历史日志使用，与页面的四种履约状态分开。 */
     private static final String ORDER_EVENT = "trade_order_event";
+    /** 仅后台订单详情读取仓库进度，不扩充交易主状态。 */
+    public static final String FULFILLMENT_STAGE = "trade_fulfillment_stage";
     /** 财务发票和订单开票摘要共享；与供应商的进项票类型独立。 */
     public static final List<String> INVOICE_CODES = List.of(
             "finance_invoice_status", "finance_invoice_type", "finance_invoice_document_type",
@@ -48,10 +50,14 @@ public class SystemDictionaries {
             "member_order_status", "member_payment_status", "member_sign_status",
             "member_after_sale_status", "member_after_sale_type");
 
+    private static boolean orderDictionary(String code) {
+        return ORDER_EVENT.equals(code) || FULFILLMENT_STAGE.equals(code) || ORDER_CODES.contains(code);
+    }
+
     /** 流程编码由业务代码解释。在字典管理中只允许改名、修改说明和排序。 */
     static boolean fixed(String code) {
-        return ACCOUNT_STATUS.equals(code) || BANNER_CODES.contains(code) || ORDER_EVENT.equals(code)
-                || ORDER_CODES.contains(code) || LISTING_CODES.contains(code)
+        return ACCOUNT_STATUS.equals(code) || BANNER_CODES.contains(code) || orderDictionary(code)
+                || LISTING_CODES.contains(code)
                 || INVOICE_CODES.contains(code) || LEDGER_CODES.contains(code) || MEMBER_CODES.contains(code);
     }
 
@@ -65,7 +71,7 @@ public class SystemDictionaries {
         if ("finance_receivable_status".equals(code)) return access.get("receivables") == Scope.ALL;
         if ("finance_payable_status".equals(code)) return access.get("payables") == Scope.ALL;
         if ("trade_order_pay_mode".equals(code) && access.get("receivables") == Scope.ALL) return true;
-        if (ORDER_EVENT.equals(code) || "trade_credit_reminder".equals(code) || ORDER_CODES.contains(code)) return access.get("orders") == Scope.ALL;
+        if (orderDictionary(code) || "trade_credit_reminder".equals(code)) return access.get("orders") == Scope.ALL;
         if (LISTING_CODES.contains(code)) return access.get("onSale") == Scope.ALL;
         if (INVOICE_CODES.contains(code)) {
             return access.get("payables") == Scope.ALL || access.get("invoicePending") == Scope.ALL || access.get("invoiceDone") == Scope.ALL
@@ -120,7 +126,7 @@ public class SystemDictionaries {
 
     /** 订单详情一次读取展示名称。主单位沿用商品主档，历史订单仍能显示停用的计量单位。 */
     public Map<String, Map<String, String>> orderDetailLabels() {
-        return labels(List.of(ORDER_EVENT, "trade_order_status", "trade_order_payment_status", "trade_order_type",
+        return labels(List.of(ORDER_EVENT, FULFILLMENT_STAGE, "trade_order_status", "trade_order_payment_status", "trade_order_type",
                 "trade_order_price_action", "trade_order_shipment_status", "finance_invoice_status", "product_unit"));
     }
 

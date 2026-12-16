@@ -34,4 +34,13 @@ public interface CheckoutContracts {
      */
     void createPending(ContractTemplate template, String orderNo, String contractNo,
                        String clubCode, BigDecimal amount, int days, LocalDate dueDate);
+
+    /** 锁定下单时的本人合同及签署依据，供签约放行事务核验。 */
+    OrderContractView lockForRelease(String orderNo, String clubCode, String userNo);
+
+    /** 批查已签约订单和签约回执编号，放行时仍需重新加锁复核。 */
+    List<SignedOrder> signedOrders(List<String> orderNos);
+
+    /** 销售订单号及该单的电子合同编号。 */
+    record SignedOrder(String orderNo, String contractNo) {}
 }

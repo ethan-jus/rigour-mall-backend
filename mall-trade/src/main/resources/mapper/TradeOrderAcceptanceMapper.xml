@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.trade.internal.TradeOrderAcceptanceMapper">
+    <sql id="proofs">
+        JSON_ARRAY(<foreach collection="r.proofKeys" item="key" separator=",">
+            JSON_OBJECT('file_key', #{key}, 'url', '')
+        </foreach>)
+    </sql>
+    <!-- 已有回执但内容不同或已封存，返回 0，禁止覆盖或重复累计。 -->
+    <select id="existing" resultType="long">
+        SELECT IF(deleted=0 AND order_no=#{r.orderNo} AND CAST(acceptance_no AS BINARY)=CAST(#{r.acceptanceNo} AS BINARY) AND accept_mode=#{r.acceptMode}
+                 AND confirmer_id &lt;=&gt; #{r.confirmerId} AND accepted_at=#{utc}
+                 AND proof_keys_json=<include refid="proofs"/>, id, 0)
+        FROM trade_delivery_acceptance WHERE shipment_no=#{r.shipmentNo} FOR UPDATE
+    </select>
+    <select id="details" resultType="com.rigour.mall.trade.api.TradeOrderAcceptances$AcceptedLine">
+        SELECT item_kind, order_item_id AS line_id, accepted_qty, rejected_qty
+        FROM trade_delivery_acceptance_item WHERE acceptance_id=#{id} AND deleted=0
+        ORDER BY item_kind,order_item_id FOR UPDATE
+    </select>
+    <insert id="register">
+        INSERT INTO trade_delivery_acceptance
+            (id,order_no,shipment_no,acceptance_no,accept_mode,confirmer_id,proof_keys_json,accepted_at,created_by,updated_by)
+        VALUES (#{id},#{r.orderNo},#{r.shipmentNo},#{r.acceptanceNo},#{r.acceptMode},#{r.confirmerId},<include refid="proofs"/>,#{utc},#{employeeId},#{employeeId})
+    </insert>
+    <insert id="insertLines">
+        INSERT INTO trade_delivery_acceptance_item
+            (id,acceptance_id,item_kind,order_item_id,accepted_qty,rejected_qty,short_qty,created_by,updated_by)
+        VALUES
+        <foreach collection="rows" item="row" separator=",">
+            (#{row.id},#{id},#{row.line.itemKind},#{row.line.lineId},#{row.line.acceptedQty},#{row.line.rejectedQty},#{row.shortQty},#{employeeId},#{employeeId})
+        </foreach>
+    </insert>
+    <update id="increment">
+        UPDATE trade_order_item i JOIN (
+        <foreach collection="lines" item="l" separator=" UNION ALL ">
+            SELECT CAST(#{l.lineId} AS UNSIGNED) AS line_id, CAST(#{l.acceptedQty} AS SIGNED) AS qty
+        </foreach>
+        ) b ON b.line_id=i.id
+        SET i.accepted_qty=i.accepted_qty+b.qty, i.version=i.version+1, i.updated_at=UTC_TIMESTAMP(6), i.updated_by=#{actorId}
+        WHERE i.order_no=#{orderNo} AND i.deleted=0 AND i.accepted_qty+b.qty &lt;= i.shipped_qty
+    </update>
+    <update id="advance">
+        UPDATE trade_order SET status=#{after},version=version+1,updated_by=#{actorId},updated_at=UTC_TIMESTAMP(6)
+        <if test="after == 'COMPLETED'">
+            ,completed_at=(SELECT MAX(accepted_at) FROM trade_delivery_acceptance WHERE order_no=#{orderNo} AND deleted=0)
+        </if>
+        WHERE order_no=#{orderNo} AND status=#{before} AND deleted=0 AND completed_at IS NULL
+    </update>
+    <insert id="log">
+        INSERT INTO trade_order_status_log
+            (id,order_no,from_status,to_status,operator_type,operator_id,remark,occurred_at,created_by)
+        VALUES (#{id},#{r.orderNo},#{before},#{after},CASE #{r.acceptMode} WHEN 'BUYER_CONFIRM' THEN 'CUSTOMER' WHEN 'STAFF_PROOF' THEN 'STAFF' ELSE 'SYSTEM' END,
+                #{r.confirmerId},#{remark},
+                COALESCE((SELECT completed_at FROM trade_order WHERE order_no=#{r.orderNo} AND deleted=0), #{utc}),#{employeeId})
+    </insert>
+</mapper>

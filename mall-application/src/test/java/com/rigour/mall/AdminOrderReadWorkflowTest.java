@@ -105,6 +105,8 @@ class AdminOrderReadWorkflowTest {
         assertOrderNumber(personal.at("/items/0/orderNo"), HISTORICAL_ORDER_NO);
         var historicalOrder = body(200, get(ORDERS + "/" + HISTORICAL_ORDER_NO, token));
         assertOrderNumber(historicalOrder.at("/order/orderNo"), HISTORICAL_ORDER_NO);
+        // 当前无仓库实现，不能把未接入展示为已确认的“未接单”。
+        assertThat(historicalOrder.at("/fulfillment").isNull()).isTrue();
         assertThat(personal.get("total").asLong()).isEqualTo(1);
         assertThat(personal.at("/items/0/clubName").isNull()).isTrue();
         assertThat(personal.at("/items/0/orderStatus").isNull()).isTrue();
@@ -228,6 +230,8 @@ class AdminOrderReadWorkflowTest {
         assertThat(withGift.at("/items/0/itemStatus").asString()).isEqualTo("AFTER_SALE_COMPLETED");
         assertThat(withGift.at("/items/1/itemKind").asString()).isEqualTo("GIFT");
         assertThat(withGift.at("/items/1/itemStatus").isNull()).isTrue();
+        assertThat(withGift.at("/logistics/signStatus").asString()).isEqualTo("PART_SIGNED");
+        assertThat(withGift.at("/logistics/signedAt").isNull()).isTrue();
 
         // 同一秒建单，首批全部被支付条件排除，下一批仍应命中且不重复计数。
         jdbc.update("""

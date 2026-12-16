@@ -92,4 +92,27 @@
         WHERE o.id = #{orderId} AND o.deleted = 0 AND p.source_type IN ('SALES_ADJUST','SALES_RESTORE')
         ORDER BY p.version_no
     </select>
+
+    <select id="awaitingSignature" resultType="string">
+        SELECT order_no FROM trade_order
+        WHERE status='PENDING_SIGN' AND pay_mode='CREDIT' AND deleted=0 AND paid_at IS NULL
+        <if test="after != null">AND order_no &gt; #{after}</if>
+        ORDER BY order_no LIMIT #{limit}
+    </select>
+
+    <update id="release">
+        UPDATE trade_order SET status='TO_SHIP', paid_at=#{at}, version=version+1,
+                               updated_at=UTC_TIMESTAMP(6), updated_by=NULL
+        WHERE order_no=#{o.orderNo} AND version=#{o.version} AND current_price_version_no=#{o.pricingVersion}
+          AND status=#{o.workflowStatus} AND pay_mode=#{o.settlementMode} AND deleted=0
+          AND ((pay_mode='CASH' AND status='PENDING_PAY') OR (pay_mode='CREDIT' AND status='PENDING_SIGN'))
+          AND cancelled_at IS NULL AND completed_at IS NULL AND paid_at IS NULL
+          AND #{at} BETWEEN created_at AND UTC_TIMESTAMP(6)
+    </update>
+
+    <insert id="logRelease">
+        INSERT INTO trade_order_status_log (id,order_no,from_status,to_status,operator_type,remark,occurred_at)
+        VALUES (#{id},#{o.orderNo},#{o.workflowStatus},'TO_SHIP','SYSTEM',
+                IF(#{o.settlementMode}='CASH','微信全额到账，订单放行','合同签署及授信核验通过，订单放行'),UTC_TIMESTAMP(6))
+    </insert>
 </mapper>

@@ -39,4 +39,12 @@
         FROM credit_account
         WHERE id = #{accountId} AND deleted = 0
     </insert>
+
+    <select id="lockReservation" resultType="long">
+        SELECT r.id FROM credit_reservation r JOIN credit_account a ON a.id=r.account_id
+        WHERE r.order_no=#{orderNo} AND r.status='RESERVED' AND r.reserved_amount=#{amount}
+          AND r.released_amount=0 AND r.deleted=0 AND a.club_code=#{clubCode}
+          AND a.status='ACTIVE' AND a.deleted=0 AND a.used_amount &gt;= r.reserved_amount
+        FOR UPDATE
+    </select>
 </mapper>

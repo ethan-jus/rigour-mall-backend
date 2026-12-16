@@ -14,7 +14,9 @@ interface CheckoutContractMapper extends BaseMapper<PendingCheckoutAgreement> {
     List<ContractTemplate> activeTemplates(@Param("codes") List<String> codes);
 
     OrderContractView forBuyer(@Param("orderNo") String orderNo, @Param("clubCode") String clubCode,
-                               @Param("userNo") String userNo);
+                               @Param("userNo") String userNo, @Param("lock") boolean lock);
 
     ContractTemplate active(@Param("templateCode") String templateCode, @Param("lock") boolean lock);
+
+    List<com.rigour.mall.contract.api.CheckoutContracts.SignedOrder> signedOrders(@Param("orderNos") List<String> orderNos);
 }

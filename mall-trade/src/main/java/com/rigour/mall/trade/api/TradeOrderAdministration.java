@@ -30,4 +30,10 @@ public interface TradeOrderAdministration {
 
     /** 查询该订单已落库的后台折扣调整。 */
     List<OrderPriceEvent> priceEvents(long orderId);
+
+    /** 按订单号游标批量读取未放行的账期订单号，供已签约通知补偿。 */
+    List<String> awaitingSignature(String after, int limit);
+
+    /** 在订单锁及仓库接单事务内按原交易状态、版本及报价条件放行并记录状态。 */
+    void release(OrderHead order, java.time.LocalDateTime releasedAt);
 }

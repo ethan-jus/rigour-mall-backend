@@ -71,6 +71,10 @@ class AdminOrderDictionaryWorkflowTest extends AdminHttpTestSupport {
         verify(orders, "trade_credit_due_status", "OVERDUE=已逾期", "NOT_DUE=未到期", "SETTLED=已结清",
                 "FOLLOW_UP=一级风险关注", "CONTROL=二级风险升级", "LEGAL_REVIEW=人工法务评估");
         assertThat(finance.get(PATH + "trade_order_event").statusCode()).isEqualTo(403);
+        assertThat(finance.get(PATH + "trade_fulfillment_stage").statusCode()).isEqualTo(403);
+        verify(admin.read(PATH + "trade_fulfillment_stage"), "trade_fulfillment_stage",
+                "NOT_STARTED=未接单", "WAITING_STOCK=等待备货", "READY_TO_SHIP=待出库",
+                "PARTIAL_SHIPPED=部分出库", "SHIPPED=已出库", "CANCELLED=已撤销");
         assertThat(dictionaries.orderDetailLabels().get("trade_order_event")).containsEntry("PLACED", "已下单");
         var member = admin.read(PATH + String.join(",", SystemDictionaries.MEMBER_CODES));
         SystemDictionaries.MEMBER_CODES.forEach(code -> assertThat(member.get(code).size()).as(code).isPositive());

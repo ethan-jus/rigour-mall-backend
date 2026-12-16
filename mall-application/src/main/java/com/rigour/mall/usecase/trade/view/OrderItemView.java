@@ -21,7 +21,7 @@ import java.util.List;
  * @param discountAmount 逐行优惠金额，无记录时为空。
  * @param subtotal 成交行应付金额，人民币元。
  * @param supplierNames 可追溯的供应商名称。
- * @param warehouseNames 明细实际配送仓名称，未配送时显示下单默认仓。
+ * @param warehouseNames 本行实际配送仓，尚未发完或缺少配送关联时补充该商品或赠品的下单默认仓。
  * @param itemKind SALE 正常销售或 GIFT 赠品。
  * @param afterSaleStatus 关联售后状态，无法唯一确定时为空。
  * @param orderItemId 订单销售或赠品行内部 ID，以十进制字符串传输。
@@ -42,9 +42,9 @@ public record OrderItemView(
         @Schema(description = "逐行优惠金额，无记录时为空。") BigDecimal discountAmount,
         @Schema(description = "成交行应付金额，人民币元。") BigDecimal subtotal,
         @Schema(description = "可追溯的供应商名称。") List<String> supplierNames,
-        @Schema(description = "明细实际配送仓名称，未配送时显示下单默认仓。") List<String> warehouseNames,
+        @Schema(description = "本行实际配送仓，尚未发完或缺少配送关联时补充该商品或赠品的下单默认仓。") List<String> warehouseNames,
         @Schema(description = "SALE 正常销售或 GIFT 赠品。") String itemKind,
         @Schema(description = "关联售后状态，无法唯一确定时为空。") String afterSaleStatus,
         @Schema(description = "订单销售或赠品行内部 ID，以十进制字符串传输。") String orderItemId,
-        @Schema(description = "实购商品状态。未放行、已取消或关闭时为空。赠品没有独立签收行，状态为空。", nullable = true) OrderItemStatus itemStatus,
+        @Schema(description = "实购及赠品按各自来源行展示履约状态。未放行、取消、关闭或历史已完成订单缺少赠品签收依据时为空。", nullable = true) OrderItemStatus itemStatus,
         @Schema(description = "唯一关联售后单或查询焦点的业务单号。") String afterSaleNo) {}

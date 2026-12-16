@@ -42,4 +42,11 @@ interface TradeOrderAdministrationMapper extends BaseMapper<AdminOrderPriceVersi
     List<Long> activityOrders(@Param("orderIds") List<Long> orderIds);
 
     List<OrderPriceEvent> priceEvents(@Param("orderId") long orderId);
+
+    List<String> awaitingSignature(@Param("after") String after, @Param("limit") int limit);
+
+    int release(@Param("o") com.rigour.mall.trade.api.OrderHead order,
+                @Param("at") java.time.LocalDateTime releasedAt);
+
+    int logRelease(@Param("id") long id, @Param("o") com.rigour.mall.trade.api.OrderHead order);
 }

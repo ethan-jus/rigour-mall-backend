@@ -20,4 +20,7 @@ interface CheckoutCreditMapper extends BaseMapper<CheckoutCreditReservation> {
 
     int insertMovement(@Param("id") long id, @Param("accountId") long accountId,
                        @Param("orderNo") String orderNo, @Param("amount") BigDecimal amount);
+
+    Long lockReservation(@Param("orderNo") String orderNo, @Param("clubCode") String clubCode,
+                         @Param("amount") BigDecimal amount);
 }

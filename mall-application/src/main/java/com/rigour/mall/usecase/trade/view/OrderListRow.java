@@ -21,7 +21,7 @@ import java.util.List;
  * @param discountRateBps 当前优惠倍率基点。
  * @param discountSource NONE 无折扣、CASH_DEFAULT 系统现金折扣、SALES_OVERRIDE 销售调整。
  * @param payableAmount 订单应付金额，人民币元。
- * @param warehouseNames 有效履约任务的发货仓名称，暂无任务时按下单明细及赠品汇总默认仓。
+ * @param warehouseNames 按订单汇总已接单的发货仓和未发完的商品、赠品默认仓，去重展示。无有效任务仓时显示全部默认仓。
  * @param displayStatus 订单履约四态的兼容字段，与 orderStatus 一致。
  * @param invoiceStatus NOT_APPLIED 未申请、PENDING 待开票、ISSUED 已开票。
  * @param allowedActions 当前接口支持的动作。
@@ -46,7 +46,7 @@ public record OrderListRow(
         @Schema(description = "当前优惠倍率基点。") Integer discountRateBps,
         @Schema(description = "NONE 无折扣、CASH_DEFAULT 系统现金折扣、SALES_OVERRIDE 销售调整。") String discountSource,
         @Schema(description = "订单应付金额，人民币元。") BigDecimal payableAmount,
-        @Schema(description = "有效履约任务的发货仓名称，暂无任务时按下单明细及赠品汇总默认仓。") List<String> warehouseNames,
+        @Schema(description = "按订单汇总已接单的发货仓和未发完的商品、赠品默认仓，去重展示。无有效任务仓时显示全部默认仓。") List<String> warehouseNames,
         @Schema(description = "订单履约四态的兼容字段，与 orderStatus 一致。", nullable = true,
                 implementation = OrderFulfillmentStatus.class) String displayStatus,
         @Schema(description = "NOT_APPLIED 未申请、PENDING 待开票、ISSUED 已开票。", requiredMode = Schema.RequiredMode.REQUIRED)

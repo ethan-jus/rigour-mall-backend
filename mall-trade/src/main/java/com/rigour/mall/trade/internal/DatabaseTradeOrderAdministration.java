@@ -93,4 +93,17 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
     public List<OrderPriceEvent> priceEvents(long orderId) {
         return mapper.priceEvents(orderId);
     }
+
+    @Override
+    public List<String> awaitingSignature(String after, int limit) {
+        return mapper.awaitingSignature(after, limit);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void release(com.rigour.mall.trade.api.OrderHead order, java.time.LocalDateTime releasedAt) {
+        if (mapper.release(order, releasedAt) != 1 || mapper.logRelease(ids.nextId(), order) != 1) {
+            throw BizException.stateConflict("订单放行状态、时间或报价已变更");
+        }
+    }
 }
