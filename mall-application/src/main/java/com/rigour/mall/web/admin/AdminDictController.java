@@ -4,7 +4,6 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.usecase.dictionary.DictOption;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
-import com.rigour.mall.usecase.trade.AdminOrderPermissions;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -43,11 +42,11 @@ public class AdminDictController {
     }
 
     @Operation(operationId = "adminSystemDicts", summary = "按编码查询字典项，history=true 时包含停用的历史值",
-            description = "按请求顺序返回启用的字典项，停用、已删除或不存在的类型返回空列表。包含订单字典时须有订单列表全局权限。")
+            description = "按组校验在售、订单、发票及会员页面全局权限。订单也可读取发票字典，会员可读发票状态和票种。默认只返回启用项。")
     @ApiResponse(responseCode = "200", description = "按类型编码分组的字典项")
     @ApiResponse(responseCode = "400", description = "字典编码格式或数量错误")
     @ApiResponse(responseCode = "401", description = "后台登录凭据无效")
-    @ApiResponse(responseCode = "403", description = "缺少订单列表全局权限")
+    @ApiResponse(responseCode = "403", description = "缺少对应业务页面全局权限")
     @GetMapping
     public Map<String, List<DictOption>> listByCodes(
             @Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,
@@ -62,9 +61,9 @@ public class AdminDictController {
         try {
             List<String> requested = distinctCodes(codes);
             LOG.info("查询后台字典入参 traceId={} 员工编号={} 字典编码={}", traceId, actorId, requested);
-            // 供应商、品类等公共字典保留登录即读，混合请求含订单字典时整批执行订单页授权。
-            if (requested.stream().anyMatch(SystemDictionaries.ORDER_CODES::contains)) {
-                AdminOrderPermissions.require(actor, AdminOrderPermissions.ORDERS);
+            // 同一请求内逐组授权；任一组越权时整批拒绝，公共字典仍可独立查询。
+            if (requested.stream().anyMatch(code -> !SystemDictionaries.readable(actor, code))) {
+                throw BizException.forbidden("缺少对应业务页面全局权限");
             }
             var result = dictionaries.options(requested, history);
             LOG.info("查询后台字典出参 traceId={} 员工编号={} 字典项={} 耗时毫秒={}", traceId, actorId, result,

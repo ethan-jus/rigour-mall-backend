@@ -2,7 +2,6 @@ package com.rigour.mall.identity.internal;
 
 import com.rigour.mall.identity.api.UserDirectory.UserAfterSaleItem;
 import com.rigour.mall.identity.api.UserDirectory.UserBrowseLogItem;
-import com.rigour.mall.identity.api.UserDirectory.UserInvoiceItem;
 import com.rigour.mall.identity.api.UserDirectory.UserItem;
 import com.rigour.mall.identity.api.UserDirectory.UserOrderItem;
 import com.rigour.mall.identity.api.UserDirectory.UserSummary;
@@ -55,6 +54,4 @@ interface UserMapper {
     List<UserOrderItem> selectOrders(@Param("userNo") String userNo, @Param("creditOnly") boolean creditOnly, @Param("offset") long offset);
 
     List<UserAfterSaleItem> selectAfterSales(@Param("userNo") String userNo, @Param("offset") long offset);
-
-    List<UserInvoiceItem> selectInvoices(@Param("userNo") String userNo, @Param("offset") long offset);
 }

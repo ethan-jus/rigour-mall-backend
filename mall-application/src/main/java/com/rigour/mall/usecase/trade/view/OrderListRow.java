@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.trade.view;
 
+import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
@@ -22,7 +23,7 @@ import java.util.List;
  * @param payableAmount 订单应付金额，人民币元。
  * @param warehouseNames 关联有效履约任务的发货仓名称。
  * @param displayStatus 订单履约四态的兼容字段，与 orderStatus 一致。
- * @param invoiceStatus 按实际开票申请及票据判断的状态。
+ * @param invoiceStatus PENDING 待开票、ISSUED 已开票，无有效开票事实时为空。
  * @param allowedActions 当前接口支持的动作。
  * @param version 订单当前并发版本。
  * @param orderStatus 订单履约四态，未放行、取消和关闭时为空。
@@ -48,7 +49,8 @@ public record OrderListRow(
         @Schema(description = "关联有效履约任务的发货仓名称。") List<String> warehouseNames,
         @Schema(description = "订单履约四态的兼容字段，与 orderStatus 一致。", nullable = true,
                 implementation = OrderFulfillmentStatus.class) String displayStatus,
-        @Schema(description = "按实际开票申请及票据判断的状态。") String invoiceStatus,
+        @Schema(description = "PENDING 待开票、ISSUED 已开票，无有效开票事实时为空。", nullable = true)
+        InvoiceStatus invoiceStatus,
         @Schema(description = "当前接口支持的动作。") List<String> allowedActions,
         @Schema(description = "订单当前并发版本。") long version,
         @Schema(description = "订单履约四态，未放行、取消和关闭时为空。", nullable = true)

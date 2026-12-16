@@ -3,6 +3,7 @@ package com.rigour.mall.identity.internal;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.UserDirectory;
+import com.rigour.mall.identity.api.UserInvoiceReads;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -15,9 +16,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class DatabaseUserDirectory implements UserDirectory {
     private final UserMapper mapper;
+    private final UserInvoiceReads invoices;
 
-    DatabaseUserDirectory(UserMapper mapper) {
+    DatabaseUserDirectory(UserMapper mapper, UserInvoiceReads invoices) {
         this.mapper = mapper;
+        this.invoices = invoices;
     }
 
     private static LocalDateTime utcStart(LocalDate date) {
@@ -75,7 +78,7 @@ class DatabaseUserDirectory implements UserDirectory {
                 mapper.selectOrders(user.userNo(), false, offset),
                 mapper.selectOrders(user.userNo(), true, offset),
                 mapper.selectAfterSales(user.userNo(), offset),
-                mapper.selectInvoices(user.userNo(), offset));
+                invoices.forUser(user.userNo(), offset));
     }
 
     @Override

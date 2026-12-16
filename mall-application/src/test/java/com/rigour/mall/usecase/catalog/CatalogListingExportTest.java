@@ -15,6 +15,7 @@ import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
@@ -33,13 +34,17 @@ class CatalogListingExportTest {
 
     private final ListingCatalog catalog = mock(ListingCatalog.class);
     private final ListingOperations operations = mock(ListingOperations.class);
-    private final ListingExports exports = new ListingExports(catalog, operations);
+    private final SystemDictionaries dictionaries = mock(SystemDictionaries.class);
+    private final ListingExports exports = new ListingExports(catalog, operations, dictionaries);
 
     @Test
     void writesAllPagesInPrototypeOrderAndPreservesExcelCellTypes() throws Exception {
         var finalPage = List.of(listing(101, ListingStatus.PENDING));
         seedPage(1, FIRST_PAGE);
         seedPage(2, finalPage);
+        when(dictionaries.listingLabels()).thenReturn(Map.of(
+                "catalog_listing_status", Map.of("ON_SALE", "上架中", "OFF_SHELF", "暂停销售"),
+                "catalog_listing_publishing_status", Map.of("PUBLISHED", "已公开", "UNPUBLISHED", "未公开")));
         when(operations.metrics(FIRST_PAGE)).thenReturn(Map.of(
                 "SKU-1", new ListingOperationalData("SKU-1", "S-1", "+供应商",
                         new BigDecimal("45.50"), 17L, false, 9_000_000_000_000_001L)));
@@ -67,18 +72,59 @@ class CatalogListingExportTest {
             assertThat(first.getCell(5).getStringCellValue()).isEqualTo("+供应商");
             assertThat(first.getCell(6).getNumericCellValue()).isEqualTo(17);
             assertThat(first.getCell(7).getStringCellValue()).isEqualTo("9000000000000001");
-            assertThat(first.getCell(8).getStringCellValue()).isEqualTo("停售");
-            assertThat(first.getCell(9).getStringCellValue()).isEqualTo("否");
+            assertThat(first.getCell(8).getStringCellValue()).isEqualTo("暂停销售");
+            assertThat(first.getCell(9).getStringCellValue()).isEqualTo("未公开");
             var published = sheet.getRow(2);
             assertThat(published.getCell(3).getCellType()).isEqualTo(CellType.BLANK);
             assertThat(published.getCell(6).getCellType()).isEqualTo(CellType.BLANK);
             assertThat(published.getCell(7).getNumericCellValue()).isZero();
-            assertThat(published.getCell(8).getStringCellValue()).isEqualTo("在售");
-            assertThat(published.getCell(9).getStringCellValue()).isEqualTo("是");
+            assertThat(published.getCell(8).getStringCellValue()).isEqualTo("上架中");
+            assertThat(published.getCell(9).getStringCellValue()).isEqualTo("已公开");
             assertThat(sheet.getRow(101).getCell(0).getStringCellValue()).isEqualTo("真实商品 101");
+            assertThat(sheet.getRow(101).getCell(8).getStringCellValue()).isEqualTo("—");
         }
+        verify(dictionaries).listingLabels();
         verify(operations).metrics(FIRST_PAGE);
         verify(operations).metrics(finalPage);
+
+        var rows = new ListingWorkbook(dictionaries).read("导出.xlsx", output.toByteArray());
+        assertThat(rows.getFirst().patch().status()).isEqualTo(ListingStatus.OFF_SHELF);
+        assertThat(rows.getFirst().patch().published()).isFalse();
+        assertThat(rows.getFirst().patch().saleUnitMode()).isNull();
+        assertThat(rows.get(1).patch().status()).isEqualTo(ListingStatus.ON_SALE);
+        assertThat(rows.get(1).patch().published()).isTrue();
+        assertThat(rows.getLast().error()).contains("商品状态无法识别");
+    }
+
+    @Test
+    void rejectsAmbiguousLabelsWithoutChangingOtherRowsOrTheOriginalTemplate() throws Exception {
+        var reader = new ListingWorkbook(dictionaries);
+        var data = new ByteArrayOutputStream();
+        try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(reader.template()))) {
+            var sheet = workbook.getSheetAt(0);
+            for (int index = 2; index < 6; index++) {
+                sheet.createRow(index).createCell(0).setCellValue("SKU-" + index);
+            }
+            sheet.getRow(2).createCell(8).setCellValue("不可售");
+            sheet.getRow(3).createCell(9).setCellValue("是");
+            sheet.getRow(4).createCell(8).setCellValue("停售");
+            sheet.getRow(4).createCell(9).setCellValue(false);
+            sheet.getRow(5).createCell(8).setCellValue("ON_SALE");
+            sheet.getRow(5).createCell(9).setCellValue("已发布");
+            workbook.write(data);
+        }
+        when(dictionaries.listingLabels()).thenReturn(Map.of(
+                "catalog_listing_status", Map.of("PENDING", "不可售", "OFF_SHELF", "不可售"),
+                "catalog_listing_publishing_status", Map.of("UNPUBLISHED", "是", "PUBLISHED", "已发布")));
+        var rows = reader.read("原模板.xls", data.toByteArray());
+        assertThat(rows).hasSize(4);
+        assertThat(rows.getFirst().error()).contains("商品状态名称存在歧义");
+        assertThat(rows.get(1).error()).contains("发布状态名称存在歧义");
+        assertThat(rows.get(2).patch().status()).isEqualTo(ListingStatus.OFF_SHELF);
+        assertThat(rows.get(2).patch().published()).isFalse();
+        assertThat(rows.get(3).patch().status()).isEqualTo(ListingStatus.ON_SALE);
+        assertThat(rows.get(3).patch().published()).isTrue();
+        verify(dictionaries).listingLabels();
     }
 
     @Test

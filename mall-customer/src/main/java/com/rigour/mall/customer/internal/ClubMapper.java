@@ -2,7 +2,6 @@ package com.rigour.mall.customer.internal;
 
 import com.rigour.mall.customer.api.ClubDirectory.ClubAfterSaleItem;
 import com.rigour.mall.customer.api.ClubDirectory.ClubAttachmentItem;
-import com.rigour.mall.customer.api.ClubDirectory.ClubInvoiceItem;
 import com.rigour.mall.customer.api.ClubDirectory.ClubItem;
 import com.rigour.mall.customer.api.ClubDirectory.ClubLevelRuleItem;
 import com.rigour.mall.customer.api.ClubDirectory.ClubManagerItem;
@@ -130,8 +129,6 @@ interface ClubMapper {
     List<ClubOrderItem> selectOrders(@Param("clubCode") String clubCode, @Param("creditOnly") boolean creditOnly, @Param("offset") long offset);
 
     List<ClubAfterSaleItem> selectAfterSales(@Param("clubCode") String clubCode, @Param("offset") long offset);
-
-    List<ClubInvoiceItem> selectInvoices(@Param("clubCode") String clubCode, @Param("offset") long offset);
 
     List<ClubLevelRuleItem> selectActiveLevelRules();
 

@@ -79,6 +79,77 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void invoiceHistorySeparatesRequestsAndHonorsMemberScope() throws Exception {
+        jdbc.update("""
+                INSERT INTO identity_user(id,user_no,display_name)
+                VALUES (98211,'MEM-INVOICE','开票验收会员'), (98212,'MI-OTHER','其他开票会员')
+                """);
+        jdbc.update("""
+                INSERT INTO customer_club(id,club_code,name)
+                VALUES (98211,'CLUB-INVOICE','开票验收俱乐部'), (98212,'MI-OTHER-CLUB','其他开票俱乐部')
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,payable_amount,status)
+                VALUES (98211,'MI-1','CLUB','CASH','MEM-INVOICE','CLUB-INVOICE',100,100,'COMPLETED'),
+                       (98212,'MI-2','CLUB','CASH','MEM-INVOICE','CLUB-INVOICE',150,150,'COMPLETED'),
+                       (98213,'MI-3','CLUB','CASH','MI-OTHER','MI-OTHER-CLUB',200,200,'COMPLETED')
+                """);
+        String user = "identity/users/98211";
+        String club = "customer/clubs/98211";
+        assertThat(admin.read(user).get("invoices").size()).isZero();
+        assertThat(admin.read(club).get("invoices").size()).isZero();
+        jdbc.update("""
+                INSERT INTO finance_invoice_request
+                    (id,request_no,user_no,club_code,invoice_type,title,total_amount,status,created_at)
+                VALUES (98211,'MI-A','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','合并开票',250,'ISSUED','2026-12-11'),
+                       (98212,'MI-B','MEM-INVOICE','CLUB-INVOICE','VAT_SPECIAL','等待补充',100,'NEED_SUPPLEMENT','2026-12-12'),
+                       (98213,'MI-C','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','申请被拒',100,'REJECTED','2026-12-13'),
+                       (98214,'MI-D','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','申请取消',100,'CANCELLED','2026-12-14'),
+                       (98215,'MI-E','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','待开票',100,'PENDING','2026-12-15'),
+                       (98216,'MI-F','MI-OTHER','MI-OTHER-CLUB','VAT_NORMAL','其他会员申请',200,'PENDING','2026-12-16')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_order (id,request_no,order_no,applied_amount)
+                VALUES (98211,'MI-A','MI-1',100),(98212,'MI-A','MI-2',150),
+                       (98213,'MI-B','MI-1',100),(98214,'MI-B','MI-3',200)
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_document (id,request_no,invoice_no,amount,status,issued_at)
+                VALUES (98211,'MI-A','MI-BLUE',250,'ISSUED','2026-12-11 09:00:00')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_document_order (id,invoice_no,order_no,allocated_amount)
+                VALUES (98211,'MI-BLUE','MI-1',100),(98212,'MI-BLUE','MI-2',150)
+                """);
+        for (String url : List.of(user, club)) {
+            var page = admin.read(url);
+            var items = page.get("invoices");
+            assertThat(page.get(url.equals(user) ? "user" : "club").get("invoiceCount").asInt()).isEqualTo(5);
+            assertThat(items.valueStream().map(item -> item.get("requestNo").asString()))
+                    .containsExactly("MI-E", "MI-D", "MI-C", "MI-B", "MI-A");
+            assertThat(items.at("/0/status").asString()).isEqualTo("PENDING");
+            assertThat(items.at("/0/orderNos").isNull()).isTrue();
+            assertThat(items.at("/1/status").isNull()).isTrue();
+            assertThat(items.at("/2/status").isNull()).isTrue();
+            assertThat(items.at("/3/status").asString()).isEqualTo("PENDING");
+            assertThat(items.at("/3/invoiceType").asString()).isEqualTo("VAT_SPECIAL");
+            assertThat(items.at("/3/orderNos").asString()).isEqualTo("MI-1");
+            assertThat(items.at("/4/status").asString()).isEqualTo("ISSUED");
+            assertThat(items.at("/4/invoiceType").asString()).isEqualTo("VAT_NORMAL");
+            assertThat(items.at("/4/orderNos").asString()).isEqualTo("MI-1,MI-2");
+            assertThat(items.at("/4/totalAmount").asInt()).isEqualTo(250);
+        }
+        jdbc.update("""
+                INSERT INTO finance_invoice_document
+                    (id,request_no,invoice_no,doc_type,red_for_invoice_no,amount,status,issued_at)
+                VALUES (98212,'MI-A','MI-RED','RED','MI-BLUE',-250,'ISSUED','2026-12-15 10:00:00')
+                """);
+        for (String url : List.of(user, club)) {
+            assertThat(admin.read(url).at("/invoices/4/status").isNull()).isTrue();
+        }
+    }
+
+    @Test
     void userEditorCannotChangeAccountStateOrVerifiedIdentity() throws Exception {
         admin.write("POST", "system/roles", Map.of("code","USER_EDITOR","name","资料维护","enabled",true,
                 "grants", List.of(grant("users","ALL"), grant("users.edit","ALL"))), 201);

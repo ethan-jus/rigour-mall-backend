@@ -173,20 +173,4 @@
         LIMIT 50 OFFSET #{offset}
     </select>
 
-    <select id="selectInvoices" resultType="com.rigour.mall.identity.api.UserDirectory$UserInvoiceItem">
-        SELECT iv.request_no AS requestNo,
-               iv.title,
-               iv.total_amount AS totalAmount,
-               iv.invoice_type AS invoiceType,
-               iv.status,
-               iv.created_at AS createdAt,
-               (SELECT GROUP_CONCAT(DISTINCT io.order_no ORDER BY io.order_no) FROM finance_invoice_order io
-                 JOIN trade_order o ON o.order_no = io.order_no AND o.deleted = 0
-                 WHERE io.request_no = iv.request_no AND io.deleted = 0 AND o.user_no = iv.user_no) AS orderNos
-        FROM finance_invoice_request iv
-        WHERE iv.user_no = #{userNo} AND iv.deleted = 0
-        ORDER BY iv.created_at DESC, iv.id DESC
-        LIMIT 50 OFFSET #{offset}
-    </select>
-
 </mapper>

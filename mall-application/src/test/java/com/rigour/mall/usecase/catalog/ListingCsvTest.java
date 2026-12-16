@@ -2,10 +2,12 @@ package com.rigour.mall.usecase.catalog;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
@@ -71,7 +73,7 @@ class ListingCsvTest {
         byte[] corrupt = ("\uFEFF" + HEADER + "皮头").getBytes(StandardCharsets.UTF_8);
         corrupt[corrupt.length - 1] = (byte) 0xff;
         assertThatThrownBy(() -> ListingCsv.read(corrupt)).isInstanceOf(BizException.class).hasMessageContaining("编码");
-        var workbook = new ListingWorkbook();
+        var workbook = new ListingWorkbook(mock(SystemDictionaries.class));
         byte[] xls = workbook.template();
         assertThatThrownBy(() -> ListingCsv.read(xls)).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> workbook.read("test.xlsx", xls)).isInstanceOf(BizException.class)

@@ -51,6 +51,17 @@ public interface ClubDirectory {
             String goodsSummary,
             String returnTrackingNo) {}
 
+    /**
+     * 俱乐部档案的开票申请摘要。
+     *
+     * @param requestNo 开票申请单号。
+     * @param title 申请时的发票抬头。
+     * @param totalAmount 申请金额，人民币元。
+     * @param invoiceType VAT_NORMAL 增值税普通发票、VAT_SPECIAL 增值税专用发票。
+     * @param status PENDING 待开票、ISSUED 已开票，申请已失效或票据已红冲时为空。
+     * @param createdAt 申请时间，UTC。
+     * @param orderNos 当前俱乐部名下关联该申请的有效订单号，多个以逗号分隔。
+     */
     record ClubInvoiceItem(
             String requestNo,
             String title,

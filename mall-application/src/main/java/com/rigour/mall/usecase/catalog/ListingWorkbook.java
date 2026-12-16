@@ -5,6 +5,7 @@ import com.rigour.mall.catalog.api.dto.ListingImportPatch;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -14,6 +15,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.apache.poi.hssf.record.SupBookRecord;
@@ -28,6 +30,7 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 
 /** 生成原型十列 XLS 模板，读取新模板和原有 SKU 格式工作簿。 */
@@ -47,6 +50,18 @@ final class ListingWorkbook {
     private static final List<Integer> COLUMN_WIDTH = List.of(24, 12, 10, 9, 7, 13, 7, 10, 10, 10);
     private static final List<String> LEGACY_COLUMNS =
             List.of("SKU编码", "售卖单位", "箱规", "商品描述", "图片对象键", "货架状态", "当前版本");
+    // 旧版十列文件继续接受原有中文、编码和布尔值，不能随展示名称修改而失效。
+    private static final Map<String, String> STATUS_ALIASES = Map.of(
+            "PENDING", "PENDING", "待发布", "PENDING", "ON_SALE", "ON_SALE", "在售", "ON_SALE",
+            "OFF_SHELF", "OFF_SHELF", "停售", "OFF_SHELF");
+    private static final Map<String, String> PUBLISHING_ALIASES = Map.of(
+            "是", "PUBLISHED", "TRUE", "PUBLISHED", "已发布", "PUBLISHED", "否", "UNPUBLISHED",
+            "FALSE", "UNPUBLISHED", "待发布", "UNPUBLISHED", "未发布", "UNPUBLISHED");
+    private final SystemDictionaries dictionaries;
+
+    ListingWorkbook(SystemDictionaries dictionaries) {
+        this.dictionaries = dictionaries;
+    }
 
     byte[] template() {
         try (var book = new HSSFWorkbook(); var output = new ByteArrayOutputStream()) {
@@ -113,6 +128,7 @@ final class ListingWorkbook {
             if (!prototype && !headerMatches(sheet.getRow(0), LEGACY_COLUMNS)) {
                 throw invalidTemplate();
             }
+            Map<String, Map<String, String>> labels = prototype ? dictionaries.listingLabels() : Map.of();
             var result = new ArrayList<ListingWorkbookRow>();
             for (Row row : sheet) {
                 if (row.getRowNum() == 0 || blank(row) || (prototype && sample(row.getCell(0)))) {
@@ -125,7 +141,7 @@ final class ListingWorkbook {
                 try {
                     validateCells(row, prototype ? TEMPLATE_COLUMNS.size() : LEGACY_COLUMNS.size());
                     var parsed = prototype
-                            ? new ListingWorkbookRow(rowNumber, null, patch(row), null)
+                            ? new ListingWorkbookRow(rowNumber, null, patch(row, labels), null)
                             : new ListingWorkbookRow(rowNumber, legacyDraft(row), null, null);
                     result.add(parsed);
                 } catch (BizException invalidRow) {
@@ -136,7 +152,7 @@ final class ListingWorkbook {
                 throw BizException.badRequest("导入模板没有可处理的数据行，请填写实际商品");
             }
             return List.copyOf(result);
-        } catch (BizException expected) {
+        } catch (BizException | DataAccessException expected) {
             throw expected;
         } catch (IOException | RuntimeException malformed) {
             throw invalidTemplate();
@@ -231,16 +247,21 @@ final class ListingWorkbook {
         }
     }
 
-    private static ListingImportPatch patch(Row row) {
+    private static ListingImportPatch patch(Row row, Map<String, Map<String, String>> labels) {
         Cell publication = row.getCell(9);
         String published = blank(publication) ? "" : publication.getCellType() == CellType.BOOLEAN
                 ? Boolean.toString(publication.getBooleanCellValue())
                 : text(row, 9, "发布状态");
-        return patch(text(row, 0, "商品名称或 SKU 编码"), text(row, 4, "单位"), text(row, 8, "商品状态"), published);
+        return patch(text(row, 0, "商品名称或 SKU 编码"), text(row, 4, "单位"), text(row, 8, "商品状态"), published, labels);
+    }
+
+    static ListingImportPatch patch(String reference, String unit, String status, String published) {
+        return patch(reference, unit, status, published, Map.of());
     }
 
     // Excel 与 CSV 共用状态校验。是否可发布须在锁定真实货架后，按员工权限、有效主档及图文复核。
-    static ListingImportPatch patch(String reference, String unit, String status, String published) {
+    private static ListingImportPatch patch(String reference, String unit, String status, String published,
+                                            Map<String, Map<String, String>> labels) {
         if (reference.isEmpty() || reference.length() > 160) {
             throw BizException.badRequest("商品名称须填写商品主档准确名称或 SKU 编码");
         }
@@ -250,23 +271,46 @@ final class ListingWorkbook {
             case "整箱", "CASE" -> SaleUnitMode.CASE;
             default -> null;
         };
-        ListingStatus target = switch (status.toUpperCase(Locale.ROOT)) {
+        ListingStatus target = switch (resolve(status, "商品状态", STATUS_ALIASES,
+                labels.getOrDefault("catalog_listing_status", Map.of()))) {
             case "" -> null;
-            case "PENDING", "待发布" -> ListingStatus.PENDING;
-            case "ON_SALE", "在售" -> ListingStatus.ON_SALE;
-            case "OFF_SHELF", "停售" -> ListingStatus.OFF_SHELF;
+            case "PENDING" -> ListingStatus.PENDING;
+            case "ON_SALE" -> ListingStatus.ON_SALE;
+            case "OFF_SHELF" -> ListingStatus.OFF_SHELF;
             default -> throw BizException.badRequest("商品状态请填写待发布、在售、停售或留空");
         };
-        Boolean publish = switch (published.toLowerCase(Locale.ROOT)) {
+        Boolean publish = switch (resolve(published, "发布状态", PUBLISHING_ALIASES,
+                labels.getOrDefault("catalog_listing_publishing_status", Map.of()))) {
             case "" -> null;
-            case "否", "false", "待发布", "未发布" -> false;
-            case "是", "true", "已发布" -> true;
+            case "UNPUBLISHED" -> false;
+            case "PUBLISHED" -> true;
             default -> throw BizException.badRequest("发布状态请填写是、否、TRUE、FALSE 或留空");
         };
         if (target != null && publish != null && publish != (target == ListingStatus.ON_SALE)) {
             throw BizException.badRequest("商品状态与发布状态不一致，仅在售商品为已发布");
         }
         return new ListingImportPatch(reference, mode, target, publish);
+    }
+
+    /** 只在本列查找启用的名称。重名或与旧协议冲突时逐行报错，避免误发布。 */
+    private static String resolve(String value, String field, Map<String, String> aliases, Map<String, String> labels) {
+        if (value.isEmpty()) {
+            return "";
+        }
+        String code = aliases.get(value.toUpperCase(Locale.ROOT));
+        for (var entry : labels.entrySet()) {
+            if (!value.equalsIgnoreCase(entry.getValue().strip())) {
+                continue;
+            }
+            if (code != null && !code.equals(entry.getKey())) {
+                throw BizException.badRequest(field + "名称存在歧义，请检查字典配置");
+            }
+            code = entry.getKey();
+        }
+        if (code == null || code.isBlank() || "—".equals(value)) {
+            throw BizException.badRequest(field + "无法识别，请填写有效状态或留空");
+        }
+        return code;
     }
 
     private static boolean sample(Cell cell) {

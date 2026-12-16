@@ -123,15 +123,17 @@ class AdminCashOrderRuleController {
 
     private static void recordInput(CashOrderRuleRequest body) {
         LOG.info("现金规则入参 traceId={} version={} enabled={} provinceCount={} cityCount={} discountRateBps={}"
-                        + " salesMinRateBps={} salesMaxRateBps={}",
+                        + " salesMinRateBps={} salesMaxRateBps={} minOrderAmount={} validFrom={} validTo={}",
                 MDC.get("orderTraceId"), body.version(), body.enabled(), body.provinceCodes() == null ? 0 : body.provinceCodes().size(),
                 body.cityCodes() == null ? 0 : body.cityCodes().size(), body.discountRateBps(),
-                body.salesMinRateBps(), body.salesMaxRateBps());
+                body.salesMinRateBps(), body.salesMaxRateBps(), body.minOrderAmount(), body.validFrom(), body.validTo());
     }
 
     private static CashOrderRule record(HttpServletRequest request, CashOrderRule response) {
         OrderRequestLogFilter.result(request, Map.of("ruleId", response.id(), "version", response.version(),
-                "enabled", response.enabled()));
+                "enabled", response.enabled(), "provinceCount", response.provinceCodes().size(),
+                "cityCount", response.cityCodes().size(), "salesMinRateBps", String.valueOf(response.salesMinRateBps()),
+                "salesMaxRateBps", String.valueOf(response.salesMaxRateBps())));
         return response;
     }
 

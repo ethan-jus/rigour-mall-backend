@@ -263,7 +263,6 @@ public class ManageOrderQueries {
         var references = references(goods.values(), OrderGoodsSummary::skuCode);
         var numbers = orders.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
         var invoices = index(finance.invoices(numbers), OrderInvoiceRead::orderId);
-        var pendingAfterSales = Set.copyOf(afterSale.pendingOrders(numbers));
         var tasks = supply.tasks(numbers).stream().collect(Collectors.groupingBy(OrderWarehouseTask::orderId));
         var creditOrders = orders.stream().filter(row -> row.settlementMode() == OrderSettlementMode.CREDIT)
                 .collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
@@ -284,6 +283,7 @@ public class ManageOrderQueries {
             boolean related = blocked.contains(row.id());
             var discount = operations.discount(actor, row, related, rules, now);
             var receivable = payments.get(row.orderNo()).receivable();
+            var invoice = invoices.get(row.id());
             var agreement = agreements.get(row.id());
             var dueDate = receivable != null && receivable.dueDate() != null ? receivable.dueDate()
                     : agreement == null || "VOID".equals(agreement.status()) ? null : agreement.dueDate();
@@ -294,7 +294,7 @@ public class ManageOrderQueries {
                                     category == null ? null : category.categoryName(), first.lineCount()),
                     row.goodsAmount(), row.settlementMode().name(), discountBps(row), discountSource(row),
                     row.payableAmount(), warehouses(tasks.getOrDefault(row.id(), List.of())), status,
-                    invoiceStatus(row, invoices.get(row.id()), pendingAfterSales.contains(row.id())),
+                    invoice == null ? null : invoice.status(),
                     operations.actions(actor, row, related, discount), row.version(), row.displayStatus(),
                     utc(row.closedAt()),
                     payments.get(row.orderNo()).status().name(),
@@ -355,10 +355,7 @@ public class ManageOrderQueries {
                     default -> "PROCESSING";
                 }, refunds == null ? null : refunds.refundNo());
 
-        String invoiceStatus = invoiceStatus(order, invoice, pendingAfterSale);
-        var invoiceView = new OrderInvoice(invoiceStatus, invoice == null ? null : utc(invoice.appliedAt()),
-                invoice == null ? null : utc(invoice.issuedAt()), null, null,
-                !invoiceStatus.equals("BLOCKED") ? null : pendingAfterSale ? "该订单有尚未处理完的售后" : "订单尚未完成");
+        var invoiceView = invoiceView(order, invoice, pendingAfterSale);
         String status = enumName(order.displayStatus());
         boolean related = operations.blocked(actor, orderKey).contains(id);
         Instant now = Instant.now();
@@ -373,7 +370,8 @@ public class ManageOrderQueries {
                 receivable.receivableAmount(), receivable.receivedAmount(),
                 receivable.receivableAmount().subtract(receivable.adjustedAmount()).subtract(receivable.receivedAmount()).max(BigDecimal.ZERO),
                 receivable.dueDate() == null ? null : receivable.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant());
-        var summary = new OrderOverview(order.orderNo(), utc(order.createdAt()), null, "普通销售订单", status,
+        var summary = new OrderOverview(order.orderNo(), utc(order.createdAt()), null, order.orderType(),
+                orderTypeName(order.orderType()), status,
                 order.settlementMode().name(), operations.actions(actor, order, related, discount), order.version(),
                 order.displayStatus(),
                 utc(order.closedAt()),
@@ -503,7 +501,8 @@ public class ManageOrderQueries {
         var legs = shipments.stream().map(shipment -> {
             var accepted = byShipment.get(shipment.shipmentNo());
             return new OrderLogisticsLeg("CUSTOMER_DELIVERY", shipment.warehouseName(), party.receiverName(),
-                    deliveryStatus(shipment.status()), shipment.deliveryMode(), shipment.carrierName(), shipment.trackingNo(),
+                    shipment.status(), deliveryStatus(shipment.status()), shipment.deliveryMode(),
+                    shipment.carrierName(), shipment.trackingNo(),
                     utc(shipment.shippedAt()), null, accepted == null ? null : utc(accepted.acceptedAt()), shipment.shipmentNo());
         }).toList();
         var taskNumbers = tasks.stream().map(OrderWarehouseTask::taskNo).distinct().toList();
@@ -612,14 +611,23 @@ public class ManageOrderQueries {
                 ? order.payableAmount().subtract(received).max(BigDecimal.ZERO) : null;
     }
 
-    private static String invoiceStatus(OrderHead order, OrderInvoiceRead facts, boolean pendingAfterSale) {
-        if (facts != null && facts.issuedAt() != null) {
-            return "ISSUED";
+    private static OrderInvoice invoiceView(OrderHead order, OrderInvoiceRead facts, boolean pendingAfterSale) {
+        if (facts != null) {
+            return new OrderInvoice(facts.status(), "MERCHANT_ORDER", facts.invoiceType(), facts.documentType(), utc(facts.appliedAt()),
+                    utc(facts.issuedAt()), null, null, null);
         }
-        if (facts != null && facts.appliedAt() != null) {
-            return "PENDING";
-        }
-        return pendingAfterSale || order.displayStatus() != OrderFulfillmentStatus.COMPLETED ? "BLOCKED" : "NOT_APPLIED";
+        // 申请条件只解释为什么不能申请，不产生额外的发票状态。
+        String reason = pendingAfterSale ? "该订单有尚未处理完的售后"
+                : order.displayStatus() != OrderFulfillmentStatus.COMPLETED ? "订单尚未完成" : null;
+        return new OrderInvoice(null, null, null, null, null, null, null, null, reason);
+    }
+
+    private static String orderTypeName(String type) {
+        return switch (type) {
+            case "PERSONAL" -> "个人订单";
+            case "CLUB" -> "俱乐部订单";
+            default -> null;
+        };
     }
 
     private static String discountSource(OrderHead order) {

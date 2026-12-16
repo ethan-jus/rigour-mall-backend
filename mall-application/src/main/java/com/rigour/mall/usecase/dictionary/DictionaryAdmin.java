@@ -40,12 +40,11 @@ public class DictionaryAdmin {
     }
 
     private boolean visible(Actor actor, Group g) {
-        return !SystemDictionaries.ORDER_CODES.contains(g.code())
-                || actor.access().permissions().get("orders") == StaffPlatform.Scope.ALL;
+        return SystemDictionaries.visible(actor, g.code());
     }
 
     private boolean fixed(Group g) {
-        return FIXED.contains(g.code()) || SystemDictionaries.ORDER_CODES.contains(g.code());
+        return FIXED.contains(g.code()) || SystemDictionaries.fixed(g.code());
     }
 
     public List<View> list(Actor actor) {

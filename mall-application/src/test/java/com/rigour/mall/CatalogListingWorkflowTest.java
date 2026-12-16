@@ -280,6 +280,17 @@ class CatalogListingWorkflowTest {
         assertThat(response(200, send("GET", MINI + "/products", null, null, null)).get("items")).isEmpty();
         assertThat(response(200, send("PATCH", statusPath, publish, token, "publish"))).isEqualTo(published);
 
+        // 直接关联的货架已停售，才允许撤销品类发布。重新发布品类后，商品仍需单独上架。
+        setCategoryPublished(token, 901, 5, false);
+        var relist = Map.of("status", "ON_SALE", "version", 4);
+        assertThat(response(409, send("PATCH", statusPath, relist, token, "relist-hidden-category"))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
+        setCategoryPublished(token, 901, 6, true);
+        response(404, send("GET", miniDetailPath, null, null, null));
+        assertThat(response(200, send("PATCH", statusPath, relist, token, "relist-after-category"))
+                .get("status").asString()).isEqualTo("ON_SALE");
+        response(200, send("GET", miniDetailPath, null, null, null));
+
         var redDraft = new HashMap<>(draft);
         redDraft.put("skuCode", "QA-SKU-RED");
         redDraft.put("saleUnitMode", "SINGLE");
@@ -460,7 +471,21 @@ class CatalogListingWorkflowTest {
 
     private void verifyCategoryVisibility(String token, String number, String alias) throws Exception {
         String detail = MINI + "/products/" + number;
-        setCategoryPublished(token, 901, 3, false);
+        var before = response(200, send("GET", LISTINGS + "/" + number, null, token, null));
+        var conflict = response(409, send("PUT", ADMIN + "/categories/901/publish",
+                Map.of("version", 3, "published", false), token, null));
+        assertThat(conflict.get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(conflict.get("detail").asString()).contains("请先下架");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM catalog_category
+                WHERE id=901 AND published=1 AND enabled=1 AND version=3
+                """, Long.class)).isEqualTo(1);
+        assertThat(response(200, send("GET", LISTINGS + "/" + number, null, token, null))).isEqualTo(before);
+        response(200, send("GET", detail, null, null, null));
+
+        // 新接口已禁止这种组合，模拟历史数据以覆盖小程序对未发布品类的独立过滤。
+        assertThat(jdbc.update("UPDATE catalog_category SET published=0, version=version+1 WHERE id=901"))
+                .isEqualTo(1);
         assertThat(response(200, send("GET", MINI + "/categories", null, null, null))).isEmpty();
         var page = response(200, send("GET", MINI + "/products?categoryCode=QA-CATEGORY", null, null, null));
         assertThat(page.get("items")).isEmpty();

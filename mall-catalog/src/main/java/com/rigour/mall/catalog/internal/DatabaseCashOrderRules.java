@@ -68,7 +68,7 @@ class DatabaseCashOrderRules implements CashOrderRules {
         if (!RULE_CODE.matcher(code).matches()) {
             throw BizException.badRequest("现金折扣规则编码格式无效");
         }
-        var row = row(id, code, actorId, actorId, 1L, Boolean.TRUE.equals(draft.enabled()), draft);
+        var row = row(id, code, actorId, 1L, null, draft);
         try {
             mapper.insert(row);
         } catch (DuplicateKeyException failure) {
@@ -85,8 +85,7 @@ class DatabaseCashOrderRules implements CashOrderRules {
         if (requestedCode != null && !requestedCode.isEmpty() && !before.ruleCode().equals(requestedCode)) {
             throw BizException.badRequest("已保存的现金折扣规则编码不可修改");
         }
-        boolean enabled = draft.enabled() == null ? before.enabled() : draft.enabled();
-        requireChange(mapper.updateRule(row(id, before.ruleCode(), before.createdBy(), actorId, version, enabled, draft)));
+        requireChange(mapper.updateRule(row(id, before.ruleCode(), actorId, version, before, draft)));
         return find(id);
     }
 
@@ -116,8 +115,11 @@ class DatabaseCashOrderRules implements CashOrderRules {
         return row;
     }
 
-    private CashOrderRuleRow row(long id, String code, Long createdBy, long actorId, long version, boolean enabled,
+    private CashOrderRuleRow row(long id, String code, long actorId, long version, CashOrderRuleRow before,
                                  CashRuleDraft draft) {
+        // 新建默认不生效，编辑保留原状态。启停只能通过独立的状态操作完成。
+        boolean enabled = before != null && before.enabled();
+        Long createdBy = before == null ? Long.valueOf(actorId) : before.createdBy();
         var provinces = draft.provinceCodes() == null ? List.<String>of() : draft.provinceCodes();
         if (provinces.size() > 34 || provinces.stream().anyMatch(p -> p == null || !PROVINCE.matcher(p).matches())
                 || provinces.stream().distinct().count() != provinces.size()) {
@@ -132,8 +134,16 @@ class DatabaseCashOrderRules implements CashOrderRules {
         Integer min = draft.salesMinRateBps();
         Integer max = draft.salesMaxRateBps();
         if ((min == null) != (max == null) || (min != null
-                && (min < 9500 || max > 9900 || min > max || min % 100 != 0 || max % 100 != 0))) {
-            throw BizException.badRequest("销售折扣区间为 9.5 至 9.9 折，步长 0.1 折");
+                && (min < 1000 || max > 10000 || min > max || min % 100 != 0 || max % 100 != 0))) {
+            throw BizException.badRequest("最低和最高折扣须成对填写，范围 1 至 10 折，步长 0.1 折，最低不得高于最高");
+        }
+        // 旧规则允许零门槛或长期有效；新设销售权限须明确门槛和期限。
+        if (min != null && draft.minOrderAmount().signum() == 0
+                && (before == null || before.minOrderAmount().signum() != 0)) {
+            throw BizException.badRequest("销售折扣最低消费金额必须大于零");
+        }
+        if (min != null && draft.validTo() == null && (before == null || before.validTo() != null)) {
+            throw BizException.badRequest("请填写销售折扣结束时间");
         }
         if (draft.validTo() != null && !draft.validTo().isAfter(draft.validFrom())) {
             throw BizException.badRequest("失效时间必须晚于生效时间");

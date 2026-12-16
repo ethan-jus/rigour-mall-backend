@@ -11,6 +11,9 @@ public interface OrderFinanceReads {
     /** 按已授权订单查询有效开票申请与票据。 */
     List<OrderInvoiceRead> invoices(Map<Long, String> orders);
 
+    /** 按已授权的用户或俱乐部编号查询当页开票申请，每次只能指定一种归属范围。 */
+    List<MemberInvoiceRead> memberInvoices(String userNo, String clubCode, long offset);
+
     /** 读取订单实际应收记录，未生成时为空。 */
     OrderCollectionsRead collections(String orderNo);
 

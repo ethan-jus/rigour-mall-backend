@@ -65,48 +65,17 @@ class AdminOrderOperationsWorkflowTest {
         String token = body(200, send("POST", "/api/admin/v1/auth/login", null, null,
                 Map.of("username", "qa-admin-order-operations", "password", PASSWORD))).get("accessToken").asString();
 
-        var ruleDraft = new LinkedHashMap<String, Object>();
-        ruleDraft.put("ruleName", "验收·洛阳销售折扣");
-        ruleDraft.put("provinceCodes", List.of("410000"));
-        ruleDraft.put("cityCodes", List.of("410300"));
-        ruleDraft.put("minOrderAmount", 100);
-        ruleDraft.put("discountRateBps", 8000);
-        ruleDraft.put("salesMinRateBps", 9500);
-        ruleDraft.put("salesMaxRateBps", 9700);
-        ruleDraft.put("validFrom", "2025-01-01T00:00:00Z");
-        ruleDraft.put("enabled", true);
-        var unknownProvince = new LinkedHashMap<>(ruleDraft);
-        unknownProvince.put("provinceCodes", List.of("990000"));
-        unknownProvince.put("cityCodes", List.of());
-        assertThat(send("POST", RULES, token, "cash-unknown-province", unknownProvince).statusCode()).isEqualTo(400);
-        var unknownCity = new LinkedHashMap<>(ruleDraft);
-        unknownCity.put("cityCodes", List.of("419900"));
-        assertThat(send("POST", RULES, token, "cash-unknown-city", unknownCity).statusCode()).isEqualTo(400);
-        var firstRule = body(201, send("POST", RULES, token, "cash-create", ruleDraft));
-        String ruleId = firstRule.get("id").asString();
-        assertThat(body(201, send("POST", RULES, token, "cash-create", ruleDraft))).isEqualTo(firstRule);
-        assertThat(body(200, send("GET", RULES + "?name=洛阳", token, null, null)).get("activeCount").asInt()).isEqualTo(1);
-        assertThat(body(200, send("GET", RULES + "/regions", token, null, null)).isArray()).isTrue();
-        assertThat(body(200, send("GET", RULES + "/" + ruleId, token, null, null))
-                .at("/cityCodes/0").asString()).isEqualTo("410300");
-        var editRule = new LinkedHashMap<>(ruleDraft);
-        editRule.put("version", 1);
-        editRule.put("ruleName", "验收·洛阳折扣");
-        var wrongParent = new LinkedHashMap<>(editRule);
-        wrongParent.put("cityCodes", List.of("440100"));
-        assertThat(send("PUT", RULES + "/" + ruleId, token, "cash-wrong-parent", wrongParent).statusCode()).isEqualTo(400);
-        jdbc.update("UPDATE sys_region SET enabled=0 WHERE region_code='410300'");
-        assertThat(send("PUT", RULES + "/" + ruleId, token, "cash-disabled-city", editRule).statusCode()).isEqualTo(400);
-        assertThat(body(201, send("POST", RULES, token, "cash-create", ruleDraft))).isEqualTo(firstRule);
-        jdbc.update("UPDATE sys_region SET enabled=1 WHERE region_code='410300'");
-        assertThat(body(200, send("PUT", RULES + "/" + ruleId, token, "cash-edit", editRule)).get("version").asInt())
-                .isEqualTo(2);
-
+        var activeRule = configureSalesDiscount(token);
+        String ruleId = activeRule.get("id").asString();
         var firstPage = body(200, send("GET", ORDERS + "?keyword=QA-ADMIN", token, null, null));
         assertThat(firstPage.at("/stats/waitingCashOrderCount").asInt()).isEqualTo(2);
         var editable = body(200, send("GET", SINGLE, token, null, null));
         assertThat(editable.at("/salesDiscount/eligible").asBoolean()).isTrue();
         assertThat(editable.at("/salesDiscount/options/0/ruleId").asString()).isEqualTo(ruleId);
+        assertThat(editable.at("/salesDiscount/options").valueStream().map(o -> o.get("rateBps").asInt()))
+                .containsExactly(9500, 9600, 9700);
+        assertThat(send("POST", SINGLE + "/price-adjustments", token, "outside-sales-brackets",
+                Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9100)).statusCode()).isEqualTo(409);
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/eligible").asBoolean()).isFalse();
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/receivable/receivableNo").asString())
                 .isEqualTo("QA-ADMIN-REC");
@@ -170,9 +139,121 @@ class AdminOrderOperationsWorkflowTest {
                 """, Integer.class, Long.parseLong(ruleId))).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT deleted FROM trade_order WHERE id=39511", Integer.class)).isEqualTo(1);
 
-        body(200, send("PATCH", RULES + "/" + ruleId + "/status", token, "cash-stop", Map.of("version", 2, "enabled", false)));
-        assertThat(send("DELETE", RULES + "/" + ruleId + "?version=3", token, "cash-delete", null).statusCode()).isEqualTo(204);
+        var stopped = body(200, send("PATCH", RULES + "/" + ruleId + "/status", token, "cash-stop",
+                Map.of("version", activeRule.get("version").asInt(), "enabled", false)));
+        assertThat(send("DELETE", RULES + "/" + ruleId + "?version=" + stopped.get("version").asInt(),
+                token, "cash-delete", null).statusCode()).isEqualTo(204);
         assertThat(send("GET", RULES + "/" + ruleId, token, null, null).statusCode()).isEqualTo(404);
+    }
+
+    private JsonNode configureSalesDiscount(String token) throws Exception {
+        var ruleDraft = new LinkedHashMap<String, Object>();
+        ruleDraft.put("ruleName", "验收·洛阳销售折扣");
+        ruleDraft.put("provinceCodes", List.of("410000"));
+        ruleDraft.put("cityCodes", List.of("410300"));
+        ruleDraft.put("minOrderAmount", 100);
+        ruleDraft.put("discountRateBps", 8000);
+        ruleDraft.put("salesMinRateBps", 9100);
+        ruleDraft.put("salesMaxRateBps", 9700);
+        ruleDraft.put("validFrom", "2025-01-01T00:00:00Z");
+        ruleDraft.put("validTo", "2099-01-01T00:00:00Z");
+        ruleDraft.put("enabled", true);
+        for (int min : List.of(900, 9150, 9800)) {
+            var invalid = new LinkedHashMap<>(ruleDraft);
+            invalid.put("salesMinRateBps", min);
+            assertThat(send("POST", RULES, token, "cash-invalid-min-" + min, invalid).statusCode()).isEqualTo(400);
+        }
+        var invalid = new LinkedHashMap<>(ruleDraft);
+        invalid.put("salesMaxRateBps", 10100);
+        assertThat(send("POST", RULES, token, "cash-invalid-max", invalid).statusCode()).isEqualTo(400);
+        invalid.remove("salesMaxRateBps");
+        assertThat(send("POST", RULES, token, "cash-missing-max", invalid).statusCode()).isEqualTo(400);
+        invalid = new LinkedHashMap<>(ruleDraft);
+        invalid.remove("validTo");
+        assertThat(send("POST", RULES, token, "cash-no-expiry", invalid).statusCode()).isEqualTo(400);
+        invalid = new LinkedHashMap<>(ruleDraft);
+        invalid.put("minOrderAmount", 0);
+        assertThat(send("POST", RULES, token, "cash-zero-minimum", invalid).statusCode()).isEqualTo(400);
+        var unknownProvince = new LinkedHashMap<>(ruleDraft);
+        unknownProvince.put("provinceCodes", List.of("990000"));
+        unknownProvince.put("cityCodes", List.of());
+        assertThat(send("POST", RULES, token, "cash-unknown-province", unknownProvince).statusCode()).isEqualTo(400);
+        var unknownCity = new LinkedHashMap<>(ruleDraft);
+        unknownCity.put("cityCodes", List.of("419900"));
+        assertThat(send("POST", RULES, token, "cash-unknown-city", unknownCity).statusCode()).isEqualTo(400);
+        var firstRule = body(201, send("POST", RULES, token, "cash-create", ruleDraft));
+        String ruleId = firstRule.get("id").asString();
+        assertThat(body(201, send("POST", RULES, token, "cash-create", ruleDraft))).isEqualTo(firstRule);
+        assertThat(firstRule.get("enabled").asBoolean()).isFalse();
+        assertThat(firstRule.get("salesMinRateBps").asInt()).isEqualTo(9100);
+        assertThat(body(200, send("GET", RULES + "?name=洛阳", token, null, null)).get("activeCount").asInt()).isZero();
+        assertNoSalesDiscount(token, "暂无已生效");
+        assertThat(body(200, send("GET", RULES + "/regions", token, null, null)).isArray()).isTrue();
+        assertThat(body(200, send("GET", RULES + "/" + ruleId, token, null, null))
+                .at("/cityCodes/0").asString()).isEqualTo("410300");
+        var editRule = new LinkedHashMap<>(ruleDraft);
+        editRule.put("version", 1);
+        editRule.put("ruleName", "验收·洛阳折扣");
+        var wrongParent = new LinkedHashMap<>(editRule);
+        wrongParent.put("cityCodes", List.of("440100"));
+        assertThat(send("PUT", RULES + "/" + ruleId, token, "cash-wrong-parent", wrongParent).statusCode()).isEqualTo(400);
+        jdbc.update("UPDATE sys_region SET enabled=0 WHERE region_code='410300'");
+        assertThat(send("PUT", RULES + "/" + ruleId, token, "cash-disabled-city", editRule).statusCode()).isEqualTo(400);
+        assertThat(body(201, send("POST", RULES, token, "cash-create", ruleDraft))).isEqualTo(firstRule);
+        String path = RULES + "/" + ruleId;
+        assertThat(send("PATCH", path + "/status", token, "cash-disabled-start",
+                Map.of("version", 1, "enabled", true)).statusCode()).isEqualTo(400);
+        jdbc.update("UPDATE sys_region SET enabled=1 WHERE region_code='410300'");
+
+        // 规则区间有效，但 9.1–9.2 折与销售档位没有交集。
+        editRule.put("salesMaxRateBps", 9200);
+        var edited = body(200, send("PUT", path, token, "cash-edit", editRule));
+        assertThat(edited.get("enabled").asBoolean()).isFalse();
+        assertThat(edited.get("version").asInt()).isEqualTo(2);
+        var started = body(200, send("PATCH", path + "/status", token, "cash-start", Map.of("version", 2, "enabled", true)));
+        assertThat(started.get("enabled").asBoolean()).isTrue();
+        assertThat(body(200, send("GET", RULES + "?name=洛阳", token, null, null)).get("activeCount").asInt()).isEqualTo(1);
+        assertNoSalesDiscount(token, "未授权9.5–9.9折");
+
+        // 多省份仅覆盖部分城市。订单收货地洛阳未选时，不能仅凭命中河南省放行。
+        editRule.put("version", 3);
+        editRule.put("enabled", false);
+        editRule.put("provinceCodes", List.of("110000", "410000", "610000"));
+        editRule.put("cityCodes", List.of("110100", "410100", "610100"));
+        editRule.put("salesMinRateBps", 1000);
+        editRule.put("salesMaxRateBps", 10000);
+        var partial = body(200, send("PUT", path, token, "cash-partial", editRule));
+        assertThat(partial.get("enabled").asBoolean()).isTrue();
+        assertNoSalesDiscount(token, "收货地区");
+
+        // 兼容原省内全选的空市列表，完整 1 至 10 折授权只给出五个销售档位。
+        editRule.put("version", 4);
+        editRule.put("cityCodes", List.of());
+        body(200, send("PUT", path, token, "cash-all-cities", editRule));
+        var full = body(200, send("GET", SINGLE, token, null, null));
+        assertThat(full.at("/salesDiscount/options").valueStream().map(o -> o.get("rateBps").asInt()))
+                .containsExactly(9500, 9600, 9700, 9800, 9900);
+        editRule.put("version", 5);
+        editRule.put("cityCodes", List.of("110100", "410300", "610100"));
+        editRule.put("salesMinRateBps", 9100);
+        editRule.put("salesMaxRateBps", 9700);
+        var active = body(200, send("PUT", path, token, "cash-luoyang", editRule));
+        var saved = body(200, send("GET", path, token, null, null));
+        assertThat(saved).isEqualTo(active);
+        assertThat(saved.get("provinceCodes").valueStream().map(JsonNode::asString))
+                .containsExactly("110000", "410000", "610000");
+        assertThat(saved.get("cityCodes").valueStream().map(JsonNode::asString))
+                .containsExactly("110100", "410300", "610100");
+        return saved;
+    }
+
+    private void assertNoSalesDiscount(String token, String reason) throws Exception {
+        var detail = body(200, send("GET", SINGLE, token, null, null));
+        assertThat(detail.at("/salesDiscount/eligible").asBoolean()).isFalse();
+        assertThat(detail.at("/salesDiscount/options").size()).isZero();
+        assertThat(detail.at("/salesDiscount/reason").asString()).contains(reason);
+        assertThat(detail.at("/order/allowedActions").valueStream().map(JsonNode::asString))
+                .doesNotContain("SET_SALES_DISCOUNT");
     }
 
     private HttpResponse<byte[]> send(String method, String path, String token, String key, Map<String, ?> body) throws Exception {

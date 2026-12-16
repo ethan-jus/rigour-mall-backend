@@ -1,6 +1,7 @@
 package com.rigour.mall.customer.internal;
 
 import com.rigour.mall.customer.api.ClubDirectory;
+import com.rigour.mall.customer.api.ClubInvoiceReads;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.IdGenerator;
@@ -20,10 +21,12 @@ class DatabaseClubDirectory implements ClubDirectory {
     private static final Set<String> RULE_LEVELS = Set.of("C", "B", "A");
 
     private final ClubMapper mapper;
+    private final ClubInvoiceReads invoices;
     private final IdGenerator idGenerator;
 
-    DatabaseClubDirectory(ClubMapper mapper, IdGenerator idGenerator) {
+    DatabaseClubDirectory(ClubMapper mapper, IdGenerator idGenerator, ClubInvoiceReads invoices) {
         this.mapper = mapper;
+        this.invoices = invoices;
         this.idGenerator = idGenerator;
     }
 
@@ -76,7 +79,7 @@ class DatabaseClubDirectory implements ClubDirectory {
                 mapper.selectOrders(club.clubCode(), false, offset),
                 mapper.selectOrders(club.clubCode(), true, offset),
                 mapper.selectAfterSales(club.clubCode(), offset),
-                mapper.selectInvoices(club.clubCode(), offset));
+                invoices.forClub(club.clubCode(), offset));
     }
 
     @Override

@@ -88,6 +88,7 @@ class AdminOrderReadWorkflowTest {
         var newOrder = body(200, get(ORDERS + "?keyword=" + NEW_ORDER_NO, token));
         assertThat(newOrder.get("total").asLong()).isEqualTo(1);
         assertOrderNumber(newOrder.at("/items/0/orderNo"), NEW_ORDER_NO);
+        assertThat(newOrder.at("/items/0/invoiceStatus").asString()).isEqualTo("ISSUED");
         assertThat(first.get("size").asInt()).isEqualTo(1);
         assertThat(first.at("/stats/orderCount").asLong()).isEqualTo(4);
         assertThat(new BigDecimal(first.at("/stats/totalPayableAmount").asString())).isEqualByComparingTo("961.20");
@@ -125,6 +126,11 @@ class AdminOrderReadWorkflowTest {
 
         var waiting = body(200, get(ORDERS + "/QA-ORDER-WAITING", token));
         assertOrderNumber(waiting.at("/order/orderNo"), "QA-ORDER-WAITING");
+        assertThat(waiting.at("/order/orderType").asString()).isEqualTo("PERSONAL");
+        assertThat(waiting.at("/order/orderTypeName").asString()).isEqualTo("个人订单");
+        assertThat(waiting.at("/invoice/businessType").isNull()).isTrue();
+        assertThat(waiting.at("/invoice/status").isNull()).isTrue();
+        assertThat(waiting.at("/invoice/blockedReason").asString()).isEqualTo("订单尚未完成");
         assertThat(waiting.at("/payment/refundStatus").asString()).isEqualTo("NOT_REQUIRED");
         assertThat(waiting.at("/order/displayStatus").isNull()).isTrue();
         assertThat(waiting.at("/order/paymentStatus").asString()).isEqualTo("UNPAID");
@@ -143,6 +149,8 @@ class AdminOrderReadWorkflowTest {
         var detail = body(200, response);
         assertOrderNumber(detail.at("/order/orderNo"), NEW_ORDER_NO);
         assertThat(detail.at("/order/settlementMode").asString()).isEqualTo("CREDIT");
+        assertThat(detail.at("/order/orderType").asString()).isEqualTo("CLUB");
+        assertThat(detail.at("/order/orderTypeName").asString()).isEqualTo("俱乐部订单");
         assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("COMPLETED");
         assertThat(detail.at("/buyerAndShipping/receiverPhone").asString()).isEqualTo("138****0000");
         assertThat(detail.at("/items/0/productName").asString()).isEqualTo("成交台球巧粉");
@@ -152,9 +160,14 @@ class AdminOrderReadWorkflowTest {
         assertThat(detail.at("/items/0/warehouseNames/0").asString()).isEqualTo("联调发货仓");
         assertThat(detail.at("/logistics/legs/0/shipmentNo").asString()).isEqualTo("QA-SHIP-ONE");
         assertThat(detail.at("/logistics/signStatus").asString()).isEqualTo("SIGNED");
+        assertThat(detail.at("/logistics/legs/0/status").asString()).isEqualTo("ACCEPTED");
+        assertThat(detail.at("/logistics/legs/0/statusName").asString()).isEqualTo("已签收");
         assertThat(detail.at("/payment/paymentStatus").asString()).isEqualTo("PAID");
         assertThat(new BigDecimal(detail.at("/amounts/receivedAmount").asString())).isEqualByComparingTo("400.50");
+        assertThat(detail.at("/invoice/businessType").asString()).isEqualTo("MERCHANT_ORDER");
         assertThat(detail.at("/invoice/status").asString()).isEqualTo("ISSUED");
+        assertThat(detail.at("/invoice/invoiceType").asString()).isEqualTo("VAT_NORMAL");
+        assertThat(detail.at("/invoice/documentType").asString()).isEqualTo("BLUE");
         assertThat(detail.at("/afterSales/0/status").asString()).isEqualTo("RETURNED");
         var completedNode = assertCurrentNode(detail, "已完成");
         assertThat(completedNode.get("occurredAt").asString()).isEqualTo("2026-12-15T04:00:00Z");
@@ -181,6 +194,8 @@ class AdminOrderReadWorkflowTest {
                 assertOrderNumber(parameter.get("example"), NEW_ORDER_NO));
         assertOrderNumber(api.at("/components/schemas/OrderListRow/properties/orderNo/example"), NEW_ORDER_NO);
         assertOrderNumber(api.at("/components/schemas/OrderOverview/properties/orderNo/example"), NEW_ORDER_NO);
+
+        assertInvoiceFacts(token);
 
         // 取消退出履约，已收款事实仍然有效。未收款即取消才计入已取消。
         jdbc.update("UPDATE trade_order SET status='CANCELLED' WHERE order_no IN (?, 'QA-ORDER-WAITING')", HISTORICAL_ORDER_NO);
@@ -239,6 +254,60 @@ class AdminOrderReadWorkflowTest {
 
         assertThat(output.getOut()).contains("operation=订单列表", "operation=订单详情", "orderNo=" + NEW_ORDER_NO)
                 .doesNotContain("13800000000", "街道测试门牌", token);
+    }
+
+    private void assertInvoiceFacts(String token) throws Exception {
+        // 新的专票申请不能覆盖原有效普票的票种和申请时间。
+        jdbc.update("""
+                INSERT INTO finance_invoice_request (id,request_no,user_no,club_code,invoice_type,title,total_amount,status,created_at)
+                VALUES (36401,'QA-INV-TWO','QA-BUYER','QA-CLUB','VAT_SPECIAL','联调俱乐部专票',400.50,
+                        'NEED_SUPPLEMENT','2026-12-15 05:15:00')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_order (id,request_no,order_no,applied_amount)
+                VALUES (36402,'QA-INV-TWO',?,400.50)
+                """, NEW_ORDER_NO);
+        var issued = invoiceForOrder(token, "ISSUED");
+        assertThat(issued.get("appliedAt").asString()).isEqualTo("2026-12-15T04:20:00Z");
+        assertThat(issued.get("issuedAt").asString()).isEqualTo("2026-12-15T05:00:00Z");
+        assertThat(issued.get("invoiceType").asString()).isEqualTo("VAT_NORMAL");
+
+        // 已经开具了红票，即便原蓝票状态还未回写，也只能展示剩余待补资料的申请。
+        jdbc.update("""
+                INSERT INTO finance_invoice_document
+                    (id,request_no,invoice_no,doc_type,red_for_invoice_no,amount,status,issued_at)
+                VALUES (36403,'QA-INV-ONE','QA-INVOICENO-RED','RED','QA-INVOICENO-ONE',-400.50,'ISSUED','2026-12-15 05:30:00')
+                """);
+        var pending = invoiceForOrder(token, "PENDING");
+        assertThat(pending.get("invoiceType").asString()).isEqualTo("VAT_SPECIAL");
+        assertThat(pending.get("appliedAt").asString()).isEqualTo("2026-12-15T05:15:00Z");
+        assertThat(pending.get("issuedAt").isNull()).isTrue();
+        assertThat(pending.get("documentType").isNull()).isTrue();
+
+        jdbc.update("UPDATE finance_invoice_document SET status='RED_REVERSED' WHERE invoice_no='QA-INVOICENO-ONE'");
+        jdbc.update("UPDATE finance_invoice_document SET deleted=1 WHERE invoice_no='QA-INVOICENO-RED'");
+        jdbc.update("UPDATE finance_invoice_request SET status='PENDING' WHERE request_no='QA-INV-TWO'");
+        invoiceForOrder(token, "PENDING");
+        for (String status : List.of("REJECTED", "CANCELLED", "ISSUED")) {
+            // 只有申请标成已开票、没有有效蓝票，同样不能推断已开票。
+            jdbc.update("UPDATE finance_invoice_request SET status=? WHERE request_no='QA-INV-TWO'", status);
+            var empty = invoiceForOrder(token, null);
+            assertThat(empty.get("invoiceType").isNull()).isTrue();
+            assertThat(empty.get("appliedAt").isNull()).isTrue();
+            assertThat(empty.get("issuedAt").isNull()).isTrue();
+        }
+    }
+
+    private JsonNode invoiceForOrder(String token, String expected) throws Exception {
+        var list = body(200, get(ORDERS + "?keyword=" + NEW_ORDER_NO, token));
+        var invoice = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token)).get("invoice");
+        assertThat(list.at("/items/0/invoiceStatus")).isEqualTo(invoice.get("status"));
+        if (expected == null) {
+            assertThat(invoice.get("status").isNull()).isTrue();
+        } else {
+            assertThat(invoice.get("status").asString()).isEqualTo(expected);
+        }
+        return invoice;
     }
 
     private static void assertOrderNumber(JsonNode number, String expected) {
@@ -349,8 +418,8 @@ class AdminOrderReadWorkflowTest {
                 VALUES (36317,'QA-AS-ONE',36301,'QA-SHIP-ONE','QA-SKU-ONE',1)
                 """);
         jdbc.update("""
-                INSERT INTO finance_invoice_request (id,request_no,user_no,club_code,invoice_type,title,total_amount,status)
-                VALUES (36321,'QA-INV-ONE','QA-BUYER','QA-CLUB','VAT_NORMAL','联调发票',400.50,'ISSUED')
+                INSERT INTO finance_invoice_request (id,request_no,user_no,club_code,invoice_type,title,total_amount,status,created_at)
+                VALUES (36321,'QA-INV-ONE','QA-BUYER','QA-CLUB','VAT_NORMAL','联调发票',400.50,'ISSUED','2026-12-15 04:20:00')
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_order (id,request_no,order_no,applied_amount)

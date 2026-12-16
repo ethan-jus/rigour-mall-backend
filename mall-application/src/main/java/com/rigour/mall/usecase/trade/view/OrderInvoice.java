@@ -1,12 +1,16 @@
 package com.rigour.mall.usecase.trade.view;
 
+import com.rigour.mall.finance.api.InvoiceStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 
 /**
  * 开票摘要。
  *
- * @param status NOT_APPLIED 未申请、PENDING 处理中、ISSUED 已开具、BLOCKED 尚不满足申请条件。
+ * @param status PENDING 待开票、ISSUED 已开票，无有效开票事实时为空。
+ * @param businessType 发票业务类型，商城销售订单为 MERCHANT_ORDER。
+ * @param invoiceType 有效申请的票种，VAT_NORMAL 普票、VAT_SPECIAL 专票。
+ * @param documentType 票据方向，BLUE 蓝字、RED 红字，尚未开具时为空。
  * @param appliedAt 已记录的申请时间。
  * @param issuedAt 有效票据开具时间。
  * @param previewRef 当前有访问授权时的预览文件。
@@ -14,7 +18,14 @@ import java.time.Instant;
  * @param blockedReason 可确认的开票阻止原因。
  */
 public record OrderInvoice(
-        @Schema(description = "NOT_APPLIED 未申请、PENDING 处理中、ISSUED 已开具、BLOCKED 尚不满足申请条件。") String status,
+        @Schema(description = "PENDING 待开票、ISSUED 已开票，无有效开票事实时为空。", nullable = true)
+        InvoiceStatus status,
+        @Schema(description = "业务类型，按商户订单号关联的销项发票。", allowableValues = {"MERCHANT_ORDER"},
+                nullable = true) String businessType,
+        @Schema(description = "票种，VAT_NORMAL 增值税普通发票、VAT_SPECIAL 增值税专用发票。",
+                allowableValues = {"VAT_NORMAL", "VAT_SPECIAL"}, nullable = true) String invoiceType,
+        @Schema(description = "票据方向，BLUE 蓝字、RED 红字。订单只展示有效蓝票，待开票时为空。",
+                allowableValues = {"BLUE", "RED"}, nullable = true) String documentType,
         @Schema(description = "已记录的申请时间。") Instant appliedAt,
         @Schema(description = "有效票据开具时间。") Instant issuedAt,
         @Schema(description = "当前有访问授权时的预览文件。") OrderFileReference previewRef,

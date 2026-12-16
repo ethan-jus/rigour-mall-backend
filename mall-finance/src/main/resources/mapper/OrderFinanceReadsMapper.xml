@@ -16,22 +16,65 @@
     <sql id="singleOrder">
         order_no = #{orderNo} AND deleted = 0
     </sql>
+    <!-- 订单和档案按相同的申请号、订单号、票号核对。红票已开出但原票状态尚未回写时也必须排除。 -->
+    <sql id="invoiceDocument">
+        LEFT JOIN (
+            finance_invoice_document_order a
+            JOIN finance_invoice_document d ON d.invoice_no = a.invoice_no AND d.deleted = 0 AND d.doc_type = 'BLUE'
+        ) ON a.order_no = f.order_no AND a.deleted = 0 AND d.request_no = f.request_no
+    </sql>
+    <sql id="invoiceStatus">
+        CASE
+            WHEN r.status NOT IN ('PENDING', 'NEED_SUPPLEMENT', 'ISSUED') THEN NULL
+            WHEN d.status = 'ISSUED' AND NOT EXISTS (
+                SELECT 1 FROM finance_invoice_document red
+                WHERE red.red_for_invoice_no = d.invoice_no AND red.doc_type = 'RED'
+                  AND red.status = 'ISSUED' AND red.deleted = 0
+            ) THEN 'ISSUED'
+            WHEN d.id IS NULL AND r.status IN ('PENDING', 'NEED_SUPPLEMENT') THEN 'PENDING'
+        END
+    </sql>
     <select id="invoices" resultType="com.rigour.mall.finance.api.OrderInvoiceRead">
-        <include refid="authorizedOrders"/>
-        SELECT order_id, MAX(applied_at) AS applied_at, MAX(issued_at) AS issued_at
-        FROM (
-            SELECT o.order_id, r.created_at AS applied_at, NULL AS issued_at
+        <include refid="authorizedOrders"/>,
+        facts AS (
+            SELECT o.order_id, <include refid="invoiceStatus"/> AS status,
+                   r.invoice_type, d.doc_type AS document_type, r.created_at AS applied_at, d.issued_at,
+                   d.id AS document_id, r.id AS request_id
             FROM authorized o
             JOIN finance_invoice_order f ON <include refid="matchOrder"/>
-            JOIN finance_invoice_request r ON f.request_no = r.request_no AND r.deleted = 0
-            WHERE r.status IN ('PENDING','NEED_SUPPLEMENT','ISSUED')
-            UNION ALL
-            SELECT o.order_id, NULL, d.issued_at
-            FROM authorized o
-            JOIN finance_invoice_document_order f ON <include refid="matchOrder"/>
-            JOIN finance_invoice_document d ON f.invoice_no = d.invoice_no AND d.deleted = 0
-            WHERE d.doc_type = 'BLUE' AND d.status = 'ISSUED'
-        ) facts GROUP BY order_id
+            JOIN finance_invoice_request r ON r.request_no = f.request_no AND r.deleted = 0
+            <include refid="invoiceDocument"/>
+        )
+        <!-- 同一订单优先取最近有效蓝票，否则取最近待开票申请。 -->
+        SELECT order_id, status, invoice_type, document_type, applied_at, issued_at
+        FROM (
+            SELECT order_id, status, invoice_type, document_type, applied_at, issued_at,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY order_id ORDER BY issued_at DESC, applied_at DESC, document_id DESC, request_id DESC
+                   ) AS fact_rank
+            FROM facts WHERE status IS NOT NULL
+        ) ranked WHERE fact_rank = 1
+    </select>
+    <select id="memberInvoices" resultType="com.rigour.mall.finance.api.MemberInvoiceRead">
+        <!-- 先按档案范围分页，再展开本页申请的关联订单，避免一份合并开票申请占用多条分页名额。 -->
+        WITH requests AS (
+            SELECT id, request_no, title, total_amount, invoice_type, status, created_at
+            FROM finance_invoice_request
+            WHERE deleted = 0
+            <choose>
+                <when test="userNo != null and clubCode == null">AND user_no = #{userNo}</when>
+                <when test="clubCode != null and userNo == null">AND club_code = #{clubCode}</when>
+                <otherwise>AND 1 = 0</otherwise>
+            </choose>
+            ORDER BY created_at DESC, id DESC
+            LIMIT 50 OFFSET #{offset}
+        )
+        SELECT r.request_no, r.title, r.total_amount, r.invoice_type, <include refid="invoiceStatus"/> AS status,
+               r.created_at, f.order_no
+        FROM requests r
+        LEFT JOIN finance_invoice_order f ON f.request_no = r.request_no AND f.deleted = 0
+        <include refid="invoiceDocument"/>
+        ORDER BY r.created_at DESC, r.id DESC, f.order_no, d.id
     </select>
     <select id="collections" resultType="com.rigour.mall.finance.api.OrderCollectionsRead">
         SELECT receivable_amount, adjusted_amount, received_amount, due_date

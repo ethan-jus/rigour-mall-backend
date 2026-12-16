@@ -7,12 +7,14 @@ import com.rigour.mall.catalog.api.dto.Listing;
 import com.rigour.mall.catalog.api.dto.ListingPage;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.apache.commons.compress.archivers.zip.Zip64Mode;
 import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
@@ -30,21 +32,25 @@ public class ListingExports {
     private static final int DATA_ROWS_PER_SHEET = SpreadsheetVersion.EXCEL2007.getMaxRows() - 1;
     private static final int EXCEL_SIGNIFICANT_DIGITS = 15;
     private static final String SHEET_NAME = "在售商品";
-    private static final List<String> HEADERS = List.of(
-            "商品名称", "品类", "售卖价格", "成本价", "单位", "供应商名称", "库存", "累计销量", "商品状态", "发布状态");
+    private static final List<String> HEADERS = ListingWorkbook.TEMPLATE_COLUMNS;
 
     private final ListingCatalog catalog;
     private final ListingOperations operations;
+    private final SystemDictionaries dictionaries;
 
-    ListingExports(ListingCatalog catalog, ListingOperations operations) {
+    ListingExports(ListingCatalog catalog, ListingOperations operations, SystemDictionaries dictionaries) {
         this.catalog = catalog;
         this.operations = operations;
+        this.dictionaries = dictionaries;
     }
 
     /** 读取当前渠道全量清单。每页独立查询，导出期间不持有跨页事务。 */
     public ListingExportFile prepare(Actions actions) throws IOException {
+        var labels = dictionaries.listingLabels();
         var workbook = new SXSSFWorkbook(PAGE_SIZE);
         try {
+            // 小工作簿使用普通 ZIP，避免强制 ZIP64 的数据描述符无法通过导入端的流式校验。
+            workbook.setZip64Mode(Zip64Mode.AsNeeded);
             workbook.setCompressTempFiles(true);
             var headerStyle = headerStyle(workbook);
             var moneyStyle = workbook.createCellStyle();
@@ -71,7 +77,7 @@ public class ListingExports {
                         sheet = sheet(workbook, headerStyle, ++sheetNumber);
                         nextRow = 1;
                     }
-                    writeRow(sheet.createRow(nextRow++), listing, metrics.get(listing.skuCode()), moneyStyle);
+                    writeRow(sheet.createRow(nextRow++), listing, metrics.get(listing.skuCode()), moneyStyle, labels);
                 }
             }
             if (exported.size() != firstTotal) {
@@ -116,7 +122,8 @@ public class ListingExports {
         return sheet;
     }
 
-    private static void writeRow(Row row, Listing listing, ListingOperationalData metrics, CellStyle money) {
+    private static void writeRow(Row row, Listing listing, ListingOperationalData metrics, CellStyle money,
+                                 Map<String, Map<String, String>> labels) {
         text(row, 0, listing.productName());
         text(row, 1, listing.categoryName());
         numeric(row, 2, listing.baseSalePrice());
@@ -128,12 +135,12 @@ public class ListingExports {
         numeric(row, 6, metrics == null || metrics.stockQuantity() == null
                 ? null : BigDecimal.valueOf(metrics.stockQuantity()));
         numeric(row, 7, BigDecimal.valueOf(metrics == null ? 0 : metrics.totalSalesQuantity()));
-        text(row, 8, switch (listing.status()) {
-            case PENDING -> "待发布";
-            case ON_SALE -> "在售";
-            case OFF_SHELF -> "停售";
-        });
-        text(row, 9, listing.status() == ListingStatus.ON_SALE ? "是" : "否");
+        var status = listing.status();
+        String publishing = status == ListingStatus.ON_SALE ? "PUBLISHED" : "UNPUBLISHED";
+        text(row, 8, status == null ? "—" : labels.getOrDefault("catalog_listing_status", Map.of())
+                .getOrDefault(status.name(), "—"));
+        text(row, 9, status == null ? "—" : labels.getOrDefault("catalog_listing_publishing_status", Map.of())
+                .getOrDefault(publishing, "—"));
     }
 
     private static void text(Row row, int index, String value) {

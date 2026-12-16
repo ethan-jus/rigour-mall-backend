@@ -132,12 +132,8 @@ public class OrderExports {
         text(row, 9, String.join("、", item.warehouseNames()));
         text(row, 10, label(labels, "trade_order_status", item.displayStatus()));
         text(row, 11, label(labels, "trade_order_payment_status", item.paymentStatus()));
-        text(row, 12, switch (item.invoiceStatus()) {
-            case "ISSUED" -> "已开票";
-            case "PENDING" -> "开票中";
-            case "BLOCKED" -> "暂缓开票";
-            default -> "未申请";
-        });
+        text(row, 12, label(labels, "finance_invoice_status",
+                item.invoiceStatus() == null ? null : item.invoiceStatus().name()));
         text(row, 13, item.dueDate() == null ? null : item.dueDate().toString());
     }
 
@@ -148,7 +144,7 @@ public class OrderExports {
         text(row, 2, item.categoryName());
         text(row, 3, item.skuCode());
         text(row, 4, item.skuSpec());
-        text(row, 5, "GIFT".equals(item.itemKind()) ? "赠品" : "销售商品");
+        text(row, 5, label(labels, "trade_order_item_kind", item.itemKind()));
         amount(row, 6, item.unitPrice(), money);
         row.createCell(7).setCellValue(item.quantity());
         text(row, 8, item.saleUnitName());

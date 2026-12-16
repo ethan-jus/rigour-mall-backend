@@ -32,7 +32,7 @@ public class ManageCashOrderRules {
         AdminOrderPermissions.require(actor, AdminOrderPermissions.CASH_RULES);
         long actorId = actor.access().id();
         return idempotency.run(actorId, "RULE_CREATE", key, draft, CashOrderRule.class, () -> {
-            validateRegions(draft);
+            validateRegions(draft.provinceCodes(), draft.cityCodes());
             return rules.create(actorId, draft);
         });
     }
@@ -43,7 +43,7 @@ public class ManageCashOrderRules {
         long actorId = actor.access().id();
         return idempotency.run(actorId, "RULE_UPDATE", key, List.of(id, version, draft),
                 CashOrderRule.class, () -> {
-                    validateRegions(draft);
+                    validateRegions(draft.provinceCodes(), draft.cityCodes());
                     return rules.update(actorId, id, version, draft);
                 });
     }
@@ -52,8 +52,14 @@ public class ManageCashOrderRules {
     public CashOrderRule status(Actor actor, long id, long version, boolean enabled, String key) {
         AdminOrderPermissions.require(actor, AdminOrderPermissions.CASH_RULES);
         long actorId = actor.access().id();
-        return idempotency.run(actorId, "RULE_STATUS", key, List.of(id, version, enabled),
-                CashOrderRule.class, () -> rules.status(actorId, id, version, enabled));
+        return idempotency.run(actorId, "RULE_STATUS", key, List.of(id, version, enabled), CashOrderRule.class, () -> {
+            // 规则保存后省市可能已被停用。启用时再核对，停用不受区划变更影响。
+            if (enabled) {
+                var current = rules.find(id);
+                validateRegions(current.provinceCodes(), current.cityCodes());
+            }
+            return rules.status(actorId, id, version, enabled);
+        });
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -66,9 +72,9 @@ public class ManageCashOrderRules {
         });
     }
 
-    private void validateRegions(CashRuleDraft draft) {
-        var provinces = draft.provinceCodes() == null ? List.<String>of() : draft.provinceCodes();
-        var cities = draft.cityCodes() == null ? List.<String>of() : draft.cityCodes();
+    private void validateRegions(List<String> provinceCodes, List<String> cityCodes) {
+        var provinces = provinceCodes == null ? List.<String>of() : provinceCodes;
+        var cities = cityCodes == null ? List.<String>of() : cityCodes;
         if (provinces.isEmpty() && cities.isEmpty()) {
             return;
         }

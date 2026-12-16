@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.internal;
 
+import com.rigour.mall.finance.api.MemberInvoiceRead;
 import com.rigour.mall.finance.api.OrderCashPaymentRead;
 import com.rigour.mall.finance.api.OrderCollectionsRead;
 import com.rigour.mall.finance.api.OrderFinanceReads;
@@ -15,6 +16,10 @@ import org.apache.ibatis.annotations.Param;
 interface OrderFinanceReadsMapper extends OrderFinanceReads {
     @Override
     List<OrderInvoiceRead> invoices(@Param("orders") Map<Long, String> orders);
+
+    @Override
+    List<MemberInvoiceRead> memberInvoices(@Param("userNo") String userNo, @Param("clubCode") String clubCode,
+                                           @Param("offset") long offset);
 
     @Override
     OrderCollectionsRead collections(@Param("orderNo") String orderNo);

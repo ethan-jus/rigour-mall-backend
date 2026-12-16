@@ -27,6 +27,7 @@ import org.springframework.stereotype.Component;
 /** 同一套订单操作门禁用于列表、详情和提交。 */
 @Component
 class OrderOperatingPolicy {
+    // 规则可配置 1 至 10 折，订单只能从下列销售档位和规则授权区间的交集中选取。
     private static final int MIN_SALES_RATE = 9500;
     private static final int MAX_SALES_RATE = 9900;
     private static final int SALES_STEP = 100;
@@ -75,10 +76,11 @@ class OrderOperatingPolicy {
         if (invalid != null) {
             return new OrderDiscountInfo(false, false, invalid, List.of());
         }
+        var matching = activeRules.stream().filter(rule -> covers(order, rule)).toList();
         var options = new ArrayList<OrderDiscountOption>();
         for (int rate = MIN_SALES_RATE; rate <= MAX_SALES_RATE; rate += SALES_STEP) {
-            for (var rule : activeRules) {
-                if (matches(order, rule, rate)) {
+            for (var rule : matching) {
+                if (authorizes(rule, rate)) {
                     options.add(new OrderDiscountOption(rate, rule.id(), rule.ruleName(), payable(order, rate),
                             rule.ruleCode(), rule.minOrderAmount()));
                     break;
@@ -86,8 +88,15 @@ class OrderOperatingPolicy {
             }
         }
         boolean restore = "SALES_ADJUST".equals(order.discountVersionSource());
-        return new OrderDiscountInfo(!options.isEmpty(), restore,
-                options.isEmpty() ? "暂无适用于本单金额和收货地区的有效销售折扣规则" : null, List.copyOf(options));
+        String reason = null;
+        if (activeRules.isEmpty()) {
+            reason = "暂无已生效且当前处于有效期的现金折扣规则。";
+        } else if (matching.isEmpty()) {
+            reason = "订单未满足当前规则的最低消费金额或收货地区条件。";
+        } else if (options.isEmpty()) {
+            reason = "命中规则未授权9.5–9.9折范围内的可选值，请核对折扣规则。";
+        }
+        return new OrderDiscountInfo(!options.isEmpty(), restore, reason, List.copyOf(options));
     }
 
     List<String> actions(Actor actor, OrderHead order, boolean related, OrderDiscountInfo discount) {
@@ -116,7 +125,7 @@ class OrderOperatingPolicy {
         if (rate < MIN_SALES_RATE || rate > MAX_SALES_RATE || rate % SALES_STEP != 0) {
             return null;
         }
-        return activeRules.stream().filter(rule -> rule.id().equals(ruleId) && matches(order, rule, rate))
+        return activeRules.stream().filter(rule -> rule.id().equals(ruleId) && covers(order, rule) && authorizes(rule, rate))
                 .findFirst().orElse(null);
     }
 
@@ -129,9 +138,12 @@ class OrderOperatingPolicy {
         return order.freightAmount() == null ? BigDecimal.ZERO : order.freightAmount();
     }
 
-    private static boolean matches(OrderHead order, CashOrderRule rule, int rate) {
-        return rate >= rule.salesMinRateBps() && rate <= rule.salesMaxRateBps()
-                && order.goodsAmount().compareTo(rule.minOrderAmount()) >= 0
+    private static boolean authorizes(CashOrderRule rule, int rate) {
+        return rate >= rule.salesMinRateBps() && rate <= rule.salesMaxRateBps();
+    }
+
+    private static boolean covers(OrderHead order, CashOrderRule rule) {
+        return order.goodsAmount().compareTo(rule.minOrderAmount()) >= 0
                 && (rule.provinceCodes().isEmpty() || order.provinceCode() != null && rule.provinceCodes().contains(order.provinceCode()))
                 && (rule.cityCodes().isEmpty() || order.cityCode() != null && rule.cityCodes().contains(order.cityCode()));
     }
