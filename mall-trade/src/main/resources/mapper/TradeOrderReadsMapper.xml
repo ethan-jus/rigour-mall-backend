@@ -17,14 +17,14 @@
         END
     </sql>
     <sql id="paymentStage">
-        CASE WHEN <include refid="closed"/> THEN NULL
-             WHEN <include refid="released"/> THEN 'RELEASED'
+        CASE WHEN <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.closed"/> THEN NULL
+             WHEN <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.released"/> THEN 'RELEASED'
              ELSE 'WAITING' END
     </sql>
     <sql id="headColumns">
         o.id, o.order_no, o.user_no, o.club_code, o.order_type, o.pay_mode AS settlement_mode,
-        o.status AS workflow_status, <include refid="displayStatus"/> AS display_status,
-        <include refid="paymentStage"/> AS payment_stage,
+        o.status AS workflow_status, <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.displayStatus"/> AS display_status,
+        <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.paymentStage"/> AS payment_stage,
         o.goods_amount, o.discount_amount, o.payable_amount,
         p.discount_rate, p.source_type AS discount_version_source,
         o.version, o.created_at, o.paid_at, o.completed_at, o.cancelled_at AS closed_at, o.pay_expire_at,
@@ -46,9 +46,9 @@
                 )
             </if>
             <if test="filters.settlementMode != null">AND o.pay_mode = #{filters.settlementMode}</if>
-            <if test="filters.displayStatus != null">AND <include refid="displayStatus"/> = #{filters.displayStatus}</if>
+            <if test="filters.displayStatus != null">AND <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.displayStatus"/> = #{filters.displayStatus}</if>
             <if test="filters.collectionGroup != null">AND o.pay_mode = 'CREDIT'</if>
-            <if test="filters.paymentStage != null">AND <include refid="paymentStage"/> = #{filters.paymentStage}</if>
+            <if test="filters.paymentStage != null">AND <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.paymentStage"/> = #{filters.paymentStage}</if>
             <if test="filters.from != null">AND o.created_at &gt;= #{filters.from}</if>
             <if test="filters.until != null">AND o.created_at &lt; #{filters.until}</if>
     </sql>
@@ -80,7 +80,7 @@
     </select>
     <select id="paymentCandidates" resultType="com.rigour.mall.trade.api.OrderPaymentCandidate">
         SELECT o.id, o.order_no, o.pay_mode AS settlement_mode, o.payable_amount,
-               <include refid="paymentStage"/> AS payment_stage, o.paid_at, o.created_at
+               <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.paymentStage"/> AS payment_stage, o.paid_at, o.created_at
         FROM trade_order o
         <where>
             <include refid="filterConditions"/>
@@ -125,11 +125,12 @@
     <select id="lines" resultType="com.rigour.mall.trade.api.OrderReadLine">
         SELECT o.id AS order_id, d.id, d.spu_name_snapshot AS product_name, d.sku_spec_snapshot AS sku_spec,
                d.ordered_qty AS quantity, d.shipped_qty, d.accepted_qty, d.unit_price, d.line_payable_amount AS subtotal, 'SALE' AS item_kind,
-               d.product_code, d.sku_code, d.cover_file_snapshot->>'$.file_key' AS cover_file_key, d.line_discount_amount, d.default_warehouse_code
+               d.product_code, d.sku_code, d.cover_file_snapshot->>'$.file_key' AS cover_file_key, d.line_discount_amount, d.default_warehouse_code,
+               d.sale_product_no, d.sale_unit, d.sale_quantity, d.sale_unit_price
         FROM trade_order_item d <include refid="oneOrder"/>
         UNION ALL
         SELECT o.id, d.id, d.gift_name_snapshot, NULL, d.planned_qty, d.delivered_qty, 0, 0, 0, 'GIFT',
-               NULL, d.sku_code, NULL, NULL, d.default_warehouse_code
+               NULL, d.sku_code, NULL, NULL, d.default_warehouse_code, NULL, NULL, NULL, NULL
         FROM trade_order_gift d <include refid="oneOrder"/>
         ORDER BY item_kind DESC, id
     </select>

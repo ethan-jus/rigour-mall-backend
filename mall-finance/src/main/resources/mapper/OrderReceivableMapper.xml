@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.finance.internal.ledger.OrderReceivableMapper">
+    <insert id="open">
+        INSERT INTO finance_receivable (id,receivable_no,order_no,club_code,receivable_amount,due_date)
+        VALUES (#{id},#{number},#{orderNo},#{clubCode},#{amount},#{dueDate})
+    </insert>
+
+    <select id="lockVersion" resultType="long">
+        SELECT version FROM finance_receivable WHERE order_no = #{orderNo} AND deleted = 0 FOR UPDATE
+    </select>
+
+    <!-- 只有未拆分、从未核销的未收现金应收可随下单报价变动。即使曾冲回也保留原记录。 -->
+    <sql id="untouched">
+        f.deleted = 0 AND f.status = 'OPEN' AND f.due_date IS NULL
+        AND f.received_amount = 0 AND f.adjusted_amount = 0
+        AND NOT EXISTS (SELECT 1 FROM finance_receipt_allocation a WHERE a.receivable_no = f.receivable_no)
+        AND NOT EXISTS (SELECT 1 FROM finance_receivable_part p WHERE p.receivable_no = f.receivable_no)
+    </sql>
+
+    <update id="change">
+        UPDATE finance_receivable f
+        SET
+        <choose>
+            <when test="amount != null">receivable_amount = #{amount},</when>
+            <otherwise>status = 'CLOSED', deleted = 1,</otherwise>
+        </choose>
+        updated_by = #{actor}, updated_at = UTC_TIMESTAMP(6), version = version + 1
+        WHERE f.order_no = #{orderNo} AND f.version = #{version}
+          AND f.club_code &lt;=> #{clubCode} AND f.receivable_amount = #{previous}
+          AND <include refid="untouched"/>
+    </update>
+</mapper>

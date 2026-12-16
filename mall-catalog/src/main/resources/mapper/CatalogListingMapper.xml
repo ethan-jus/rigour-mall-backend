@@ -78,13 +78,14 @@
         AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.visibleCatalogSku"/>
     </sql>
     <sql id="publicSearchFilters">
-        WHERE <include refid="publicListing"/>
+        WHERE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.publicListing"/>
         <if test="search.categoryCode != null">
             AND c.code = #{search.categoryCode}
         </if>
         <if test="search.keyword != null">
             AND (
                 INSTR(p.name, #{search.keyword}) &gt; 0 OR INSTR(c.name, #{search.keyword}) &gt; 0
+                OR INSTR(cp.name, #{search.keyword}) &gt; 0 OR INSTR(cg.name, #{search.keyword}) &gt; 0
                 OR p.code = #{search.keyword} OR s.sku_code = #{search.keyword}
             )
         </if>
@@ -357,12 +358,28 @@
         <include refid="listingTables"/>
         <include refid="categoryAncestors"/>
         <include refid="publicSearchFilters"/>
-        ORDER BY
-        <if test="search.sort != null and search.sort.name() == 'PRICE_ASC'">
-            s.base_price * CASE WHEN l.sale_unit_mode = 'CASE' THEN l.box_qty ELSE 1 END,
-        </if>
-        l.sort_order, l.id DESC
-        LIMIT #{search.size} OFFSET #{offset}
+        <choose>
+            <!-- 库存热度必须对全部候选先排序再分页。这里仅按已选页批量补全图文，不能再次偏移。 -->
+            <when test="search.sort != null and search.sort.name() == 'HOT'">
+                <choose>
+                    <when test="stockOrder != null and !stockOrder.isEmpty()">
+                        AND l.sale_product_no IN
+                        <foreach collection="stockOrder" item="no" open="(" separator="," close=")">#{no}</foreach>
+                        ORDER BY FIELD(l.sale_product_no,
+                        <foreach collection="stockOrder" item="no" separator=",">#{no}</foreach>), l.id DESC
+                    </when>
+                    <otherwise>AND 1 = 0</otherwise>
+                </choose>
+            </when>
+            <otherwise>
+                ORDER BY
+                <if test="search.sort != null and search.sort.name() == 'PRICE_ASC'">
+                    s.base_price * CASE WHEN l.sale_unit_mode = 'CASE' THEN l.box_qty ELSE 1 END,
+                </if>
+                l.sort_order, l.id DESC
+                LIMIT #{search.size} OFFSET #{offset}
+            </otherwise>
+        </choose>
     </select>
     <select id="countPublishedProducts" resultType="long">
         SELECT COUNT(*)

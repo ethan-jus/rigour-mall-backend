@@ -4,12 +4,15 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.rigour.mall.credit.api.CreditConditions;
 import com.rigour.mall.credit.internal.model.CheckoutCreditReservation;
 import java.math.BigDecimal;
+import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 /** 账期结算档位和额度相关的同库持久化。 */
 @Mapper
 interface CheckoutCreditMapper extends BaseMapper<CheckoutCreditReservation> {
+    List<CreditConditions> options(@Param("clubCode") String clubCode);
+
     CreditConditions conditions(@Param("clubCode") String clubCode,
                                 @Param("termCode") String termCode, @Param("lock") boolean lock);
 

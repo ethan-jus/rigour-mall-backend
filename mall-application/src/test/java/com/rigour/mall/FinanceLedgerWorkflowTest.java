@@ -109,7 +109,10 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(ledgers.confirmed("AR-CREDIT")).isTrue();
         assertThat(ledgers.confirmed("AR-CASH")).isTrue();
         transactions.executeWithoutResult(tx -> assertThat(ledgers.lockByOrders(numbers)).containsOnlyKeys(numbers));
-        assertThat(admin.read(AR + "/AR-CREDIT").at("/history/0/transactionNo").asString()).isEqualTo("BK-QA-001");
+        var received = admin.read(AR + "/AR-CREDIT");
+        assertThat(received.at("/history/0/transactionNo").asString()).isEqualTo("BK-QA-001");
+        assertThat(admin.read(AR + "?keyword=AR-CREDIT").at("/items/0/confirmedAt"))
+                .isEqualTo(received.at("/history/0/confirmedAt"));
         assertThat(admin.read(AR + "?status=OPEN").at("/summary/paidCount").asInt()).isEqualTo(2);
         export(admin, AR + "/export?payMode=CREDIT&status=PAID");
     }
@@ -135,6 +138,9 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                 HttpResponse.BodyHandlers.ofString());
         assertThat(List.of(left.join().statusCode(), right.join().statusCode())).containsExactlyInAnyOrder(200, 409);
         assertThat(admin.read(account).at("/account/status").asString()).isEqualTo("PAID");
+        var lastPayment = admin.read(account).at("/history/0/confirmedAt");
+        assertThat(lastPayment.isString()).isTrue();
+        assertThat(admin.read(AP).at("/items/0/confirmedAt")).isEqualTo(lastPayment);
         var supplement = upload(token, account);
         post(token, account + "/vouchers", "supplement", Map.of("version", 3, "fileKeys", List.of(supplement)), 200);
         var details = admin.read(account);

@@ -1,0 +1,21 @@
+package com.rigour.mall.usecase.trade.checkout;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import java.math.BigDecimal;
+import java.util.List;
+
+/** 采购主体本次查询可用的档位。只供选择，报价和提交时继续按实时条件核验。 */
+public record MiniCreditOptions(
+        @Schema(description = "选中的俱乐部主键，以十进制字符串传输。个人采购为空。") String clubId,
+        @Schema(description = "俱乐部业务编号，个人采购为空。") String clubCode,
+        @Schema(description = "扣除已用及冻结金额后的可用授信（元），无有效配置时为空。") BigDecimal availableAmount,
+        @Schema(description = "有效档位列表。个人、额度不足或无生效合同时为空。") List<Term> items) {
+
+    /** 当前可选档位及最新生效模板，不包含授信账户内部主键。 */
+    public record Term(
+            @Schema(description = "传给预结算和提交订单的账期档位编码。") String termCode,
+            @Schema(description = "账期档位名称。") String termName,
+            @Schema(description = "账期自然日数，从北京时间下单日开始计算。") int creditTermDays,
+            @Schema(description = "档位绑定的生效合同模板编码。") String templateCode,
+            @Schema(description = "该模板当前生效的业务版本号。") int templateVersion) {}
+}

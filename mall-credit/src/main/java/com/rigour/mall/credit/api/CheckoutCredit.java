@@ -1,9 +1,13 @@
 package com.rigour.mall.credit.api;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /** 供小程序下单用例核验档位、可用授信并预占本单额度。 */
 public interface CheckoutCredit {
+    /** 按已授权的俱乐部编号批查启用的账期与有效账户额度，无有效配置返回空列表，不锁定或占用额度。 */
+    List<CreditConditions> options(String clubCode);
+
     /**
      * 读取已启用档位和有效俱乐部额度账户；提交时在外层事务内锁定这两行。
      *

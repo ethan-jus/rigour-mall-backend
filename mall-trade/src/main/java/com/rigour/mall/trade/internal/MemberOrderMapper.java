@@ -1,0 +1,20 @@
+package com.rigour.mall.trade.internal;
+
+import com.rigour.mall.trade.api.OrderPaymentCandidate;
+import com.rigour.mall.trade.api.OrderReadFilters;
+import com.rigour.mall.trade.api.OrderWorkflowStatus;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+
+@Mapper
+interface MemberOrderMapper {
+    List<OrderPaymentCandidate> candidates(@Param("userNo") String userNo, @Param("clubs") List<String> clubs,
+                                           @Param("filters") OrderReadFilters filters, @Param("before") LocalDateTime before,
+                                           @Param("beforeId") long beforeId, @Param("size") int size);
+    int change(@Param("no") String orderNo, @Param("version") long version, @Param("userNo") String userNo,
+               @Param("from") OrderWorkflowStatus from, @Param("cancel") boolean cancel);
+    int logAction(@Param("id") long id, @Param("no") String orderNo, @Param("buyerId") long buyerId,
+                  @Param("from") OrderWorkflowStatus from, @Param("cancel") boolean cancel);
+}

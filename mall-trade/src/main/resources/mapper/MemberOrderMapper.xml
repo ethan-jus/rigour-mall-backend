@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.trade.internal.MemberOrderMapper">
+    <select id="candidates" resultType="com.rigour.mall.trade.api.OrderPaymentCandidate">
+        SELECT o.id, o.order_no, o.pay_mode AS settlement_mode, o.payable_amount,
+            <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.paymentStage"/> AS payment_stage,
+            o.paid_at, o.created_at
+        FROM trade_order o
+        WHERE
+        <choose>
+            <when test="userNo != null">o.user_no = #{userNo}</when>
+            <when test="clubs != null and !clubs.isEmpty()">
+                o.club_code IN <foreach collection="clubs" item="code" open="(" separator="," close=")">#{code}</foreach>
+            </when>
+            <otherwise>1=0</otherwise>
+        </choose>
+        <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.filterConditions"/>
+        <if test="before != null">
+            AND (o.created_at &lt; #{before} OR (o.created_at = #{before} AND o.id &lt; #{beforeId}))
+        </if>
+        ORDER BY o.created_at DESC, o.id DESC LIMIT #{size}
+    </select>
+    <update id="change">
+        UPDATE trade_order SET
+        <choose>
+            <when test="cancel">status='CANCELLED', cancel_reason='下单人取消未支付订单', cancelled_at=UTC_TIMESTAMP(6),</when>
+            <otherwise>last_reminded_at=UTC_TIMESTAMP(6),</otherwise>
+        </choose>
+        version=version+1, updated_at=UTC_TIMESTAMP(6)
+        WHERE order_no=#{no} AND user_no=#{userNo} AND deleted=0 AND version=#{version} AND status=#{from}
+        <choose>
+            <when test="cancel">AND status='PENDING_PAY' AND pay_mode='CASH' AND paid_at IS NULL</when>
+            <otherwise>AND status IN ('TO_SHIP','PARTIAL_SHIPPED')</otherwise>
+        </choose>
+    </update>
+    <insert id="logAction">
+        INSERT INTO trade_order_status_log (id,order_no,from_status,to_status,operator_type,operator_id,remark,occurred_at)
+        VALUES (#{id},#{no},#{from},IF(#{cancel},'CANCELLED',#{from}),'CUSTOMER',#{buyerId},
+                IF(#{cancel},'下单人取消未支付订单','下单人提醒发货'),UTC_TIMESTAMP(6))
+    </insert>
+</mapper>

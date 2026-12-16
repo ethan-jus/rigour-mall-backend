@@ -418,16 +418,16 @@ class CatalogListingService implements ListingCatalog {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<Product> publishedProducts(ProductSearch search) {
+    public PageResponse<Product> publishedProducts(ProductSearch search, List<String> stockOrder) {
         var query = new ProductSearch(clean(search.categoryCode()), clean(search.keyword()), search.sort(),
                 search.page(), search.size());
-        List<ListingRow> rows = mapper.publishedProducts(query, offset(query.page(), query.size()));
+        List<ListingRow> rows = mapper.publishedProducts(query, offset(query.page(), query.size()), stockOrder);
         Map<String, List<ImageRow>> images = imagesFor(rows);
         List<Product> products = rows.stream().map(row -> {
             Offer offer = offer(row);
             return new Product(row.saleProductNo(), row.productCode(), row.productName(), row.categoryCode(),
                     row.categoryName(), offer.listPrice(), cover(images.getOrDefault(row.saleProductNo(), List.of())),
-                    offer.buyable(), offer);
+                    offer.buyable(), offer, null);
         }).toList();
         return PageResponse.of(products, mapper.countPublishedProducts(query), query.page(), query.size());
     }
@@ -440,7 +440,7 @@ class CatalogListingService implements ListingCatalog {
         return new MiniProductDetail(row.saleProductNo(), row.productCode(), row.productName(), row.categoryCode(),
                 row.categoryName(), offer.listPrice(), row.description(),
                 mapper.images(List.of(row.saleProductNo())).stream().map(CatalogListingService::image).toList(),
-                List.of(offer), offer.buyable());
+                List.of(offer), offer.buyable(), null);
     }
 
     private void checkTransition(ListingRow row, ListingStatus target, boolean replacingImages) {

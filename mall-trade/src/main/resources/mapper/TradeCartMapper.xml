@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.trade.internal.TradeCartMapper">
+    <sql id="scope">
+        cart.user_no = #{userNo} AND cart.club_code = #{clubCode} AND cart.deleted = 0
+    </sql>
+
+    <select id="items" resultType="com.rigour.mall.trade.api.CartLine">
+        SELECT cart.id, cart.sale_product_no AS offer_id, cart.sku_code, cart.quantity AS base_quantity,
+               cart.selected, cart.version
+        FROM trade_cart_item cart
+        WHERE <include refid="scope"/>
+        ORDER BY cart.id DESC
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <insert id="insert">
+        INSERT INTO trade_cart_item (id, user_no, club_code, sale_product_no, sku_code, quantity, selected)
+        VALUES (#{line.id}, #{userNo}, #{clubCode}, #{line.offerId}, #{line.skuCode},
+                #{line.baseQuantity}, #{line.selected})
+    </insert>
+
+    <!-- 勾选和改量共用版本，防止旧页面将刚刚下单扣减的数量写回。 -->
+    <update id="update">
+        UPDATE trade_cart_item cart
+        JOIN (
+        <foreach collection="lines" item="line" separator=" UNION ALL ">
+            SELECT #{line.id} AS item_id, #{line.version} AS expected_version,
+                   #{line.baseQuantity} AS base_quantity, #{line.selected} AS is_selected
+        </foreach>
+        ) changes ON changes.item_id = cart.id AND changes.expected_version = cart.version
+        SET cart.quantity = changes.base_quantity, cart.selected = changes.is_selected, cart.version = cart.version + 1
+        WHERE <include refid="scope"/>
+    </update>
+
+    <!-- 购物车是临时意向，与建单时清除空行一致，不影响已成交订单快照。 -->
+    <delete id="remove">
+        DELETE cart FROM trade_cart_item cart
+        WHERE <include refid="scope"/> AND cart.id = #{itemId} AND cart.version = #{version}
+    </delete>
+
+    <delete id="clear">
+        DELETE cart FROM trade_cart_item cart
+        WHERE <include refid="scope"/>
+    </delete>
+</mapper>

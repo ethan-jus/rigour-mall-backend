@@ -6,6 +6,7 @@ import com.rigour.mall.credit.internal.model.CheckoutCreditReservation;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,11 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
     DatabaseCheckoutCredit(CheckoutCreditMapper mapper, IdGenerator ids) {
         this.mapper = mapper;
         this.ids = ids;
+    }
+
+    @Override
+    public List<CreditConditions> options(String clubCode) {
+        return clubCode == null || clubCode.isBlank() ? List.of() : mapper.options(clubCode);
     }
 
     @Override

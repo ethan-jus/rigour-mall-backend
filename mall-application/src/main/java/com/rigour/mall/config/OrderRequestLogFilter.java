@@ -39,7 +39,8 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getServletPath();
         return !(resource(path, "/api/admin/v1/finance") || resource(path, "/api/mini/v1/finance")
-                || path.equals(MINI) || path.equals(MINI + "/quote") || path.equals(CREDIT)
+                || resource(path, "/api/mini/v1/trade/cart")
+                || resource(path, MINI) || path.equals("/api/mini/v1/trade/order-credit-options") || path.equals(CREDIT)
                 || path.equals(CLUBS) || path.equals(ADDRESSES)
                 || resource(path, BASE) || resource(path, RULES) || resource(path, TEMPLATES));
     }
@@ -49,6 +50,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     }
 
     private static String operation(String path, String method) {
+        if (resource(path, "/api/mini/v1/trade/cart")) return method + " 采购单";
         if (path.contains("/finance/")) {
             return method + (path.contains("/invoices") ? " 发票管理" : path.contains("/payables") ? " 供应商账款" : " 订单账款");
         }
@@ -73,12 +75,16 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
         return switch (path) {
             case CLUBS -> "查询下单俱乐部";
             case ADDRESSES -> "查询可用收货地址";
-            case MINI -> "提交订单";
+            case MINI -> "GET".equals(method) ? "查询会员订单" : "提交订单";
+            case "/api/mini/v1/trade/order-credit-options" -> "查询账期档位";
             case MINI + "/quote" -> "订单预结算";
             case CREDIT -> "PUT".equals(method) ? "保存账期预警" : "查询账期预警";
             case BASE -> "订单列表";
             case BASE + "/export" -> "导出订单";
             default -> {
+                if (path.endsWith("/cancel")) yield "取消未支付订单";
+                if (path.endsWith("/reminders")) yield "提醒发货";
+                if (path.endsWith("/logistics")) yield "查询订单物流";
                 if (path.endsWith("/contract")) {
                     yield "查询订单合同";
                 }

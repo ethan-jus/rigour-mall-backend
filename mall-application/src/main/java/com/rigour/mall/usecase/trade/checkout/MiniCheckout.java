@@ -10,6 +10,7 @@ import com.rigour.mall.credit.api.CheckoutCredit;
 import com.rigour.mall.credit.api.CreditConditions;
 import com.rigour.mall.customer.api.CheckoutClub;
 import com.rigour.mall.customer.api.CheckoutCustomerReads;
+import com.rigour.mall.finance.api.ledger.OrderReceivables;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.CheckoutBuyer;
@@ -48,6 +49,7 @@ public class MiniCheckout {
     private final TradeOrderReads orderReads;
     private final CheckoutCredit credit;
     private final CheckoutContracts contracts;
+    private final OrderReceivables receivables;
     private final CheckoutCalculator calculator;
     private final QuoteTickets tickets;
     private final CosObjectStorage images;
@@ -56,7 +58,8 @@ public class MiniCheckout {
     MiniCheckout(CheckoutBuyerReads buyers, CheckoutCustomerReads customers, TradeCheckoutOrders orders,
             CheckoutCredit credit, CheckoutContracts contracts, CheckoutCalculator calculator, QuoteTickets tickets,
             CosObjectStorage images, MiniCheckoutSubjects subjects, TradeOrderReads orderReads,
-            SystemDictionaries dictionaries) {
+            SystemDictionaries dictionaries, OrderReceivables receivables) {
+        this.receivables = receivables;
         this.dictionaries = dictionaries;
         this.orderReads = orderReads;
         this.buyers = buyers;
@@ -148,11 +151,16 @@ public class MiniCheckout {
         if (intent.source() == CheckoutSource.CART) {
             orders.removeFromCart(buyer.userNo(), club == null ? null : club.clubCode(), prices.items());
         }
+        // 到期日和合同共用一次北京时间换算。应收创建不代表到账、签约放行或财务核销。
+        var dueDate = term == null ? null
+                : now.atZone(ZoneOffset.UTC).withZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate().plusDays(term.days());
+        String receivableNo = receivables.open(receipt.orderNo(), draft.clubCode(), receipt.payableAmount(), dueDate);
+        LOG.info("应收写入下单事务，订单号={}，应收号={}，金额={}，到期日={}",
+                receipt.orderNo(), receivableNo, receipt.payableAmount(), dueDate);
         if (term != null) {
             credit.reserve(term, receipt.orderNo(), prices.payable());
-            var createdDay = now.atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate();
             contracts.createPending(facts.template(), receipt.orderNo(), contractNumber(receipt),
-                    club.clubCode(), prices.payable(), term.days(), createdDay.plusDays(term.days()));
+                    club.clubCode(), prices.payable(), term.days(), dueDate);
         }
         return result(receipt, false);
     }

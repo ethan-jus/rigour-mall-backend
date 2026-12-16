@@ -166,6 +166,11 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(created.get("orderNo").isString()).isTrue();
         String orderNo = created.get("orderNo").asString();
         assertThat(orderNo).matches("DD[1-9][0-9]{0,18}");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finance_receivable WHERE order_no=? AND club_code IS NULL
+                AND receivable_no=CONCAT('AR',id) AND receivable_amount=152.00 AND received_amount=0
+                AND status='OPEN' AND due_date IS NULL AND deleted=0
+                """, Long.class, orderNo)).isEqualTo(1L);
         assertThat(created.get("displayStatus").isNull()).isTrue();
         assertThat(created.get("paymentStatus").asString()).isEqualTo("UNPAID");
         assertThat(created.get("nextAction").asString()).isEqualTo("PAY");
@@ -232,6 +237,34 @@ class MiniOrderCheckoutWorkflowTest {
                 .containsExactlyInAnyOrder("SALE", "SALE", "GIFT");
 
         verifyCartConflictRollsBack(buyerToken);
+        String path = ORDERS + "/" + orderNo;
+        assertThat(body(200, send("GET", ORDERS + "?keyword=" + orderNo, null, buyerToken, null))
+                .at("/items/0/paymentStatus").asString()).isEqualTo("UNPAID");
+        assertThat(body(200, send("GET", ORDERS + "?managed=true", null, buyerToken, null))
+                .get("total").asLong()).isZero();
+        var mine = body(200, send("GET", path, null, buyerToken, null));
+        assertThat(mine.get("canCancel").asBoolean()).isTrue();
+        assertThat(mine.get("items").size()).isEqualTo(3);
+        assertThat(mine.at("/address/receiverPhone").asString()).contains("****");
+        assertThat(body(200, send("GET", path + "/logistics", null, buyerToken, null)).isEmpty()).isTrue();
+        body(404, send("GET", path, null, otherToken, null));
+        body(404, send("GET", path + "/logistics", null, otherToken, null));
+        long version = mine.at("/order/version").asLong();
+        body(409, send("POST", path + "/reminders?version=" + version, null, buyerToken, "qa-remind"));
+        String cancel = path + "/cancel?version=" + version;
+        body(404, send("POST", cancel, null, otherToken, "qa-others"));
+        body(409, send("POST", path + "/cancel?version=" + (version + 1), null, buyerToken, "qa-old"));
+        for (int i = 0; i < 2; i++) {
+            assertThat(send("POST", cancel, null, buyerToken, "qa-cancel").statusCode()).isEqualTo(204);
+        }
+        assertThat(body(200, send("GET", path, null, buyerToken, null))
+                .at("/order/paymentStatus").asString()).isEqualTo("CANCELED");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finance_receivable WHERE order_no=? AND deleted=1 AND status='CLOSED'
+                """, Long.class, orderNo)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=? AND to_status='CANCELLED'
+                """, Long.class, orderNo)).isEqualTo(1);
     }
 
     private void verifyWarehouseConflicts(String buyerToken, Map<String, Object> purchase,

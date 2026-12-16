@@ -6,5 +6,8 @@ public enum CatalogSort {
     DEFAULT,
 
     /** 按每售卖单位标价从低到高排列，同价时沿用默认展示顺序。 */
-    PRICE_ASC
+    PRICE_ASC,
+
+    /** 原型的热门排序按当前售卖单位可用库存从高到低排列，无库存账的货架排在最后。 */
+    HOT
 }

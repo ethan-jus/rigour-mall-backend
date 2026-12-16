@@ -2,10 +2,12 @@ package com.rigour.mall.contract.internal;
 
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.ContractTemplate;
+import com.rigour.mall.contract.api.OrderContractView;
 import com.rigour.mall.contract.internal.model.PendingCheckoutAgreement;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +22,16 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
     DatabaseCheckoutContracts(CheckoutContractMapper mapper, IdGenerator ids) {
         this.mapper = mapper;
         this.ids = ids;
+    }
+
+    @Override
+    public List<ContractTemplate> activeTemplates(List<String> codes) {
+        return codes.isEmpty() ? List.of() : mapper.activeTemplates(codes);
+    }
+
+    @Override
+    public OrderContractView forBuyer(String orderNo, String clubCode, String userNo) {
+        return mapper.forBuyer(orderNo, clubCode, userNo);
     }
 
     @Override

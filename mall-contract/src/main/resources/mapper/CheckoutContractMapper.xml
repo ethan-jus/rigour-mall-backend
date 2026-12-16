@@ -1,15 +1,42 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.contract.internal.CheckoutContractMapper">
+    <!-- 选择档位与预结算必须使用同一生效时间和版本排序。 -->
+    <sql id="effective">
+        deleted = 0 AND status = 'ACTIVE' AND activated_at &lt;= UTC_TIMESTAMP(6)
+    </sql>
+    <select id="activeTemplates" resultType="com.rigour.mall.contract.api.ContractTemplate">
+        SELECT id, template_code, version_no, version
+        FROM (
+            SELECT id, template_code, version_no, version,
+                   ROW_NUMBER() OVER (PARTITION BY template_code ORDER BY version_no DESC, id DESC) AS position_no
+            FROM contract_template_version
+            WHERE <include refid="effective"/> AND template_code IN
+            <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+        ) ranked WHERE position_no = 1
+    </select>
     <select id="active" resultType="com.rigour.mall.contract.api.ContractTemplate">
         SELECT id, template_code, version_no, version
         FROM contract_template_version
-        WHERE template_code = #{templateCode} AND deleted=0 AND status = 'ACTIVE'
-          AND activated_at &lt;= UTC_TIMESTAMP(6)
+        WHERE template_code = #{templateCode} AND <include refid="effective"/>
         ORDER BY version_no DESC, id DESC
         LIMIT 1
         <if test="lock">
             FOR SHARE
         </if>
+    </select>
+    <!-- 历史合同只读建单时的模板版本，允许该版本已退役。未签记录不提取签后附件。 -->
+    <select id="forBuyer" resultType="com.rigour.mall.contract.api.OrderContractView">
+        SELECT a.order_no, a.contract_no, a.template_code, a.template_version_no AS version_no,
+               v.title, v.content_html AS content, a.status, a.credit_days, a.due_date,
+               a.contract_amount AS amount, a.signed_at,
+               IF(a.status = 'SIGNED', a.signed_pdf->>'$.file_key', NULL) AS signed_pdf_key
+        FROM contract_order_agreement a
+        JOIN contract_template_version v ON v.template_code = a.template_code
+          AND v.version_no = a.template_version_no AND v.status IN ('ACTIVE','RETIRED') AND v.deleted = 0
+        WHERE a.order_no = #{orderNo} AND a.club_code = #{clubCode} AND a.deleted = 0
+          AND ((a.status = 'PENDING_SIGN' AND a.signed_at IS NULL
+                AND (a.signer_user_no IS NULL OR a.signer_user_no = #{userNo}))
+            OR (a.status = 'SIGNED' AND a.signed_at IS NOT NULL AND a.signer_user_no = #{userNo}))
     </select>
 </mapper>

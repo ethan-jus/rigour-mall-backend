@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.usecase.catalog.MiniListingMapper">
+    <select id="validRegion" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM sys_region p
+            <if test="city != null">
+                <!-- 公共区划将济源市归入省直辖县级行政区划，不作为二级城市参与选择。 -->
+                JOIN sys_region c ON c.parent_code = p.region_code
+                  AND c.region_code = #{city} AND c.level = 2 AND c.enabled = 1
+                  AND NOT (c.region_code = '419001' AND c.parent_code = '410000')
+            </if>
+            WHERE p.region_code = #{province} AND p.level = 1 AND p.enabled = 1
+        )
+    </select>
+    <!-- 热门按可售库存降序。可售性、品类和关键词筛选与目录总数共用同一条件。 -->
+    <select id="stock" resultType="com.rigour.mall.usecase.catalog.MiniListingStock">
+        WITH visible_listings AS (
+            SELECT l.id, l.sale_product_no, l.sort_order, s.id AS sku_id,
+                   CASE WHEN l.sale_unit_mode = 'CASE' THEN l.box_qty ELSE 1 END AS pack_qty,
+                   CASE WHEN l.sale_unit_mode = 'CASE' THEN l.box_qty
+                        ELSE COALESCE(l.case_pack_qty, GREATEST(s.pieces_per_box, 1)) END AS case_pack_qty,
+                   s.min_sale_qty * IF(s.sale_uom = 'BOX', s.pieces_per_box, 1) AS minimum_pieces,
+                   c.code AS category_code, cp.code AS parent_category_code, cg.code AS root_category_code
+            <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.listingTables"/>
+            <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
+            <choose>
+                <when test="search != null">
+                    <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.publicSearchFilters"/>
+                </when>
+                <otherwise>
+                    WHERE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.publicListing"/>
+                    AND l.sale_product_no IN
+                    <foreach collection="numbers" item="no" open="(" separator="," close=")">#{no}</foreach>
+                </otherwise>
+            </choose>
+        ), balances AS (
+            SELECT v.id, SUM(i.available_qty) AS available_qty, SUM(i.safety_stock_qty) AS safety_qty
+            FROM visible_listings v
+            JOIN supply_warehouse_inventory i ON i.sku_id = v.sku_id AND i.deleted = 0
+            JOIN supply_warehouse w ON w.id = i.warehouse_id AND w.status = 'ENABLED' AND w.deleted = 0
+            GROUP BY v.id
+        )
+        SELECT v.sale_product_no, b.available_qty DIV v.pack_qty AS stock_quantity,
+               IF(b.safety_qty &gt; 0 AND b.available_qty &lt;= b.safety_qty, 1, 0) AS stock_warning,
+               v.minimum_pieces, v.case_pack_qty, v.category_code, v.parent_category_code, v.root_category_code
+        FROM visible_listings v
+        LEFT JOIN balances b ON b.id = v.id
+        <if test="search != null">
+            ORDER BY stock_quantity DESC, v.sort_order, v.id DESC
+            LIMIT #{search.size} OFFSET #{offset}
+        </if>
+    </select>
+</mapper>
