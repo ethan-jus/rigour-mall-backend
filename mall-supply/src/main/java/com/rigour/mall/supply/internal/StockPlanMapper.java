@@ -62,6 +62,8 @@ interface StockPlanMapper {
     int insertReview(long id, PlanSummary plan, Access scope, String requestKey, String decision,
                      String comment, String snapshotJson);
 
+    Integer lockShortage(long planId);
+
     int advance(long id, long version, long actorId);
 
     int insertDelivery(long id, long planId, Access scope, String deliveryNo,

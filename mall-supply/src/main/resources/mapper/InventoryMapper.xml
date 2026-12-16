@@ -55,7 +55,15 @@
         <include refid="lot"/> ORDER BY id DESC
     </select>
     <select id="lockLot" resultType="com.rigour.mall.supply.api.Inventory$Lot">
-        <include refid="lot"/> AND id = #{id} FOR UPDATE
+        <include refid="lot"/> AND id = #{id} AND deleted = 0 FOR UPDATE
+    </select>
+    <select id="available" resultType="int">
+        SELECT available_qty FROM supply_warehouse_inventory
+        WHERE warehouse_id = #{warehouse} AND sku_id = #{sku} AND deleted = 0 FOR UPDATE
+    </select>
+    <select id="availableLots" resultType="com.rigour.mall.supply.api.Inventory$Lot">
+        <include refid="lot"/> AND sku_id = #{sku} AND remaining_qty > 0 AND deleted = 0
+        ORDER BY received_at, id FOR UPDATE
     </select>
     <select id="ledger" resultType="com.rigour.mall.supply.api.Inventory$Entry">
         SELECT sku_id, lot_id, biz_type, biz_no, delta_available, delta_reserved, delta_in_transit,
@@ -88,17 +96,24 @@
     <update id="changeBalance">
         UPDATE supply_warehouse_inventory
         SET available_qty = available_qty + #{m.available}, in_transit_qty = in_transit_qty + #{m.transit},
+            reserved_qty = reserved_qty + #{m.reserved},
             version = version + 1, updated_by = #{m.actor}
         WHERE warehouse_id = #{m.warehouse} AND sku_id = #{m.sku}
-          AND available_qty + #{m.available} BETWEEN 0 AND 2147483647
+          AND deleted = 0 AND available_qty + #{m.available} BETWEEN 0 AND 2147483647
+          AND reserved_qty + #{m.reserved} BETWEEN 0 AND 2147483647
+          <!-- 新增在库件数时须为所有预占保留释放空间，不阻挡历史超限余额逐步扣减。 -->
+          AND (#{m.available} + #{m.reserved} &lt;= 0
+               OR available_qty + reserved_qty + #{m.available} + #{m.reserved} &lt;= 2147483647)
           AND in_transit_qty + #{m.transit} BETWEEN 0 AND 2147483647
     </update>
     <insert id="append">
         INSERT INTO supply_inventory_ledger
             (id, warehouse_id, sku_id, biz_type, biz_no, biz_item_id, delta_available, delta_in_transit,
-             after_available, after_reserved, after_in_transit, lot_id, reason, created_by)
+             after_available, after_reserved, after_in_transit, lot_id, reason, created_by,
+             delta_reserved, fulfillment_line_id)
         SELECT #{id}, warehouse_id, sku_id, #{m.type}, #{m.no}, #{m.item}, #{m.available}, #{m.transit},
-               available_qty, reserved_qty, in_transit_qty, #{m.lot}, #{m.reason}, #{m.actor}
+               available_qty, reserved_qty, in_transit_qty, #{m.lot}, #{m.reason}, #{m.actor},
+               #{m.reserved}, #{m.lineId}
         FROM supply_warehouse_inventory WHERE warehouse_id = #{m.warehouse} AND sku_id = #{m.sku}
     </insert>
 

@@ -105,8 +105,9 @@ class AdminOrderReadWorkflowTest {
         assertOrderNumber(personal.at("/items/0/orderNo"), HISTORICAL_ORDER_NO);
         var historicalOrder = body(200, get(ORDERS + "/" + HISTORICAL_ORDER_NO, token));
         assertOrderNumber(historicalOrder.at("/order/orderNo"), HISTORICAL_ORDER_NO);
-        // 当前无仓库实现，不能把未接入展示为已确认的“未接单”。
-        assertThat(historicalOrder.at("/fulfillment").isNull()).isTrue();
+        // 已接入真实仓储服务，历史关闭单无履约任务。未接入的降级场景另见 OrderFulfillmentQueryTest。
+        assertThat(historicalOrder.at("/fulfillment/stage").asString()).isEqualTo("NOT_STARTED");
+        assertThat(historicalOrder.at("/fulfillment/lines").size()).isZero();
         assertThat(personal.get("total").asLong()).isEqualTo(1);
         assertThat(personal.at("/items/0/clubName").isNull()).isTrue();
         assertThat(personal.at("/items/0/orderStatus").isNull()).isTrue();

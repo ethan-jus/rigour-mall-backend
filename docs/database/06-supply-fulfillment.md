@@ -6,6 +6,14 @@
 
 履约任务、发货、配送异常和订单赠品流水采用 V202612152000 的业务编号。其余图表保留最初 122 表基线。[V202612141330](../../mall-application/src/main/resources/db/migration/V202612141330__supply_warehouse_and_procurement_refinements.sql) 追加仓库档案和覆盖范围、逐行收货仓址、审批修订与签收差异等数据，允许采购发货的供应商和参考价为空。V202612151100 追加误建仓逻辑删除标记、来源批次、库存人工操作、受控凭证及单据快照。调拨收货地址、签收凭证和差异原因复用 receiver_address、proof_keys_json 和 exception_note。仅无业务引用的误建仓允许置 `deleted = 1`，仓库编号及授权单元唯一约束保留。库存更正新增流水，原单据保留。实际字段、索引、默认值和历史数据处理以[增量迁移](../../mall-application/src/main/resources/db/migration/V202612151100__supply_warehouse_and_planning.sql)及[仓库与备货说明](../architecture/仓库与备货.md)为准。订单预占、配送和售后延续原设计边界。
 
+[V202612161707](../../mall-application/src/main/resources/db/migration/V202612161707__supply_order_fulfillment.sql) 新增订单履约请求和来源行，登记客户出库按钮 `warehouseDetail.ship`（`2117`，`ASSIGNED`），不自动授权角色。系统提报加急备货时 `supply_stock_plan.applicant_id` 为空。预占、实扣和释放流水通过 `supply_inventory_ledger.fulfillment_line_id` 关联同一履约行。出库时 `supply_shipment.carrier_name` 保存承运商名称快照。历史任务和配送不补造来源行。下方基线图不含本次增量。
+
+[V202612161708](../../mall-application/src/main/resources/db/migration/V202612161708__supply_customer_acceptance_permission.sql) 仅在仓库明细页面（`1010`）下登记客户签收按钮 `warehouseDetail.accept`（`2118`，`ASSIGNED`），不自动授权角色。办理时取页面与按钮的仓库范围交集。出库和调拨签收权限不能代替客户签收权限。若父页面不符、权限编号或编码已占用，或有角色已引用 `2118`，迁移会在写入前停止。应先核对权限目录和已有授权。
+
+仅在所有仓都未实发时允许整单撤销。各仓任务转为 `CANCELLED`，库存按原预占流水退回原批次，追加 `ORDER_RELEASE` 流水，再优先补占同仓同规格的其他缺货订单。相关待审加急计划转为 `CLOSED`。已批准计划保留登记发货和验收能力，到货后不再补占已撤销的任务。
+
+客户签收按配送批次登记。仓储侧用 `supply_fulfillment_request` 的 `ACCEPT` 动作和 `shipment_no` 唯一定位一次员工登记，`result_json` 保存签收登记号、配送批次、签收时间、凭证键和逐行实签、拒收数量快照。交易侧按 [V202612161641](../../mall-application/src/main/resources/db/migration/V202612161641__trade_acceptance_source.sql) 用 `item_kind` 和 `order_item_id` 区分实购和赠品，`short_qty` 记录短收件数。仓储配送明细的赠品行号另存于 `order_gift_id`。
+
 ## 1. 核心纠偏与设计原则
 
 1. **补齐通用库存流水账 `supply_inventory_ledger`**：所有采购验收、手工入库、调拨出入库、订单占用/实扣/释放、售后退货入库均同事务写入流水，支持按单据号防重与库存核对。
@@ -268,7 +276,10 @@ erDiagram
 | `supply_transfer_order` / `_item` | A | 批量调拨转出，共用运单号与转出照片 |
 | `supply_transfer_receipt` / `_item` | A | 区域仓实收过账，查看核对清单不触发过账 |
 | `supply_fulfillment_task` | A | 按 `order_no` 和仓库拆分履约任务，任务编号为 `task_no` |
-| `supply_shipment` / `_item` | A | 支持分批出库与赠品随批记录（`is_gift`）；累计实发不得超订单行数量 |
+| `supply_fulfillment_request` | A | 同一 `action_code` 内，`request_key` 和 `business_no` 分别唯一。接单 `CREATE`、撤销 `CANCEL` 使用 `order_no`，出库 `SHIP` 使用 `task_no`，签收 `ACCEPT` 使用 `shipment_no`。`result_json` 保存首次成功结果 |
+| `supply_fulfillment_line` | A | `(task_id, item_kind, source_line_id)` 唯一。接单时仅缺货行关联加急计划，非空 `urgent_plan_id` 唯一。应发、预占和实发均以基础件计，预占与实发之和不得超过应发量 |
+| `supply_evidence` | C/A | 未绑定的临时凭证过期可清理，绑定后保留。客户签收凭证使用 `CUSTOMER_ACCEPTANCE`。按 `file_key` 唯一定位，按 `idx_evidence_biz (biz_type, biz_id)` 回查单据凭证，读取时校验所属仓库权限 |
+| `supply_shipment` / `_item` | A | 按配送批次记录实发。新配送明细的实购行只写 `order_item_id`，赠品行只写 `order_gift_id` 并标记 `is_gift = 1`。累计实发不得超过订单行数量 |
 | `supply_delivery_exception` | A | 客户拒收、少交裁定，留存客户同意与财务调额凭据 |
 | `supply_order_gift_movement` | A | 用 `order_no` 定位原单，以 `sku_code` 标记赠品，保留发出或退回流水 |
 

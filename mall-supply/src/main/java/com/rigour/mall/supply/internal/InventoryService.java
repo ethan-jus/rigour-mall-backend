@@ -21,12 +21,14 @@ import tools.jackson.databind.ObjectMapper;
 class InventoryService implements Inventory {
     private final InventoryMapper db;
     private final WarehouseMapper warehouses;
+    private final FulfillmentMapper fulfillment;
     private final IdGenerator ids;
     private final EvidenceStore evidence;
     private final ObjectMapper json;
 
     InventoryService(InventoryMapper db, WarehouseMapper warehouses, IdGenerator ids,
-                     EvidenceStore evidence, ObjectMapper json) {
+                     EvidenceStore evidence, ObjectMapper json, FulfillmentMapper fulfillment) {
+        this.fulfillment = fulfillment;
         this.db = db;
         this.warehouses = warehouses;
         this.ids = ids;
@@ -116,21 +118,100 @@ class InventoryService implements Inventory {
         }
     }
 
-    private void inbound(Movement m, String unit, int input, int pack) {
+    private void inbound(Movement m, String unit, int input, int pack, Long planId) {
         if (m.available() > 0) {
             db.createLot(m, unit, input, pack);
         }
         post(m);
+        if (m.available() > 0) {
+            replenish(m, planId);
+        }
+    }
+
+    // 仓行锁与调拨共用。预占时即从可选批次中扣走，出库只冲减占用，避免在库和实发重复扣减。
+    int reserve(long warehouse, long sku, long line, String taskNo, int demand, Long actor) {
+        Integer available = db.available(warehouse, sku);
+        if (available == null || available == 0) {
+            return 0;
+        }
+        int target = Math.min(available, demand);
+        int left = target;
+        for (Lot lot : db.availableLots(warehouse, sku)) {
+            int qty = Math.min(left, lot.remainingQty());
+            long lotId = Long.parseLong(lot.id());
+            if (db.changeLot(actor, warehouse, lotId, lot.version(), -qty) != 1) {
+                throw BizException.stateConflict("库存批次已变化");
+            }
+            post(new Movement(actor, warehouse, sku, "ORDER_RESERVE", taskNo, ids.nextId(),
+                    -qty, 0, lotId, null, qty, line));
+            left -= qty;
+            if (left == 0) {
+                return target;
+            }
+        }
+        throw BizException.stateConflict("可用库存缺少足额来源批次，请先核对库存");
+    }
+
+    // 优先补回本加急计划的原行，调拨或其他来源的合格件按本仓缺货先后顺序分配。
+    private void replenish(Movement m, Long planId) {
+        int left = m.available();
+        for (var line : fulfillment.waiting(m.warehouse(), m.sku(), planId)) {
+            int qty = reserve(m.warehouse(), m.sku(), line.id(), line.taskNo(),
+                    Math.min(left, line.missing()), m.actor());
+            if (qty <= 0 || fulfillment.replenish(line.id(), qty, m.actor()) != 1) {
+                throw BizException.stateConflict("补占数量与订单缺口不一致");
+            }
+            left -= qty;
+            if (left == 0) {
+                break;
+            }
+        }
+    }
+
+    // 每笔预占回到原批次。释放可用后再分配给仍在等待的其他任务，不生成新入库批次。
+    void release(long warehouse, String taskNo, FulfillmentMapper.Row row) {
+        int left = row.reserved();
+        for (var allocation : fulfillment.allocations(row.id(), warehouse, row.skuId())) {
+            var lot = db.lockLot(warehouse, allocation.lot());
+            int qty = allocation.qty();
+            if (lot == null || !lot.skuId().equals(Long.toString(row.skuId())) || qty <= 0 || qty > left
+                    || db.changeLot(null, warehouse, allocation.lot(), lot.version(), qty) != 1) {
+                throw BizException.stateConflict("无法恢复原预占批次，请核对库存");
+            }
+            var movement = new Movement(null, warehouse, row.skuId(), "ORDER_RELEASE", taskNo, allocation.id(),
+                    qty, 0, allocation.lot(), "整单撤销释放预占", -qty, row.id());
+            post(movement);
+            replenish(movement, null);
+            left -= qty;
+        }
+        if (left != 0) {
+            throw BizException.stateConflict("订单预占流水不完整");
+        }
+    }
+
+    void deduct(long actor, long warehouse, FulfillmentMapper.Row row, String shipmentNo) {
+        int left = row.reserved();
+        for (var allocation : fulfillment.allocations(row.id(), warehouse, row.skuId())) {
+            if (allocation.qty() <= 0 || allocation.qty() > left) {
+                throw BizException.stateConflict("订单预占批次数量异常");
+            }
+            post(new Movement(actor, warehouse, row.skuId(), "ORDER_DEDUCT", shipmentNo, allocation.id(),
+                    0, 0, allocation.lot(), null, -allocation.qty(), row.id()));
+            left -= allocation.qty();
+        }
+        if (left != 0) {
+            throw BizException.stateConflict("订单预占流水不完整");
+        }
     }
 
     // 必须随采购发货或验收事务提交。拒收只冲销在途，不能形成可用批次。
     @Transactional(propagation = Propagation.MANDATORY)
     public void purchase(long actorId, long warehouseId, long skuId, String bizNo, long itemId,
-                         int availableDelta, int transitDelta, int packQty) {
+                         int availableDelta, int transitDelta, int packQty, long planId) {
         String type = transitDelta > 0 ? "PURCHASE_SHIP" : "PURCHASE_IN";
         var move = new Movement(actorId, warehouseId, skuId, type, bizNo, itemId, availableDelta,
                 transitDelta, availableDelta > 0 ? ids.nextId() : null, null);
-        inbound(move, "PIECE", availableDelta, packQty);
+        inbound(move, "PIECE", availableDelta, packQty, planId);
     }
 
     private String manual(Operator op, long warehouse) {
@@ -153,7 +234,7 @@ class InventoryService implements Inventory {
         for (Input line : items) {
             var move = new Movement(op.actor(), warehouse, line.skuId(), "MANUAL_IN", no, ids.nextId(),
                     pieces(line), 0, ids.nextId(), reason);
-            inbound(move, line.inputUnit(), line.inputQty(), line.packQty());
+            inbound(move, line.inputUnit(), line.inputQty(), line.packQty(), null);
         }
         return no;
     }
@@ -178,8 +259,12 @@ class InventoryService implements Inventory {
         }
         String no = manual(op, warehouse);
         var lot = change(op, warehouse, lotId, version, delta);
-        post(new Movement(op.actor(), warehouse, Long.parseLong(lot.skuId()), "ADJUST", no,
-                lotId, delta, 0, lotId, reason));
+        var movement = new Movement(op.actor(), warehouse, Long.parseLong(lot.skuId()), "ADJUST", no,
+                lotId, delta, 0, lotId, reason);
+        post(movement);
+        if (delta > 0) {
+            replenish(movement, null);
+        }
         return no;
     }
 
@@ -252,7 +337,7 @@ class InventoryService implements Inventory {
             if (line.packQty() == null) {
                 throw BizException.stateConflict("历史转出行缺少箱规，请先核对原单");
             }
-            inbound(movement, "PIECE", good, line.packQty());
+            inbound(movement, "PIECE", good, line.packQty(), null);
             pending -= n;
         }
         // 未送达数量持续在途，只有显式裁定的短少才结差。

@@ -43,7 +43,7 @@ class StockPlanExportController {
             .withZone(ZoneId.of("Asia/Shanghai"));
     private static final Map<String, String> STATES = Map.of(
             "DRAFT", "草稿", "PENDING_REVIEW", "待审批", "APPROVED", "已批准", "REJECTED", "已驳回",
-            "WAITING", "待发货", "SHIPPED", "待验收", "PARTIAL", "部分到货", "COMPLETED", "已到齐");
+            "CLOSED", "已关闭", "WAITING", "待发货", "SHIPPED", "待验收", "PARTIAL", "部分到货", "COMPLETED", "已到齐");
 
     private final StockPlanWorkflow workflow;
     private final StaffPlatform staff;
@@ -81,7 +81,8 @@ class StockPlanExportController {
         try (var out = new ExcelExport("计划单号", "月份", "申请人", "申请时间", "审批状态",
                 "首项商品", "商品项数", "首项品类", "品类数", "首项收货仓", "收货仓数", "首项收货地址",
                 "申请件数", "批准件数", "累计发货", "合格件数", "拒收件数", "待验件数", "可发件数",
-                "最早期望到货日", "最晚期望到货日", "最近发货批次", "物流公司", "物流单号", "最近验收时间", "到货进度")) {
+                "最早期望到货日", "最晚期望到货日", "最近发货批次", "物流公司", "物流单号", "最近验收时间", "到货进度",
+                "备货类型", "来源订单号", "来源类型", "来源行号", "订单行当前缺口")) {
             while (!rows.isEmpty()) {
                 for (var row : rows) {
                     out.row(row.planNo(), row.planMonth(), row.applicantName(), time(row.submittedAt()),
@@ -94,7 +95,9 @@ class StockPlanExportController {
                             Long.toString(row.remainingQty()),
                             Objects.toString(row.expectedFrom(), ""), Objects.toString(row.expectedTo(), ""),
                             row.deliveryNo(), row.carrierName(), row.trackingNo(), time(row.inspectedAt()),
-                            "APPROVED".equals(row.status()) ? STATES.get(row.progress()) : "");
+                            "APPROVED".equals(row.status()) ? STATES.get(row.progress()) : "",
+                            planType(row), row.sourceOrderNo(), row.sourceItemKind(), row.sourceLineId(),
+                            Objects.toString(row.sourceShortageQty(), ""));
                 }
                 count += rows.size();
                 rows = workflow.exportBatch(actor, arrivals, search.filter(), Long.valueOf(rows.getLast().id()));
@@ -147,7 +150,8 @@ class StockPlanExportController {
         var plan = detail.plan();
         String[] headers = {"计划单号", "计划月份", "申请人", "商品编码", "商品名称", "SKU编码", "规格",
                 "品类", "单位", "原始数量", "每箱件数", review ? "申请件数" : "批准件数", "期望到货日",
-                "实际收货仓", "收货地址", "已发件数", "合格件数", "拒收件数", "待验件数", "可发件数"};
+                "实际收货仓", "收货地址", "已发件数", "合格件数", "拒收件数", "待验件数", "可发件数",
+                "备货类型", "来源订单号", "来源类型", "来源行号", "订单行当前缺口"};
         boolean success = true;
         if (excel) {
             try (var out = new ExcelExport(headers)) {
@@ -166,6 +170,13 @@ class StockPlanExportController {
         staff.record(actor, "备货计划", review ? "下载待审批需求" : "导出批准需求", plan.planNo(), success);
     }
 
+    private static String planType(PlanSummary plan) {
+        if (plan.sourceCancelled()) {
+            return "订单加急（原单已撤）";
+        }
+        return plan.sourceOrderNo() == null ? "月度备货" : "订单加急";
+    }
+
     private static String[] fields(PlanSummary plan, Item item, boolean review) {
         return new String[]{plan.planNo(), plan.planMonth(), plan.applicantName(), item.productCode(),
                 item.productName(), item.skuCode(), item.specSummary(), item.categoryName(),
@@ -174,6 +185,7 @@ class StockPlanExportController {
                 Objects.toString(item.expectedOn(), ""), item.receivingWarehouseName(), item.receivingAddress(),
                 Long.toString(item.shippedQty()), Integer.toString(item.qualifiedQty()),
                 Long.toString(item.rejectedQty()), Integer.toString(item.pendingQty()),
-                Integer.toString(item.remainingQty())};
+                Integer.toString(item.remainingQty()), planType(plan), plan.sourceOrderNo(), plan.sourceItemKind(),
+                plan.sourceLineId(), Objects.toString(plan.sourceShortageQty(), "")};
     }
 }

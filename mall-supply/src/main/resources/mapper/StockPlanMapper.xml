@@ -52,13 +52,17 @@
                              FROM supply_purchase_delivery_item d
                              JOIN supply_purchase_receipt_item r ON r.delivery_item_id = d.id
                              WHERE d.plan_item_id = i.id), 0) AS rejected,
-                   (p.applicant_id = #{scope.actorId} AND h.can_submit AND w.can_submit) AS owner_scope,
+                   LEAST(i.approved_qty - i.received_qty,
+                         IF(origin.status = 'CANCELLED' OR f.id IS NULL, i.approved_qty,
+                            f.quantity - f.reserved_qty - f.shipped_qty)) AS unfilled,
+                   (p.applicant_id IS NOT NULL AND p.applicant_id = #{scope.actorId}
+                       AND h.can_submit AND w.can_submit) AS owner_scope,
                    (h.can_review AND w.can_review) AS review_scope,
                    ((p.applicant_id = #{scope.actorId} AND h.can_submit OR h.can_review
                        OR (p.status = 'APPROVED' AND (h.can_purchase OR h.can_arrival)))
                       <if test="_parameter.containsKey('exportUnits')">AND h.can_list_export</if>
                    ) AS show_header,
-                   (p.status = 'PENDING_REVIEW' AND p.applicant_id != #{scope.actorId}
+                   (p.status = 'PENDING_REVIEW' AND (p.applicant_id IS NULL OR p.applicant_id != #{scope.actorId})
                        AND h.can_review AND w.can_review AND w.can_review_export) AS review_exportable,
                    (p.status = 'APPROVED' AND (w.can_purchase OR w.purchase_link)) AS can_purchase,
                    (p.status = 'APPROVED' AND (w.can_arrival OR w.arrival_link)) AS can_track,
@@ -67,6 +71,8 @@
                    (p.status = 'APPROVED' AND w.active AND w.can_receive) AS receivable
             FROM supply_stock_plan p
             JOIN supply_stock_plan_item i ON i.plan_id = p.id
+            LEFT JOIN supply_fulfillment_line f ON f.urgent_plan_id = p.id
+            LEFT JOIN supply_fulfillment_task origin ON origin.id = f.task_id
             JOIN permissions h ON h.id = p.warehouse_id
             JOIN permissions w ON w.id = i.receiving_warehouse_id
             WHERE p.deleted = 0
@@ -105,7 +111,8 @@
                    MAX(v.show_header) AS show_header, MAX(v.exportable) AS exportable,
                    MAX(v.review_exportable) AS review_exportable, MAX(v.can_purchase) AS can_purchase,
                    MAX(v.can_track) AS can_track,
-                   MAX(v.shippable AND v.approved_qty > v.shipped - v.rejected) AS shippable,
+                   SUM(GREATEST(0, v.unfilled - (v.shipped - v.rejected - v.received_qty))) AS remaining,
+                   MAX(v.shippable AND v.unfilled > v.shipped - v.rejected - v.received_qty) AS shippable,
                    MAX(v.receivable AND v.shipped > v.received_qty + v.rejected) AS receivable,
                    CASE WHEN SUM(v.approved_qty) > 0 AND SUM(v.received_qty) = SUM(v.approved_qty)
                              THEN 'COMPLETED'
@@ -126,13 +133,16 @@
                p.applicant_id, p.applicant_name, p.submitted_at, p.revision, p.version, p.status,
                t.progress, i.product_name, t.item_count, t.requested, t.approved, t.shipped, t.qualified, t.rejected,
                t.shipped - t.qualified - t.rejected AS pending,
-               t.approved - t.shipped + t.rejected AS remaining,
+               t.remaining,
                t.expected_from, t.expected_to, i.category_name, t.category_count,
                i.receiving_warehouse_name, i.receiving_address, t.warehouse_count,
                d.delivery_no, d.carrier_name, d.tracking_no, t.inspected_at,
+               ft.order_no, fl.item_kind, fl.source_line_id,
+               IF(ft.status = 'CANCELLED', NULL, fl.quantity - fl.reserved_qty - fl.shipped_qty),
+               (ft.status = 'CANCELLED') IS TRUE,
                (t.owner_scope AND t.item_count = (SELECT COUNT(*) FROM supply_stock_plan_item WHERE plan_id = p.id)),
                (t.review_scope AND t.item_count = (SELECT COUNT(*) FROM supply_stock_plan_item WHERE plan_id = p.id)),
-               (p.applicant_id != #{scope.actorId}), t.exportable, t.shippable, t.receivable,
+               (p.applicant_id IS NULL OR p.applicant_id != #{scope.actorId}), t.exportable, t.shippable, t.receivable,
                t.review_exportable, t.can_purchase, t.can_track
     </sql>
 
@@ -140,6 +150,8 @@
         FROM totals t
         JOIN supply_stock_plan p ON p.id = t.plan_id
         JOIN supply_stock_plan_item i ON i.id = t.first_id
+        LEFT JOIN supply_fulfillment_line fl ON fl.urgent_plan_id = p.id
+        LEFT JOIN supply_fulfillment_task ft ON ft.id = fl.task_id
         LEFT JOIN supply_purchase_delivery d ON d.id = t.last_delivery AND d.plan_id = p.id
     </sql>
 
@@ -152,6 +164,7 @@
             </if>
             <if test="query.keyword != null and query.keyword != ''">
                 AND (LOCATE(#{query.keyword}, p.plan_no) > 0
+                     OR LOCATE(#{query.keyword}, ft.order_no) > 0
                      OR LOCATE(#{query.keyword}, p.applicant_name) > 0
                      OR EXISTS (SELECT 1 FROM visible x WHERE x.plan_id = p.id
                                 AND (LOCATE(#{query.keyword}, x.product_name) > 0
@@ -197,7 +210,7 @@
 
     <select id="metrics" resultType="com.rigour.mall.supply.api.StockPlans$Metrics">
         <include refid="summaries"/>
-        SELECT COALESCE(SUM(p.plan_month = #{month}), 0) AS month_count,
+        SELECT COALESCE(SUM(p.plan_month = #{month} AND fl.id IS NULL), 0) AS month_count,
                COALESCE(SUM(p.status = 'PENDING_REVIEW'), 0) AS pending_count,
                COALESCE(SUM(t.requested), 0) AS requested_qty,
                COALESCE(SUM(t.shipped > t.qualified + t.rejected), 0) AS awaiting_count,
@@ -211,7 +224,9 @@
         <include refid="summaries"/>
         <include refid="projection"/>
         <include refid="filtered"/>
-        ORDER BY p.id DESC
+        ORDER BY (ft.status = 'PENDING' AND fl.quantity > fl.reserved_qty + fl.shipped_qty
+                  AND p.status IN ('PENDING_REVIEW','APPROVED')) IS TRUE DESC,
+                 p.id DESC
         LIMIT #{size} OFFSET #{offset}
     </select>
 
@@ -233,9 +248,10 @@
         <include refid="visible"/>
         SELECT id, sku_id, sku_code, spec_summary, product_code, product_name, category_name, unit_mode,
                input_qty, pack_qty, requested_qty, approved_qty, shipped, received_qty, rejected,
-               shipped - received_qty - rejected AS pending, approved_qty - shipped + rejected AS remaining,
+               shipped - received_qty - rejected AS pending,
+               GREATEST(0, unfilled - (shipped - received_qty - rejected)) AS remaining,
                expected_on, receiving_warehouse_id, receiving_warehouse_name, receiving_address, image_key,
-               exportable, (shippable AND approved_qty > shipped - rejected),
+               exportable, (shippable AND unfilled > shipped - received_qty - rejected),
                (receivable AND shipped > received_qty + rejected), review_exportable, can_purchase, can_track
         FROM visible
         ORDER BY id
@@ -380,7 +396,7 @@
     <update id="reviewPlan">
         UPDATE supply_stock_plan
         SET status = #{decision}, version = version + 1, updated_by = #{actorId}
-        WHERE id = #{id} AND version = #{version} AND applicant_id != #{actorId}
+        WHERE id = #{id} AND version = #{version} AND (applicant_id IS NULL OR applicant_id != #{actorId})
           AND deleted = 0 AND status = 'PENDING_REVIEW'
     </update>
 
@@ -397,6 +413,12 @@
             #{decision}, #{comment}, #{requestKey}, #{snapshotJson}
         )
     </insert>
+
+    <select id="lockShortage" resultType="int">
+        SELECT IF(t.status = 'CANCELLED', NULL, l.quantity - l.reserved_qty - l.shipped_qty)
+        FROM supply_fulfillment_line l JOIN supply_fulfillment_task t ON t.id = l.task_id
+        WHERE l.urgent_plan_id = #{planId} FOR UPDATE OF t, l
+    </select>
 
     <!-- 每次发货、验收先占用同一计划版本，其他事务必须基于新余量重新提交。 -->
     <update id="advance">

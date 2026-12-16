@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.supply.internal.FulfillmentMapper">
+    <insert id="claim">
+        INSERT INTO supply_fulfillment_request (id, action_code, request_key, business_no, request_hash, created_by)
+        VALUES (#{id}, #{action}, #{key}, #{business}, #{hash}, #{actor})
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+    <select id="request" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Request">
+        SELECT id, request_hash, result_json FROM supply_fulfillment_request
+        WHERE action_code = #{action} AND request_key = #{key} FOR UPDATE
+    </select>
+    <update id="complete">
+        UPDATE supply_fulfillment_request SET result_json = #{result}, version = version + 1
+        WHERE id = #{id} AND result_json IS NULL
+    </update>
+    <select id="existing" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM supply_fulfillment_task WHERE order_no = #{orderNo})
+    </select>
+    <select id="destinations" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Destination">
+        SELECT id, warehouse_code, iam_unit_id FROM supply_warehouse
+        WHERE status = 'ENABLED' AND deleted = 0 AND warehouse_code IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+        ORDER BY id
+    </select>
+    <insert id="task">
+        INSERT INTO supply_fulfillment_task (id, task_no, order_no, warehouse_id, status)
+        VALUES (#{id}, #{no}, #{orderNo}, #{warehouse}, 'PENDING')
+    </insert>
+    <insert id="line">
+        INSERT INTO supply_fulfillment_line (id, task_id, item_kind, source_line_id, sku_id, sku_code,
+                                             product_name, quantity, reserved_qty, urgent_plan_id)
+        VALUES (#{id}, #{task}, #{line.itemKind}, #{line.lineId}, #{sku.id}, #{sku.code},
+                #{sku.name}, #{line.quantity}, #{reserved}, #{plan})
+    </insert>
+    <insert id="urgent">
+        INSERT INTO supply_stock_plan (id, plan_no, warehouse_id, warehouse_name, delivery_address, plan_month,
+                                       status, applicant_id, applicant_name, submitted_at, remark)
+        VALUES (#{id}, CONCAT('BH', #{id}), #{warehouse.id}, #{warehouse.name}, #{warehouse.address},
+                #{month}, 'PENDING_REVIEW', NULL, '系统自动提报', UTC_TIMESTAMP(6), '订单加急备货')
+    </insert>
+    <select id="progress" resultType="com.rigour.mall.supply.api.OrderFulfillment$LineProgress">
+        SELECT l.item_kind, l.source_line_id, t.task_no, w.warehouse_code, l.quantity, l.reserved_qty,
+               l.quantity - l.reserved_qty - l.shipped_qty, l.shipped_qty, p.plan_no
+        FROM supply_fulfillment_task t
+        JOIN supply_fulfillment_line l ON l.task_id = t.id AND l.deleted = 0
+        JOIN supply_warehouse w ON w.id = t.warehouse_id
+        LEFT JOIN supply_stock_plan p ON p.id = l.urgent_plan_id
+        WHERE t.order_no = #{orderNo} AND t.deleted = 0 AND t.status != 'CANCELLED'
+        ORDER BY t.id, l.id
+    </select>
+    <select id="cancelled" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM supply_fulfillment_task
+                      WHERE order_no = #{orderNo} AND deleted = 0 AND status = 'CANCELLED')
+    </select>
+    <select id="targets" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Target">
+        SELECT t.id, t.warehouse_id, t.task_no, l.urgent_plan_id
+        FROM supply_fulfillment_task t
+        LEFT JOIN supply_fulfillment_line l ON l.task_id = t.id AND l.deleted = 0
+        WHERE t.order_no = #{orderNo} AND t.deleted = 0
+        ORDER BY t.warehouse_id, t.id
+    </select>
+    <update id="stopPending">
+        UPDATE supply_stock_plan SET status = 'CLOSED', version = version + 1, updated_by = NULL
+        WHERE id = #{plan} AND status = 'PENDING_REVIEW' AND deleted = 0
+    </update>
+    <!-- 停用只限制新的收发，冲销历史预占仍需锁定原仓。 -->
+    <select id="lockWarehouse" resultType="long">
+        SELECT id FROM supply_warehouse WHERE id = #{id} AND deleted = 0 FOR UPDATE
+    </select>
+    <select id="existingShipment" resultType="long">
+        SELECT id FROM supply_shipment WHERE order_no = #{orderNo} LIMIT 1 FOR UPDATE
+    </select>
+    <update id="cancelTasks">
+        UPDATE supply_fulfillment_task SET status = 'CANCELLED', version = version + 1, updated_by = NULL
+        WHERE order_no = #{orderNo} AND deleted = 0 AND status = 'PENDING'
+    </update>
+    <update id="clearReservation">
+        UPDATE supply_fulfillment_line SET reserved_qty = 0, version = version + 1, updated_by = NULL
+        WHERE id = #{id} AND reserved_qty = #{reserved} AND shipped_qty = 0 AND deleted = 0
+    </update>
+    <select id="waiting" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Shortage">
+        SELECT l.id, t.task_no, l.quantity - l.reserved_qty - l.shipped_qty
+        FROM supply_fulfillment_task t
+        STRAIGHT_JOIN supply_fulfillment_line l ON l.task_id = t.id
+        WHERE t.warehouse_id = #{warehouse} AND t.status = 'PENDING' AND t.deleted = 0
+          AND l.sku_id = #{sku} AND l.deleted = 0 AND l.quantity > l.reserved_qty + l.shipped_qty
+        ORDER BY (l.urgent_plan_id = #{planId}) DESC, l.created_at, l.id FOR UPDATE OF t, l
+    </select>
+    <update id="replenish">
+        UPDATE supply_fulfillment_line
+        SET reserved_qty = reserved_qty + #{qty}, updated_by = #{actor}, version = version + 1
+        WHERE id = #{id} AND deleted = 0 AND quantity >= reserved_qty + shipped_qty + #{qty}
+    </update>
+    <select id="allocations" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Allocation">
+        SELECT id, lot_id, delta_reserved FROM supply_inventory_ledger
+        WHERE fulfillment_line_id = #{lineId} AND biz_type = 'ORDER_RESERVE' AND deleted = 0
+          AND warehouse_id = #{warehouse} AND sku_id = #{sku} AND lot_id IS NOT NULL
+          AND delta_available = -delta_reserved AND delta_in_transit = 0
+        ORDER BY id FOR UPDATE
+    </select>
+
+    <sql id="scope">
+        w.id = #{warehouse} AND w.status = 'ENABLED' AND
+        <include refid="com.rigour.mall.supply.internal.WarehouseMapper.scope"/>
+    </sql>
+    <select id="unit" resultType="long">
+        SELECT w.iam_unit_id FROM supply_warehouse w WHERE <include refid="scope"/>
+    </select>
+    <select id="orderNo" resultType="string">
+        SELECT t.order_no FROM supply_fulfillment_task t JOIN supply_warehouse w ON w.id = t.warehouse_id
+        WHERE <include refid="scope"/> AND t.task_no = #{taskNo} AND t.deleted = 0
+          AND EXISTS (SELECT 1 FROM supply_fulfillment_line WHERE task_id = t.id AND deleted = 0)
+    </select>
+    <sql id="filter">
+        WHERE t.warehouse_id = #{warehouse} AND t.deleted = 0 AND t.status IN ('PENDING','SHIPPED')
+          AND EXISTS (SELECT 1 FROM supply_fulfillment_line WHERE task_id = t.id AND deleted = 0)
+        <if test="keyword != null and keyword != ''">
+          AND (LOCATE(#{keyword}, t.order_no) > 0 OR LOCATE(#{keyword}, t.task_no) > 0)
+        </if>
+    </sql>
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM supply_fulfillment_task t <include refid="filter"/>
+    </select>
+    <select id="tasks" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Header">
+        SELECT t.id, t.task_no, t.order_no, t.version, t.status,
+               s.shipment_no, s.carrier_name, s.tracking_no, s.shipped_at, s.status, a.result_json
+        FROM supply_fulfillment_task t
+        LEFT JOIN supply_shipment s ON s.task_id = t.id AND s.warehouse_id = t.warehouse_id
+             AND s.order_no = t.order_no AND s.deleted = 0
+        LEFT JOIN supply_fulfillment_request a ON a.action_code = 'ACCEPT' AND a.business_no = s.shipment_no
+             AND a.deleted = 0
+        <include refid="filter"/>
+        ORDER BY (t.status = 'PENDING') DESC, t.id DESC LIMIT #{size} OFFSET #{offset}
+    </select>
+    <select id="rows" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Row">
+        SELECT l.id, l.task_id, l.item_kind, l.source_line_id, l.sku_id, l.sku_code, l.product_name,
+               l.quantity, l.reserved_qty, l.shipped_qty, p.plan_no
+        FROM supply_fulfillment_line l LEFT JOIN supply_stock_plan p ON p.id = l.urgent_plan_id
+        WHERE l.deleted = 0 AND l.task_id IN
+        <foreach collection="tasks" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY l.task_id, l.id
+        <if test="lock">FOR UPDATE OF l</if>
+    </select>
+    <select id="lockTask" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$LockedTask">
+        SELECT id, order_no, version, status
+        FROM supply_fulfillment_task
+        WHERE warehouse_id = #{warehouse} AND order_no = #{orderNo} AND task_no = #{taskNo} AND deleted = 0
+        FOR UPDATE
+    </select>
+    <select id="proofTarget" resultType="com.rigour.mall.supply.api.WarehouseFulfillment$ProofTarget">
+        SELECT s.id, a.result_json IS NOT NULL
+        FROM supply_shipment s
+        JOIN supply_fulfillment_task t ON t.id = s.task_id AND t.order_no = s.order_no AND t.warehouse_id = s.warehouse_id
+        JOIN supply_warehouse w ON w.id = s.warehouse_id
+        LEFT JOIN supply_fulfillment_request a ON a.action_code = 'ACCEPT' AND a.business_no = s.shipment_no
+        WHERE <include refid="scope"/> AND t.task_no = #{taskNo} AND t.status = 'SHIPPED' AND t.deleted = 0
+          AND s.shipment_no = #{shipmentNo} AND s.deleted = 0
+    </select>
+    <update id="acknowledge">
+        UPDATE supply_shipment SET status = IF(#{rejected}, 'EXCEPTION', 'ACCEPTED'),
+               version = version + 1, updated_by = #{actor}
+        WHERE id = #{shipment} AND status IN ('SHIPPED', 'DELIVERED') AND deleted = 0
+    </update>
+    <select id="lockBatch" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Batch">
+        SELECT id, shipment_no, shipped_at, status FROM supply_shipment
+        WHERE task_id = #{task} AND warehouse_id = #{warehouse} AND order_no = #{orderNo}
+          AND shipment_no = #{shipmentNo} AND deleted = 0 FOR UPDATE
+    </select>
+    <!-- 不用 SKU 猜测成交行。缺少来源、混用两类 ID 或实发数量不一致时保留空关联，交由服务拒绝。 -->
+    <select id="delivered" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Delivered">
+        SELECT l.source_line_id, l.item_kind, i.shipped_qty
+        FROM supply_shipment_item i
+        LEFT JOIN supply_fulfillment_line l ON l.task_id = #{task} AND l.sku_id = i.sku_id
+          AND l.shipped_qty = i.shipped_qty AND l.deleted = 0
+          AND ((i.is_gift = 0 AND i.order_gift_id IS NULL AND l.item_kind = 'SALE' AND l.source_line_id = i.order_item_id)
+            OR (i.is_gift = 1 AND i.order_item_id IS NULL AND l.item_kind = 'GIFT' AND l.source_line_id = i.order_gift_id))
+        WHERE i.shipment_id = #{shipment} AND i.deleted = 0 FOR UPDATE OF i
+    </select>
+    <update id="finish">
+        UPDATE supply_fulfillment_task SET status = 'SHIPPED', version = version + 1, updated_by = #{actor}
+        WHERE id = #{id} AND version = #{version} AND status = 'PENDING' AND deleted = 0
+    </update>
+    <insert id="shipment">
+        INSERT INTO supply_shipment (id, shipment_no, task_id, order_no, warehouse_id, delivery_mode,
+                                     carrier_name, tracking_no, status, shipped_at, created_by)
+        VALUES (#{id}, #{no}, #{task.id}, #{task.orderNo}, #{warehouse}, 'EXPRESS',
+                #{form.carrierName}, #{form.trackingNo}, 'SHIPPED', #{time}, #{actor})
+    </insert>
+    <insert id="shipmentItem">
+        INSERT INTO supply_shipment_item (id, shipment_id, order_item_id, order_gift_id, sku_id, is_gift,
+                                          shipped_qty, created_by)
+        VALUES (#{id}, #{shipment}, IF(#{row.itemKind} = 'SALE', #{row.lineId}, NULL),
+                IF(#{row.itemKind} = 'GIFT', #{row.lineId}, NULL), #{row.skuId},
+                #{row.itemKind} = 'GIFT', #{row.reserved}, #{actor})
+    </insert>
+    <insert id="gift">
+        INSERT INTO supply_order_gift_movement (id, order_no, shipment_id, sku_code, direction, qty, occurred_at, created_by)
+        VALUES (#{id}, #{orderNo}, #{shipment}, #{row.skuCode}, 'OUT', #{row.reserved}, #{time}, #{actor})
+    </insert>
+    <update id="shipped">
+        UPDATE supply_fulfillment_line
+        SET shipped_qty = quantity, reserved_qty = 0, version = version + 1, updated_by = #{actor}
+        WHERE id = #{id} AND quantity = #{qty} AND reserved_qty = #{qty} AND shipped_qty = 0 AND deleted = 0
+    </update>
+</mapper>
