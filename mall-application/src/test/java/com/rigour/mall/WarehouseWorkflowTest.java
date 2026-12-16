@@ -153,13 +153,55 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         for (JsonNode entry : activities) {
             statuses.add(entry.get("status").asString());
         }
-        assertThat(statuses).containsExactlyInAnyOrder("PENDING", "SHIPPED", "SIGNED", "INVOICE", "AFTERSALE", "RETURNED");
+        assertThat(statuses).containsExactlyInAnyOrder("PENDING", "SHIPPED", "UNVERIFIED", "INVOICE", "AFTERSALE", "RETURNED");
         assertThat(activities.toString()).contains("LOCAL-INVOICE", "LOCAL-AFTER", "LOCAL-RETURN")
                 .doesNotContain("OTHER-", "测试票一");
         assertThat(data.get("balances").size()).isZero();
         assertThat(viewer.get(path(remote) + "/inventory").statusCode()).isEqualTo(404);
         assertThat(stock(admin, remote).get("activities").toString()).contains("OTHER-INVOICE", "OTHER-RETURN")
                 .doesNotContain("LOCAL-");
+    }
+
+    @Test
+    void deliverySignalsNeverProveTheQuantityAcceptedByTheCustomer() throws Exception {
+        var admin = admin();
+        var local = warehouse(admin, "客户配送核实仓");
+        long id = local.get("id").asLong();
+        jdbc.update("""
+                INSERT INTO supply_shipment (id, shipment_no, task_id, order_no, warehouse_id, status, shipped_at, deleted)
+                VALUES (93801, 'DELIVERY-ACCEPTED', 93800, 'DD253650447837593003', ?, 'ACCEPTED', UTC_TIMESTAMP(6), 0),
+                       (93802, 'TRACKING-SIGNED', 93800, 'DD253650447837593003', ?, 'SHIPPED', UTC_TIMESTAMP(6), 0),
+                       (93803, 'DELIVERY-EXCEPTION', 93800, 'DD253650447837593003', ?, 'EXCEPTION', UTC_TIMESTAMP(6), 0),
+                       (93804, 'STILL-SHIPPED', 93800, 'DD253650447837593003', ?, 'SHIPPED', UTC_TIMESTAMP(6), 0),
+                       (93805, 'REMOVED-SHIPMENT', 93800, 'DD253650447837593003', ?, 'ACCEPTED', UTC_TIMESTAMP(6), 1)
+                """, id, id, id, id, id);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id, shipment_id, order_item_id, sku_id, shipped_qty, deleted)
+                VALUES (93901, 93801, 93013, 8101, 10, 0), (93902, 93802, 93013, 8101, 2, 0),
+                       (93903, 93803, 93013, 8101, 3, 0), (93904, 93804, 93013, 8101, 4, 0),
+                       (93905, 93805, 93013, 8101, 5, 0), (93906, 93801, 93014, 8102, 6, 1),
+                       (93907, 93804, 93014, 8102, 10, 0), (93908, 93804, 93015, 8102, 8, 0)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_delivery_exception
+                    (id, shipment_id, order_no, order_item_id, exception_type, affected_qty, status, resolution, deleted)
+                VALUES (94101, 93804, 'DD253650447837593003', 93014, 'PARTIAL_REJECT', 2, 'OPEN', NULL, 0),
+                       (94102, 93804, 'DD253650447837593003', 93015, 'SHORT_DELIVERY', 1, 'RESOLVED', 'RESHIP', 0),
+                       (94103, 93804, 'DD253650447837593003', 93013, 'DAMAGED', 1, 'OPEN', NULL, 1)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_shipment_tracking (id, shipment_id, signed_at, synced_at, deleted)
+                VALUES (94001, 93802, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 0),
+                       (94002, 93804, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 1)
+                """);
+        var rows = new ArrayList<String>();
+        for (var activity : stock(admin, local).get("activities")) {
+            rows.add(activity.get("no").asString() + "/" + activity.get("status").asString()
+                    + "/" + activity.get("qty").asInt());
+        }
+        assertThat(rows).containsExactlyInAnyOrder("DELIVERY-ACCEPTED/UNVERIFIED/10", "TRACKING-SIGNED/UNVERIFIED/2",
+                "DELIVERY-EXCEPTION/UNVERIFIED/3", "STILL-SHIPPED/SHIPPED/4",
+                "STILL-SHIPPED/UNVERIFIED/10", "STILL-SHIPPED/UNVERIFIED/8");
     }
 
     @Test
