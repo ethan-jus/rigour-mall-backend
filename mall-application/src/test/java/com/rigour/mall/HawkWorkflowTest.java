@@ -2,6 +2,7 @@ package com.rigour.mall;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -9,6 +10,7 @@ import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -130,8 +132,11 @@ class HawkWorkflowTest extends AdminHttpTestSupport {
         var users = admin.download("hawk/users/export?keyword=13000000000");
         assertThat(users.statusCode()).isEqualTo(200);
         assertThat(new String(users.body(), UTF_8)).contains("130****0000", "2026-12-16 09:00:00");
-        assertThat(jdbc.queryForList("SELECT target FROM iam_audit WHERE area='鹰眼设备' AND action_name LIKE '导出%'",
-                String.class)).containsExactly("1 行", "1 行");
+        // 客户端收到完整文件时，服务端可能还在写入导出审计。
+        await().atMost(Duration.ofSeconds(3)).untilAsserted(() ->
+                assertThat(jdbc.queryForList(
+                        "SELECT target FROM iam_audit WHERE area='鹰眼设备' AND action_name LIKE '导出%'",
+                        String.class)).containsExactly("1 行", "1 行"));
 
         jdbc.update("UPDATE iam_menu SET enabled=0 WHERE id=220");
         try {
