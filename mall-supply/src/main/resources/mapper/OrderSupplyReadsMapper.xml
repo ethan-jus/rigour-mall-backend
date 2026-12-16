@@ -63,7 +63,7 @@
     </select>
     <select id="shipments" resultType="com.rigour.mall.supply.api.OrderDeliveryShipment">
         SELECT s.id, s.shipment_no, w.name AS warehouse_name, s.delivery_mode,
-               carrier.name AS carrier_name, s.tracking_no, s.status, s.shipped_at
+               COALESCE(s.carrier_name, carrier.name) AS carrier_name, s.tracking_no, s.status, s.shipped_at
         FROM supply_shipment s LEFT JOIN supply_warehouse w ON w.id = s.warehouse_id
         LEFT JOIN supply_carrier carrier ON carrier.id = s.carrier_id
         WHERE <include refid="shipmentOrder"/>

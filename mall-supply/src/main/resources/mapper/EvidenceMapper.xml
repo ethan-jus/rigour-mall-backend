@@ -11,16 +11,21 @@
     </delete>
     <update id="bind">
         UPDATE supply_evidence SET biz_type = #{type}, biz_id = #{businessId}, warehouse_id = #{warehouse}
-        WHERE file_key = #{key} AND created_by = #{actor} AND biz_id IS NULL
-            AND created_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY
+        WHERE file_key = #{key} AND created_by = #{actor} AND deleted = 0 AND biz_id IS NULL AND biz_type IS NULL
+            AND created_at BETWEEN UTC_TIMESTAMP(6) - INTERVAL 1 DAY AND UTC_TIMESTAMP(6)
+        <if test="type == 'CUSTOMER_ACCEPTANCE'">
+            AND EXISTS (SELECT 1 FROM supply_shipment s
+                        WHERE s.id = #{businessId} AND s.warehouse_id = #{warehouse} AND s.deleted = 0)
+        </if>
     </update>
     <select id="read" resultType="com.rigour.mall.supply.api.EvidenceStore$Photo">
         SELECT e.mime_type, e.content FROM supply_evidence e
         LEFT JOIN supply_transfer_receipt r ON e.biz_type = 'SIGN' AND e.biz_id = r.id
         LEFT JOIN supply_transfer_order t ON t.id = CASE
             WHEN e.biz_type = 'TRANSFER' THEN e.biz_id ELSE r.transfer_order_id END
-        WHERE e.file_key = #{key} AND (
-            (e.biz_id IS NULL AND e.created_by = #{actor} AND e.created_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY)
+        WHERE e.file_key = #{key} AND e.deleted = 0 AND (
+            (e.biz_id IS NULL AND e.biz_type IS NULL AND e.created_by = #{actor}
+             AND e.created_at BETWEEN UTC_TIMESTAMP(6) - INTERVAL 1 DAY AND UTC_TIMESTAMP(6))
             <if test="!delivery.isEmpty()">
                 OR (e.biz_type = 'DELIVERY' AND EXISTS (
                     SELECT 1 FROM supply_warehouse w WHERE w.id = e.warehouse_id
@@ -32,6 +37,13 @@
                     SELECT 1 FROM supply_warehouse w WHERE w.id IN (t.from_warehouse_id, t.to_warehouse_id)
                     AND w.status = 'ENABLED' AND w.iam_unit_id IN
                     <foreach collection="transfer" item="u" open="(" separator="," close=")">#{u}</foreach>))
+            </if>
+            <if test="!acceptance.isEmpty()">
+                OR (e.biz_type = 'CUSTOMER_ACCEPTANCE' AND EXISTS (
+                    SELECT 1 FROM supply_shipment s JOIN supply_warehouse w ON w.id = s.warehouse_id
+                    WHERE s.id = e.biz_id AND s.warehouse_id = e.warehouse_id AND s.deleted = 0
+                    AND w.status = 'ENABLED' AND w.deleted = 0 AND w.iam_unit_id IN
+                    <foreach collection="acceptance" item="u" open="(" separator="," close=")">#{u}</foreach>))
             </if>
         )
     </select>

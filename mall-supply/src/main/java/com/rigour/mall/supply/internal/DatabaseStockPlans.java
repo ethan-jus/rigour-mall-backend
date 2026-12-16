@@ -19,7 +19,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 class DatabaseStockPlans implements StockPlans {
-    private static final Set<String> STATES = Set.of("DRAFT", "PENDING_REVIEW", "REJECTED", "APPROVED");
+    private static final Set<String> STATES = Set.of("DRAFT", "PENDING_REVIEW", "REJECTED", "APPROVED", "CLOSED");
     private static final Set<String> PROGRESS = Set.of("WAITING", "SHIPPED", "PARTIAL", "COMPLETED");
 
     private final StockPlanMapper mapper;
@@ -211,6 +211,11 @@ class DatabaseStockPlans implements StockPlans {
         StockPlanRules.requireDate(dispatch.shippedOn());
         var rows = StockPlanRules.shipment(claimApproved(access, id, version), dispatch.items());
         long warehouseId = lockDestination(rows.getFirst().item(), access.ship());
+        // 调拨等其他入库也能补占。等到仓锁后再做当前读，避免等待期间缺口缩小却仍按旧余量采购。
+        Integer missing = mapper.lockShortage(id);
+        if (missing != null && rows.getFirst().qty() > missing - rows.getFirst().item().pendingQty()) {
+            throw BizException.stateConflict("订单缺口已变化，请刷新后核对可发数量");
+        }
         long deliveryId = ids.nextId();
         String number = "FH" + deliveryId;
         mapper.insertDelivery(deliveryId, id, access, number, dispatch,
@@ -220,7 +225,7 @@ class DatabaseStockPlans implements StockPlans {
             long lineId = ids.nextId();
             long skuId = Long.parseLong(item.skuId());
             mapper.insertDeliveryItem(lineId, deliveryId, Long.parseLong(item.id()), skuId, row.qty());
-            inventory.purchase(access.actorId(), warehouseId, skuId, number, lineId, 0, row.qty(), item.packQty());
+            inventory.purchase(access.actorId(), warehouseId, skuId, number, lineId, 0, row.qty(), item.packQty(), id);
         }
         return new Dispatched(deliveryId, warehouseId);
     }
@@ -258,7 +263,7 @@ class DatabaseStockPlans implements StockPlans {
             }
             // 拒收也要冲回本批在途数量，只有合格件增加可用库存。任何一步失败均回滚整次验收。
             inventory.purchase(access.actorId(), warehouseId, skuId, number, lineId,
-                    line.qualifiedQty(), -total, item.packQty());
+                    line.qualifiedQty(), -total, item.packQty(), id);
         }
         String status = pending == 0 ? "RECEIVED" : "PARTIAL_RECEIVED";
         changed(mapper.updateDelivery(deliveryId, id, access.actorId(), status));

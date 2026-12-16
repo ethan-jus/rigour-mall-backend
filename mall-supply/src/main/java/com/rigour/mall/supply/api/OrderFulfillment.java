@@ -24,10 +24,9 @@ public interface OrderFulfillment {
     Progress getFulfillmentProgress(String orderNo);
 
     /**
-     * 预留，待双方确认放行后撤销规则再启用。调用方先锁单并确认交易允许整单撤销。
-     * 拟仅撤销已接单且尚未出库的订单，释放预占。禁止用取消操作冲销已发货物。
-     * 同键同参成功重试无副作用，同键异参报 IDEMPOTENCY_KEY_REUSED。
-     * 未启用、未接单或已发生出库报 STATE_CONFLICT，不得静默成功。
+     * 由交易侧先锁单、鉴权、审计并确认允许撤销。在同一事务内整单撤销，未接单或已实发报 STATE_CONFLICT。
+     * 还原原批次并优先补占本仓其他订单，待审加急停止，已批准的保留登记和验收。
+     * 同键同参重放无副作用，同键异参报 IDEMPOTENCY_KEY_REUSED。失败时交易与仓储一起回滚。
      */
     void cancelFulfillment(Cancel command);
 
@@ -40,7 +39,7 @@ public interface OrderFulfillment {
      */
     record Line(String itemKind, long lineId, String skuCode, String defaultWarehouseCode, int quantity) {}
 
-    /** 整单撤销原因必填。该类型仅预留给未来获准的放行后撤销流程。 */
+    /** 整单撤销原因必填，最多 500 字。请求键沿用首次撤销请求。 */
     record Cancel(String orderNo, String requestKey, String reason) {}
 
     /** 仓储进度独立于订单主状态。无任务和整单已撤销时 lines 为空集合。 */

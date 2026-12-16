@@ -37,6 +37,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -128,6 +129,8 @@ class InventoryController {
     @ApiResponse(responseCode = "200", description = "查询成功", useReturnTypeSchema = true)
     @GetMapping("/{id}/inventory")
     @PreAuthorize("hasAuthority('warehouseDetail')")
+    // 库存余额与配送活动必须来自同一快照，否则并发出库会让同一件同时计入预占和实发。
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     InventoryView stock(@RequestAttribute Actor actor, @PathVariable long id) {
         var units = SupplyAccess.units(actor, "warehouseDetail");
         var stock = inventory.snapshot(units, id);

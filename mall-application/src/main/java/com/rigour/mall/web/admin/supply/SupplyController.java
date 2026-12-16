@@ -78,7 +78,8 @@ class SupplyController {
     }
 
     @GetMapping("/carriers")
-    @PreAuthorize("hasAuthority('warehouseDetail.transfer') or (hasAuthority('arrivals.ship') and hasAuthority('stockPlans.purchase'))")
+    @PreAuthorize("hasAuthority('warehouseDetail.transfer') or (hasAuthority('warehouseDetail') and "
+            + "hasAuthority('warehouseDetail.ship')) or (hasAuthority('arrivals.ship') and hasAuthority('stockPlans.purchase'))")
     @Operation(summary = "启用的承运商名称，可手填其他公司")
     List<String> carriers() {
         return warehouses.carriers();
@@ -142,10 +143,12 @@ class SupplyController {
                 .map(o -> new Destination(Long.toString(o.id()), o.name(), o.address())).toList();
     }
 
-    @Operation(summary = "上传单张可选 JPG 或 PNG 凭证，限 1 MiB，未绑定时仅本人 24 小时内可用")
+    @Operation(summary = "上传单张 JPG 或 PNG 凭证，限 1 MiB，未绑定时仅本人 24 小时内可用")
     @PostMapping(value = "/evidence", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyAuthority('warehouseDetail.sign','warehouseDetail.transfer','warehouseDetail.shortage','arrivals.ship')")
+    @PreAuthorize("hasAnyAuthority('warehouseDetail.sign','warehouseDetail.transfer',"
+            + "'warehouseDetail.shortage','arrivals.ship') or !T(com.rigour.mall.usecase.supply.SupplyAccess)"
+            + ".optionalUnits(#actor,'warehouseDetail','warehouseDetail.accept').isEmpty()")
     Map<String, String> upload(@RequestAttribute Actor actor, @RequestParam MultipartFile file) {
         if (file.isEmpty() || file.getSize() > 1024 * 1024) {
             throw BizException.badRequest("请上传 1 MB 以内的图片");
@@ -187,7 +190,9 @@ class SupplyController {
     ResponseEntity<byte[]> photo(@RequestAttribute Actor actor, @PathVariable String key) {
         var delivery = new HashSet<>(SupplyAccess.optionalUnits(actor, "arrivals"));
         delivery.addAll(SupplyAccess.optionalUnits(actor, "stockPlans", "stockPlans.purchase"));
-        var photo = evidence.read(actor.access().id(), key, delivery, SupplyAccess.optionalUnits(actor, "warehouseDetail"));
+        var photo = evidence.read(actor.access().id(), key, delivery,
+                SupplyAccess.optionalUnits(actor, "warehouseDetail"),
+                SupplyAccess.optionalUnits(actor, "warehouseDetail", "warehouseDetail.accept"));
         return ResponseEntity.ok().header("Cache-Control", "no-store")
                 .contentType(MediaType.parseMediaType(photo.mimeType())).body(photo.content());
     }

@@ -16,8 +16,13 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface InventoryMapper {
-    record Movement(long actor, long warehouse, long sku, String type, String no, long item,
-                    int available, int transit, Long lot, String reason) {}
+    record Movement(Long actor, long warehouse, long sku, String type, String no, long item,
+                    int available, int transit, Long lot, String reason, int reserved, Long lineId) {
+        Movement(long actor, long warehouse, long sku, String type, String no, long item,
+                 int available, int transit, Long lot, String reason) {
+            this(actor, warehouse, sku, type, no, item, available, transit, lot, reason, 0, null);
+        }
+    }
     record ReceiptRow(long orderId, long id, String no, Instant receivedAt, String photosJson) {}
     record TransferRow(long id, long warehouse, long version) {}
 
@@ -28,7 +33,9 @@ interface InventoryMapper {
     List<Lot> lots(long warehouse);
     List<Entry> ledger(long warehouse);
     Lot lockLot(long warehouse, long id);
-    int changeLot(long actor, long warehouse, long id, long version, int delta);
+    Integer available(long warehouse, long sku);
+    List<Lot> availableLots(long warehouse, long sku);
+    int changeLot(Long actor, long warehouse, long id, long version, int delta);
     int createLot(Movement m, String unit, int input, int pack);
     int operation(long id, long warehouse, long actor, String key);
     int ensureBalance(long id, Movement m);

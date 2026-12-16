@@ -1,6 +1,7 @@
 package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -47,5 +48,65 @@ class SupplyMigrationTest {
                 SELECT COUNT(*) FROM iam_role_grant g JOIN iam_role r ON r.id = g.role_id
                 WHERE r.code = 'SALES' AND g.permission_id = 2121
                 """, Integer.class)).isZero();
+
+        Flyway.configure().dataSource(source).target("202612161704").load().migrate();
+        jdbc.update("""
+                INSERT INTO supply_stock_plan (id,plan_no,warehouse_id,plan_month,applicant_id)
+                VALUES (9100,'BH-OLD',9001,'2026-12',9003)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_task (id,task_no,order_no,warehouse_id)
+                VALUES (9101,'CK-OLD','DD-OLD',9001)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_shipment (id,shipment_no,task_id,order_no,warehouse_id,shipped_at)
+                VALUES (9102,'PS-OLD',9101,'DD-OLD',9001,UTC_TIMESTAMP(6))
+                """);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id,shipment_id,sku_id,is_gift,shipped_qty)
+                VALUES (9103,9102,8101,1,1)
+                """);
+        var fulfillment = Flyway.configure().dataSource(source).target("202612161707").load();
+        assertThat(fulfillment.migrate().migrationsExecuted).isOne();
+        assertThat(fulfillment.migrate().migrationsExecuted).isZero();
+        assertThat(jdbc.queryForObject("SELECT applicant_id FROM supply_stock_plan WHERE id=9100", Long.class))
+                .isEqualTo(9003L);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM supply_shipment_item
+                WHERE id=9103 AND is_gift=1 AND order_item_id IS NULL AND order_gift_id IS NULL
+                """, Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM supply_fulfillment_line", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM iam_role_grant WHERE permission_id=2117",
+                Integer.class)).isZero();
+
+        verifyCustomerAcceptancePermission(source, jdbc);
+    }
+
+    private void verifyCustomerAcceptancePermission(DriverManagerDataSource source, JdbcTemplate jdbc) {
+        var upgrade = Flyway.configure().dataSource(source).target("202612161708").load();
+        // 模拟已授权出库的仓管角色，保留其原授权，拒绝让悬空授权意外获得客户签收能力。
+        jdbc.update("""
+                INSERT INTO iam_role_grant (role_id, permission_id, data_scope)
+                VALUES (4, 2117, 'UNIT'), (4, 2118, 'ALL')
+                """);
+        assertThatThrownBy(upgrade::migrate).hasStackTraceContaining("1242");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM iam_permission WHERE id = 2118",
+                Integer.class)).isZero();
+
+        // 仅在测试容器清除本例构造的悬空授权，重新验证升级和重复执行。
+        jdbc.update("DELETE FROM iam_role_grant WHERE role_id = 4 AND permission_id = 2118");
+        upgrade.repair();
+        assertThat(upgrade.migrate().migrationsExecuted).isOne();
+        assertThat(upgrade.migrate().migrationsExecuted).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM iam_permission
+                WHERE id = 2118 AND code = 'warehouseDetail.accept' AND parent_id = 1010
+                  AND scope_kind = 'ASSIGNED' AND deleted = 0
+                """, Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM iam_role_grant WHERE permission_id = 2118",
+                Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT data_scope FROM iam_role_grant WHERE role_id = 4 AND permission_id = 2117
+                """, String.class)).isEqualTo("UNIT");
     }
 }
