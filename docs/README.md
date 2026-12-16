@@ -8,7 +8,8 @@
 | 一笔订单或一次备货怎么走 | [业务流程与分批示例](business/02-业务流程.md) · [状态流转](business/03-状态流转.md) · [业务规则](business/04-业务规则.md) |
 | 如何启动、验证和部署 | [后端 README](../README.md) · [开发协作与测试](development/collaboration.md) |
 | 模块怎样协作，员工能操作哪些数据 | [架构图](architecture/商城开发架构.pdf) · [图源](architecture/商城开发架构.drawio) · [后台菜单与权限](architecture/后台菜单与权限.md) |
-| 商品、订单、仓储的接口做到了哪一步 | [在售商品与促销](architecture/在售商品接口实现.md) · [后台订单查询](architecture/后台订单查询.md) · [仓库与备货](architecture/仓库与备货.md) · [行政区划](architecture/行政区划.md) |
+| 商品、订单、仓储的接口做到了哪一步 | [在售商品与促销](architecture/在售商品接口实现.md) · [小程序预结算与下单](architecture/小程序订单预结算与提交.md) · [后台订单查询与操作](architecture/后台订单查询.md) · [仓库与备货](architecture/仓库与备货.md) · [行政区划](architecture/行政区划.md) |
+| 如何核对状态编码、展示名称和启停规则 | [业务字典](development/master-data-dictionaries.md) · [订单状态映射](business/03-状态流转.md#后台订单查询) |
 | 如何设计接口、编写代码和变更库表 | [开发规范总览](development/README.md) · [API 与权限](development/api.md) · [Java 与 MyBatis](development/java.md) · [数据库规范](development/database.md) |
 | 去哪里找表、字段和迁移记录 | [分域设计索引](database/00-overview.md) · [全库 DBML](database/mall-schema-full.dbml) · [Flyway 迁移](../mall-application/src/main/resources/db/migration/) |
 
