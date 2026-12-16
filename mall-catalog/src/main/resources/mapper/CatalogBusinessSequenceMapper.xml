@@ -8,8 +8,8 @@
     </select>
     <update id="updateLastAllocated">
         UPDATE catalog_business_sequence
-        SET `last_value` = #{lastValue}, revision = revision + 1,
-            updated_by = #{actorId}, updated_time = UTC_TIMESTAMP(6)
+        SET `last_value` = #{lastValue}, version = version + 1,
+            updated_by = #{actorId}, updated_at = UTC_TIMESTAMP(6)
         WHERE sequence_code = #{sequenceCode} AND deleted = 0
     </update>
 </mapper>

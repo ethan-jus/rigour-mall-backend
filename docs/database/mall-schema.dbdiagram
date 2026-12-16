@@ -574,13 +574,13 @@
       },
       {
         "firstFieldNames": [
-          "club_id"
+          "club_code"
         ],
         "firstTableName": "customer_club_order_access_grant",
         "firstSchemaName": "public",
         "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "club_code"
         ],
         "secondTableName": "customer_club",
         "secondSchemaName": "public",
@@ -589,13 +589,13 @@
       },
       {
         "firstFieldNames": [
-          "grantee_user_id"
+          "grantee_user_no"
         ],
         "firstTableName": "customer_club_order_access_grant",
         "firstSchemaName": "public",
         "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "user_no"
         ],
         "secondTableName": "identity_user",
         "secondSchemaName": "public",
@@ -634,13 +634,13 @@
       },
       {
         "firstFieldNames": [
-          "order_id"
+          "order_no"
         ],
         "firstTableName": "support_ticket",
         "firstSchemaName": "public",
         "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "order_no"
         ],
         "secondTableName": "trade_order",
         "secondSchemaName": "public",
@@ -784,13 +784,13 @@
       },
       {
         "firstFieldNames": [
-          "parent_id"
+          "parent_code"
         ],
         "firstTableName": "catalog_category",
         "firstSchemaName": "public",
         "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "code"
         ],
         "secondTableName": "catalog_category",
         "secondSchemaName": "public",
@@ -799,13 +799,13 @@
       },
       {
         "firstFieldNames": [
-          "category_id"
+          "category_code"
         ],
         "firstTableName": "catalog_spu",
         "firstSchemaName": "public",
         "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "code"
         ],
         "secondTableName": "catalog_category",
         "secondSchemaName": "public",
@@ -814,13 +814,13 @@
       },
       {
         "firstFieldNames": [
-          "supplier_id"
+          "supplier_code"
         ],
         "firstTableName": "catalog_spu",
         "firstSchemaName": "public",
         "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "supplier_code"
         ],
         "secondTableName": "supply_supplier",
         "secondSchemaName": "public",
@@ -829,13 +829,13 @@
       },
       {
         "firstFieldNames": [
-          "spu_id"
+          "product_code"
         ],
         "firstTableName": "catalog_product_attribute",
         "firstSchemaName": "public",
         "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "code"
         ],
         "secondTableName": "catalog_spu",
         "secondSchemaName": "public",
@@ -844,13 +844,13 @@
       },
       {
         "firstFieldNames": [
-          "spu_id"
+          "product_code"
         ],
         "firstTableName": "catalog_sku",
         "firstSchemaName": "public",
         "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "code"
         ],
         "secondTableName": "catalog_spu",
         "secondSchemaName": "public",
@@ -859,13 +859,13 @@
       },
       {
         "firstFieldNames": [
-          "sku_id"
+          "sku_code"
         ],
         "firstTableName": "catalog_listing",
         "firstSchemaName": "public",
-        "firstRelation": "1",
+        "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "sku_code"
         ],
         "secondTableName": "catalog_sku",
         "secondSchemaName": "public",
@@ -934,13 +934,13 @@
       },
       {
         "firstFieldNames": [
-          "user_id"
+          "user_no"
         ],
         "firstTableName": "trade_order",
         "firstSchemaName": "public",
         "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "user_no"
         ],
         "secondTableName": "identity_user",
         "secondSchemaName": "public",
@@ -949,13 +949,13 @@
       },
       {
         "firstFieldNames": [
-          "club_id"
+          "club_code"
         ],
         "firstTableName": "trade_order",
         "firstSchemaName": "public",
         "firstRelation": "*",
         "secondFieldNames": [
-          "id"
+          "club_code"
         ],
         "secondTableName": "customer_club",
         "secondSchemaName": "public",
@@ -973,6 +973,51 @@
           "id"
         ],
         "secondTableName": "customer_club",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "order_no"
+        ],
+        "firstTableName": "customer_club_order_access_grant",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "order_no"
+        ],
+        "secondTableName": "trade_order",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "sale_product_no"
+        ],
+        "firstTableName": "operations_user_browse_event",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "sale_product_no"
+        ],
+        "secondTableName": "catalog_listing",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "product_code"
+        ],
+        "firstTableName": "catalog_listing",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "code"
+        ],
+        "secondTableName": "catalog_spu",
         "secondSchemaName": "public",
         "secondRelation": "1",
         "checkPoints": []

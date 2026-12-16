@@ -1,0 +1,4 @@
+mall:
+  cos:
+    # 生产环境只能使用部署时注入的两套授权，禁止本地样本键绕过校验。
+    allow-fixture-references: false

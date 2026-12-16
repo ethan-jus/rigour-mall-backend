@@ -106,7 +106,6 @@ public interface StaffPlatform {
             String password,
             Set<String> roles,
             Set<Long> units,
-            Set<Long> enabledWarehouseUnits,
             Long version) {}
 
     record Role(

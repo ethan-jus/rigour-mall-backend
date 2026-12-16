@@ -24,20 +24,25 @@ erDiagram
     }
 
     support_ticket {
-        bigint id PK
-        varchar ticket_no UK
-        bigint user_id
-        bigint club_id
-        bigint order_id
-        varchar category
-        varchar priority
-        varchar subject
-        varchar status
-        bigint assignee_id
-        text resolution_summary
-        datetime resolved_at
-        datetime closed_at
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) ticket_no UK "工单编号"
+        bigint user_id "BIGINT UNSIGNED，提交用户ID(逻辑引用identity_user.id)"
+        bigint club_id "BIGINT UNSIGNED，所属俱乐部ID(逻辑引用customer_club.id)，可空"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no，可空"
+        varchar(40) category "工单分类"
+        varchar(16) priority "优先级(LOW/NORMAL/HIGH/URGENT)"
+        varchar(200) subject "工单标题"
+        varchar(32) status "状态(OPEN/IN_PROGRESS/PENDING_CONFIRM/RESOLVED/CLOSED)"
+        bigint assignee_id "BIGINT UNSIGNED，受理客服员工ID(逻辑引用iam_account.id)，可空"
+        text resolution_summary "处理结果摘要，可空"
+        datetime(6) resolved_at "解决时间(UTC)，可空"
+        datetime(6) closed_at "关闭时间(UTC)，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     support_ticket_message {
@@ -100,7 +105,7 @@ erDiagram
 | `ticket_no` | `VARCHAR(32)` | 是 | `UK (ticket_no)`，工单编号 |
 | `user_id` | `BIGINT UNSIGNED` | 是 | 逻辑引用 `identity_user.id`（提交人） |
 | `club_id` | `BIGINT UNSIGNED` | 否 | 逻辑引用 `customer_club.id`（俱乐部订单咨询时填充） |
-| `order_id` | `BIGINT UNSIGNED` | 否 | 逻辑引用 `trade_order.id`（仅保存经授权核验的订单引用） |
+| `order_no` | `VARCHAR(32)` | 否 | 经授权核验的订单编号，逻辑引用 `trade_order.order_no` |
 | `category` | `VARCHAR(40)` | 是 | 工单分类 |
 | `priority` | `VARCHAR(16)` | 是 | `LOW` / `NORMAL` / `HIGH` / `URGENT` |
 | `subject` | `VARCHAR(200)` | 是 | 工单标题 |
@@ -108,9 +113,14 @@ erDiagram
 | `assignee_id` | `BIGINT UNSIGNED` | 否 | 当前受理客服 ID（逻辑引用 `iam_account.id`） |
 | `resolution_summary` | `TEXT` | 否 | 客服提交的处理结果摘要 |
 | `resolved_at` / `closed_at` | `DATETIME(6)` | 否 | 解决与关闭时间（UTC） |
-| 公共列 | — | 是 | `version`、`created_by`、`updated_by`、`created_at`、`updated_at` |
+| `version` | `BIGINT UNSIGNED` | 是 | 乐观锁版本号 |
+| `created_by` | `BIGINT UNSIGNED` | 否 | 创建人员工ID |
+| `updated_by` | `BIGINT UNSIGNED` | 否 | 最后修改人员工ID |
+| `created_at` | `DATETIME(6)` | 是 | 创建时间(UTC) |
+| `updated_at` | `DATETIME(6)` | 是 | 更新时间(UTC) |
+| `deleted` | `TINYINT(1)` | 是 | 逻辑删除标志，0有效、1已删除 |
 
-- **索引**：`uk_support_ticket_no (ticket_no)`、`idx_support_ticket_user (user_id, status, id)`、`idx_support_ticket_assignee (assignee_id, status, id)`、`idx_support_ticket_status (status, priority, updated_at, id)`。
+- 按 `order_no` 定位订单相关工单，用户和受理人维度的索引仍按各自账号查询。
 
 ### 2.3 `support_ticket_message` & `support_ticket_attachment`（只追加 · 策略 A）
 
@@ -123,3 +133,11 @@ erDiagram
 ### 2.4 `support_setting`（客服接待设置 · 策略 A，单行配置表）
 
 - 保存服务时段、客服电话、微信联系方式、默认欢迎语、快捷 FAQ 上限（默认 `3`）、待确认自动关闭小时数及乐观锁 `version`。
+
+## 业务编号与索引
+
+以下表按 [V202612152000](../../mall-application/src/main/resources/db/migration/V202612152000__use_business_keys_only.sql) 的迁移结果列示。仅对下列各表，图中标注“可空”的字段允许 NULL，其余字段不允许 NULL。箭头表示逻辑关联，括号中的多个字段共同定位同一条记录。
+
+| 表名 | 业务编号关联 | 主键以外的索引 |
+|---|---|---|
+| `support_ticket` | `order_no` → `trade_order.order_no` | 唯一 `uk_support_ticket_ticket_no (ticket_no)`<br>`idx_support_ticket_assignee (assignee_id, status, id)`<br>`idx_support_ticket_order_no (order_no)`<br>`idx_support_ticket_status (status, priority, updated_at, id)`<br>`idx_support_ticket_user (user_id, status, id)` |

@@ -5,8 +5,6 @@ import java.math.BigDecimal;
 /**
  * 从商品库联查得到的 SKU 选品及写入投影。
  *
- * @param skuId SKU 内部主键，用于兼容货架表既有字段。
- * @param spuId 商品主档内部主键，用于兼容货架表既有字段。
  * @param productCode SKU 对应的商品主档业务编码。
  * @param productName SKU 对应的商品主档名称。
  * @param skuCode 商品库规格业务编码，用于货架关联与唯一性判断。
@@ -19,6 +17,6 @@ import java.math.BigDecimal;
  * @param minSaleQty 商品库 SKU 配置的最小起订数量，沿用 SKU 的计量口径。
  */
 public record SkuRow(
-        long skuId, long spuId, String productCode, String productName, String skuCode, String spec,
+        String productCode, String productName, String skuCode, String spec,
         String categoryCode, String categoryName, String baseUnit, BigDecimal baseSalePrice,
         int defaultPackQty, int minSaleQty) {}

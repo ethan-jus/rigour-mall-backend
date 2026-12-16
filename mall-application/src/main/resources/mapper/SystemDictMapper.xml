@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.usecase.dictionary.SystemDictMapper">
+
+    <select id="selectItems" resultType="com.rigour.mall.usecase.dictionary.DictRow">
+        SELECT i.dict_code AS dictCode,
+               i.item_code AS itemCode,
+               i.item_label AS itemLabel,
+               i.sort_order AS sortOrder, (i.enabled AND t.enabled) AS enabled,
+               JSON_VALUE(i.ext_json,'$.days' RETURNING SIGNED) AS days
+        FROM sys_dict_item i
+        JOIN sys_dict_type t ON t.dict_code = i.dict_code AND t.id = i.dict_type_id
+        WHERE t.deleted = 0
+          <if test="!history">AND t.enabled = 1 AND i.enabled = 1</if>
+          AND i.deleted = 0
+          AND i.dict_code IN
+          <foreach collection="codes" item="code" open="(" separator="," close=")">
+              #{code}
+          </foreach>
+        ORDER BY i.dict_code ASC, i.sort_order ASC, i.id ASC
+    </select>
+
+</mapper>

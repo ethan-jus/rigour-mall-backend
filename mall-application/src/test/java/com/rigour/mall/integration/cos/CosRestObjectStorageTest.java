@@ -10,16 +10,135 @@ import static org.mockito.Mockito.when;
 
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.foundation.FileStorage.Bucket;
+import com.rigour.mall.foundation.FileStorage.Owner;
+import com.rigour.mall.foundation.FileStorage.Upload;
+import com.rigour.mall.foundation.FileStorage.Uploader;
 import java.io.ByteArrayInputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.StandardEnvironment;
 
 class CosRestObjectStorageTest {
+    private ApplicationContextRunner profile(String profile) {
+        return new ApplicationContextRunner()
+                .withPropertyValues("spring.config.location=classpath:/application.yml")
+                .withInitializer(context -> {
+                    var env = context.getEnvironment();
+                    env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+                    env.setActiveProfiles(profile);
+                    new ConfigDataApplicationContextInitializer().initialize(context);
+                });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"local,true", "dev,false", "prod,false"})
+    void hasNoImplicitBucketOrUploadPrefix(String profile, boolean fixtures) {
+        profile(profile).run(context -> {
+            var cos = Binder.get(context.getEnvironment()).bind("mall.cos", CosProperties.class).get();
+            assertThat(cos.publicBucket().bucket()).isNullOrEmpty();
+            assertThat(cos.privateBucket().bucket()).isNullOrEmpty();
+            assertThat(cos.publicBucket().keyPrefix()).isNullOrEmpty();
+            assertThat(cos.privateBucket().keyPrefix()).isNullOrEmpty();
+            assertThat(cos.publicFilePrefix()).isNullOrEmpty();
+            assertThat(cos.miniDisplayDomains()).isEmpty();
+            assertThat(cos.allowFixtureReferences()).isEqualTo(fixtures);
+            var storage = new CosRestObjectStorage(cos, context.getEnvironment());
+            assertThatThrownBy(() -> storage.newPublicImageKey("jpg")).isInstanceOf(BizException.class);
+            assertThatThrownBy(() -> storage.signPrivateGet("dev/files/a.pdf")).isInstanceOf(BizException.class);
+        });
+    }
+
+    private ApplicationContextRunner configured(String profile, String prefix) {
+        return profile(profile).withPropertyValues(
+                "MALL_COS_PUBLIC_ENABLED=true", "MALL_COS_PRIVATE_ENABLED=true",
+                "MALL_COS_PUBLIC_BUCKET=images-1234567890", "MALL_COS_PRIVATE_BUCKET=docs-1234567890",
+                "MALL_COS_PUBLIC_REGION=ap-shanghai", "MALL_COS_PRIVATE_REGION=ap-guangzhou",
+                "MALL_COS_PUBLIC_SECRET_ID=mock-public", "MALL_COS_PUBLIC_SECRET_KEY=mock-key",
+                "MALL_COS_PRIVATE_SECRET_ID=mock-private", "MALL_COS_PRIVATE_SECRET_KEY=mock-key",
+                "MALL_COS_PUBLIC_KEY_PREFIX=" + prefix + "/store/pictures",
+                "MALL_COS_PUBLIC_DELIVERY_BASE_URL=https://pictures.example.test",
+                "MALL_COS_PUBLIC_FILE_DOMAINS=help,banner", "MALL_COS_PUBLIC_FILE_PREFIX=" + prefix + "/mini",
+                "MALL_COS_PRIVATE_KEY_PREFIX=" + prefix + "/records");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"dev", "prod"})
+    void usesOnlyInjectedBucketsAndPrefixesAndBeijingDay(String profile) {
+        configured(profile, profile).run(context -> {
+            var cos = Binder.get(context.getEnvironment()).bind("mall.cos", CosProperties.class).get();
+            var deployed = new CosRestObjectStorage(cos, context.getEnvironment());
+            var clock = Clock.fixed(Instant.parse("2026-12-31T16:00:00Z"), ZoneOffset.UTC);
+            var storage = new CosRestObjectStorage(cos, mock(HttpClient.class), clock);
+            String picture = storage.newPublicImageKey("png");
+            assertThat(picture).startsWith(profile + "/store/pictures/2027/01/01/").endsWith(".png");
+            assertThat(deployed.publicImageUrl(picture)).contains("https://pictures.example.test/" + picture);
+            var owner = new Owner("order", 12);
+            String order = storage.newFileKey(new Upload(Bucket.PRIVATE, owner, Uploader.STAFF, 3,
+                    "签署文件.PDF", "application/pdf", 5));
+            assertThat(order).startsWith(profile + "/records/order/2027/01/01/").endsWith(".pdf");
+            assertThat(deployed.signPrivateGet(order)).startsWith(
+                    "https://docs-1234567890.cos.ap-guangzhou.myqcloud.com/" + order + "?");
+            assertThat(deployed.fileBucket(owner, order)).isEqualTo(Bucket.PRIVATE);
+            assertThat(deployed.fileBucket(owner, order.replace("2027/01/01/", ""))).isEqualTo(Bucket.PRIVATE);
+            assertThatThrownBy(() -> deployed.fileBucket(new Owner("finance", 12), order))
+                    .isInstanceOf(BizException.class);
+            assertThatThrownBy(() -> deployed.newFileKey(new Upload(Bucket.PUBLIC, owner, Uploader.STAFF, 3,
+                    "合同.pdf", "application/pdf", 5))).isInstanceOf(BizException.class);
+            assertThat(storage.newFileKey(new Upload(Bucket.PUBLIC, new Owner("banner", 1), Uploader.STAFF,
+                    3, "首图.png", "image/png", 5))).startsWith(profile + "/mini/banner/2027/01/01/");
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"prod,dev", "dev,prod", "prod,prod-copy"})
+    void refusesOtherEnvironmentOrMissingPrefixes(String profile, String prefix) {
+        for (var runner : java.util.List.of(configured(profile, prefix),
+                configured(profile, profile).withPropertyValues("MALL_COS_PRIVATE_KEY_PREFIX="),
+                configured(profile, profile).withPropertyValues("MALL_COS_PUBLIC_FILE_PREFIX=" + prefix + "/mini"),
+                configured(profile, profile).withPropertyValues("MALL_COS_PRIVATE_KEY_PREFIX=" + prefix + "/files"))) {
+            runner.run(context -> {
+                var cos = Binder.get(context.getEnvironment()).bind("mall.cos", CosProperties.class).get();
+                assertThatThrownBy(() -> new CosRestObjectStorage(cos, context.getEnvironment()))
+                        .isInstanceOf(IllegalStateException.class).hasMessageContaining("前缀");
+            });
+        }
+    }
+
+    @Test
+    void localPreviewNeedsNoCredentialsAndCannotSignOrUpload() {
+        var http = mock(HttpClient.class);
+        var images = new CosBucketProperties(false, "mall-public-1234567890", "ap-beijing",
+                "", "", "", "dev/catalog/listings", "https://media.example.test");
+        var files = new CosBucketProperties(false, "mall-private-1234567890", "ap-beijing",
+                "", "", "", "dev/mall/private", null);
+        var local = new CosRestObjectStorage(new CosProperties(images, files, "dev/public", true, Set.of()), http, Clock.systemUTC());
+        String key = "dev/catalog/listings/example.png";
+        assertThat(local.publicImageUrl(key)).contains("https://media.example.test/" + key);
+        assertThat(local.publicImageUrl("prod/catalog/listings/example.png")).isEmpty();
+        assertThat(local.publicImageUrl("dev/mall/private/example.png")).isEmpty();
+        assertThat(local.publicImageUrl("dev/catalog/listings/../private.png")).isEmpty();
+        assertThatThrownBy(() -> local.newPublicImageKey("png")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> local.putPublicImage(key, "image/png", 1, () -> new ByteArrayInputStream(new byte[1])))
+                .isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> local.signPrivateGet("dev/mall/private/a.pdf")).isInstanceOf(BizException.class);
+        var disabled = new CosRestObjectStorage(new CosProperties(images, files, "dev/public", false, Set.of()), http, Clock.systemUTC());
+        assertThat(disabled.publicImageUrl(key)).isEmpty();
+        verifyNoInteractions(http);
+    }
+
     @Test
     void signsPublicPutAndRecomputesPrivateGetWithoutUsingPublicDeliveryHost() throws Exception {
         var http = mock(HttpClient.class);
@@ -35,7 +154,7 @@ class CosRestObjectStorageTest {
                 "https://media.example.test/public");
         var privateBucket = new CosBucketProperties(true, "mall-private-1234567890", "ap-beijing",
                 "private-test-id", "mock-private-secret", "private+test/session", "mall/private", null);
-        var storage = new CosRestObjectStorage(new CosProperties(publicBucket, privateBucket, false), http, clock);
+        var storage = new CosRestObjectStorage(new CosProperties(publicBucket, privateBucket, "dev/public", false, Set.of()), http, clock);
 
         String key = "catalog/listings/example.png";
         storage.putPublicImage(key, "image/png", 3, () -> new ByteArrayInputStream(new byte[]{1, 2, 3}));
@@ -72,7 +191,7 @@ class CosRestObjectStorageTest {
     void disablesUnconfiguredAndSharedBucketsWithoutIssuingHttpRequests() {
         var http = mock(HttpClient.class);
         var disabled = new CosBucketProperties(false, null, null, null, null, null, null, null);
-        var storage = new CosRestObjectStorage(new CosProperties(disabled, disabled, false), http, Clock.systemUTC());
+        var storage = new CosRestObjectStorage(new CosProperties(disabled, disabled, "dev/public", false, Set.of()), http, Clock.systemUTC());
         assertThatThrownBy(() -> storage.newPublicImageKey("png"))
                 .isInstanceOfSatisfying(BizException.class,
                         exception -> assertThat(exception.errorCode()).isEqualTo(ErrorCode.OBJECT_STORAGE_UNAVAILABLE));
@@ -84,7 +203,7 @@ class CosRestObjectStorageTest {
         var repeated = new CosBucketProperties(true, "mall-test-1234567890", "ap-beijing", "mock-id",
                 "mock-secret", null, "catalog/listings", "https://media.example.test");
         var sameBucket = new CosRestObjectStorage(
-                new CosProperties(repeated, repeated, false), http, Clock.systemUTC());
+                new CosProperties(repeated, repeated, "dev/public", false, Set.of()), http, Clock.systemUTC());
         assertThat(sameBucket.publicImageUrl("catalog/listings/example.png")).isEmpty();
         assertThatThrownBy(() -> sameBucket.signPrivateGet("catalog/listings/example.png"))
                 .isInstanceOfSatisfying(BizException.class,

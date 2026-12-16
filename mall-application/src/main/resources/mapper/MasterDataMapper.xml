@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.web.admin.MasterDataMapper">
+    <select id="stock" resultType="com.rigour.mall.web.admin.MasterDataMapper$Stock">
+        SELECT p.code, s.sku_code, COALESCE(q.qty, 0)
+        FROM catalog_spu p
+        JOIN catalog_sku s ON s.product_code = p.code AND s.deleted = 0
+        LEFT JOIN (
+            SELECT i.sku_id, SUM(i.available_qty) qty
+            FROM supply_warehouse_inventory i
+            JOIN supply_warehouse w ON w.id = i.warehouse_id
+            WHERE i.deleted = 0 AND w.deleted = 0 AND w.status = 'ENABLED' AND w.iam_unit_id IN
+            <foreach collection="units" item="unit" open="(" separator="," close=")">#{unit}</foreach>
+            GROUP BY i.sku_id
+        ) q ON q.sku_id = s.id
+        WHERE p.deleted = 0
+    </select>
+
+    <select id="lockActiveSupplier" resultType="long">
+        SELECT id FROM supply_supplier
+        WHERE id = #{id} AND deleted = 0 AND enabled = 1 AND cooperation_status = 'COOPERATING'
+        FOR SHARE
+    </select>
+
+    <select id="matching" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierOption">
+        SELECT DISTINCT s.id, s.supplier_code, s.name, s.short_name FROM supply_supplier s
+        JOIN catalog_spu p ON p.deleted = 0
+        <choose>
+            <when test="productId != null">AND p.id = #{productId}</when>
+            <otherwise>AND p.name = #{name}</otherwise>
+        </choose>
+        WHERE s.deleted = 0 AND s.enabled = 1 AND s.cooperation_status = 'COOPERATING'
+          AND EXISTS (
+              SELECT 1 FROM supply_supplier_offer o
+              WHERE o.supplier_id = s.id AND o.spu_id = p.id AND o.deleted = 0 AND o.enabled = 1
+                AND (o.sku_id IS NULL OR EXISTS (SELECT 1 FROM catalog_sku k WHERE k.id = o.sku_id
+                     AND k.product_code = p.code AND k.deleted = 0 AND k.status = 'ENABLED'))
+                AND o.quote_unit = p.unit_name
+                AND (o.valid_from IS NULL OR o.valid_from &lt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
+                AND (o.valid_to IS NULL OR o.valid_to &gt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
+          )
+        ORDER BY s.name, s.id
+    </select>
+</mapper>

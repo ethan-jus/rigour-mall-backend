@@ -9,8 +9,8 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 interface OrderClubReadsMapper extends OrderClubReads {
     @Override
-    List<OrderClubIdentity> clubs(@Param("ids") List<Long> ids);
+    List<OrderClubIdentity> clubs(@Param("clubCodes") List<String> clubCodes);
 
     @Override
-    List<Long> matchClubIds(@Param("keyword") String keyword);
+    List<String> matchClubKeys(@Param("keyword") String keyword);
 }

@@ -3,7 +3,7 @@ package com.rigour.mall.web.mini.catalog;
 import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.dto.Category;
 import com.rigour.mall.catalog.api.dto.Product;
-import com.rigour.mall.catalog.api.dto.ProductDetail;
+import com.rigour.mall.catalog.api.dto.MiniProductDetail;
 import com.rigour.mall.catalog.api.dto.ProductSearch;
 import com.rigour.mall.catalog.api.enums.CatalogSort;
 import com.rigour.mall.foundation.BizException;
@@ -55,7 +55,7 @@ class MiniCatalogController {
     @Operation(operationId = "catalogShopGetProduct", summary = "查看商城商品详情",
             description = "按在售商品编号返回公开图文和当前售卖规格。")
     @GetMapping("/products/{saleProductNo}")
-    ProductDetail product(@PathVariable String saleProductNo) {
+    MiniProductDetail product(@PathVariable String saleProductNo) {
         if (saleProductNo.length() > 40) {
             throw BizException.notFound("在售商品不存在或当前不可见");
         }

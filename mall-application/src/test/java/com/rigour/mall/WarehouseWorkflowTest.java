@@ -2,6 +2,7 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -10,6 +11,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
@@ -105,16 +107,16 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         long there = remote.get("id").asLong();
         // 分仓测试数据只关联虚构单号，两个仓的商品相同，不能通过商品号串到另一仓的开票或退货。
         jdbc.update("""
-                INSERT INTO supply_fulfillment_task (id, task_no, order_id, warehouse_id, status)
-                VALUES (93101, 'LOCAL-TASK', 93001, ?, 'PARTIAL_SHIPPED'),
-                       (93102, 'OTHER-TASK', 93002, ?, 'PARTIAL_SHIPPED')
+                INSERT INTO supply_fulfillment_task (id, task_no, order_no, warehouse_id, status)
+                VALUES (93101, 'LOCAL-TASK', 'DD253650447837593001', ?, 'PARTIAL_SHIPPED'),
+                       (93102, 'OTHER-TASK', 'DD253650447837593002', ?, 'PARTIAL_SHIPPED')
                 """, here, there);
         jdbc.update("""
                 INSERT INTO supply_shipment
-                    (id, shipment_no, task_id, order_id, warehouse_id, status, shipped_at)
-                VALUES (93201, 'LOCAL-SENT', 93101, 93001, ?, 'SHIPPED', UTC_TIMESTAMP(6)),
-                       (93202, 'LOCAL-SIGNED', 93101, 93001, ?, 'DELIVERED', UTC_TIMESTAMP(6)),
-                       (93203, 'OTHER-SENT', 93102, 93002, ?, 'DELIVERED', UTC_TIMESTAMP(6))
+                    (id, shipment_no, task_id, order_no, warehouse_id, status, shipped_at)
+                VALUES (93201, 'LOCAL-SENT', 93101, 'DD253650447837593001', ?, 'SHIPPED', UTC_TIMESTAMP(6)),
+                       (93202, 'LOCAL-SIGNED', 93101, 'DD253650447837593001', ?, 'DELIVERED', UTC_TIMESTAMP(6)),
+                       (93203, 'OTHER-SENT', 93102, 'DD253650447837593002', ?, 'DELIVERED', UTC_TIMESTAMP(6))
                 """, here, here, there);
         jdbc.update("""
                 INSERT INTO supply_shipment_item (id, shipment_id, order_item_id, sku_id, shipped_qty)
@@ -122,27 +124,28 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
                        (93303, 93203, 93012, 8101, 3)
                 """);
         jdbc.update("""
-                INSERT INTO finance_invoice_request (id, request_no, user_id, invoice_type, title, total_amount)
-                VALUES (93401, 'LOCAL-INVOICE', 31, 'VAT_NORMAL', '测试票一', 15),
-                       (93402, 'OTHER-INVOICE', 32, 'VAT_NORMAL', '测试票二', 20)
+                INSERT INTO finance_invoice_request (id, request_no, user_no, invoice_type, title, total_amount)
+                VALUES (93401, 'LOCAL-INVOICE', 'MEMBER-31', 'VAT_NORMAL', '测试票一', 15),
+                       (93402, 'OTHER-INVOICE', 'MEMBER-32', 'VAT_NORMAL', '测试票二', 20)
                 """);
         jdbc.update("""
-                INSERT INTO finance_invoice_order (id, request_id, order_id, applied_amount)
-                VALUES (93501, 93401, 93001, 15), (93502, 93402, 93002, 20)
+                INSERT INTO finance_invoice_order (id, request_no, order_no, applied_amount)
+                VALUES (93501, 'LOCAL-INVOICE', 'DD253650447837593001', 15),
+                       (93502, 'OTHER-INVOICE', 'DD253650447837593002', 20)
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request
-                    (id, aftersale_no, order_id, user_id, aftersale_type, reason_code, status)
-                VALUES (93601, 'LOCAL-AFTER', 93001, 31, 'RETURN_REFUND', 'DAMAGED', 'RETURNING'),
-                       (93602, 'LOCAL-RETURN', 93001, 31, 'RETURN_REFUND', 'DAMAGED', 'COMPLETED'),
-                       (93603, 'OTHER-RETURN', 93002, 32, 'RETURN_REFUND', 'DAMAGED', 'COMPLETED')
+                    (id, aftersale_no, order_no, user_no, aftersale_type, reason_code, status)
+                VALUES (93601, 'LOCAL-AFTER', 'DD253650447837593001', 'MEMBER-31', 'RETURN_REFUND', 'DAMAGED', 'RETURNING'),
+                       (93602, 'LOCAL-RETURN', 'DD253650447837593001', 'MEMBER-31', 'RETURN_REFUND', 'DAMAGED', 'COMPLETED'),
+                       (93603, 'OTHER-RETURN', 'DD253650447837593002', 'MEMBER-32', 'RETURN_REFUND', 'DAMAGED', 'COMPLETED')
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request_item
-                    (id, aftersale_id, order_item_id, shipment_id, sku_id, applied_qty, warehouse_received_qty)
-                VALUES (93701, 93601, 93011, 93202, 8101, 1, 0),
-                       (93702, 93602, 93011, 93202, 8101, 2, 2),
-                       (93703, 93603, 93012, 93203, 8101, 1, 1)
+                    (id, aftersale_no, order_item_id, shipment_no, sku_code, applied_qty, warehouse_received_qty)
+                VALUES (93701, 'LOCAL-AFTER', 93011, 'LOCAL-SIGNED', 'CHECK-A', 1, 0),
+                       (93702, 'LOCAL-RETURN', 93011, 'LOCAL-SIGNED', 'CHECK-A', 2, 2),
+                       (93703, 'OTHER-RETURN', 93012, 'OTHER-SENT', 'CHECK-A', 1, 1)
                 """);
         var data = stock(viewer, local);
         var activities = data.get("activities");
@@ -150,13 +153,55 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         for (JsonNode entry : activities) {
             statuses.add(entry.get("status").asString());
         }
-        assertThat(statuses).containsExactlyInAnyOrder("PENDING", "SHIPPED", "SIGNED", "INVOICE", "AFTERSALE", "RETURNED");
+        assertThat(statuses).containsExactlyInAnyOrder("PENDING", "SHIPPED", "UNVERIFIED", "INVOICE", "AFTERSALE", "RETURNED");
         assertThat(activities.toString()).contains("LOCAL-INVOICE", "LOCAL-AFTER", "LOCAL-RETURN")
                 .doesNotContain("OTHER-", "测试票一");
         assertThat(data.get("balances").size()).isZero();
         assertThat(viewer.get(path(remote) + "/inventory").statusCode()).isEqualTo(404);
         assertThat(stock(admin, remote).get("activities").toString()).contains("OTHER-INVOICE", "OTHER-RETURN")
                 .doesNotContain("LOCAL-");
+    }
+
+    @Test
+    void deliverySignalsNeverProveTheQuantityAcceptedByTheCustomer() throws Exception {
+        var admin = admin();
+        var local = warehouse(admin, "客户配送核实仓");
+        long id = local.get("id").asLong();
+        jdbc.update("""
+                INSERT INTO supply_shipment (id, shipment_no, task_id, order_no, warehouse_id, status, shipped_at, deleted)
+                VALUES (93801, 'DELIVERY-ACCEPTED', 93800, 'DD253650447837593003', ?, 'ACCEPTED', UTC_TIMESTAMP(6), 0),
+                       (93802, 'TRACKING-SIGNED', 93800, 'DD253650447837593003', ?, 'SHIPPED', UTC_TIMESTAMP(6), 0),
+                       (93803, 'DELIVERY-EXCEPTION', 93800, 'DD253650447837593003', ?, 'EXCEPTION', UTC_TIMESTAMP(6), 0),
+                       (93804, 'STILL-SHIPPED', 93800, 'DD253650447837593003', ?, 'SHIPPED', UTC_TIMESTAMP(6), 0),
+                       (93805, 'REMOVED-SHIPMENT', 93800, 'DD253650447837593003', ?, 'ACCEPTED', UTC_TIMESTAMP(6), 1)
+                """, id, id, id, id, id);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id, shipment_id, order_item_id, sku_id, shipped_qty, deleted)
+                VALUES (93901, 93801, 93013, 8101, 10, 0), (93902, 93802, 93013, 8101, 2, 0),
+                       (93903, 93803, 93013, 8101, 3, 0), (93904, 93804, 93013, 8101, 4, 0),
+                       (93905, 93805, 93013, 8101, 5, 0), (93906, 93801, 93014, 8102, 6, 1),
+                       (93907, 93804, 93014, 8102, 10, 0), (93908, 93804, 93015, 8102, 8, 0)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_delivery_exception
+                    (id, shipment_id, order_no, order_item_id, exception_type, affected_qty, status, resolution, deleted)
+                VALUES (94101, 93804, 'DD253650447837593003', 93014, 'PARTIAL_REJECT', 2, 'OPEN', NULL, 0),
+                       (94102, 93804, 'DD253650447837593003', 93015, 'SHORT_DELIVERY', 1, 'RESOLVED', 'RESHIP', 0),
+                       (94103, 93804, 'DD253650447837593003', 93013, 'DAMAGED', 1, 'OPEN', NULL, 1)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_shipment_tracking (id, shipment_id, signed_at, synced_at, deleted)
+                VALUES (94001, 93802, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 0),
+                       (94002, 93804, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 1)
+                """);
+        var rows = new ArrayList<String>();
+        for (var activity : stock(admin, local).get("activities")) {
+            rows.add(activity.get("no").asString() + "/" + activity.get("status").asString()
+                    + "/" + activity.get("qty").asInt());
+        }
+        assertThat(rows).containsExactlyInAnyOrder("DELIVERY-ACCEPTED/UNVERIFIED/10", "TRACKING-SIGNED/UNVERIFIED/2",
+                "DELIVERY-EXCEPTION/UNVERIFIED/3", "STILL-SHIPPED/SHIPPED/4",
+                "STILL-SHIPPED/UNVERIFIED/10", "STILL-SHIPPED/UNVERIFIED/8");
     }
 
     @Test
@@ -176,6 +221,8 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         var received = stock(reader, target).get("lots").get(0);
         var trace = reader.read(path(target) + "/lots/" + received.get("id").asString() + "/source");
         assertThat(trace.get("transferNo").asString()).isEqualTo(order.get("transferNo").asString());
+        assertThat(trace.get("dispatchedAt").asString()).isEqualTo(order.get("dispatchedAt").asString());
+        assertThat(trace.get("shippedOn").isNull()).isTrue();
         assertThat(trace.get("sourceLotId").asString()).isEqualTo(original.get("id").asString());
         assertThat(trace.get("address").asString()).isEqualTo("河南省洛阳市洛龙区验证路1号");
         String originalPath = "/lots/" + original.get("id").asString() + "/source";
@@ -301,6 +348,19 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void receiptTemplateKeepsSkuCodesAsText() throws Exception {
+        var admin = admin();
+        var target = warehouse(admin, "模板测试仓");
+        var file = admin.download(path(target) + "/receipts/template");
+        assertThat(file.statusCode()).isEqualTo(200);
+        try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(file.body()))) {
+            var sheet = workbook.getSheetAt(0);
+            assertThat(sheet.getColumnStyle(0).getDataFormatString()).isEqualTo("@");
+            assertThat(sheet.getRow(0).getCell(0).getStringCellValue()).isEqualTo("SKU编码");
+        }
+    }
+
+    @Test
     void atomicDispatchAndPartialReceiptsKeepLotAndBalanceInSync() throws Exception {
         var admin = admin();
         var a = warehouse(admin, "转出仓");
@@ -330,24 +390,48 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         String item = order.get("items").get(0).get("id").asString();
         assertThat(admin.get(base + "/export?warehouseId=" + b.get("id").asString()).body())
                 .contains("CHECK-A", "TEST-01");
+        var unrelated = warehouse(admin, "无关导出仓");
+        assertThat(admin.get(base + "/export?warehouseId=" + unrelated.get("id").asString()).statusCode())
+                .isEqualTo(404);
+        assertThat(admin.get(path(b) + "/export").body()).contains("CHECK-A").doesNotContain("TEST-01");
         assertThat(admin.get(path(b) + "/checklist/export").body()).contains("CHECK-A", "核验人签字");
-        assertThat(admin.get(path(a) + "/checklist/export").body()).doesNotContain("CHECK-A");
+        var outbound = admin.get(path(a) + "/checklist/export");
+        assertThat(outbound.statusCode()).isEqualTo(200);
+        assertThat(outbound.body()).contains("核验人签字").doesNotContain("CHECK-A");
         var balance = stock(admin, b).get("balances").get(0);
         assertThat(balance.get("availableQty").asInt()).isZero();
         assertThat(balance.get("inTransitQty").asInt()).isEqualTo(10);
+
+        admin.write("POST", "system/roles", Map.of("code", "CHECK_EXPORT", "name", "本仓核货导出", "enabled", true,
+                "grants", List.of(grant("warehouseDetail", "UNIT"), grant("warehouseDetail.export", "UNIT"))), 201);
+        admin.write("POST", "system/accounts", account("check-export", unit(b), "CHECK_EXPORT"), 201);
+        var exporter = new Browser();
+        exporter.login("check-export", EMPLOYEE_PASSWORD, 200);
+        assertThat(exporter.get(base + "/export?warehouseId=" + a.get("id").asString()).statusCode()).isEqualTo(404);
+        assertThat(exporter.get(path(a) + "/export").statusCode()).isEqualTo(404);
 
         admin.write("POST", "system/roles", Map.of("code", "SIGN_ONLY", "name", "仅签收", "enabled", true,
                 "grants", List.of(grant("warehouseDetail", "UNIT"), grant("warehouseDetail.sign", "UNIT"))), 201);
         admin.write("POST", "system/accounts", account("check-sign", unit(b), "SIGN_ONLY"), 201);
         var receiver = new Browser();
         receiver.login("check-sign", EMPLOYEE_PASSWORD, 200);
+        assertThat(receiver.get(path(b) + "/checklist/export").statusCode()).isEqualTo(403);
         var receipt = Map.of("requestKey", key(), "version", 1, "items", List.of(
                 Map.of("itemId", item, "qualifiedQty", 7, "damagedQty", 1, "reason", "外包装破损")));
         receiver.write("POST", sign, receipt, 201);
         receiver.write("POST", sign, receipt, 409);
-        var partial = stock(admin, b).get("balances").get(0);
+        // 新版本仍有两件在途，即使本次数量足够也不能复用旧请求号。
+        receiver.write("POST", sign, Map.of("requestKey", receipt.get("requestKey"), "version", 2,
+                "items", List.of(Map.of("itemId", item, "qualifiedQty", 1))), 409);
+        var afterRetry = stock(admin, b);
+        assertThat(afterRetry.get("ledger").size()).isEqualTo(2);
+        assertThat(afterRetry.get("lots").size()).isOne();
+        assertThat(afterRetry.at("/transfers/0/receipts").size()).isOne();
+        var partial = afterRetry.get("balances").get(0);
         assertThat(partial.get("availableQty").asInt()).isEqualTo(7);
         assertThat(partial.get("inTransitQty").asInt()).isEqualTo(2);
+        assertThat(exporter.get(path(b) + "/checklist/export").body())
+                .contains("\"10\",\"2\",\"7\",\"1\",\"0\",\"0\"");
         var shortage = Map.of("requestKey", key(), "version", 2, "items", List.of(
                 Map.of("itemId", item, "shortQty", 2, "reason", "已核对短少")));
         receiver.write("POST", sign, shortage, 403);
@@ -361,7 +445,11 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         assertThat(closed.at("/transfers/0/receipts/0/items/0/reason").asString()).isEqualTo("已核对短少");
         assertThat(closed.at("/transfers/0/receipts/1/items/0/reason").asString()).isEqualTo("外包装破损");
         assertThat(closed.get("ledger").size()).isEqualTo(3);
-        assertThat(admin.get(path(b) + "/checklist/export").body()).doesNotContain("CHECK-A");
+        var finished = admin.get(path(b) + "/checklist/export");
+        assertThat(finished.statusCode()).isEqualTo(200);
+        assertThat(finished.body()).contains("核验人签字").doesNotContain("CHECK-A");
+        assertThat(admin.get(base + "/export?warehouseId=" + a.get("id").asString()).body())
+                .contains("CHECK-A", "TEST-01");
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.rigour.mall.supply.api;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 
@@ -12,19 +13,21 @@ public interface Inventory {
     record Balance(String skuId, int availableQty, int reservedQty, int inTransitQty,
                    int safetyStockQty, long version) {}
     record Lot(String id, String skuId, String sourceType, String sourceNo, Instant receivedAt,
-               String inputUnit, int inputQty, int packQty, int originalQty, int remainingQty, long version, String sourceItemId) {}
+               String inputUnit, int inputQty, int packQty, int originalQty, int remainingQty,
+               long version, String sourceItemId) {}
     record Entry(String skuId, String lotId, String bizType, String bizNo, int deltaAvailable,
                  int deltaReserved, int deltaInTransit, int afterAvailable, Integer afterReserved,
                  Integer afterInTransit, Instant occurredAt, String reason, @JsonIgnore Long operatorId) {}
     record Input(long skuId, String inputUnit, int inputQty, int packQty) {}
     record Dispatch(long lotId, long version, int qty) {}
-    record Inspection(@JsonIgnore Long receiptId, String itemId, int qualifiedQty, int damagedQty, int rejectedQty, int shortQty, String reason) {}
+    record Inspection(@JsonIgnore Long receiptId, String itemId, int qualifiedQty, int damagedQty,
+                      int rejectedQty, int shortQty, String reason) {}
     record TransferHeader(String id, String transferNo, String fromWarehouseId, String fromName,
                           String toWarehouseId, String toName, String address, String carrierName,
                           String trackingNo, Instant dispatchedAt, String status, long version,
                           @JsonIgnore String photosJson) {}
-    record Line(@JsonIgnore long orderId, String id, String lotId, String skuId, int shippedQty, Integer packQty, int qualifiedQty,
-                int damagedQty, int rejectedQty, int shortQty) {
+    record Line(@JsonIgnore long orderId, String id, String lotId, String skuId, int shippedQty,
+                Integer packQty, int qualifiedQty, int damagedQty, int rejectedQty, int shortQty) {
         public int pending() {
             return shippedQty - qualifiedQty - damagedQty - rejectedQty - shortQty;
         }
@@ -32,11 +35,15 @@ public interface Inventory {
     record Receipt(String receiptNo, Instant receivedAt, List<String> photoKeys, List<Inspection> items) {}
     record Transfer(@JsonUnwrapped TransferHeader header, List<String> photoKeys,
                     List<Line> items, List<Receipt> receipts) {}
-    record Fulfillment(Long orderId, Long shipmentId, String status, String no, String skuId, Integer qty,
+    record ChecklistRow(String transferNo, String fromName, String toName, String address,
+                        String carrierName, String trackingNo, String lotId, String skuId,
+                        int shippedQty, Integer packQty, int qualifiedQty, int damagedQty,
+                        int rejectedQty, int shortQty, int pending) {}
+    record Fulfillment(String orderNo, String shipmentNo, String status, String no, String skuId, Integer qty,
                        String trackingNo, Instant occurredAt) {}
     record Source(String sourceNo, String sourceType, String planNo, String deliveryNo, String receiptNo,
                   String transferNo, String sourceLotId, String fromName, String toName, String address,
-                  String carrierName, String trackingNo, Instant dispatchedAt, Instant receivedAt,
+                  String carrierName, String trackingNo, Instant dispatchedAt, LocalDate shippedOn, Instant receivedAt,
                   @JsonIgnore Long operatorId, String reason, @JsonIgnore String photoJson) {}
 
     /** 只查本仓已入库批次的来源，越权、停用或批次不存在均返回 404。 */
@@ -51,6 +58,12 @@ public interface Inventory {
 
     /** 仅返回已授权且启用仓库的余额、批次、流水和相关调拨，越权返回 404。 */
     Snapshot snapshot(Set<Long> units, long warehouseId);
+
+    /** 只查授权启用仓的余额，不加载库存历史。 */
+    List<Balance> balances(Set<Long> units, long warehouseId);
+
+    /** 指定单据须关联授权启用仓，否则返回 404。未指定时仅查本仓待收行。 */
+    List<ChecklistRow> checklist(Set<Long> units, long warehouseId, Long transferId);
 
     /** 按真实 SKU 箱规整批入账，重复请求冲突。 */
     String receive(Operator op, long warehouseId, List<Input> items, String reason);

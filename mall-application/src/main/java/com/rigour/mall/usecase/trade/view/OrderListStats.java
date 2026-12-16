@@ -8,11 +8,19 @@ import java.math.BigDecimal;
  *
  * @param orderCount 符合筛选的订单数。
  * @param totalPayableAmount 符合筛选的订单应付合计，人民币元。
- * @param pendingPaymentOrderCount 待支付或待账期授权的订单数。
- * @param paidOrderCount 已支付或已账期授权放行的订单数。
+ * @param pendingPaymentOrderCount 待支付订单数，包含已放行未结清的账期单。
+ * @param paidOrderCount 已支付订单数，账期按全额结清统计。
+ * @param waitingCashOrderCount 待支付现金单数。
+ * @param waitingCreditOrderCount 待支付账期单数。
+ * @param releasedCashOrderCount 已支付现金单数。
+ * @param releasedCreditOrderCount 实际已结清账期单数。
  */
 public record OrderListStats(
         @Schema(description = "符合筛选的订单数。") long orderCount,
         @Schema(description = "符合筛选的订单应付合计，人民币元。") BigDecimal totalPayableAmount,
-        @Schema(description = "待支付或待账期授权的订单数。") long pendingPaymentOrderCount,
-        @Schema(description = "已支付或已账期授权放行的订单数。") long paidOrderCount) {}
+        @Schema(description = "待支付订单数，包含已放行未结清的账期单。") long pendingPaymentOrderCount,
+        @Schema(description = "已支付订单数，账期按全额结清统计。") long paidOrderCount,
+        @Schema(description = "待支付现金单数。") long waitingCashOrderCount,
+        @Schema(description = "待支付账期单数。") long waitingCreditOrderCount,
+        @Schema(description = "已支付现金单数。") long releasedCashOrderCount,
+        @Schema(description = "实际已结清账期单数。") long releasedCreditOrderCount) {}

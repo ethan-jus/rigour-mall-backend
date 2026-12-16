@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.trade.view;
 
+import com.rigour.mall.trade.api.OrderItemStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.util.List;
@@ -45,5 +46,5 @@ public record OrderItemView(
         @Schema(description = "SALE 正常销售或 GIFT 赠品。") String itemKind,
         @Schema(description = "关联售后状态，无法唯一确定时为空。") String afterSaleStatus,
         @Schema(description = "订单销售或赠品行内部 ID，以十进制字符串传输。") String orderItemId,
-        @Schema(description = "按实际签收和售后事实计算的商品状态。") String itemStatus,
+        @Schema(description = "实购商品状态。未放行、已取消或关闭时为空。赠品没有独立签收行，状态为空。", nullable = true) OrderItemStatus itemStatus,
         @Schema(description = "唯一关联售后单或查询焦点的业务单号。") String afterSaleNo) {}

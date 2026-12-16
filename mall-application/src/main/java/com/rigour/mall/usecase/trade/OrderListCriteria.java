@@ -1,7 +1,7 @@
 package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.trade.api.OrderCollectionGroup;
-import com.rigour.mall.trade.api.OrderDisplayStatus;
+import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderSettlementMode;
@@ -21,6 +21,6 @@ import java.time.LocalDate;
  * @param size 每页 1 至 100 条。
  */
 public record OrderListCriteria(
-        String keyword, OrderSettlementMode settlementMode, OrderDisplayStatus displayStatus,
+        String keyword, OrderSettlementMode settlementMode, OrderFulfillmentStatus displayStatus,
         OrderPaymentStatus paymentStatus, LocalDate orderDate, OrderPaymentStage paymentStage,
         OrderCollectionGroup collectionGroup, int page, int size) {}

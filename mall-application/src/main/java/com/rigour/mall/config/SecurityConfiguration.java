@@ -1,6 +1,7 @@
 package com.rigour.mall.config;
 
 import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.identity.api.StaffPlatform;
 import jakarta.servlet.DispatcherType;
 import org.springframework.boot.ApplicationRunner;
@@ -18,6 +19,8 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 
 /**
  * 多端隔离安全配置（符合 docs/development/api.md）：
@@ -94,7 +97,14 @@ public class SecurityConfiguration {
 
     @Bean
     @Order(2)
-    SecurityFilterChain miniSecurityChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain miniSecurityChain(HttpSecurity http, RedisTokenService tokens, CheckoutBuyerReads buyers)
+            throws Exception {
+        var paths = PathPatternRequestMatcher.withDefaults();
+        var publicRequests = new OrRequestMatcher(
+                paths.matcher(HttpMethod.GET, "/api/mini/v1/support/faqs"),
+                paths.matcher(HttpMethod.GET, "/api/mini/v1/catalog/categories"),
+                paths.matcher(HttpMethod.GET, "/api/mini/v1/catalog/products"),
+                paths.matcher(HttpMethod.GET, "/api/mini/v1/catalog/products/{saleProductNo}"));
         return http.securityMatcher("/api/mini/v1/**")
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -102,15 +112,13 @@ public class SecurityConfiguration {
                 .requestCache(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(
-                        auth -> auth.requestMatchers(
-                                        HttpMethod.GET,
-                                        "/api/mini/v1/support/faqs",
-                                        "/api/mini/v1/catalog/categories",
-                                        "/api/mini/v1/catalog/products",
-                                        "/api/mini/v1/catalog/products/{saleProductNo}")
+                        auth -> auth.requestMatchers(publicRequests)
                                 .permitAll()
                                 .anyRequest()
-                                .authenticated())
+                                .hasAuthority(MiniBearerTokenFilter.MEMBER_AUTHORITY))
+                .addFilterBefore(
+                        new MiniBearerTokenFilter(tokens, buyers, publicRequests),
+                        UsernamePasswordAuthenticationFilter.class)
                 .exceptionHandling(
                         errors -> errors.authenticationEntryPoint(
                                 (req, res, ex) -> AdminBearerTokenFilter.writeProblem(

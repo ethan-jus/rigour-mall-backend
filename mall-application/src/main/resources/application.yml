@@ -21,6 +21,8 @@ spring:
     enabled: ${MALL_RUN_MIGRATIONS:false}
 mall:
   cos:
+    mini-display-domains: ${MALL_COS_PUBLIC_FILE_DOMAINS:}
+    public-file-prefix: ${MALL_COS_PUBLIC_FILE_PREFIX:}
     allow-fixture-references: ${MALL_COS_ALLOW_FIXTURE_REFERENCES:false}
     public-bucket:
       enabled: ${MALL_COS_PUBLIC_ENABLED:false}
@@ -29,8 +31,8 @@ mall:
       secret-id: ${MALL_COS_PUBLIC_SECRET_ID:}
       secret-key: ${MALL_COS_PUBLIC_SECRET_KEY:}
       session-token: ${MALL_COS_PUBLIC_SESSION_TOKEN:}
-      key-prefix: ${MALL_COS_PUBLIC_KEY_PREFIX:catalog/listings}
-      delivery-base-url: ${MALL_COS_PUBLIC_DELIVERY_BASE_URL:}
+      key-prefix: ${MALL_COS_PUBLIC_KEY_PREFIX:}
+      delivery-base-url: ${MALL_COS_PUBLIC_DELIVERY_BASE_URL:https://${mall.cos.public-bucket.bucket}.cos.${mall.cos.public-bucket.region}.myqcloud.com}
     private-bucket:
       enabled: ${MALL_COS_PRIVATE_ENABLED:false}
       bucket: ${MALL_COS_PRIVATE_BUCKET:}
@@ -38,7 +40,7 @@ mall:
       secret-id: ${MALL_COS_PRIVATE_SECRET_ID:}
       secret-key: ${MALL_COS_PRIVATE_SECRET_KEY:}
       session-token: ${MALL_COS_PRIVATE_SESSION_TOKEN:}
-      key-prefix: ${MALL_COS_PRIVATE_KEY_PREFIX:mall/private}
+      key-prefix: ${MALL_COS_PRIVATE_KEY_PREFIX:}
   id:
     node-id: ${MALL_ID_NODE_ID:-1}
   auth:

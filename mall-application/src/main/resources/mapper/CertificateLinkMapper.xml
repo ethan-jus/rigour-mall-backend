@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.usecase.media.CertificateLinkMapper">
+    <select id="attached" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM supply_supplier_certificate c
+                      JOIN supply_supplier s ON c.supplier_id = s.id AND s.deleted = 0
+                      WHERE c.file_key = #{fileKey} AND c.deleted = 0)
+    </select>
+    <select id="clubLicense" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM customer_club_attachment a
+                      JOIN customer_club c ON c.id = a.club_id AND c.deleted = 0
+                      WHERE a.category = 'LICENSE' AND a.file_key = #{key} AND a.deleted = 0
+                      <if test="clubId != null">AND a.club_id = #{clubId}</if>)
+    </select>
+</mapper>

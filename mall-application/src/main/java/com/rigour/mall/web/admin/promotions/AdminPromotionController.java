@@ -48,7 +48,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "后台在售商品买赠管理")
 @RestController
 @RequestMapping("/api/admin/v1/promotions")
-@PreAuthorize("hasAuthority('onSale')")
+@PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.promotions')")
 public class AdminPromotionController {
     private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
     private static final Pattern LOG_CODE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");

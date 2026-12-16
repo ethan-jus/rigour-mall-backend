@@ -11,12 +11,13 @@ import java.util.List;
  * @param orderNo 订单业务编号。
  * @param createdAt 下单时间，UTC。
  * @param sourceName 有可验证来源时的订单渠道名称。
- * @param orderTypeName 订单业务类型描述。
- * @param displayStatus 当前订单展示状态。
+ * @param orderType 下单主体类型，PERSONAL 个人、CLUB 俱乐部。
+ * @param orderTypeName 订单业务类型的兼容中文名称。
+ * @param displayStatus 订单履约四态的兼容字段，与 orderStatus 一致。
  * @param settlementMode CASH 现金或 CREDIT 账期结算。
  * @param allowedActions 当前可执行的操作。
  * @param version 订单当前并发版本。
- * @param orderStatus 订单履约四态，待付款、待授权、取消和关闭时为空。
+ * @param orderStatus 订单履约四态，未放行、取消和关闭时为空。
  * @param closedAt 取消或关闭时间，UTC。
  * @param paymentStatus 实际还款或现金支付状态。
  * @param paymentStage 现金结算或账期授权放行的订单分组。
@@ -26,13 +27,17 @@ public record OrderOverview(
                 example = "DD126160017817604097") String orderNo,
         @Schema(description = "下单时间，UTC。") Instant createdAt,
         @Schema(description = "有可验证来源时的订单渠道名称。") String sourceName,
-        @Schema(description = "订单业务类型描述。") String orderTypeName,
-        @Schema(description = "当前订单展示状态。") String displayStatus,
+        @Schema(description = "下单主体类型，PERSONAL 个人、CLUB 俱乐部。",
+                allowableValues = {"PERSONAL", "CLUB"}) String orderType,
+        @Schema(description = "订单业务类型的兼容中文名称。") String orderTypeName,
+        @Schema(description = "订单履约四态的兼容字段，与 orderStatus 一致。", nullable = true,
+                implementation = OrderFulfillmentStatus.class) String displayStatus,
         @Schema(description = "CASH 现金或 CREDIT 账期结算。") String settlementMode,
         @Schema(description = "当前可执行的操作。") List<String> allowedActions,
         @Schema(description = "订单当前并发版本。") long version,
-        @Schema(description = "订单履约四态，待付款、待授权、取消和关闭时为空。", nullable = true)
+        @Schema(description = "订单履约四态，未放行、取消和关闭时为空。", nullable = true)
         OrderFulfillmentStatus orderStatus,
         @Schema(description = "取消或关闭时间，UTC。") Instant closedAt,
-        @Schema(description = "实际还款或现金支付状态。") String paymentStatus,
+        @Schema(description = "支付字典状态，账期签约不等于结清。",
+                implementation = com.rigour.mall.trade.api.OrderPaymentStatus.class) String paymentStatus,
         @Schema(description = "现金结算或账期授权放行的订单分组。") String paymentStage) {}

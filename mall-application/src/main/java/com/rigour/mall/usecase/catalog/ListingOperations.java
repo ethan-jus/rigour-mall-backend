@@ -28,13 +28,9 @@ public class ListingOperations {
                 .collect(Collectors.toMap(ListingSkuSupplier::skuCode, ListingSkuSupplier::supplierName));
     }
 
-    public Long resolveSupplierId(String supplierCode) {
-        if (supplierCode == null || supplierCode.isBlank()) {
-            return null;
-        }
-        Long id = mapper.supplierId(supplierCode.strip());
-        // 未识别的筛选编码应返回空页。统一 ID 生成器只发放正整数。
-        return id != null ? id : 0L;
+    /** 未传供应商时不筛选。已删除或无法识别的编号不得命中遗留商品。 */
+    public boolean supplierMissing(String supplierCode) {
+        return supplierCode != null && !supplierCode.isBlank() && !mapper.supplierExists(supplierCode.strip());
     }
 
     public Map<String, ListingOperationalData> metrics(List<Listing> listings) {

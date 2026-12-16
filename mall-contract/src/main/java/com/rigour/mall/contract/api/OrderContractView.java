@@ -1,0 +1,35 @@
+package com.rigour.mall.contract.api;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+
+/**
+ * 销售订单与签约时引用的合同版本，不随模板变更切换。
+ *
+ * @param orderNo 销售订单号。
+ * @param contractNo 合同业务编号。
+ * @param templateCode 成交时的模板编码。
+ * @param versionNo 合同引用的模板版本。
+ * @param title 合同标题。
+ * @param content 该版本的原始模板正文，并非签署文件。
+ * @param status 合同履行状态。
+ * @param creditDays 成交时锁定的账期自然日数。
+ * @param dueDate 北京时间口径的到期日期。
+ * @param amount 签约金额，人民币元。
+ * @param signedPdfKey 私桶已签合同的对象键，仅供授权后的应用服务签名。
+ * @param signedAt 签署时间，未签署时为空。
+ */
+public record OrderContractView(
+        String orderNo,
+        String contractNo,
+        String templateCode,
+        int versionNo,
+        String title,
+        String content,
+        String status,
+        int creditDays,
+        LocalDate dueDate,
+        BigDecimal amount,
+        Instant signedAt,
+        String signedPdfKey) {}

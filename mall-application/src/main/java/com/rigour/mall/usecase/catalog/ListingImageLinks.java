@@ -4,12 +4,13 @@ import com.rigour.mall.catalog.api.dto.Image;
 import com.rigour.mall.catalog.api.dto.Listing;
 import com.rigour.mall.catalog.api.dto.ListingPage;
 import com.rigour.mall.catalog.api.dto.Product;
-import com.rigour.mall.catalog.api.dto.ProductDetail;
+import com.rigour.mall.catalog.api.dto.MiniProductDetail;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.integration.cos.CosObjectStorage;
+import java.util.Objects;
 import org.springframework.stereotype.Service;
 
-/** 在应用层补齐公开图片链接，业务库继续以对象键为唯一引用。 */
+/** 读取时按当前域名及公桶前缀重新解析对象键，避免返回历史域名或不可信链接。 */
 @Service
 public final class ListingImageLinks {
     private final CosObjectStorage storage;
@@ -44,17 +45,23 @@ public final class ListingImageLinks {
                 result.page(), result.size());
     }
 
-    public ProductDetail attach(ProductDetail product) {
-        return new ProductDetail(
+    public MiniProductDetail attach(MiniProductDetail product) {
+        return new MiniProductDetail(
                 product.saleProductNo(), product.productCode(), product.name(), product.categoryCode(),
                 product.categoryName(), product.priceFrom(), product.description(),
-                product.images().stream().map(this::attach).toList(), product.offers(), product.buyable());
+                product.images().stream().map(this::publicImage).filter(Objects::nonNull).toList(), product.offers(), product.buyable());
     }
 
     private Product attach(Product product) {
         return new Product(product.saleProductNo(), product.productCode(), product.name(),
-                product.categoryCode(), product.categoryName(), product.priceFrom(), attach(product.coverImage()),
+                product.categoryCode(), product.categoryName(), product.priceFrom(), publicImage(product.coverImage()),
                 product.buyable(), product.defaultOffer());
+    }
+
+    // 历史图片不符合当前公桶目录时，商城端连同对象键一起隐藏，后台仍可定位并替换旧图。
+    private Image publicImage(Image image) {
+        Image resolved = attach(image);
+        return resolved == null || resolved.url() == null ? null : resolved;
     }
 
     private Image attach(Image image) {

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.catalog.internal.CheckoutCatalogMapper">
+    <!-- 共用公开目录可售条件，货架展示箱规、售卖换算和 SKU 起订量口径分别读取。 -->
+    <select id="offers" resultType="com.rigour.mall.catalog.api.checkout.CheckoutOffer">
+        SELECT l.id AS listing_id, l.sale_product_no AS offer_id, p.id AS product_id, p.code AS product_code,
+               s.id AS sku_id, s.sku_code, p.name AS product_name, s.spec_summary AS sku_spec,
+               c.code AS category_code, c.name AS category_name, p.unit_name AS base_unit, l.sale_unit_mode,
+               CASE WHEN l.sale_unit_mode = 'CASE' THEN l.box_qty ELSE 1 END AS pack_qty,
+               CASE WHEN l.sale_unit_mode = 'CASE' THEN l.box_qty
+                    ELSE COALESCE(l.case_pack_qty, GREATEST(s.pieces_per_box, 1)) END AS case_pack_qty,
+               UPPER(s.sale_uom) AS sku_sale_uom, s.pieces_per_box AS sku_pack_qty, s.min_sale_qty,
+               s.base_price AS base_unit_price,
+               CONCAT_WS('.', l.version, s.version, p.version, c.version) AS catalog_version,
+               (SELECT image.file_ref->>'$.file_key'
+                FROM catalog_listing_image image
+                WHERE image.sale_product_no = l.sale_product_no AND image.deleted = 0
+                ORDER BY image.sort_order, image.id LIMIT 1) AS cover_file_key
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.listingTables"/>
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
+        WHERE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.publicListing"/>
+          AND s.sale_uom IN ('PIECE', 'BOX')
+          AND s.pieces_per_box &gt; 0 AND s.min_sale_qty &gt; 0 AND s.base_price &gt;= 0
+          AND l.sale_product_no IN
+        <foreach collection="offerIds" item="offerId" open="(" separator="," close=")">#{offerId}</foreach>
+        ORDER BY l.id
+        <if test="lock">FOR SHARE OF l, s, p, c, cp, cg</if>
+    </select>
+
+    <!-- 先取得规则，再批量取其规格，和管理端先操作规则主体、再更新明细的顺序一致。 -->
+    <select id="giftHeads" resultType="com.rigour.mall.catalog.internal.model.CheckoutGiftRuleHead">
+        SELECT r.id AS rule_id, r.rule_no, r.rule_name, r.rule_type, r.min_order_amount, r.version AS version
+        FROM catalog_promo_gift_rule r
+        WHERE r.channel_code = 'MINI_PROGRAM' AND r.deleted = 0 AND r.enabled = 1
+          AND r.rule_status = 'ACTIVE' AND r.activated_time &lt;= #{nowUtc}
+          AND (r.valid_from IS NULL OR r.valid_from &lt;= #{nowUtc})
+          AND (r.valid_to IS NULL OR r.valid_to &gt; #{nowUtc})
+          AND (r.rule_type = 'DEFAULT_GIFT'
+              <if test="!skuCodes.isEmpty()">
+                  OR (r.rule_type = 'PRODUCT_GIFT' AND EXISTS (
+                      SELECT 1 FROM catalog_promo_gift_rule_item trigger_item
+                      WHERE trigger_item.rule_no = r.rule_no AND trigger_item.item_role = 'CONDITION'
+                        AND trigger_item.deleted = 0 AND trigger_item.sku_code IN
+                      <foreach collection="skuCodes" item="skuCode" open="(" separator="," close=")">#{skuCode}</foreach>
+                  ))
+              </if>
+          )
+        ORDER BY r.id
+        <if test="lock">FOR SHARE OF r</if>
+    </select>
+
+    <!-- 赠品从有效 SKU 主档取数，不要求为赠品单独创建对客货架。 -->
+    <select id="giftItems" resultType="com.rigour.mall.catalog.internal.model.CheckoutGiftItemRow">
+        SELECT i.rule_no, i.item_role, s.id AS sku_id, s.sku_code, p.id AS product_id, p.code AS product_code,
+               p.name AS product_name, s.spec_summary AS sku_spec, p.unit_name AS base_unit, i.quantity,
+               i.unit_mode, i.pack_qty, s.version AS sku_version
+        FROM catalog_promo_gift_rule_item i
+        JOIN catalog_sku s ON s.sku_code = i.sku_code
+        JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
+        WHERE i.deleted = 0
+          AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.visibleCatalogSku"/>
+          AND i.rule_no IN
+        <foreach collection="ruleNos" item="ruleNo" open="(" separator="," close=")">#{ruleNo}</foreach>
+        ORDER BY i.rule_no, i.item_role, i.id
+        <if test="lock">FOR SHARE OF i, s, p, c, cp, cg</if>
+    </select>
+
+    <!-- 显式空地区列表为全国；地区限制取收货地址省码，未知时仅命中全国。 -->
+    <select id="cashDiscountRules" resultType="com.rigour.mall.catalog.api.checkout.CheckoutCashDiscountRule">
+        SELECT r.id AS rule_id, r.rule_code, r.name AS rule_name, r.min_order_amount, r.discount_rate, r.version
+        FROM catalog_cash_discount_rule r
+        WHERE r.enabled = 1 AND r.deleted = 0 AND r.valid_from &lt;= #{nowUtc}
+          AND (r.valid_to IS NULL OR r.valid_to &gt; #{nowUtc})
+          AND r.min_order_amount &gt;= 0 AND r.discount_rate &gt; 0 AND r.discount_rate &lt;= 1
+          AND (r.province_codes_json IS NULL OR (
+              JSON_TYPE(r.province_codes_json) = 'ARRAY' AND (
+                  JSON_LENGTH(r.province_codes_json) = 0
+                  <if test="provinceCode != null">
+                      OR JSON_CONTAINS(r.province_codes_json, JSON_QUOTE(#{provinceCode})) = 1
+                  </if>
+              )
+          ))
+          AND (r.city_codes_json IS NULL OR (
+              JSON_TYPE(r.city_codes_json) = 'ARRAY' AND (
+                  JSON_LENGTH(r.city_codes_json) = 0
+                  <if test="cityCode != null">
+                      OR JSON_CONTAINS(r.city_codes_json, JSON_QUOTE(#{cityCode})) = 1
+                  </if>
+              )
+          ))
+        ORDER BY r.id
+        <if test="lock">FOR SHARE OF r</if>
+    </select>
+</mapper>

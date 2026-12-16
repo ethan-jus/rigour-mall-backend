@@ -14,8 +14,6 @@ import java.time.LocalDateTime;
  * @param id 货架内部主键，由应用生成的雪花 ID。
  * @param saleProductNo 稳定的货架业务编号，供图集关联与 HTTP 定位。
  * @param channelCode 该货架归属的销售渠道编码，当前接入微信小程序渠道。
- * @param skuId 兼容现有表结构的 SKU 主键，由已校验的 SKU 编码解析。
- * @param spuId 兼容现有表结构的商品主档主键，由已校验的商品编码解析。
  * @param productCode 货架关联的商品主档编码，对应 catalog_spu.code。
  * @param skuCode 货架关联的规格编码，对应 catalog_sku.sku_code，在同渠道有效货架中唯一。
  * @param displayTitle 新建时从商品主档读取的标题兼容值。
@@ -35,8 +33,6 @@ public record ListingInsert(
         @TableId(type = IdType.INPUT) Long id,
         String saleProductNo,
         String channelCode,
-        long skuId,
-        long spuId,
         String productCode,
         String skuCode,
         String displayTitle,

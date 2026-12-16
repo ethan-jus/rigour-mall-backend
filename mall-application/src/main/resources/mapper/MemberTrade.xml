@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="memberTrade">
+    <!-- 用户、俱乐部的列表与钻取共用条件。订单别名 o，应收别名 fr。 -->
+    <sql id="valid">o.deleted = 0 AND o.status NOT IN ('CANCELLED','CLOSED')</sql>
+    <sql id="credit"><include refid="memberTrade.valid"/> AND o.pay_mode = 'CREDIT'</sql>
+    <sql id="paid">
+        <include refid="memberTrade.valid"/> AND (
+          (o.pay_mode = 'CASH' AND (o.paid_at IS NOT NULL
+             OR o.status IN ('TO_SHIP','PARTIAL_SHIPPED','SHIPPED','COMPLETED')
+             OR EXISTS (SELECT 1 FROM finance_payment_txn p WHERE p.order_no = o.order_no
+                AND p.biz_type = 'SALES_ORDER' AND p.status = 'SUCCEEDED' AND p.currency = 'CNY' AND p.deleted = 0)))
+          OR (o.pay_mode = 'CREDIT' AND EXISTS (SELECT 1 FROM finance_receivable r WHERE r.order_no = o.order_no
+                AND r.status = 'PAID' AND r.deleted = 0 AND r.received_amount &gt;= r.receivable_amount - r.adjusted_amount))
+        )
+    </sql>
+    <sql id="agreement">
+        a.order_no = o.order_no AND a.deleted = 0 AND a.status != 'VOID'
+    </sql>
+    <sql id="contracts">
+        (SELECT COUNT(*) FROM trade_order o JOIN contract_order_agreement a ON <include refid="memberTrade.agreement"/>
+          WHERE <include refid="memberTrade.credit"/> AND ${subject})
+    </sql>
+    <sql id="balance">
+        COALESCE((SELECT SUM(GREATEST(fr.receivable_amount - fr.adjusted_amount - fr.received_amount, 0))
+          FROM finance_receivable fr JOIN trade_order o ON o.order_no = fr.order_no
+          WHERE fr.deleted = 0 AND fr.status IN ('OPEN','PARTIAL_PAID') AND <include refid="memberTrade.credit"/>
+          AND ${subject}), 0.00)
+    </sql>
+    <sql id="orders">
+        SELECT o.order_no AS orderNo,
+               COALESCE((SELECT GROUP_CONCAT(CONCAT(oi.spu_name_snapshot, ' × ', oi.ordered_qty) ORDER BY oi.id SEPARATOR '；')
+                         FROM trade_order_item oi WHERE oi.order_no = o.order_no AND oi.deleted = 0), '—') AS goodsSummary,
+               o.payable_amount AS payableAmount, o.pay_mode AS payMode, o.status,
+               o.completed_at AS completedAt, o.created_at AS createdAt,
+               CASE WHEN <include refid="memberTrade.paid"/> THEN 1 ELSE 0 END AS paid,
+               (SELECT MAX(a.accepted_at) FROM trade_delivery_acceptance a
+                WHERE a.order_no = o.order_no AND a.deleted = 0) AS lastAcceptedAt,
+               (SELECT MIN(i.accepted_qty &gt;= i.ordered_qty) FROM trade_order_item i
+                WHERE i.order_no = o.order_no AND i.deleted = 0) AS fullyAccepted,
+               o.pay_mode = 'CREDIT' AND EXISTS (SELECT 1 FROM contract_order_agreement a
+                   WHERE <include refid="memberTrade.agreement"/>) AS hasContract
+        FROM trade_order o
+        WHERE ${subject} AND
+        <choose>
+            <when test="creditOnly"><include refid="memberTrade.credit"/></when>
+            <otherwise><include refid="memberTrade.paid"/></otherwise>
+        </choose>
+        ORDER BY o.created_at DESC, o.id DESC
+        LIMIT 50 OFFSET #{offset}
+    </sql>
+</mapper>

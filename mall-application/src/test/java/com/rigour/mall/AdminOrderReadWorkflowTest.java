@@ -88,10 +88,19 @@ class AdminOrderReadWorkflowTest {
         var newOrder = body(200, get(ORDERS + "?keyword=" + NEW_ORDER_NO, token));
         assertThat(newOrder.get("total").asLong()).isEqualTo(1);
         assertOrderNumber(newOrder.at("/items/0/orderNo"), NEW_ORDER_NO);
+        assertThat(newOrder.at("/items/0/invoiceStatus").asString()).isEqualTo("ISSUED");
         assertThat(first.get("size").asInt()).isEqualTo(1);
         assertThat(first.at("/stats/orderCount").asLong()).isEqualTo(4);
         assertThat(new BigDecimal(first.at("/stats/totalPayableAmount").asString())).isEqualByComparingTo("961.20");
 
+        assertThat(first.at("/stats/pendingPaymentOrderCount").asLong()).isEqualTo(2);
+        assertThat(first.at("/stats/waitingCreditOrderCount").asLong()).isEqualTo(1);
+        assertThat(first.at("/stats/paidOrderCount").asLong()).isEqualTo(2);
+        assertThat(first.at("/stats/releasedCreditOrderCount").asLong()).isEqualTo(1);
+        var waitingOutbound = body(200, get(ORDERS + "?displayStatus=PENDING_OUTBOUND&paymentStatus=UNPAID", token));
+        assertThat(waitingOutbound.get("total").asLong()).isEqualTo(1);
+        assertThat(waitingOutbound.at("/items/0/orderNo").asString()).isEqualTo("QA-ORDER-CREDIT-OPEN");
+        assertThat(get(ORDERS + "?displayStatus=PENDING_PAYMENT", token).statusCode()).isEqualTo(400);
         var personal = body(200, get(ORDERS + "?keyword=" + HISTORICAL_ORDER_NO, token));
         assertOrderNumber(personal.at("/items/0/orderNo"), HISTORICAL_ORDER_NO);
         var historicalOrder = body(200, get(ORDERS + "/" + HISTORICAL_ORDER_NO, token));
@@ -112,12 +121,20 @@ class AdminOrderReadWorkflowTest {
         var paid = body(200, get(ORDERS + "?paymentStatus=PAID", token));
         assertThat(paid.get("total").asLong()).isEqualTo(2);
         assertOrderNumber(paid.at("/items/1/orderNo"), HISTORICAL_ORDER_NO);
-        assertThat(paid.at("/items/1/displayStatus").asString()).isEqualTo("CLOSED");
+        assertThat(paid.at("/items/1/displayStatus").isNull()).isTrue();
         assertThat(paid.at("/items/1/paymentStatus").asString()).isEqualTo("PAID");
 
         var waiting = body(200, get(ORDERS + "/QA-ORDER-WAITING", token));
         assertOrderNumber(waiting.at("/order/orderNo"), "QA-ORDER-WAITING");
-        var paymentNode = assertCurrentNode(waiting, "待付款");
+        assertThat(waiting.at("/order/orderType").asString()).isEqualTo("PERSONAL");
+        assertThat(waiting.at("/order/orderTypeName").asString()).isEqualTo("个人订单");
+        assertThat(waiting.at("/invoice/businessType").isNull()).isTrue();
+        assertThat(waiting.at("/invoice/status").isNull()).isTrue();
+        assertThat(waiting.at("/invoice/blockedReason").asString()).isEqualTo("订单尚未完成");
+        assertThat(waiting.at("/payment/refundStatus").asString()).isEqualTo("NOT_REQUIRED");
+        assertThat(waiting.at("/order/displayStatus").isNull()).isTrue();
+        assertThat(waiting.at("/order/paymentStatus").asString()).isEqualTo("UNPAID");
+        var paymentNode = assertCurrentNode(waiting, "待支付");
         assertThat(paymentNode.get("occurredAt").asString()).isEqualTo("2026-12-14T15:58:00Z");
         assertThat(paymentNode.get("summary").asString()).isEqualTo("再次等待付款");
         assertThat(paymentNode.get("actorName").asString()).isEqualTo("系统");
@@ -132,17 +149,25 @@ class AdminOrderReadWorkflowTest {
         var detail = body(200, response);
         assertOrderNumber(detail.at("/order/orderNo"), NEW_ORDER_NO);
         assertThat(detail.at("/order/settlementMode").asString()).isEqualTo("CREDIT");
+        assertThat(detail.at("/order/orderType").asString()).isEqualTo("CLUB");
+        assertThat(detail.at("/order/orderTypeName").asString()).isEqualTo("俱乐部订单");
         assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("COMPLETED");
         assertThat(detail.at("/buyerAndShipping/receiverPhone").asString()).isEqualTo("138****0000");
         assertThat(detail.at("/items/0/productName").asString()).isEqualTo("成交台球巧粉");
         assertThat(detail.at("/items/0/orderItemId").isString()).isTrue();
+        assertThat(detail.at("/items/0/itemStatus").asString()).isEqualTo("AFTER_SALE_COMPLETED");
         assertThat(detail.at("/items/0/afterSaleNo").asString()).isEqualTo("QA-AS-ONE");
         assertThat(detail.at("/items/0/warehouseNames/0").asString()).isEqualTo("联调发货仓");
         assertThat(detail.at("/logistics/legs/0/shipmentNo").asString()).isEqualTo("QA-SHIP-ONE");
         assertThat(detail.at("/logistics/signStatus").asString()).isEqualTo("SIGNED");
+        assertThat(detail.at("/logistics/legs/0/status").asString()).isEqualTo("ACCEPTED");
+        assertThat(detail.at("/logistics/legs/0/statusName").asString()).isEqualTo("已签收");
         assertThat(detail.at("/payment/paymentStatus").asString()).isEqualTo("PAID");
         assertThat(new BigDecimal(detail.at("/amounts/receivedAmount").asString())).isEqualByComparingTo("400.50");
+        assertThat(detail.at("/invoice/businessType").asString()).isEqualTo("MERCHANT_ORDER");
         assertThat(detail.at("/invoice/status").asString()).isEqualTo("ISSUED");
+        assertThat(detail.at("/invoice/invoiceType").asString()).isEqualTo("VAT_NORMAL");
+        assertThat(detail.at("/invoice/documentType").asString()).isEqualTo("BLUE");
         assertThat(detail.at("/afterSales/0/status").asString()).isEqualTo("RETURNED");
         var completedNode = assertCurrentNode(detail, "已完成");
         assertThat(completedNode.get("occurredAt").asString()).isEqualTo("2026-12-15T04:00:00Z");
@@ -158,6 +183,8 @@ class AdminOrderReadWorkflowTest {
         assertThat(get(ORDERS + "/MISSING", token).statusCode()).isEqualTo(404);
         assertThat(get(ORDERS + "?size=101", token).statusCode()).isEqualTo(400);
         var api = body(200, get("/v3/api-docs", null));
+        assertThat(api.at("/components/schemas/CashOrderRuleRequest/required").toString())
+                .contains("\"discountRateBps\"");
         assertThat(api.get("paths").get(ORDERS).at("/get/responses/200/content/application~1json/schema/$ref").asString())
                 .isEqualTo("#/components/schemas/OrderListPage");
         var detailOperation = api.get("paths").get(ORDERS + "/{orderNo}").get("get");
@@ -170,8 +197,119 @@ class AdminOrderReadWorkflowTest {
         assertOrderNumber(api.at("/components/schemas/OrderListRow/properties/orderNo/example"), NEW_ORDER_NO);
         assertOrderNumber(api.at("/components/schemas/OrderOverview/properties/orderNo/example"), NEW_ORDER_NO);
 
+        assertInvoiceFacts(token);
+
+        // 取消退出履约，已收款事实仍然有效。未收款即取消才计入已取消。
+        jdbc.update("UPDATE trade_order SET status='CANCELLED' WHERE order_no IN (?, 'QA-ORDER-WAITING')", HISTORICAL_ORDER_NO);
+        var canceledPaid = body(200, get(ORDERS + "/" + HISTORICAL_ORDER_NO, token));
+        assertThat(canceledPaid.at("/order/orderStatus").isNull()).isTrue();
+        assertThat(canceledPaid.at("/payment/paymentStatus").asString()).isEqualTo("PAID");
+        var canceledUnpaid = body(200, get(ORDERS + "?paymentStatus=CANCELED", token));
+        assertThat(canceledUnpaid.get("total").asLong()).isEqualTo(1);
+        assertOrderNumber(canceledUnpaid.at("/items/0/orderNo"), "QA-ORDER-WAITING");
+        assertThat(canceledUnpaid.at("/items/0/orderStatus").isNull()).isTrue();
+
+        // 仓配赠品行未绑定实购明细，不能根据已发数量或同主键的退货记录推断状态。
+        jdbc.update("""
+                INSERT INTO trade_order_gift (id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty,delivered_qty)
+                VALUES (36301,?,'QA-RULE','QA-GIFT','随单赠品巧粉袋',1,1)
+                """, NEW_ORDER_NO);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id,shipment_id,order_item_id,sku_id,is_gift,shipped_qty)
+                VALUES (36329,36312,NULL,36005,1,1)
+                """);
+        var withGift = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token));
+        assertThat(withGift.at("/items/0/itemStatus").asString()).isEqualTo("AFTER_SALE_COMPLETED");
+        assertThat(withGift.at("/items/1/itemKind").asString()).isEqualTo("GIFT");
+        assertThat(withGift.at("/items/1/itemStatus").isNull()).isTrue();
+
+        // 同一秒建单，首批全部被支付条件排除，下一批仍应命中且不重复计数。
+        jdbc.update("""
+                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
+                        payable_amount,status,created_at)
+                WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 201)
+                SELECT 37000+n, CONCAT('QA-BATCH-', n), 'PERSONAL','CASH','QA-BUYER',28.00,0,28.00,
+                       'PENDING_PAY','2026-12-15 03:00:00' FROM seq
+                """);
+        jdbc.update("""
+                INSERT INTO finance_payment_txn (id,txn_no,order_no,channel,amount,status,paid_at)
+                VALUES (37999,'QA-BATCH-PAY','QA-BATCH-1','WECHAT',28.00,'SUCCEEDED','2026-12-15 03:00:10')
+                """);
+        var finalBatch = body(200, get(ORDERS + "?keyword=QA-BATCH-&paymentStatus=PAID", token));
+        assertThat(finalBatch.get("total").asLong()).isEqualTo(1);
+        assertOrderNumber(finalBatch.at("/items/0/orderNo"), "QA-BATCH-1");
+        var lastPage = body(200, get(ORDERS + "?keyword=QA-BATCH-&page=201&size=1", token));
+        assertThat(lastPage.get("total").asLong()).isEqualTo(201);
+        assertThat(lastPage.at("/stats/pendingPaymentOrderCount").asLong()).isEqualTo(200);
+        assertThat(lastPage.at("/stats/releasedCashOrderCount").asLong()).isEqualTo(1);
+        assertOrderNumber(lastPage.at("/items/0/orderNo"), "QA-BATCH-1");
+
+        // 业务编号不匹配时，不能读取其他用户、俱乐部、收货人或应收单的信息。
+        jdbc.update("UPDATE trade_order SET user_no='UNKNOWN-USER',club_code='UNKNOWN-CLUB' WHERE order_no=?", NEW_ORDER_NO);
+        jdbc.update("UPDATE trade_order_address_snapshot SET order_no='UNKNOWN-ORDER' WHERE order_no=?", NEW_ORDER_NO);
+        jdbc.update("UPDATE finance_receivable SET order_no='UNKNOWN-ORDER' WHERE order_no=?", NEW_ORDER_NO);
+        var unmatched = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token));
+        assertThat(unmatched.at("/buyerAndShipping/buyerName").isNull()).isTrue();
+        assertThat(unmatched.at("/buyerAndShipping/clubName").isNull()).isTrue();
+        assertThat(unmatched.at("/buyerAndShipping/receiverPhone").isNull()).isTrue();
+        assertThat(unmatched.toString()).doesNotContain("QA-REC-PAID");
+
         assertThat(output.getOut()).contains("operation=订单列表", "operation=订单详情", "orderNo=" + NEW_ORDER_NO)
                 .doesNotContain("13800000000", "街道测试门牌", token);
+    }
+
+    private void assertInvoiceFacts(String token) throws Exception {
+        // 新的专票申请不能覆盖原有效普票的票种和申请时间。
+        jdbc.update("""
+                INSERT INTO finance_invoice_request (id,request_no,user_no,club_code,invoice_type,title,total_amount,status,created_at)
+                VALUES (36401,'QA-INV-TWO','QA-BUYER','QA-CLUB','VAT_SPECIAL','联调俱乐部专票',400.50,
+                        'NEED_SUPPLEMENT','2026-12-15 05:15:00')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_order (id,request_no,order_no,applied_amount)
+                VALUES (36402,'QA-INV-TWO',?,400.50)
+                """, NEW_ORDER_NO);
+        var issued = invoiceForOrder(token, "ISSUED");
+        assertThat(issued.get("appliedAt").asString()).isEqualTo("2026-12-15T04:20:00Z");
+        assertThat(issued.get("issuedAt").asString()).isEqualTo("2026-12-15T05:00:00Z");
+        assertThat(issued.get("invoiceType").asString()).isEqualTo("VAT_NORMAL");
+
+        // 已经开具了红票，即便原蓝票状态还未回写，也只能展示剩余待补资料的申请。
+        jdbc.update("""
+                INSERT INTO finance_invoice_document
+                    (id,request_no,invoice_no,doc_type,red_for_invoice_no,amount,status,issued_at)
+                VALUES (36403,'QA-INV-ONE','QA-INVOICENO-RED','RED','QA-INVOICENO-ONE',-400.50,'ISSUED','2026-12-15 05:30:00')
+                """);
+        var pending = invoiceForOrder(token, "PENDING");
+        assertThat(pending.get("invoiceType").asString()).isEqualTo("VAT_SPECIAL");
+        assertThat(pending.get("appliedAt").asString()).isEqualTo("2026-12-15T05:15:00Z");
+        assertThat(pending.get("issuedAt").isNull()).isTrue();
+        assertThat(pending.get("documentType").isNull()).isTrue();
+
+        jdbc.update("UPDATE finance_invoice_document SET status='RED_REVERSED' WHERE invoice_no='QA-INVOICENO-ONE'");
+        jdbc.update("UPDATE finance_invoice_document SET deleted=1 WHERE invoice_no='QA-INVOICENO-RED'");
+        jdbc.update("UPDATE finance_invoice_request SET status='PENDING' WHERE request_no='QA-INV-TWO'");
+        invoiceForOrder(token, "PENDING");
+        for (String status : List.of("REJECTED", "CANCELLED", "ISSUED")) {
+            // 只有申请标成已开票、没有有效蓝票，同样不能推断已开票。
+            jdbc.update("UPDATE finance_invoice_request SET status=? WHERE request_no='QA-INV-TWO'", status);
+            var empty = invoiceForOrder(token, null);
+            assertThat(empty.get("invoiceType").isNull()).isTrue();
+            assertThat(empty.get("appliedAt").isNull()).isTrue();
+            assertThat(empty.get("issuedAt").isNull()).isTrue();
+        }
+    }
+
+    private JsonNode invoiceForOrder(String token, String expected) throws Exception {
+        var list = body(200, get(ORDERS + "?keyword=" + NEW_ORDER_NO, token));
+        var invoice = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token)).get("invoice");
+        assertThat(list.at("/items/0/invoiceStatus")).isEqualTo(invoice.get("status"));
+        if (expected == null) {
+            assertThat(invoice.get("status").isNull()).isTrue();
+        } else {
+            assertThat(invoice.get("status").asString()).isEqualTo(expected);
+        }
+        return invoice;
     }
 
     private static void assertOrderNumber(JsonNode number, String expected) {
@@ -205,94 +343,107 @@ class AdminOrderReadWorkflowTest {
         jdbc.update("INSERT INTO identity_user (id,user_no,display_name) VALUES (36101,'QA-BUYER','联调买家')");
         jdbc.update("INSERT INTO customer_club (id,club_code,name) VALUES (36102,'QA-CLUB','联调俱乐部')");
         jdbc.update("""
-                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_id,club_id,goods_amount,discount_amount,
+                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
                     payable_amount,status,created_at,paid_at,cancelled_at,completed_at)
                 VALUES
-                    (36201,?,'PERSONAL','CASH',36101,NULL,130.00,0,130.00,'CLOSED',
+                    (36201,?,'PERSONAL','CASH','QA-BUYER',NULL,130.00,0,130.00,'CLOSED',
                      '2026-12-14 15:59:59',NULL,'2026-12-14 16:03:00',NULL),
-                    (36202,'QA-ORDER-CREDIT-OPEN','CLUB','CREDIT',36101,36102,380.70,0,380.70,'TO_SHIP',
+                    (36202,'QA-ORDER-CREDIT-OPEN','CLUB','CREDIT','QA-BUYER','QA-CLUB',380.70,0,380.70,'TO_SHIP',
                      '2026-12-14 16:00:00','2026-12-14 16:02:00',NULL,NULL),
-                    (36203,?,'CLUB','CREDIT',36101,36102,450.50,50.00,400.50,'COMPLETED',
+                    (36203,?,'CLUB','CREDIT','QA-BUYER','QA-CLUB',450.50,50.00,400.50,'COMPLETED',
                      '2026-12-15 01:00:00','2026-12-15 01:03:00',NULL,'2026-12-15 04:00:00'),
-                    (36204,'QA-ORDER-WAITING','PERSONAL','CASH',36101,NULL,50.00,0,50.00,'PENDING_PAY',
+                    (36204,'QA-ORDER-WAITING','PERSONAL','CASH','QA-BUYER',NULL,50.00,0,50.00,'PENDING_PAY',
                      '2026-12-14 15:57:00',NULL,NULL,NULL)
                 """, HISTORICAL_ORDER_NO, NEW_ORDER_NO);
         jdbc.update("""
-                INSERT INTO finance_receivable (id,receivable_no,order_id,club_id,receivable_amount,received_amount,due_date,status)
-                VALUES (36221,'QA-REC-OPEN',36202,36102,380.70,0,'2026-12-31','OPEN'),
-                       (36222,'QA-REC-PAID',36203,36102,400.50,400.50,'2026-12-31','PAID')
+                INSERT INTO finance_receivable (id,receivable_no,order_no,club_code,receivable_amount,received_amount,due_date,status)
+                VALUES (36221,'QA-REC-OPEN','QA-ORDER-CREDIT-OPEN','QA-CLUB',380.70,0,'2026-12-31','OPEN'),
+                       (36222,'QA-REC-PAID',?,'QA-CLUB',400.50,400.50,'2026-12-31','PAID')
+                """, NEW_ORDER_NO);
+        jdbc.update("""
+                INSERT INTO finance_payment_txn (id,txn_no,order_no,channel,amount,status,paid_at)
+                VALUES (36220,'QA-PAY-CASH',?,'WECHAT',130.00,'SUCCEEDED','2026-12-14 16:00:00')
+                """, HISTORICAL_ORDER_NO);
+        // 即使其他业务单号恰好相同，续约退款也不属于商城订单。
+        jdbc.update("""
+                INSERT INTO finance_payment_txn (id,txn_no,biz_type,order_no,channel,amount,status)
+                VALUES (36223,'QA-HAWK-PAY','HAWK_RENEWAL','QA-ORDER-WAITING','WECHAT',200,'SUCCEEDED')
                 """);
         jdbc.update("""
-                INSERT INTO finance_payment_txn (id,txn_no,order_id,channel,amount,status,paid_at)
-                VALUES (36220,'QA-PAY-CASH',36201,'WECHAT',130.00,'SUCCEEDED','2026-12-14 16:00:00')
+                INSERT INTO finance_refund_txn (id,refund_no,payment_txn_no,order_no,channel,refund_amount)
+                VALUES (36224,'QA-HAWK-RETURN','QA-HAWK-PAY','QA-ORDER-WAITING','WECHAT',200)
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_address_snapshot
-                    (id,order_id,receiver_name,receiver_phone,province_code,city_code,district_code,detail_address)
-                VALUES (36231,36203,'联调收货人','13800000000','440000','440100','440106','街道测试门牌')
-                """);
+                    (id,order_no,receiver_name,receiver_phone,province_code,city_code,district_code,detail_address)
+                VALUES (36231,?,'联调收货人','13800000000','440000','440100','440106','街道测试门牌')
+                """, NEW_ORDER_NO);
         jdbc.update("""
-                INSERT INTO trade_order_item (id,order_id,listing_id,spu_id,sku_id,spu_name_snapshot,sku_spec_snapshot,
+                INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,sku_spec_snapshot,
                     ordered_qty,shipped_qty,accepted_qty,unit_price,line_payable_amount)
-                VALUES (36301,36203,36001,36001,36001,'成交台球巧粉','绿色',3,3,3,150.00,400.50),
-                       (36302,36202,36002,36002,36002,'成交杆头','蓝色',3,0,0,126.90,380.70)
-                """);
+                VALUES (36301,?,'SAL36001','QA-SPU-ONE','QA-SKU-ONE','成交台球巧粉','绿色',3,3,3,150.00,400.50),
+                       (36302,'QA-ORDER-CREDIT-OPEN','SAL36002','QA-SPU-TWO','QA-SKU-TWO','成交杆头','蓝色',3,0,0,126.90,380.70)
+                """, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO supply_warehouse (id,warehouse_code,name,iam_unit_id,status)
                 VALUES (36310,'QA-WH-ONE','联调发货仓',36310,'ENABLED')
                 """);
         jdbc.update("""
-                INSERT INTO supply_fulfillment_task (id,task_no,order_id,warehouse_id,status)
-                VALUES (36311,'QA-TASK-ONE',36203,36310,'SHIPPED')
-                """);
+                INSERT INTO supply_fulfillment_task (id,task_no,order_no,warehouse_id,status)
+                VALUES (36311,'QA-TASK-ONE',?,36310,'SHIPPED')
+                """, NEW_ORDER_NO);
         jdbc.update("""
-                INSERT INTO supply_shipment (id,shipment_no,task_id,order_id,warehouse_id,delivery_mode,status,shipped_at)
-                VALUES (36312,'QA-SHIP-ONE',36311,36203,36310,'EXPRESS','ACCEPTED','2026-12-15 03:00:00')
-                """);
+                INSERT INTO supply_shipment (id,shipment_no,task_id,order_no,warehouse_id,delivery_mode,status,shipped_at)
+                VALUES (36312,'QA-SHIP-ONE',36311,?,36310,'EXPRESS','ACCEPTED','2026-12-15 03:00:00')
+                """, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO supply_shipment_item (id,shipment_id,order_item_id,sku_id,shipped_qty)
                 VALUES (36313,36312,36301,36001,3)
                 """);
         jdbc.update("""
-                INSERT INTO trade_delivery_acceptance (id,order_id,shipment_id,accept_mode,accepted_at)
-                VALUES (36314,36203,36312,'BUYER_CONFIRM','2026-12-15 04:00:00')
+                INSERT INTO trade_delivery_acceptance (id,order_no,shipment_no,accept_mode,accepted_at)
+                VALUES (36314,?,'QA-SHIP-ONE','BUYER_CONFIRM','2026-12-15 04:00:00')
+                """, NEW_ORDER_NO);
+        jdbc.update("""
+                INSERT INTO trade_order_status_log (id,order_no,from_status,to_status,operator_type,occurred_at,remark)
+                VALUES (36315,?,'SHIPPED','COMPLETED','SYSTEM','2026-12-15 04:00:00','完成签收'),
+                       (36325,?,'TO_SHIP','SHIPPED','SYSTEM','2026-12-15 03:00:00','已出库'),
+                       (36326,'QA-ORDER-WAITING',NULL,'PENDING_PAY','CUSTOMER','2026-12-14 15:57:00','创建待付款订单'),
+                       (36327,'QA-ORDER-WAITING','PENDING_PAY','PENDING_PAY','SYSTEM','2026-12-14 15:58:00','再次等待付款')
+                """, NEW_ORDER_NO, NEW_ORDER_NO);
+        jdbc.update("""
+                INSERT INTO aftersale_request (id,aftersale_no,order_no,user_no,club_code,aftersale_type,status,reason_code)
+                VALUES (36316,'QA-AS-ONE',?,'QA-BUYER','QA-CLUB','RETURN_REFUND','COMPLETED','QA')
+                """, NEW_ORDER_NO);
+        jdbc.update("""
+                INSERT INTO aftersale_request_item (id,aftersale_no,order_item_id,shipment_no,sku_code,applied_qty)
+                VALUES (36317,'QA-AS-ONE',36301,'QA-SHIP-ONE','QA-SKU-ONE',1)
                 """);
         jdbc.update("""
-                INSERT INTO trade_order_status_log (id,order_id,from_status,to_status,operator_type,occurred_at,remark)
-                VALUES (36315,36203,'SHIPPED','COMPLETED','SYSTEM','2026-12-15 04:00:00','完成签收'),
-                       (36325,36203,'TO_SHIP','SHIPPED','SYSTEM','2026-12-15 03:00:00','已出库'),
-                       (36326,36204,NULL,'PENDING_PAY','CUSTOMER','2026-12-14 15:57:00','创建待付款订单'),
-                       (36327,36204,'PENDING_PAY','PENDING_PAY','SYSTEM','2026-12-14 15:58:00','再次等待付款')
+                INSERT INTO finance_invoice_request (id,request_no,user_no,club_code,invoice_type,title,total_amount,status,created_at)
+                VALUES (36321,'QA-INV-ONE','QA-BUYER','QA-CLUB','VAT_NORMAL','联调发票',400.50,'ISSUED','2026-12-15 04:20:00')
                 """);
         jdbc.update("""
-                INSERT INTO aftersale_request (id,aftersale_no,order_id,user_id,club_id,aftersale_type,status,reason_code)
-                VALUES (36316,'QA-AS-ONE',36203,36101,36102,'RETURN_REFUND','COMPLETED','QA')
+                INSERT INTO finance_invoice_order (id,request_no,order_no,applied_amount)
+                VALUES (36322,'QA-INV-ONE',?,400.50)
+                """, NEW_ORDER_NO);
+        jdbc.update("""
+                INSERT INTO finance_invoice_document (id,request_no,invoice_no,amount,status,issued_at)
+                VALUES (36323,'QA-INV-ONE','QA-INVOICENO-ONE',400.50,'ISSUED','2026-12-15 05:00:00')
                 """);
         jdbc.update("""
-                INSERT INTO aftersale_request_item (id,aftersale_id,order_item_id,shipment_id,sku_id,applied_qty)
-                VALUES (36317,36316,36301,36312,36001,1)
+                INSERT INTO finance_invoice_document_order (id,invoice_no,order_no,allocated_amount)
+                VALUES (36324,'QA-INVOICENO-ONE',?,400.50)
+                """, NEW_ORDER_NO);
+        jdbc.update("""
+                INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status,activated_at)
+                VALUES (36330,'QA-READ-TPL',1,'联调账期合同','<p>联调合同</p>','ACTIVE','2026-12-14 01:00:00')
                 """);
         jdbc.update("""
-                INSERT INTO finance_invoice_request (id,request_no,user_id,club_id,invoice_type,title,total_amount,status)
-                VALUES (36321,'QA-INV-ONE',36101,36102,'VAT_NORMAL','联调发票',400.50,'ISSUED')
-                """);
-        jdbc.update("""
-                INSERT INTO finance_invoice_order (id,request_id,order_id,applied_amount)
-                VALUES (36322,36321,36203,400.50)
-                """);
-        jdbc.update("""
-                INSERT INTO finance_invoice_document (id,request_id,invoice_no,amount,status,issued_at)
-                VALUES (36323,36321,'QA-INVOICENO-ONE',400.50,'ISSUED','2026-12-15 05:00:00')
-                """);
-        jdbc.update("""
-                INSERT INTO finance_invoice_document_order (id,document_id,order_id,allocated_amount)
-                VALUES (36324,36323,36203,400.50)
-                """);
-        jdbc.update("""
-                INSERT INTO contract_order_agreement (id,contract_no,order_id,club_id,template_version_id,contract_amount,
-                    credit_days,status,signed_at,signed_pdf_key)
-                VALUES (36331,'QA-CONTRACT-ONE',36203,36102,36331,400.50,30,'SIGNED',
-                        '2026-12-15 02:00:00','mall/private/contracts/qa.pdf')
-                """);
+                INSERT INTO contract_order_agreement (id,contract_no,order_no,club_code,template_code,template_version_no,contract_amount,
+                    credit_days,status,signed_at,signed_pdf)
+                VALUES (36331,'QA-CONTRACT-ONE',?,'QA-CLUB','QA-READ-TPL',1,400.50,30,'SIGNED',
+                        '2026-12-15 02:00:00',JSON_OBJECT('file_key','mall/private/contracts/qa.pdf','url',''))
+                """, NEW_ORDER_NO);
     }
 }

@@ -98,6 +98,12 @@ public class CatalogRequestLogFilter extends OncePerRequestFilter {
 
     private static Map<String, Object> requestDetails(HttpServletRequest request, String path) {
         var details = new LinkedHashMap<String, Object>();
+        if (path.equals(ADMIN + "products/saleable-options")) {
+            details.put("masterStatus", "ACTIVE");
+            details.put("enabled", true);
+            details.put("paginated", false);
+            return details;
+        }
         if (path.startsWith(ADMIN + "listings/") && !path.equals(ADMIN + "listings/import-template")
                 && !path.equals(ADMIN + "listings/imports") && !path.equals(ADMIN + "listings/supplier-options")
                 && !path.equals(ADMIN + "listings/export")) {
@@ -233,6 +239,9 @@ public class CatalogRequestLogFilter extends OncePerRequestFilter {
         }
         if (path.equals(ADMIN + "listing-images")) {
             return "上传商品效果图";
+        }
+        if (path.equals(ADMIN + "products/saleable-options")) {
+            return "新增在售商品选品";
         }
         if (path.equals(ADMIN + "products/options")) {
             return "货架选品";

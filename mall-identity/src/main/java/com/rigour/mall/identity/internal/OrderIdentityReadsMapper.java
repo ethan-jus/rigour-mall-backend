@@ -10,10 +10,10 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 interface OrderIdentityReadsMapper extends OrderIdentityReads {
     @Override
-    List<OrderBuyerIdentity> buyers(@Param("ids") List<Long> ids);
+    List<OrderBuyerIdentity> buyers(@Param("userNos") List<String> userNos);
 
     @Override
-    List<Long> matchBuyerIds(@Param("keyword") String keyword);
+    List<String> matchBuyerKeys(@Param("keyword") String keyword);
 
     @Override
     List<OrderDisplayName> staffNames(@Param("ids") List<Long> ids);

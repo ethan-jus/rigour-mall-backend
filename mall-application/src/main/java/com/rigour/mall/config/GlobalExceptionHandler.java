@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -91,6 +92,7 @@ public class GlobalExceptionHandler {
             MissingRequestHeaderException.class,
             MissingServletRequestPartException.class,
             MultipartException.class,
+            HandlerMethodValidationException.class,
             MethodArgumentTypeMismatchException.class,
             IllegalArgumentException.class
     })
@@ -140,7 +142,10 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex, HttpServletRequest req) {
         String catalogTraceId = MDC.get(CatalogRequestLogFilter.TRACE_KEY);
-        if (catalogTraceId != null) {
+        if (MDC.get(OrderRequestLogFilter.TRACE_KEY) != null) {
+            log.error("订单接口异常 traceId={} exceptionType={}", MDC.get(OrderRequestLogFilter.TRACE_KEY),
+                    ex.getClass().getSimpleName());
+        } else if (catalogTraceId != null) {
             log.error("商品接口异常 traceId={} exceptionType={}", catalogTraceId, ex.getClass().getSimpleName());
         } else {
             log.error("Unhandled exception on {} {}", req.getMethod(), req.getRequestURI(), ex);
@@ -163,7 +168,11 @@ public class GlobalExceptionHandler {
         ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(status), detail);
         body.setProperty("code", code);
         String catalogTraceId = MDC.get(CatalogRequestLogFilter.TRACE_KEY);
-        if (catalogTraceId != null) {
+        if (MDC.get(OrderRequestLogFilter.TRACE_KEY) != null) {
+            String traceId = MDC.get(OrderRequestLogFilter.TRACE_KEY);
+            log.warn("订单请求未完成 traceId={} status={} code={}", traceId, status, code);
+            body.setProperty("traceId", traceId);
+        } else if (catalogTraceId != null) {
             body.setProperty("traceId", catalogTraceId);
         }
         if (errors != null && !errors.isEmpty()) {

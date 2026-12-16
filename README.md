@@ -36,6 +36,14 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 默认仅监听本机，后端 8080、MySQL 33306、Redis 36379。数据库迁移位于 [db/migration](mall-application/src/main/resources/db/migration)，本地仅在显式设置 `MALL_RUN_MIGRATIONS=true` 时自动执行。空库须先迁移再启动，测试使用独立临时容器。Docker 运行时启动后，执行 `./mvnw verify` 即可编译、验证架构约束并跑完整 HTTP 集成测试。在使用 OrbStack 且 Testcontainers 未自动找到套接字的 Mac 上，可为此命令设置 `DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"` 与 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`。
 
+## 商城文件联调
+
+后端业务模块通过构造器注入 [`FileStorage`](mall-foundation/src/main/java/com/rigour/mall/foundation/FileStorage.java)，用业务域、单据 ID 和文件 ID 操作公有或私有文件。支持上传、查元数据、列附件、生成下载地址、流式下载、单个和批量删除。[接入示例与权限说明](docs/development/file-storage.md)包含配置、迁移和失败重试方式。
+
+前端同事可以使用已配置 COS 的共享开发 API。在管理 Web 仓库将 `MALL_API_TARGET` 设为团队的开发后台地址，再启动 `npm run dev`。在售商品页通过 `POST /api/admin/v1/catalog/listing-images` 上传，须用有在售商品新增或编辑权限的员工账号登录。浏览器无需腾讯云密钥。
+
+后端同事在 `local` 环境指定开发公桶图片前缀和 HTTPS 交付域名后可预览已有商品图。本地上传、下载和删除需要相应目录的开发凭据。如果需要在本地调试签名请求，请使用个人受限的开发凭据，按[图片和附件配置](docs/architecture/在售商品接口实现.md#图片和附件)注入。请勿复制整份服务器环境文件。
+
 ## 模块与首条可运行链路
 
 | 模块 | 开发责任 |
@@ -137,7 +145,7 @@ docker compose --env-file ../../config/dev.env -f compose.dev.yaml up -d --wait
 
 独立验证工程已通过 Java 25 打包启动、Flyway 迁移、MyBatis-Plus 分页与事务回滚、Redis 读写和 OpenAPI 文档生成。同一会话先访问 A 实例再访问 B 实例，B 能读到 A 写入的状态。真实支付回调、生产网关和滚动发布留待业务环境验收。
 
-支付、对象存储、电子签约与物流的 SDK 版本在渠道接入时锁定。
+对象存储通过 JDK 25 HttpClient 调用腾讯云 COS REST API。支付、电子签约与物流的 SDK 版本在渠道接入时锁定。
 
 ## 开发协作
 
@@ -150,3 +158,21 @@ GitHub 的 `main` 已启用分支保护。PR 需要另一位有写权限的同�
 所有者可以在[成员管理入口](https://github.com/ethan-jus/rigour-mall-backend/settings/access)选择 Add people，按 GitHub 用户名或邮箱定向邀请；对方接受后获得协作写入权限。公开代码无需邀请即可阅读，该入口不是免邀请获得写权限的链接。
 
 仓库为公开，代码、提交历史及 Actions 日志可被查看。未发布开源许可证，不代表授予任意使用或再分发权利。
+
+## 供应商、品类与商品主档
+
+先应用 Flyway 迁移 `V202612152070`，再启用配套接口和管理端。迁移增加主营品类编码，只回填名称唯一匹配的未删除品类。上线后用以下只读查询找出需人工选择品类的档案，保留原名称直至核实。
+
+```sql
+SELECT s.supplier_code, s.name, s.main_category_name, COUNT(c.id) AS candidates
+FROM supply_supplier s
+LEFT JOIN catalog_category c ON c.name = s.main_category_name AND c.deleted = 0
+WHERE s.deleted = 0 AND s.main_category_code IS NULL AND TRIM(s.main_category_name) <> ''
+GROUP BY s.supplier_code, s.name, s.main_category_name;
+```
+
+- 普通保存也检查状态和版本。供应商先存停用的待审核档案，正式合作需要简称、18 位信用代码和有效报价。前端回传报价 id、spuId、skuId，保留已有报价范围。历史空到期日按长期处理，新增或改写报价须填晚于上海当天的到期日。
+- 品类和商品默认为草稿。新建商品、启用及上架选品校验启用和已发布的品类，可售且启用的商品至少有一个启用规格。已有上架记录不做批量下架。品类、供应商筛选分别保留原参数和新增的 mainCategoryCode 精确筛选。
+- 管理端前缀 `/api/admin/v1`。GET `/catalog/products/supplier-matches` 按 productId 或新增时的 name 匹配合作供货商。GET `/catalog/products/stock` 仅按 warehouseDetail 的授权仓库汇总可用库存，无仓库范围时 available 为 false。
+- `/master-data/{module}` 支持 suppliers、categories、products。GET /template 和 POST /import 需要页面、.create 与 .import，GET /export 需要页面与 .export。迁移不自动给普通角色授权。POST 使用 multipart 的 file 字段，一份 xlsx 单表最多 2 MB、500 行，整批事务新增，失败返回出错行。GET /export 沿用列表筛选，最多 5 万条，排除银行账号、证照、信用代码、联系人和成本价。
+- 回归入口为 `MasterDataWorkflowTest`、`CatalogListingWorkflowTest`、`CatalogListingImportWorkflowTest` 与 `CatalogPromotionWorkflowTest`。集成测试默认通过 Testcontainers 启动独立 MySQL 和 Redis。

@@ -13,131 +13,205 @@
 
 ```mermaid
 erDiagram
-    trade_order ||--o{ trade_order_item : "订单商品快照"
-    trade_order ||--|| trade_order_address_snapshot : "收货地址快照"
-    trade_order ||--o{ trade_order_price_version : "报价与销售改价版本"
-    trade_order ||--o{ trade_order_gift : "赠品明细"
-    trade_order ||--o{ trade_order_status_log : "状态流转日志"
-    trade_order ||--o{ trade_club_order_verification : "负责人短信验码"
-    trade_order ||--o{ trade_delivery_acceptance : "客户签收批次"
+    trade_order_price_version |o--o| trade_order : "(order_no, current_price_version_no) 当前报价"
+    trade_order ||--o{ aftersale_request : "order_no 订单售后"
+    trade_order ||--o{ trade_order_item : "order_no 订单商品快照"
+    trade_order ||--o| trade_order_address_snapshot : "order_no 收货地址快照"
+    trade_order ||--o{ trade_order_price_version : "order_no 报价与销售改价版本"
+    trade_order ||--o{ trade_order_gift : "order_no 赠品明细"
+    trade_order ||--o{ trade_order_status_log : "order_no 状态流转日志"
+    trade_order |o--o{ trade_club_order_verification : "order_no 负责人短信验码"
+    trade_order ||--o{ trade_delivery_acceptance : "order_no 客户签收批次"
     trade_delivery_acceptance ||--o{ trade_delivery_acceptance_item : "逐行实签明细"
-    aftersale_request ||--o{ aftersale_request_item : "售后商品明细"
-    aftersale_request ||--o{ aftersale_event : "审核/质检/处理事件"
+    aftersale_request ||--o{ aftersale_request_item : "aftersale_no 售后商品明细"
+    aftersale_request ||--o{ aftersale_event : "aftersale_no 审核/质检/处理事件"
     aftersale_event ||--o{ aftersale_event_item : "事件实收商品行"
-    aftersale_request ||--o{ aftersale_evidence : "售后照片凭证"
+    aftersale_request ||--o{ aftersale_evidence : "aftersale_no 售后照片凭证"
 
     trade_cart_item {
-        bigint id PK
-        bigint user_id
-        bigint club_id
-        bigint listing_id
-        bigint sku_id
-        int quantity
-        tinyint selected
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) user_no "用户编号，逻辑关联 identity_user.user_no"
+        varchar(64) club_code "采购俱乐部编码，个人采购用空串，逻辑关联 customer_club.club_code"
+        varchar(40) sale_product_no "在售商品编号，逻辑关联 catalog_listing.sale_product_no"
+        varchar(64) sku_code "规格编码，逻辑关联 catalog_sku.sku_code"
+        int quantity "购买件数"
+        tinyint(1) selected "是否勾选结算"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     trade_order {
-        bigint id PK
-        varchar order_no UK
-        varchar order_type
-        varchar pay_mode
-        bigint user_id
-        bigint club_id
-        bigint sales_owner_id
-        bigint current_price_version_id
-        decimal goods_amount
-        decimal discount_amount
-        decimal payable_amount
-        varchar status
-        datetime pay_expire_at
-        datetime paid_at
-        datetime completed_at
-        datetime last_reminded_at
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) order_no UK "订单号"
+        varchar(24) order_type "主体类型(PERSONAL个人/CLUB俱乐部)"
+        varchar(24) pay_mode "支付方式(CASH现金/CREDIT账期)"
+        varchar(32) user_no "下单用户编号，逻辑关联 identity_user.user_no"
+        varchar(64) club_code "采购俱乐部编码，个人订单为空，逻辑关联 customer_club.club_code，可空"
+        bigint sales_owner_id "BIGINT UNSIGNED，归属销售员工ID，可空"
+        varchar(32) policy_version "成交交易策略版本，逻辑关联 trade_policy_version.policy_version，可空"
+        int current_price_version_no "当前报价序号，与订单号共同定位报价，逻辑关联 trade_order_price_version.version_no，可空"
+        decimal goods_amount "DECIMAL(18,2)，商品原价总额"
+        decimal discount_amount "DECIMAL(18,2)，优惠折扣总额"
+        decimal payable_amount "DECIMAL(18,2)，当前应付总额"
+        varchar(32) status "状态(PENDING_PAY/PENDING_SIGN/TO_SHIP/PARTIAL_SHIPPED/SHIPPED/COMPLETED/CANCELLED/CLOSED)"
+        varchar(500) buyer_remark "买家下单备注，可空"
+        varchar(255) cancel_reason "取消/关闭原因，可空"
+        datetime(6) pay_expire_at "现金单支付截止时间(UTC)，可空"
+        datetime(6) paid_at "支付放行时间(UTC)，可空"
+        datetime(6) completed_at "整单完成时间(UTC)，可空"
+        datetime(6) cancelled_at "取消/关闭时间(UTC)，可空"
+        datetime(6) last_reminded_at "最近提醒发货时间(UTC)，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        varchar(24) buyer_phone_snapshot "下单时已核验的买家手机号快照，可空"
+        decimal freight_amount "DECIMAL(18,2)，成交运费金额（人民币元），可空"
+        varchar(64) credit_term_code "建单时冻结的账期档位编码，现金单为空，可空"
+        int credit_term_days "建单时冻结的账期天数，现金单为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     trade_order_item {
-        bigint id PK
-        bigint order_id FK
-        bigint listing_id
-        bigint spu_id
-        bigint sku_id
-        varchar spu_name_snapshot
-        varchar sku_spec_snapshot
-        int pieces_per_box
-        int ordered_qty
-        int shipped_qty
-        int accepted_qty
-        decimal unit_price
-        decimal line_payable_amount
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
+        varchar(160) spu_name_snapshot "下单时商品名称快照"
+        varchar(255) sku_spec_snapshot "下单时规格快照"
+        int pieces_per_box "下单时箱规换算件数"
+        int ordered_qty "订购件数"
+        int shipped_qty "累计实发件数"
+        int accepted_qty "累计有效签收件数"
+        decimal unit_price "DECIMAL(18,2)，成交单价快照"
+        decimal line_payable_amount "DECIMAL(18,2)，行应付小计"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        varchar(40) sale_product_no "成交时的在售商品业务编号，逻辑关联 catalog_listing.sale_product_no"
+        varchar(64) product_code "成交时的商品业务编码，逻辑关联 catalog_spu.code"
+        varchar(64) sku_code "成交时的SKU业务编码，逻辑关联 catalog_sku.sku_code"
+        varchar(24) sale_unit "成交的售卖单位（SINGLE单个或CASE整箱），可空"
+        int sale_quantity "成交的售卖单位数，实购基础件数仍用ordered_qty，可空"
+        decimal sale_unit_price "DECIMAL(18,2)，成交的每售卖单位单价（人民币元），可空"
+        decimal line_discount_amount "DECIMAL(18,2)，成交行分摊的优惠（人民币元），可空"
+        varchar(128) catalog_version "下单复核时读取的在售目录版本，可空"
+        json cover_file_snapshot "成交时商品封面引用快照，file_key 为公桶对象键，url 为成交时公开访问地址，历史地址未知时为空串，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     trade_order_address_snapshot {
-        bigint id PK
-        bigint order_id UK
-        bigint source_address_id
-        varchar receiver_name
-        varchar receiver_phone
-        varchar province_code
-        varchar city_code
-        varchar district_code
-        varchar detail_address
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) order_no UK "销售订单号，逻辑关联 trade_order.order_no"
+        bigint source_address_id "BIGINT UNSIGNED，来源地址簿ID，可空"
+        varchar(80) receiver_name "收货人"
+        varchar(24) receiver_phone "收货手机号"
+        varchar(12) province_code "省级区划码"
+        varchar(12) city_code "市级区划码"
+        varchar(12) district_code "区县区划码"
+        varchar(255) detail_address "详细地址"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     trade_order_price_version {
-        bigint id PK
-        bigint order_id FK
-        int version_no
-        varchar source_type
-        decimal original_amount
-        decimal discount_rate
-        decimal adjusted_amount
-        varchar reason
-        bigint operator_id
-        tinyint is_active
-        datetime created_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
+        int version_no "版本号(1起递增)"
+        varchar(32) source_type "来源(SYSTEM_QUOTE/SALES_ADJUST/SALES_RESTORE)"
+        decimal original_amount "DECIMAL(18,2)，商品折前总额（不含运费）"
+        decimal discount_rate "DECIMAL(10,4)，适用折扣率，可空"
+        decimal adjusted_amount "DECIMAL(18,2)，本版应付金额"
+        varchar(255) reason "调价说明，可空"
+        bigint operator_id "BIGINT UNSIGNED，调价操作人员工ID，可空"
+        tinyint(1) is_active "是否当前有效版本"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        varchar(64) sales_rule_code "调价规则编码，逻辑关联 catalog_cash_discount_rule.rule_code，可空"
+        varchar(120) sales_rule_name "改价时所用规则名称快照，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     trade_order_gift {
-        bigint id PK
-        bigint order_id FK
-        bigint promo_rule_id
-        bigint gift_sku_id
-        varchar gift_name_snapshot
-        int planned_qty
-        int delivered_qty
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
+        varchar(160) gift_name_snapshot "赠品名称快照"
+        int planned_qty "应赠件数"
+        int delivered_qty "已发件数"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        varchar(64) rule_no "成交时的买赠规则业务编号，逻辑关联 catalog_promo_gift_rule.rule_no"
+        varchar(64) sku_code "成交时的赠品SKU业务编码，逻辑关联 catalog_sku.sku_code"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     trade_order_status_log {
-        bigint id PK
-        bigint order_id FK
-        varchar from_status
-        varchar to_status
-        varchar operator_type
-        bigint operator_id
-        varchar remark
-        datetime occurred_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
+        varchar(32) from_status "变更前状态，可空"
+        varchar(32) to_status "变更后状态"
+        varchar(16) operator_type "操作方(CUSTOMER/STAFF/SYSTEM)"
+        bigint operator_id "BIGINT UNSIGNED，操作人ID，可空"
+        varchar(255) remark "流转说明，可空"
+        datetime(6) occurred_at "发生时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        datetime(6) created_at "创建时间（UTC），未知历史值为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     trade_club_order_verification {
-        bigint id PK
-        bigint order_id FK
-        bigint club_id
-        varchar target_phone
-        varchar challenge_no UK
-        varchar status
-        datetime verified_at
-        datetime expires_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no，可空"
+        varchar(64) club_code "俱乐部编码，逻辑关联 customer_club.club_code"
+        varchar(24) target_phone "接收验证码的负责人手机号"
+        varchar(64) challenge_no UK "挑战唯一编号"
+        varchar(128) code_hash "验证码摘要(严禁明文落库)"
+        varchar(24) status "状态(PENDING/VERIFIED/EXPIRED)"
+        datetime(6) verified_at "核验通过时间(UTC)，可空"
+        datetime(6) expires_at "过期时间(UTC)"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        varchar(32) buyer_no "下单用户编号，逻辑关联 identity_user.user_no，可空"
+        char(64) checkout_token_hash "授权绑定的预结算令牌SHA-256摘要，可空"
+        char(64) approval_token_hash UK "单次使用的负责人审批令牌SHA-256摘要，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     trade_delivery_acceptance {
-        bigint id PK
-        bigint order_id FK
-        bigint shipment_id
-        varchar accept_mode
-        bigint confirmer_id
-        varchar proof_keys_json
-        datetime accepted_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
+        varchar(32) shipment_no UK "发货单号，逻辑关联 supply_shipment.shipment_no"
+        varchar(24) accept_mode "签收方式(BUYER_CONFIRM/STAFF_PROOF/AUTO_TIMEOUT)"
+        bigint confirmer_id "BIGINT UNSIGNED，确认人ID，可空"
+        json proof_keys_json "签收凭证照片Key列表，可空"
+        datetime(6) accepted_at "有效签收时间(UTC)"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     trade_delivery_acceptance_item {
@@ -149,39 +223,56 @@ erDiagram
     }
 
     aftersale_request {
-        bigint id PK
-        varchar aftersale_no UK
-        bigint order_id
-        bigint user_id
-        bigint club_id
-        varchar aftersale_type
-        varchar source_channel
-        varchar status
-        varchar reason_code
-        varchar reason_detail
-        decimal refund_amount
-        varchar return_tracking_no
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) aftersale_no UK "售后单号"
+        varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
+        varchar(32) user_no "用户编号，逻辑关联 identity_user.user_no"
+        varchar(64) club_code "俱乐部编码，逻辑关联 customer_club.club_code，可空"
+        varchar(24) aftersale_type "类型(RETURN_REFUND退货退款/EXCHANGE换货)"
+        varchar(24) source_channel "发起渠道(MINI买家/ADMIN后台代办)"
+        varchar(32) status "状态(PENDING_REVIEW/APPROVED/RETURNING/INSPECTING/COMPLETED/REJECTED/CANCELLED)"
+        varchar(32) reason_code "售后原因字典编码"
+        varchar(500) reason_detail "原因补充说明，可空"
+        decimal refund_amount "DECIMAL(18,2)，预计/核定退款金额"
+        varchar(64) return_tracking_no "买家退回运单号，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     aftersale_request_item {
-        bigint id PK
-        bigint aftersale_id FK
-        bigint order_item_id
-        bigint shipment_id
-        bigint sku_id
-        int applied_qty
-        int approved_qty
-        int warehouse_received_qty
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) aftersale_no "售后单号，逻辑关联 aftersale_request.aftersale_no"
+        bigint order_item_id "BIGINT UNSIGNED，订单商品行ID"
+        varchar(32) shipment_no "发货单号，逻辑关联 supply_shipment.shipment_no，可空"
+        varchar(64) sku_code "规格编码，逻辑关联 catalog_sku.sku_code"
+        int applied_qty "申请退换件数"
+        int approved_qty "审核同意件数"
+        int warehouse_received_qty "仓库质检实收件数"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     aftersale_event {
-        bigint id PK
-        bigint aftersale_id FK
-        varchar event_type
-        bigint operator_id
-        varchar remark
-        datetime occurred_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) aftersale_no "售后单号，逻辑关联 aftersale_request.aftersale_no"
+        varchar(32) event_type "事件类型(REVIEW/RETURN_SHIP/WAREHOUSE_CHECK/EXCHANGE_SHIP/CLOSE)"
+        bigint operator_id "BIGINT UNSIGNED，操作人ID，可空"
+        varchar(500) remark "处理意见，可空"
+        datetime(6) occurred_at "发生时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，未知或无员工时为空，可空"
+        datetime(6) created_at "创建时间（UTC），未知历史值为空，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
     aftersale_event_item {
@@ -193,16 +284,55 @@ erDiagram
     }
 
     aftersale_evidence {
-        bigint id PK
-        bigint aftersale_id FK
-        varchar stage
-        varchar file_key
-        datetime created_at
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(32) aftersale_no "售后单号，逻辑关联 aftersale_request.aftersale_no"
+        varchar(24) stage "阶段(APPLY买家申请/WAREHOUSE_CHECK仓库收货/EXCHANGE_SHIP换货发货)"
+        json file_ref "售后举证文件引用，file_key 为私桶对象键，url 固定为空串，读取时按权限签发"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
+        datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
+        tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 ```
 
 ## 3. 关键索引与删除策略
 
-- `trade_cart_item`（策略 C）：`uk_cart_user_club_sku (user_id, club_id, sku_id)`，可物理删除。
-- `trade_order`（策略 A）：`uk_trade_order_no (order_no)`、`idx_order_user (user_id, status, id)`、`idx_order_club (club_id, status, id)`、`idx_order_expire (status, pay_expire_at)`（支撑待付超时关单扫描）。
-- `aftersale_request`（策略 A）：`uk_aftersale_no (aftersale_no)`、`idx_aftersale_order (order_id, status, id)`、`idx_aftersale_user (user_id, status, id)`。
+- `trade_cart_item` 按 `user_no`、`club_code` 和 `sku_code` 判重。个人采购的 `club_code` 为非空字符串字段，默认值是空串。
+- `trade_order` 按 `user_no` 关联下单会员，按 `club_code` 关联采购俱乐部，个人订单的俱乐部编码为空。`policy_version` 冻结交易策略版本。`order_no` 与 `current_price_version_no` 共同定位当前报价版本。
+- `aftersale_request` 通过 `order_no` 追溯销售订单。申请明细、附件和事件均以 `aftersale_no` 关联申请。
+- [V202612152060](../../mall-application/src/main/resources/db/migration/V202612152060__trade_price_comment_and_cart_index.sql) 先核对购物车普通索引和唯一索引的列、次序、类型与可见性，再移除重复的普通索引。报价 `original_amount` 保存商品折前总额，不含运费。还原调价前应付金额时按订单号取上一版 `adjusted_amount`。
+
+## 4. 订单展示字典
+
+[V202612152050](../../mall-application/src/main/resources/db/migration/V202612152050__order_status_dictionaries.sql) 在同一事务新增四组字典，主键或唯一键冲突时停止，避免覆盖已有设置。字典只提供展示顺序和文案。履约进度、支付结果和商品状态由业务代码根据单据事实分别判定，订单不重复保存展示文字。
+
+| 字典编码 | 选项（按显示顺序） |
+|---|---|
+| `trade_order_status` | `PENDING_OUTBOUND` 待出库、`PARTIAL_OUTBOUND` 部分出库、`PENDING_SIGN` 待签收、`COMPLETED` 已完成 |
+| `trade_order_pay_mode` | `CASH` 现金支付、`CREDIT` 账期支付 |
+| `trade_order_payment_status` | `UNPAID` 待支付、`PAID` 已支付、`CANCELED` 已取消 |
+| `trade_order_item_status` | `PENDING_OUTBOUND` 待出库、`PENDING_SIGN` 待签收、`SIGNED` 已签收、`PENDING_AFTER_SALE` 待售后、`AFTER_SALE_COMPLETED` 已售后 |
+
+管理端通过 `GET /api/admin/v1/system/dicts?codes=trade_order_status,trade_order_pay_mode,trade_order_payment_status,trade_order_item_status` 一次读取。订单字典要求 `orders` 全局权限，混合请求同样校验。类型与条目均须启用且未删除，按 `dict_code` 和类型 ID 同时匹配。每组按 `sort_order`、`id` 升序排列，缺失或停用的类型返回空数组。导出使用同一查询生成编码到名称的映射。
+
+## 业务编号与索引
+
+以下表按 [V202612152000](../../mall-application/src/main/resources/db/migration/V202612152000__use_business_keys_only.sql) 的迁移结果列示，购物车索引和报价注释同步至 `V202612152060`。仅对下列各表，图中标注“可空”的字段允许 NULL，其余字段不允许 NULL。箭头表示逻辑关联，括号中的多个字段共同定位同一条记录。
+
+| 表名 | 业务编号关联 | 主键以外的索引 |
+|---|---|---|
+| `trade_cart_item` | `user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code`<br>`sale_product_no` → `catalog_listing.sale_product_no`<br>`sku_code` → `catalog_sku.sku_code` | 唯一 `uk_cart_user_club_sku (user_no, club_code, sku_code)`<br>`idx_trade_cart_item_club_code (club_code)`<br>`idx_trade_cart_item_sale_product_no (sale_product_no)`<br>`idx_trade_cart_item_sku_code (sku_code)` |
+| `trade_order` | `user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code`<br>`policy_version` → `trade_policy_version.policy_version`<br>`(order_no, current_price_version_no)` → `trade_order_price_version.(order_no, version_no)`<br>`credit_term_code` → `credit_payment_term_option.term_code` | 唯一 `uk_trade_order_order_no (order_no)`<br>`idx_order_club (club_code, status, id)`<br>`idx_order_expire (status, pay_expire_at)`<br>`idx_order_sales (sales_owner_id, status, id)`<br>`idx_order_user (user_no, status, id)`<br>`idx_trade_order_club_code (club_code, created_at)`<br>`idx_trade_order_created_id (created_at DESC, id DESC)`<br>`idx_trade_order_policy_version (policy_version)`<br>`idx_trade_order_user_no (user_no, created_at)` |
+| `trade_order_item` | `order_no` → `trade_order.order_no`<br>`sale_product_no` → `catalog_listing.sale_product_no`<br>`product_code` → `catalog_spu.code`<br>`sku_code` → `catalog_sku.sku_code` | `idx_trade_order_item_order_no (order_no)`<br>`idx_trade_order_item_sku_order (sku_code, order_no)` |
+| `trade_order_address_snapshot` | `order_no` → `trade_order.order_no` | 唯一 `uk_trade_order_address_snapshot_order_no (order_no)` |
+| `trade_order_price_version` | `order_no` → `trade_order.order_no`<br>`sales_rule_code` → `catalog_cash_discount_rule.rule_code` | 唯一 `uk_trade_order_price_version_order_no (order_no, version_no)`<br>`idx_trade_order_price_version_sales_rule_code (sales_rule_code)` |
+| `trade_order_gift` | `order_no` → `trade_order.order_no`<br>`rule_no` → `catalog_promo_gift_rule.rule_no`<br>`sku_code` → `catalog_sku.sku_code` | `idx_trade_order_gift_order_no (order_no)` |
+| `trade_order_status_log` | `order_no` → `trade_order.order_no` | `idx_order_log_order (order_no, id)`<br>`idx_trade_order_status_log_order_no (order_no)` |
+| `trade_club_order_verification` | `order_no` → `trade_order.order_no`<br>`club_code` → `customer_club.club_code`<br>`buyer_no` → `identity_user.user_no` | 唯一 `uk_trade_club_order_verification_challenge_no (challenge_no)`<br>唯一 `uk_trade_club_verification_approval_token_hash (approval_token_hash)`<br>`idx_club_verify_club (club_code, status)`<br>`idx_trade_club_order_verification_buyer_no (buyer_no)`<br>`idx_trade_club_order_verification_club_code (club_code)`<br>`idx_trade_club_order_verification_order_no (order_no)` |
+| `trade_delivery_acceptance` | `order_no` → `trade_order.order_no`<br>`shipment_no` → `supply_shipment.shipment_no` | 唯一 `uk_trade_delivery_acceptance_shipment_no (shipment_no)`<br>`idx_trade_delivery_acceptance_order_no (order_no)` |
+| `aftersale_request` | `order_no` → `trade_order.order_no`<br>`user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code` | 唯一 `uk_aftersale_request_aftersale_no (aftersale_no)`<br>`idx_aftersale_order (order_no, status, id)`<br>`idx_aftersale_request_club_code (club_code)`<br>`idx_aftersale_request_order_no (order_no)`<br>`idx_aftersale_request_user_no (user_no)`<br>`idx_aftersale_status (status, updated_at, id)`<br>`idx_aftersale_user (user_no, status, id)` |
+| `aftersale_request_item` | `aftersale_no` → `aftersale_request.aftersale_no`<br>`shipment_no` → `supply_shipment.shipment_no`<br>`sku_code` → `catalog_sku.sku_code` | `idx_aftersale_request_item_aftersale_no (aftersale_no)`<br>`idx_aftersale_request_item_shipment_no (shipment_no)`<br>`idx_aftersale_request_item_sku_code (sku_code)` |
+| `aftersale_event` | `aftersale_no` → `aftersale_request.aftersale_no` | `idx_afs_event_req (aftersale_no, id)`<br>`idx_aftersale_event_aftersale_no (aftersale_no)` |
+| `aftersale_evidence` | `aftersale_no` → `aftersale_request.aftersale_no` | `idx_afs_evid_req (aftersale_no, stage)`<br>`idx_aftersale_evidence_aftersale_no (aftersale_no)` |

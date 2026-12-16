@@ -71,7 +71,7 @@ public class StockPlanWorkflow {
     }
 
     public PageResponse<StockPlans.PlanSummary> list(Actor actor, boolean arrivals, StockPlans.Query query,
-                                                 int page, int size) {
+                                                    int page, int size) {
         return plans.list(readScope(actor, arrivals), query, page, size);
     }
 

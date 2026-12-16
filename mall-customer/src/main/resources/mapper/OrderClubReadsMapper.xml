@@ -2,13 +2,19 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.customer.internal.OrderClubReadsMapper">
     <select id="clubs" resultType="com.rigour.mall.customer.api.OrderClubIdentity">
-        SELECT c.id, c.name,
+        SELECT c.club_code, c.id, c.name,
                (SELECT r.level_name FROM customer_club_level_rule r
                 WHERE r.level_code = c.level_code AND r.status = 'ACTIVE' AND r.effective_at &lt;= UTC_TIMESTAMP(6)
                 ORDER BY r.effective_at DESC, r.id DESC LIMIT 1) AS level_name
-        FROM customer_club c WHERE c.id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        FROM customer_club c
+        WHERE (1 = 0
+            <if test="!clubCodes.isEmpty()">
+                OR c.club_code IN
+                <foreach collection="clubCodes" item="code" open="(" close=")" separator=",">#{code}</foreach>
+            </if>
+        )
     </select>
-    <select id="matchClubIds" resultType="long">
-        SELECT id FROM customer_club WHERE INSTR(name, #{keyword}) &gt; 0 OR club_code = #{keyword}
+    <select id="matchClubKeys" resultType="string">
+        SELECT club_code FROM customer_club WHERE INSTR(name, #{keyword}) &gt; 0 OR club_code = #{keyword}
     </select>
 </mapper>

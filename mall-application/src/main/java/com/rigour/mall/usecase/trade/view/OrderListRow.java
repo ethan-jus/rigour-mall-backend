@@ -1,9 +1,11 @@
 package com.rigour.mall.usecase.trade.view;
 
+import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -20,14 +22,17 @@ import java.util.List;
  * @param discountSource NONE 无折扣、CASH_DEFAULT 系统现金折扣、SALES_OVERRIDE 销售调整。
  * @param payableAmount 订单应付金额，人民币元。
  * @param warehouseNames 关联有效履约任务的发货仓名称。
- * @param displayStatus 交易状态对应的前端展示编码。
- * @param invoiceStatus 按实际开票申请及票据判断的状态。
+ * @param displayStatus 订单履约四态的兼容字段，与 orderStatus 一致。
+ * @param invoiceStatus PENDING 待开票、ISSUED 已开票，无有效开票事实时为空。
  * @param allowedActions 当前接口支持的动作。
  * @param version 订单当前并发版本。
- * @param orderStatus 订单履约四态，待付款、待授权、取消和关闭时为空。
+ * @param orderStatus 订单履约四态，未放行、取消和关闭时为空。
  * @param closedAt 取消或关闭时间，UTC。
  * @param paymentStatus 实际还款或现金支付状态。
  * @param paymentStage 现金结算或账期授权放行的订单分组。
+ * @param termCode 成交锁定的账期档位。
+ * @param creditDays 成交锁定的账期自然日数。
+ * @param dueDate 财务应收或有效合同的账期到期日。
  */
 public record OrderListRow(
         @Schema(description = "已保存的订单业务编号。新销售单使用 DD 加十进制雪花 ID，历史单返回原编号。",
@@ -42,12 +47,18 @@ public record OrderListRow(
         @Schema(description = "NONE 无折扣、CASH_DEFAULT 系统现金折扣、SALES_OVERRIDE 销售调整。") String discountSource,
         @Schema(description = "订单应付金额，人民币元。") BigDecimal payableAmount,
         @Schema(description = "关联有效履约任务的发货仓名称。") List<String> warehouseNames,
-        @Schema(description = "交易状态对应的前端展示编码。") String displayStatus,
-        @Schema(description = "按实际开票申请及票据判断的状态。") String invoiceStatus,
+        @Schema(description = "订单履约四态的兼容字段，与 orderStatus 一致。", nullable = true,
+                implementation = OrderFulfillmentStatus.class) String displayStatus,
+        @Schema(description = "PENDING 待开票、ISSUED 已开票，无有效开票事实时为空。", nullable = true)
+        InvoiceStatus invoiceStatus,
         @Schema(description = "当前接口支持的动作。") List<String> allowedActions,
         @Schema(description = "订单当前并发版本。") long version,
-        @Schema(description = "订单履约四态，待付款、待授权、取消和关闭时为空。", nullable = true)
+        @Schema(description = "订单履约四态，未放行、取消和关闭时为空。", nullable = true)
         OrderFulfillmentStatus orderStatus,
         @Schema(description = "取消或关闭时间，UTC。") Instant closedAt,
-        @Schema(description = "实际还款或现金支付状态。") String paymentStatus,
-        @Schema(description = "现金结算或账期授权放行的订单分组。") String paymentStage) {}
+        @Schema(description = "支付字典状态，账期签约不等于结清。",
+                implementation = com.rigour.mall.trade.api.OrderPaymentStatus.class) String paymentStatus,
+        @Schema(description = "现金结算或账期授权放行的订单分组。") String paymentStage,
+        @Schema(description = "成交锁定的账期档位，现金单为空。") String termCode,
+        @Schema(description = "成交锁定的账期自然日数。") Integer creditDays,
+        @Schema(description = "按北京时间的账期到期日期，优先采用真实财务应收日期。") LocalDate dueDate) {}

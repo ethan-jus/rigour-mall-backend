@@ -3,7 +3,7 @@ package com.rigour.mall.web.admin.trade;
 import com.rigour.mall.config.OrderRequestLogFilter;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.trade.api.OrderCollectionGroup;
-import com.rigour.mall.trade.api.OrderDisplayStatus;
+import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderSettlementMode;
@@ -18,6 +18,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDate;
 import java.util.Map;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -57,7 +58,7 @@ public class AdminTradeOrderController {
             @Parameter(description = "订单编号、俱乐部名称、下单用户名称或用户编码")
             @RequestParam(required = false) String keyword,
             @Parameter(description = "现金 CASH 或账期 CREDIT") @RequestParam(required = false) OrderSettlementMode settlementMode,
-            @Parameter(description = "订单当前展示状态") @RequestParam(required = false) OrderDisplayStatus displayStatus,
+            @Parameter(description = "订单履约四态，未放行与取消不匹配任何履约状态") @RequestParam(required = false) OrderFulfillmentStatus displayStatus,
             @Parameter(description = "实际支付状态，账期已签约仍可未结清")
             @RequestParam(required = false) OrderPaymentStatus paymentStatus,
             @Parameter(description = "下单日期，按 Asia/Shanghai 计算") @RequestParam(required = false)
@@ -88,13 +89,15 @@ public class AdminTradeOrderController {
     @ApiResponse(responseCode = "404", description = "订单或其聚焦售后不存在",
             content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @GetMapping("/{orderNo}")
-    OrderDetail detail(@RequestAttribute Actor actor, HttpServletRequest request,
+    OrderDetail detail(@RequestAttribute Actor actor, HttpServletRequest request, HttpServletResponse response,
             @Parameter(description = "已保存的订单业务编号，支持按原编号查询历史订单", example = "DD126160017817604097")
             @PathVariable String orderNo,
             @Parameter(description = "可选售后焦点，必须属于当前订单") @RequestParam(required = false) String focusAfterSaleNo) {
+        response.setHeader("Cache-Control", "private, no-store");
         var result = useCase.detail(actor, orderNo, focusAfterSaleNo);
         OrderRequestLogFilter.result(request, Map.of("orderNo", result.order().orderNo(), "version", result.order().version(),
-                "displayStatus", result.order().displayStatus(), "itemCount", result.items().size(),
+                "displayStatus", java.util.Objects.toString(result.order().displayStatus(), "—"),
+                "paymentStatus", result.order().paymentStatus(), "itemCount", result.items().size(),
                 "shipmentCount", result.logistics().legs().size(), "afterSaleCount", result.afterSales().size()));
         return result;
     }

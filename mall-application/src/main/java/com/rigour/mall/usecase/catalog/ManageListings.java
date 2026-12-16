@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ManageListings {
     public static final String PAGE = "onSale";
     private static final String CREATE = "onSale.create";
+    private static final String IMPORT = "onSale.import";
     private static final String EDIT = "onSale.edit";
     private static final String STATUS = "onSale.status";
     private static final String DELETE = "onSale.delete";
@@ -41,10 +42,15 @@ public class ManageListings {
                 permissions.get(DELETE) == Scope.ALL);
     }
 
-    @Transactional
-    public Saved create(Actor actor, Edit edit, String requestKey) {
+    /** 选品和实际新增使用相同的数据范围，避免只读账号获取新增专用资料。 */
+    public void requireCreate(Actor actor) {
         requireAll(actor, PAGE);
         requireAll(actor, CREATE);
+    }
+
+    @Transactional
+    public Saved create(Actor actor, Edit edit, String requestKey) {
+        requireCreate(actor);
         if (edit.status() == ListingStatus.ON_SALE) {
             requireAll(actor, STATUS);
         }
@@ -99,6 +105,7 @@ public class ManageListings {
     void requireImport(Actor actor, ListingImportMode mode, ListingDuplicateStrategy duplicateStrategy) {
         requireAll(actor, PAGE);
         requireAll(actor, CREATE);
+        requireAll(actor, IMPORT);
         if (mode == ListingImportMode.CREATE_OR_UPDATE && duplicateStrategy == ListingDuplicateStrategy.OVERWRITE) {
             requireAll(actor, EDIT);
         }

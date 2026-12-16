@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "后台在售商品")
 @RestController
 @RequestMapping("/api/admin/v1/catalog/listings")
-@PreAuthorize("hasAuthority('onSale')")
+@PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.export')")
 public class AdminListingExportController {
     private static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
@@ -40,7 +40,7 @@ public class AdminListingExportController {
 
     @Operation(operationId = "catalogAdminExportListings", summary = "导出在售商品列表",
             description = "导出当前小程序渠道的全部未删除货架。不使用页面筛选。"
-                    + "文件列按商品状态、发布状态收尾，发布状态为「是」或「否」。")
+                    + "最后两列为商品状态、发布状态，取各自的在售商品字典名称。多规格回导请在商品名称列填写 SKU 编码。")
     @ApiResponse(responseCode = "200", description = "Excel 工作簿", headers = {
             @Header(name = "Content-Disposition", description = "UTF-8 附件名，日期按北京时间计算"),
             @Header(name = "X-Export-Count", description = "工作簿中不含表头的数据行数",

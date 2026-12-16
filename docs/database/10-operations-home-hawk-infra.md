@@ -10,6 +10,7 @@
 
 ```mermaid
 erDiagram
+    catalog_listing ||--o{ operations_hot_recommendation : "sale_product_no 推荐商品"
     catalog_listing ||--o{ catalog_listing_image : "sale_product_no 逻辑关联，在售商品多图"
     catalog_promo_gift_rule ||--o{ catalog_promo_gift_rule_item : "rule_no 逻辑关联，门槛商品或赠品"
     hawk_club_mapping ||--o{ hawk_device_binding : "俱乐部名下设备"
@@ -17,29 +18,45 @@ erDiagram
     hawk_device_binding ||--o{ hawk_device_aftersale : "设备报修售后"
 
     catalog_listing {
-        bigint id PK
-        varchar sale_product_no UK
-        varchar legacy_sale_product_no UK
-        varchar channel_code
-        varchar sku_code
-        varchar product_code
-        bigint sku_id
-        bigint spu_id
-        varchar display_title
-        decimal sale_price
-        varchar status
-        int sort_order
-        datetime published_at
-        bigint revision
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(40) sale_product_no UK "在售商品编号"
+        varchar(64) product_code "商品编码，逻辑关联 catalog_spu.code"
+        varchar(64) sku_code "SKU 编码，逻辑关联 catalog_sku.sku_code"
+        varchar(24) channel_code "销售渠道编码"
+        varchar(200) display_title "小程序展示标题"
+        decimal sale_price "DECIMAL(18,2)，在售标价"
+        varchar(12) sale_unit_mode "本货架售卖单位(SINGLE单个/CASE整箱)"
+        int box_qty "每箱基础件数"
+        int case_pack_qty "货架整箱包含的基础件数，旧记录为空时沿用 SKU 默认箱规，可空"
+        varchar(32) status "货架状态(PENDING/ON_SALE/OFF_SHELF)"
+        text description "在售商品描述"
+        int sort_order "排序值"
+        datetime(6) first_published_at "首次发布时间(UTC)，可空"
+        datetime(6) published_at "发布时间(UTC)，可空"
+        datetime(6) off_shelf_at "最近停售时间(UTC)，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "未发布草稿受控删除标记"
+        tinyint active_flag "有效货架唯一键标记，已删除草稿不占用渠道与SKU组合，可空"
+        varchar(40) legacy_sale_product_no UK "迁移前的在售编号，旧链接及写入重试时兼容，可空"
+        varchar(40) previous_sale_product_no UK "改为单一毫秒在售编号前使用的带流水后缀编号，可空"
     }
 
     catalog_listing_image {
-        bigint id PK
-        bigint listing_id
-        varchar sale_product_no
-        varchar file_key
-        int sort_order
-        tinyint is_cover
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(40) sale_product_no "关联货架业务编号，逻辑关联 catalog_listing.sale_product_no"
+        json file_ref "商品图片引用，file_key 为公桶对象键，url 为公开访问地址，历史地址未知时为空串"
+        int sort_order "排序值"
+        tinyint(1) is_cover "是否主图"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "图片删除标记"
     }
 
     catalog_cash_discount_rule {
@@ -62,38 +79,38 @@ erDiagram
         varchar request_key
         char request_hash
         json result_json
-        bigint revision
+        bigint version
         bigint created_by
-        datetime created_time
+        datetime created_at
         bigint updated_by
-        datetime updated_time
+        datetime updated_at
         tinyint deleted
     }
 
     catalog_promo_gift_rule {
-        bigint id PK
-        varchar rule_no UK
-        varchar legacy_rule_no UK
-        varchar channel_code
-        varchar rule_type
-        varchar rule_name
-        varchar rule_status
-        decimal min_order_amount
-        datetime activated_time
-        bigint trigger_sku_id
-        int trigger_min_qty
-        bigint gift_sku_id
-        int gift_qty
-        datetime valid_from
-        datetime valid_to
-        tinyint enabled
-        bigint revision
-        bigint created_by
-        datetime created_time
-        bigint updated_by
-        datetime updated_time
-        tinyint deleted
-        tinyint default_slot
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(64) rule_no UK "稳定的促销规则编号"
+        varchar(24) channel_code "销售渠道编码"
+        varchar(16) rule_type "类型(PRODUCT_GIFT商品买赠/DEFAULT_GIFT默认满额赠)"
+        varchar(120) rule_name "促销规则名称"
+        varchar(16) rule_status "状态(DRAFT未生效/ACTIVE已生效/DISABLED已停用)"
+        decimal min_order_amount "DECIMAL(21,4)，折前订单金额门槛（人民币元）"
+        datetime(6) activated_time "最近生效时间(UTC)，可空"
+        varchar(64) trigger_sku_code "原触发商品规格编码，逻辑关联 catalog_sku.sku_code，可空"
+        int trigger_min_qty "旧触发最低件数，仅保留历史值，可空"
+        varchar(64) gift_sku_code "原赠品规格编码，逻辑关联 catalog_sku.sku_code，可空"
+        int gift_qty "旧赠送件数，仅保留历史值，可空"
+        datetime(6) valid_from "原定时规则的生效时间(UTC)，可空"
+        datetime(6) valid_to "生效截止时间(UTC)，可空"
+        tinyint(1) enabled "启用标记"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
+        tinyint(1) deleted "逻辑删除标志(1已删除、0有效)"
+        tinyint default_slot "每渠道唯一的有效默认配置，可空"
+        varchar(64) legacy_rule_no UK "迁移前的促销规则编号，旧链接及写入重试时兼容，可空"
     }
 
     catalog_promo_gift_rule_item {
@@ -104,11 +121,11 @@ erDiagram
         int quantity
         varchar unit_mode
         int pack_qty
-        bigint revision
+        bigint version
         bigint created_by
-        datetime created_time
+        datetime created_at
         bigint updated_by
-        datetime updated_time
+        datetime updated_at
         tinyint deleted
         tinyint active_slot
     }
@@ -120,11 +137,11 @@ erDiagram
         varchar request_key
         char request_hash
         json result_json
-        bigint revision
+        bigint version
         bigint created_by
-        datetime created_time
+        datetime created_at
         bigint updated_by
-        datetime updated_time
+        datetime updated_at
         tinyint deleted
     }
 
@@ -155,14 +172,18 @@ erDiagram
     }
 
     operations_hot_recommendation {
-        bigint id PK
-        bigint listing_id
-        varchar mode
-        int sales_threshold
-        int sort_order
-        tinyint enabled
-        tinyint deleted
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，主键ID"
+        varchar(40) sale_product_no "在售商品编号，逻辑关联 catalog_listing.sale_product_no"
+        varchar(24) mode "模式(MANUAL手动推荐/THRESHOLD单品阈值)"
+        int sales_threshold "入榜销量阈值"
+        int sort_order "展示排位"
+        tinyint(1) enabled "生效标记"
+        tinyint(1) deleted "逻辑删除标记(1已删/0未删)"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，最后修改人员工ID，可空"
+        datetime(6) created_at "创建时间(UTC)"
+        datetime(6) updated_at "更新时间(UTC)"
     }
 
     operations_home_setting {
@@ -256,11 +277,11 @@ erDiagram
         bigint id PK
         varchar sequence_code UK
         bigint last_value
-        bigint revision
+        bigint version
         bigint created_by
-        datetime created_time
+        datetime created_at
         bigint updated_by
-        datetime updated_time
+        datetime updated_at
         tinyint deleted
     }
 
@@ -279,7 +300,7 @@ erDiagram
 
 ## 2. 买赠规则的物理模型
 
-`V202612141646__catalog_promotion_rules.sql` 原地升级规则主表。`V202612141725__catalog_prototype_business_numbers.sql` 按原型调整在售及买赠编号，明细、已保存幂等回执同步更新。旧编号保留在各自的唯一别名列，历史订单赠品继续通过内部规则 ID 指向原记录。相关表统一使用 `revision`、`created_by`、`created_time`、`updated_by`、`updated_time`、`deleted`。
+`V202612141646__catalog_promotion_rules.sql` 原地升级规则主表。`V202612141725__catalog_prototype_business_numbers.sql` 按原型调整在售及买赠编号，明细、已保存幂等回执同步更新。旧编号保留在各自的唯一别名列，历史订单赠品按 `rule_no` 追溯原规则，按 `sku_code` 识别赠品规格。`V202612151600` 原位将旧审计字段改为 `version`、`created_by`、`created_at`、`updated_by`、`updated_at`、`deleted`，保留原值。
 
 | 表 | 约束和业务粒度 |
 |---|---|
@@ -297,3 +318,14 @@ erDiagram
   - `sys_file_object`：统一管理全系统受控附件元数据，下载时强制校验业务单据归属权后签发短时地址；
   - `sys_callback_inbox`：`uk_inbox_channel_event (channel, event_id)`，支付/签约/物流回调先验签落表去重，再推进业务状态；
   - `sys_outbox_event`：与业务状态在同一数据库事务提交，解决跨系统同步（库存同步/鹰眼续约/看板聚合/短信发送）的最终一致性问题。
+
+## 业务编号与索引
+
+以下表按 [V202612152000](../../mall-application/src/main/resources/db/migration/V202612152000__use_business_keys_only.sql) 的迁移结果列示。仅对下列各表，图中标注“可空”的字段允许 NULL，其余字段不允许 NULL。箭头表示逻辑关联，括号中的多个字段共同定位同一条记录。
+
+| 表名 | 业务编号关联 | 主键以外的索引 |
+|---|---|---|
+| `catalog_listing` | `sku_code` → `catalog_sku.sku_code`<br>`product_code` → `catalog_spu.code` | 唯一 `uk_listing_channel_sku (channel_code, sku_code, active_flag)`<br>唯一 `uk_listing_legacy_sale_product_no (legacy_sale_product_no)`<br>唯一 `uk_listing_previous_sale_product_no (previous_sale_product_no)`<br>唯一 `uk_listing_sale_product_no (sale_product_no)`<br>`idx_listing_channel_recent (channel_code, deleted, updated_at, id)`<br>`idx_listing_channel_status (channel_code, deleted, status, sort_order, id)`<br>`idx_listing_product_code (product_code, sku_code)` |
+| `catalog_listing_image` | `sale_product_no` → `catalog_listing.sale_product_no` | `idx_listing_img_lid (sale_product_no, sort_order)`<br>`idx_listing_img_listing_no (sale_product_no, deleted, sort_order, id)` |
+| `catalog_promo_gift_rule` | `trigger_sku_code` → `catalog_sku.sku_code`<br>`gift_sku_code` → `catalog_sku.sku_code` | 唯一 `uk_promotion_channel_default (channel_code, default_slot)`<br>唯一 `uk_promotion_legacy_rule_no (legacy_rule_no)`<br>唯一 `uk_promotion_rule_no (rule_no)`<br>`idx_catalog_promo_gift_rule_gift_sku_code (gift_sku_code)`<br>`idx_catalog_promo_gift_rule_trigger_sku_code (trigger_sku_code)`<br>`idx_promo_gift_sku (enabled, trigger_sku_code, valid_from)`<br>`idx_promotion_channel_status (channel_code, rule_type, deleted, rule_status, updated_at, id)`<br>`idx_promotion_channel_updated (channel_code, rule_type, deleted, updated_at, id)` |
+| `operations_hot_recommendation` | `sale_product_no` → `catalog_listing.sale_product_no` | `idx_operations_hot_recommendation_sale_product_no (sale_product_no)`<br>`idx_ops_hot_active (deleted, enabled, mode, sort_order)` |

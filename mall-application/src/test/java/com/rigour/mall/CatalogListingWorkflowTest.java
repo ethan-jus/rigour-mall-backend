@@ -60,6 +60,7 @@ class CatalogListingWorkflowTest {
     private static final String ADMIN = "/api/admin/v1/catalog";
     private static final String MINI = "/api/mini/v1/catalog";
     private static final String LISTINGS = ADMIN + "/listings";
+    private static final String SALEABLE = ADMIN + "/products/saleable-options";
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry properties) {
@@ -101,9 +102,29 @@ class CatalogListingWorkflowTest {
                 "productCode", "QA-PRODUCT", "skuCode", "QA-SKU-BLUE", "saleUnitMode", "CASE",
                 "boxQty", 6, "description", "测试在售商品",
                 "imageFileKeys", List.of("catalog/qa-blue.png", "catalog/qa-side.png"));
+        String coverUrl = "https://qa-catalog.example.test/catalog/qa-blue.png";
+        doReturn(Optional.of(coverUrl)).when(storage).publicImageUrl("catalog/qa-blue.png");
+        doReturn(Optional.of("https://qa-catalog.example.test/catalog/qa-new.png"))
+                .when(storage).publicImageUrl("catalog/qa-new.png");
+        verifySaleableProducts(token, coverUrl);
+        // 选品必须提交同属一个有效商品的两个编号，货架编号由后端在校验通过后分配。
+        for (String required : List.of("productCode", "skuCode")) {
+            var incomplete = new HashMap<>(draft);
+            incomplete.remove(required);
+            response(400, send("POST", LISTINGS, incomplete, token, "missing-" + required));
+        }
+        var mismatched = new HashMap<>(draft);
+        mismatched.put("productCode", "QA-PRODUCT-HIDDEN");
+        assertThat(response(409, send("POST", LISTINGS, mismatched, token, "wrong-product"))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
         JsonNode created = response(201, send("POST", LISTINGS, draft, token, "create-draft"));
         assertThat(created.get("version").asLong()).isEqualTo(1);
         String number = created.get("saleProductNo").asString();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM catalog_listing_image
+                WHERE sale_product_no=? AND is_cover=1 AND JSON_LENGTH(file_ref)=2
+                  AND file_ref->>'$.file_key'='catalog/qa-blue.png' AND file_ref->>'$.url'=?
+                """, Integer.class, number, coverUrl)).isEqualTo(1);
         String detailPath = LISTINGS + "/" + number;
         String miniDetailPath = MINI + "/products/" + number;
         String legacyNumber = "SAL-125866570681401344";
@@ -129,9 +150,10 @@ class CatalogListingWorkflowTest {
         assertThat(response(409, mismatch).get("traceId").asString())
                 .isEqualTo(mismatch.headers().firstValue("X-Trace-Id").orElseThrow());
 
-        String coverUrl = "https://qa-catalog.example.test/catalog/qa-blue.png";
-        doReturn(Optional.of(coverUrl)).when(storage).publicImageUrl("catalog/qa-blue.png");
         JsonNode detail = response(200, send("GET", detailPath, null, token, null));
+        assertThat(detail.get("saleProductNo").asString()).isEqualTo(number);
+        assertThat(detail.get("productCode").asString()).isEqualTo("QA-PRODUCT");
+        assertThat(detail.get("skuCode").asString()).isEqualTo("QA-SKU-BLUE");
         assertThat(detail.get("status").asString()).isEqualTo("PENDING");
         assertThat(detail.get("publishingStatus").asString()).isEqualTo("UNPUBLISHED");
         assertThat(detail.get("productStatus").asString()).isEqualTo("PENDING");
@@ -144,6 +166,13 @@ class CatalogListingWorkflowTest {
         assertThat(detail.get("coverImage").get("file_key").asString()).isEqualTo("catalog/qa-blue.png");
         assertThat(detail.get("coverImage").get("url").asString()).isEqualTo(coverUrl);
         seedOperations(number);
+        JsonNode optionsAfterSave = response(200, send("GET", SALEABLE, null, token, null));
+        JsonNode product = findProduct(optionsAfterSave, "QA-PRODUCT");
+        assertThat(product.get("supplierCode").asString()).isEqualTo("QA-SUPPLY-01");
+        assertThat(product.get("supplierName").asString()).isEqualTo("联调台球器材供应商");
+        assertThat(product.at("/skus/0/alreadyListed").asBoolean()).isTrue();
+        assertThat(product.at("/skus/1/alreadyListed").asBoolean()).isFalse();
+        assertThat(output.getOut()).contains("operation=新增在售商品选品", "paginated=false", "alreadyListedCount=1");
         JsonNode supplierOptions = response(200, send("GET", LISTINGS + "/supplier-options", null, token, null));
         assertThat(supplierOptions.get("items").get(0).get("supplierCode").asString()).isEqualTo("QA-SUPPLY-01");
         JsonNode matched = response(200, send("GET", LISTINGS + "?supplierCode=QA-SUPPLY-01", null, token, null));
@@ -170,6 +199,20 @@ class CatalogListingWorkflowTest {
 
         String statusPath = detailPath + "/status";
         var publish = Map.of("status", "ON_SALE", "version", 1);
+        setCategoryPublished(token, 901, 1, false);
+        assertThat(response(409, send("PATCH", statusPath, publish, token, "unpublished-category"))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
+        setCategoryPublished(token, 901, 2, true);
+        // 模拟历史副图不属于当前公桶。两种发布路径均拒绝，不能只核验封面。
+        doThrow(BizException.badRequest("历史效果图不属于商城公桶"))
+                .when(storage).requirePublicImageReference("catalog/qa-side.png");
+        response(400, send("PATCH", statusPath, publish, token, "invalid-old-image"));
+        var withOldImage = new HashMap<String, Object>(draft);
+        withOldImage.put("status", "ON_SALE");
+        withOldImage.put("version", 1);
+        response(400, send("PUT", detailPath, withOldImage, token, "invalid-edit-image"));
+        assertThat(send("GET", miniDetailPath, null, null, null).statusCode()).isEqualTo(404);
+        doNothing().when(storage).requirePublicImageReference("catalog/qa-side.png");
         JsonNode published = response(200, send("PATCH", previousDetailPath + "/status", publish, token, "publish"));
         assertThat(published.get("version").asLong()).isEqualTo(2);
         assertThat(response(200, send("GET", detailPath, null, token, null)).get("publishingStatus").asString())
@@ -191,11 +234,15 @@ class CatalogListingWorkflowTest {
         assertThat(publicOffer.get("minSaleQty").asInt()).isEqualTo(2);
         var publicDetail = response(200, send("GET", miniDetailPath, null, null, null));
         assertThat(publicDetail.get("buyable").asBoolean()).isTrue();
+        // 副图无法解析公开地址时，商城详情不回显历史对象键。
+        assertThat(publicDetail.toString()).doesNotContain("catalog/qa-side.png");
         assertThat(publicDetail.get("images").get(0).get("url").asString()).isEqualTo(coverUrl);
         assertThat(response(200, send("GET", MINI + "/products/" + legacyNumber, null, null, null)))
                 .isEqualTo(publicDetail);
         assertThat(response(200, send("GET", MINI + "/products/" + previousNumber, null, null, null)))
                 .isEqualTo(publicDetail);
+
+        verifyCategoryVisibility(token, number, previousNumber);
 
         // 禁用主档后，即使货架还是在售也不能从公开目录读取。
         jdbc.update("UPDATE catalog_sku SET status = 'DISABLED' WHERE sku_code = 'QA-SKU-BLUE'");
@@ -232,6 +279,17 @@ class CatalogListingWorkflowTest {
         assertThat(send("GET", miniDetailPath, null, null, null).statusCode()).isEqualTo(404);
         assertThat(response(200, send("GET", MINI + "/products", null, null, null)).get("items")).isEmpty();
         assertThat(response(200, send("PATCH", statusPath, publish, token, "publish"))).isEqualTo(published);
+
+        // 直接关联的货架已停售，才允许撤销品类发布。重新发布品类后，商品仍需单独上架。
+        setCategoryPublished(token, 901, 5, false);
+        var relist = Map.of("status", "ON_SALE", "version", 4);
+        assertThat(response(409, send("PATCH", statusPath, relist, token, "relist-hidden-category"))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
+        setCategoryPublished(token, 901, 6, true);
+        response(404, send("GET", miniDetailPath, null, null, null));
+        assertThat(response(200, send("PATCH", statusPath, relist, token, "relist-after-category"))
+                .get("status").asString()).isEqualTo("ON_SALE");
+        response(200, send("GET", miniDetailPath, null, null, null));
 
         var redDraft = new HashMap<>(draft);
         redDraft.put("skuCode", "QA-SKU-RED");
@@ -300,7 +358,32 @@ class CatalogListingWorkflowTest {
         assertThat(retained.get("images")).hasSize(1);
         assertThat(retained.get("version").asLong()).isEqualTo(5);
 
+        // 已有图集不能被清空。无图历史货架必须允许运营及时停售。
+        var stop = new HashMap<>(addImage);
+        stop.put("imageFileKeys", List.of());
+        stop.put("status", "OFF_SHELF");
+        response(400, send("PUT", redPath, stop, token, "cannot-clear-images"));
+        jdbc.update("UPDATE catalog_listing_image SET deleted=1 WHERE sale_product_no=?", red.get("saleProductNo").asString());
+        jdbc.update("UPDATE catalog_listing SET status='ON_SALE' WHERE sale_product_no=?", red.get("saleProductNo").asString());
+        response(200, send("PUT", redPath, stop, token, "stop-without-image"));
+        assertThat(response(200, send("GET", redPath, null, token, null)).get("status").asString()).isEqualTo("OFF_SHELF");
+
         JsonNode openApi = response(200, send("GET", "/v3/api-docs", null, null, null));
+        // 小程序公开详情与后台主档详情必须分别生成模型，防止同名类型相互覆盖。
+        var productSchema = openApi.get("paths").get(MINI + "/products/{saleProductNo}")
+                .at("/get/responses/200/content/*~1*/schema/$ref").asString();
+        assertThat(productSchema).isEqualTo("#/components/schemas/MiniProductDetail");
+        assertThat(openApi.at("/components/schemas/MiniProductDetail/properties").propertyNames())
+                .contains("saleProductNo", "offers", "buyable").doesNotContain("skus", "attributes");
+        assertThat(openApi.at("/components/schemas/ProductDetail/properties").propertyNames())
+                .contains("product", "attributes", "skus");
+        assertThat(openApi.get("paths").get(LISTINGS + "/export").at("/get/description").asString())
+                .contains("字典名称");
+        var saleableOperation = openApi.get("paths").get(SALEABLE).get("get");
+        assertThat(saleableOperation.get("operationId").asString()).isEqualTo("catalogAdminSaleableProducts");
+        assertThat(saleableOperation.path("parameters").size()).isZero();
+        JsonNode createFields = openApi.at("/components/schemas/CatalogListingCreateRequest/properties");
+        assertThat(createFields.propertyNames()).contains("productCode", "skuCode").doesNotContain("saleProductNo");
         JsonNode statusOperation = openApi.get("paths").get(LISTINGS + "/{saleProductNo}/status").get("patch");
         assertThat(statusOperation.get("operationId").asString()).isEqualTo("catalogAdminChangeListingStatus");
         assertThat(statusOperation.get("requestBody").get("content").get("application/json")
@@ -389,23 +472,137 @@ class CatalogListingWorkflowTest {
         return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
-    private void seedCatalog() {
+    private void setCategoryPublished(String token, long id, long version, boolean published) throws Exception {
+        var result = response(200, send("PUT", ADMIN + "/categories/" + id + "/publish",
+                Map.of("version", version, "published", published), token, null));
+        assertThat(result.get("published").asBoolean()).isEqualTo(published);
+        assertThat(result.get("enabled").asBoolean()).isTrue();
+    }
+
+    private void verifyCategoryVisibility(String token, String number, String alias) throws Exception {
+        String detail = MINI + "/products/" + number;
+        var before = response(200, send("GET", LISTINGS + "/" + number, null, token, null));
+        var conflict = response(409, send("PUT", ADMIN + "/categories/901/publish",
+                Map.of("version", 3, "published", false), token, null));
+        assertThat(conflict.get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(conflict.get("detail").asString()).contains("请先下架");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM catalog_category
+                WHERE id=901 AND published=1 AND enabled=1 AND version=3
+                """, Long.class)).isEqualTo(1);
+        assertThat(response(200, send("GET", LISTINGS + "/" + number, null, token, null))).isEqualTo(before);
+        response(200, send("GET", detail, null, null, null));
+
+        // 新接口已禁止这种组合，模拟历史数据以覆盖小程序对未发布品类的独立过滤。
+        assertThat(jdbc.update("UPDATE catalog_category SET published=0, version=version+1 WHERE id=901"))
+                .isEqualTo(1);
+        assertThat(response(200, send("GET", MINI + "/categories", null, null, null))).isEmpty();
+        var page = response(200, send("GET", MINI + "/products?categoryCode=QA-CATEGORY", null, null, null));
+        assertThat(page.get("items")).isEmpty();
+        assertThat(page.get("total").asLong()).isZero();
+        response(404, send("GET", detail, null, null, null));
+        response(404, send("GET", MINI + "/products/" + alias, null, null, null));
+        assertThat(response(200, send("GET", LISTINGS + "/" + number, null, token, null))
+                .get("status").asString()).isEqualTo("ON_SALE");
+        setCategoryPublished(token, 901, 4, true);
+        response(200, send("GET", detail, null, null, null));
+
         jdbc.update("""
-                INSERT INTO catalog_category (id, code, name, enabled) VALUES
-                    (901, 'QA-CATEGORY', '测试品类', 1), (902, 'QA-DISABLED', '停用品类', 0)
+                INSERT INTO catalog_category (id, code, name, parent_code, level, status, published) VALUES
+                    (903, 'QA-ROOT', '台球', NULL, 1, 'ENABLED', 1),
+                    (904, 'QA-PARENT', '球具', 'QA-ROOT', 2, 'ENABLED', 1)
+                """);
+        jdbc.update("UPDATE catalog_category SET parent_code='QA-PARENT', level=3 WHERE id=901");
+        response(200, send("GET", detail, null, null, null));
+        setCategoryPublished(token, 903, 1, false);
+        assertThat(response(200, send("GET", MINI + "/categories", null, null, null))).isEmpty();
+        response(404, send("GET", detail, null, null, null));
+        setCategoryPublished(token, 903, 2, true);
+        jdbc.update("UPDATE catalog_category SET status='DISABLED', enabled=0, published=0 WHERE id=904");
+        response(404, send("GET", detail, null, null, null));
+        jdbc.update("UPDATE catalog_category SET status='ENABLED', enabled=1, published=1 WHERE id=904");
+        response(200, send("GET", detail, null, null, null));
+    }
+
+    private void verifySaleableProducts(String token, String coverUrl) throws Exception {
+        response(401, send("GET", SALEABLE, null, null, null));
+        jdbc.update("""
+                UPDATE catalog_spu SET description='俱乐部竞技台球', image_key='catalog/qa-blue.png'
+                WHERE code='QA-PRODUCT'
                 """);
         jdbc.update("""
-                INSERT INTO catalog_spu (id, code, name, category_id, master_status) VALUES
-                    (911, 'QA-PRODUCT', '测试蓝球', 901, 'ACTIVE'),
-                    (912, 'QA-PRODUCT-HIDDEN', '不可售商品', 902, 'ACTIVE')
+                INSERT INTO catalog_spu (id, code, name, category_code, master_status, enabled, deleted)
+                VALUES (1201,'DRAFT','草稿','QA-CATEGORY','DRAFT',1,0),
+                       (1202,'STOP','停售','QA-CATEGORY','DISCONTINUED',1,0),
+                       (1203,'DISABLED','停用','QA-CATEGORY','ACTIVE',0,0),
+                       (1204,'DELETED','删除','QA-CATEGORY','ACTIVE',1,1)
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_sku (id, product_code, sku_code, spec_summary, base_price, status, deleted)
+                VALUES (1211,'QA-PRODUCT','QA-DISABLED-SKU','禁用规格',1.00,'DISABLED',0),
+                       (1212,'QA-PRODUCT','QA-DELETED','删除规格',1.00,'ENABLED',1)
+                """);
+        // 同名未配规格的主档也应独立返回，覆盖超过原先首屏 20 条的情况。
+        for (int i = 0; i < 20; i++) {
+            jdbc.update("""
+                    INSERT INTO catalog_spu (id, code, name, category_code, master_status, image_key)
+                    VALUES (?, ?, '测试蓝球', 'QA-CATEGORY', 'ACTIVE', 'private/order/proof.png')
+                    """, 1300 + i, "QA-EMPTY-" + i);
+        }
+        JsonNode products = response(200, send("GET", SALEABLE, null, token, null));
+        assertThat(products.isArray()).isTrue();
+        assertThat(products).hasSize(22);
+        assertThat(products.toString()).doesNotContain("private/order", "costPrice", "QA-DISABLED-SKU", "QA-DELETED");
+        for (JsonNode item : products) {
+            assertThat(item.get("productCode").asString()).startsWith("QA-");
+        }
+        assertThat(findProduct(products, "QA-EMPTY-19").get("skus")).isEmpty();
+        var inactive = findProduct(products, "QA-PRODUCT-HIDDEN");
+        assertThat(inactive.get("categoryEnabled").asBoolean()).isFalse();
+        assertThat(inactive.at("/skus/0/saleUnitMode").asString()).isEqualTo("SINGLE");
+        var product = findProduct(products, "QA-PRODUCT");
+        assertThat(product.get("categoryEnabled").asBoolean()).isTrue();
+        assertThat(product.get("categoryName").asString()).isEqualTo("测试品类");
+        assertThat(product.get("baseUnit").asString()).isEqualTo("件");
+        assertThat(product.get("description").asString()).isEqualTo("俱乐部竞技台球");
+        assertThat(product.at("/image/file_key").asString()).isEqualTo("catalog/qa-blue.png");
+        assertThat(product.at("/image/url").asString()).isEqualTo(coverUrl);
+        assertThat(product.get("skus")).hasSize(2);
+        assertThat(product.at("/skus/0/skuCode").asString()).isEqualTo("QA-SKU-BLUE");
+        assertThat(product.at("/skus/0/baseSalePrice").decimalValue()).isEqualByComparingTo("10.25");
+        assertThat(product.at("/skus/0/saleUnitMode").asString()).isEqualTo("CASE");
+        assertThat(product.at("/skus/0/defaultPackQty").asInt()).isEqualTo(6);
+        assertThat(product.at("/skus/0/alreadyListed").asBoolean()).isFalse();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM catalog_listing", Integer.class)).isZero();
+    }
+
+    private static JsonNode findProduct(JsonNode products, String code) {
+        for (JsonNode product : products) {
+            if (code.equals(product.get("productCode").asString())) {
+                return product;
+            }
+        }
+        throw new AssertionError("候选列表缺少商品 " + code);
+    }
+
+    private void seedCatalog() {
+        jdbc.update("""
+                INSERT INTO catalog_category (id, code, name, enabled, status, published) VALUES
+                    (901, 'QA-CATEGORY', '测试品类', 1, 'ENABLED', 1),
+                    (902, 'QA-DISABLED', '停用品类', 0, 'DISABLED', 0)
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_spu (id, code, name, category_code, master_status) VALUES
+                    (911, 'QA-PRODUCT', '测试蓝球', 'QA-CATEGORY', 'ACTIVE'),
+                    (912, 'QA-PRODUCT-HIDDEN', '不可售商品', 'QA-DISABLED', 'ACTIVE')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_sku
-                    (id, spu_id, sku_code, spec_summary, base_price, pieces_per_box, sale_uom, min_sale_qty)
+                    (id, product_code, sku_code, spec_summary, base_price, pieces_per_box, sale_uom, min_sale_qty)
                 VALUES
-                    (921, 911, 'QA-SKU-BLUE', '蓝色', 10.25, 6, 'BOX', 2),
-                    (922, 911, 'QA-SKU-RED', '红色', 12.50, 6, 'BOX', 1),
-                    (923, 912, 'QA-SKU-HIDDEN', '黑色', 18.50, 1, 'PIECE', 1)
+                    (921, 'QA-PRODUCT', 'QA-SKU-BLUE', '蓝色', 10.25, 6, 'BOX', 2),
+                    (922, 'QA-PRODUCT', 'QA-SKU-RED', '红色', 12.50, 6, 'BOX', 1),
+                    (923, 'QA-PRODUCT-HIDDEN', 'QA-SKU-HIDDEN', '黑色', 18.50, 1, 'PIECE', 1)
                 """);
     }
 
@@ -414,7 +611,7 @@ class CatalogListingWorkflowTest {
                 INSERT INTO supply_supplier (id, supplier_code, name)
                 VALUES (931, 'QA-SUPPLY-01', '联调台球器材供应商')
                 """);
-        jdbc.update("UPDATE catalog_spu SET supplier_id = 931 WHERE id = 911");
+        jdbc.update("UPDATE catalog_spu SET supplier_code = 'QA-SUPPLY-01' WHERE code = 'QA-PRODUCT'");
         jdbc.update("""
                 INSERT INTO supply_supplier_offer (id, supplier_id, spu_id, sku_id, supply_price, quote_unit, valid_to)
                 VALUES (932, 931, 911, NULL, 7.50, '件', NULL), (933, 931, 911, 921, 6.35, '件', NULL),
@@ -432,17 +629,17 @@ class CatalogListingWorkflowTest {
                 """);
         jdbc.update("""
                 INSERT INTO trade_order
-                    (id, order_no, order_type, pay_mode, user_id, goods_amount, payable_amount, status)
-                VALUES (939, 'QA-ORD-DONE', 'PERSONAL', 'CASH', 1, 276.75, 276.75, 'COMPLETED'),
-                       (940, 'QA-ORD-WAIT', 'PERSONAL', 'CASH', 1, 92.25, 92.25, 'PENDING_PAY')
+                    (id, order_no, order_type, pay_mode, user_no, goods_amount, payable_amount, status)
+                VALUES (939, 'QA-ORD-DONE', 'PERSONAL', 'CASH', 'QA-MEMBER-01', 276.75, 276.75, 'COMPLETED'),
+                       (940, 'QA-ORD-WAIT', 'PERSONAL', 'CASH', 'QA-MEMBER-01', 92.25, 92.25, 'PENDING_PAY')
                 """);
         jdbc.update("""
-                INSERT INTO trade_order_item (id, order_id, listing_id, spu_id, sku_id, spu_name_snapshot,
+                INSERT INTO trade_order_item (id, order_no, sale_product_no, product_code, sku_code, spu_name_snapshot,
                     sku_spec_snapshot, ordered_qty, unit_price, line_payable_amount)
-                SELECT 941, 939, id, spu_id, sku_id, '测试蓝球', '蓝色', 27, 10.25, 276.75
+                SELECT 941, 'QA-ORD-DONE', sale_product_no, product_code, sku_code, '测试蓝球', '蓝色', 27, 10.25, 276.75
                 FROM catalog_listing WHERE sale_product_no = ?
                 UNION ALL
-                SELECT 942, 940, id, spu_id, sku_id, '测试蓝球', '蓝色', 9, 10.25, 92.25
+                SELECT 942, 'QA-ORD-WAIT', sale_product_no, product_code, sku_code, '测试蓝球', '蓝色', 9, 10.25, 92.25
                 FROM catalog_listing WHERE sale_product_no = ?
                 """, saleProductNo, saleProductNo);
     }
