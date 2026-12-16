@@ -5,6 +5,7 @@ import com.rigour.mall.catalog.api.dto.ListingImportPatch;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.tabular.WorkbookArchive;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -12,12 +13,9 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import org.apache.poi.hssf.record.SupBookRecord;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
 import org.apache.poi.poifs.filesystem.FileMagic;
@@ -38,7 +36,6 @@ import org.springframework.stereotype.Component;
 final class ListingWorkbook {
     static final int MAX_FILE_BYTES = 8 * 1024 * 1024;
     static final int MAX_ROWS = 500;
-    private static final int MAX_ZIP_ENTRIES = 200;
     private static final long MAX_UNCOMPRESSED_BYTES = 48L * 1024 * 1024;
     private static final String TEMPLATE_NAME = "在售商品-导入模板";
     private static final String LEGACY_SHEET = "在售商品";
@@ -171,7 +168,7 @@ final class ListingWorkbook {
         // 浏览器的 MIME 类型不稳定，文件签名和扩展名须同时匹配，避免把改名文件按其他格式处理。
         FileMagic format = FileMagic.valueOf(file);
         if (format == FileMagic.OOXML && filename.endsWith(".xlsx")) {
-            verifyArchive(file);
+            WorkbookArchive.verify(file, MAX_UNCOMPRESSED_BYTES, ListingWorkbook::invalidTemplate);
             return new XSSFWorkbook(new ByteArrayInputStream(file));
         }
         if (format == FileMagic.OLE2 && filename.endsWith(".xls")) {
@@ -193,35 +190,6 @@ final class ListingWorkbook {
                 throw invalidTemplate();
             }
             return workbook;
-        }
-    }
-
-    private static void verifyArchive(byte[] file) {
-        // 工作簿字节限额与解压限额分别校验，禁止外部链接和含宏的文件部件。
-        long expanded = 0;
-        var entries = new HashSet<String>();
-        byte[] buffer = new byte[8192];
-        try (var archive = new ZipInputStream(new ByteArrayInputStream(file))) {
-            for (ZipEntry entry = archive.getNextEntry(); entry != null; entry = archive.getNextEntry()) {
-                String name = entry.getName();
-                String lower = name.toLowerCase(Locale.ROOT);
-                if (!entries.add(lower) || entries.size() > MAX_ZIP_ENTRIES || name.startsWith("/")
-                        || name.contains("\\") || name.contains("../") || lower.startsWith("xl/externallinks/")
-                        || lower.contains("vbaproject")) {
-                    throw invalidTemplate();
-                }
-                for (int read = archive.read(buffer); read != -1; read = archive.read(buffer)) {
-                    expanded += read;
-                    if (expanded > MAX_UNCOMPRESSED_BYTES) {
-                        throw invalidTemplate();
-                    }
-                }
-            }
-        } catch (IOException malformed) {
-            throw invalidTemplate();
-        }
-        if (!entries.contains("[content_types].xml") || !entries.contains("xl/workbook.xml")) {
-            throw invalidTemplate();
         }
     }
 

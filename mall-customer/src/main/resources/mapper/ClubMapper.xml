@@ -54,13 +54,13 @@
         WHERE c.deleted = 0
         <if test="keyword != null and keyword != ''">
           AND (
-              c.name LIKE CONCAT('%', #{keyword}, '%')
-              OR c.club_code LIKE CONCAT('%', #{keyword}, '%')
+              INSTR(c.name, #{keyword}) &gt; 0
+              OR INSTR(c.club_code, #{keyword}) &gt; 0
               OR EXISTS (
                   SELECT 1 FROM customer_club_purchase_role pr
                   WHERE pr.club_id = c.id AND pr.deleted = 0 AND pr.status = 'ACTIVE'
-                    AND (pr.member_name LIKE CONCAT('%', #{keyword}, '%')
-                         OR pr.member_phone LIKE CONCAT('%', #{keyword}, '%'))
+                    AND (INSTR(pr.member_name, #{keyword}) &gt; 0
+                         OR INSTR(pr.member_phone, #{keyword}) &gt; 0)
               )
           )
         </if>
@@ -129,6 +129,17 @@
 
     <select id="existsByCode" resultType="boolean">
         SELECT COUNT(*) &gt; 0 FROM customer_club WHERE club_code = #{clubCode}
+    </select>
+
+    <select id="validRegion" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM sys_region p
+            JOIN sys_region c ON c.parent_code = p.region_code
+            JOIN sys_region d ON d.parent_code = c.region_code
+            WHERE p.region_code = #{province} AND p.level = 1 AND p.enabled = 1
+              AND c.region_code = #{city} AND c.level = 2 AND c.enabled = 1
+              AND d.region_code = #{district} AND d.level = 3 AND d.enabled = 1
+        )
     </select>
 
     <select id="countOrders" resultType="long">

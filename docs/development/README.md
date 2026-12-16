@@ -8,6 +8,7 @@
 |---|---|
 | [HTTP API 与权限契约规范](api.md) | URL 前缀、JSON 登录与 Redis Bearer Token、多端安全链、分页、RFC 9457 错误体、乐观锁与幂等、权限与数据范围、OpenAPI 维护 |
 | [数据库与库表设计规范](database.md) | 表命名与模块前缀、全库统一 `BIGINT` 主键、UTC 时间与金额、公共列、禁跨模块物理 FK、删除策略、索引、导出与 Flyway 迁移 |
+| [管理端导入导出接入指南](import-export.md) | 字段定义、主档继承与复用、权限、事务和回归示例 |
 | [Java 与 MyBatis 开发规范](java.md) | 模块边界、`mall-application` 分包、代码风格、MyBatis XML 与 `BaseMapper` 边界、事务与导出红线、外部 SDK 接入规范、测试要求 |
 | [多人与 AI 协同、版本管理、测试与发版规范](collaboration.md) | 防重复建表与接口、Flyway 防撞车、跨模块契约先行、AI 开发守则、Git/Commit/PR 合并、测试分级、滚动发版与回滚 |
 

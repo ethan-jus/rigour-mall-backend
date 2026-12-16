@@ -1,13 +1,16 @@
 package com.rigour.mall.web.admin;
 
+import com.rigour.mall.foundation.tabular.ExportColumns;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
+import java.util.List;
 import java.util.stream.Collectors;
 
 public final class CsvExport {
@@ -23,6 +26,18 @@ public final class CsvExport {
 
     public void row(String... fields) {
         out.println(Arrays.stream(fields).map(CsvExport::cell).collect(Collectors.joining(",")));
+    }
+
+    /** 适用于有严格行数上限的小文件，保留 UTF-8 BOM 和提交前组装响应的行为。 */
+    public static <T> byte[] encode(ExportColumns<T> columns, List<T> rows) {
+        var csv = new StringBuilder("\uFEFF").append(Arrays.stream(columns.headers())
+                .map(title -> title.matches("[\\p{L}\\p{N}（）]+") ? title : cell(title))
+                .collect(Collectors.joining(","))).append('\n');
+        for (T row : rows) {
+            csv.append(Arrays.stream(columns.values(row)).map(CsvExport::cell)
+                    .collect(Collectors.joining(","))).append('\n');
+        }
+        return csv.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     public static String time(LocalDateTime utc) {

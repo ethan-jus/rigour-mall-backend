@@ -39,6 +39,9 @@ interface ClubMapper {
 
     boolean existsByCode(@Param("clubCode") String clubCode);
 
+    boolean validRegion(@Param("province") String province, @Param("city") String city,
+                        @Param("district") String district);
+
     long countOrders(@Param("clubCode") String clubCode);
 
     int insertClub(
