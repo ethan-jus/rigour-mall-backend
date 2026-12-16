@@ -2,7 +2,23 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.supply.api.OrderFulfillment;
+import com.rigour.mall.trade.api.TradeOrderAcceptances;
+import com.rigour.mall.trade.api.TradeOrderShipments;
+import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.math.BigDecimal;
+import java.time.Instant;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -15,6 +31,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -61,12 +80,18 @@ class MiniOrderCheckoutWorkflowTest {
 
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
+    @Autowired OrderFulfillmentRelease releases;
+    @Autowired TradeOrderShipments shipments;
+    @Autowired TradeOrderAcceptances acceptances;
+    @Autowired TransactionTemplate tx;
+    @MockitoBean OrderFulfillment warehouse;
     @Autowired ObjectMapper json;
     @Autowired StringRedisTemplate tokens;
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Test
-    void createsOneCashOrderFromASignedQuoteAndRejectsInvalidRetries() throws Exception {
+    @ExtendWith(OutputCaptureExtension.class)
+    void createsOneCashOrderFromASignedQuoteAndRejectsInvalidRetries(CapturedOutput output) throws Exception {
         seed();
         String buyerToken = tokenFor(BUYER);
         String otherToken = tokenFor(OTHER_BUYER);
@@ -236,7 +261,15 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(detail.get("items").valueStream().map(item -> item.get("itemKind").asString()).toList())
                 .containsExactlyInAnyOrder("SALE", "SALE", "GIFT");
 
-        verifyCartConflictRollsBack(buyerToken);
+        verifyCartConflictRollsBack(buyerToken, adminToken);
+        var fulfillmentLogs = output.getAll().lines()
+                .filter(line -> line.contains("createFulfillment ") || line.contains("getFulfillmentProgress "))
+                .toList();
+        assertThat(fulfillmentLogs).anyMatch(line -> line.contains("createFulfillment ") && line.contains("请求键=release-"))
+                .anyMatch(line -> line.contains("createFulfillment ") && line.contains("阶段=READY_TO_SHIP") && line.contains("耗时毫秒="))
+                .anyMatch(line -> line.contains("getFulfillmentProgress ") && line.contains("订单号=" + orderNo) && line.contains("traceId="));
+        assertThat(String.join("\n", fulfillmentLogs))
+                .doesNotContain(buyerToken, adminToken, "结算验收测试地址", "WX-QA-MULTI");
         String path = ORDERS + "/" + orderNo;
         assertThat(body(200, send("GET", ORDERS + "?keyword=" + orderNo, null, buyerToken, null))
                 .at("/items/0/paymentStatus").asString()).isEqualTo("UNPAID");
@@ -308,7 +341,7 @@ class MiniOrderCheckoutWorkflowTest {
                 .singleElement().satisfies(parameter -> assertThat(parameter.get("required").asBoolean()).isTrue());
     }
 
-    private void verifyCartConflictRollsBack(String buyerToken) throws Exception {
+    private void verifyCartConflictRollsBack(String buyerToken, String adminToken) throws Exception {
         jdbc.update("""
                 INSERT INTO trade_cart_item (id,user_no,club_code,sale_product_no,sku_code,quantity)
                 VALUES (39681,'QA-CHECKOUT-BUYER','',?,'QA-SKU-CASE',15),
@@ -373,6 +406,90 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_cart_item WHERE id=39682", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39683", Integer.class)).isEqualTo(20);
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39684", Integer.class)).isEqualTo(20);
+        verifyMixedFulfillment(orderNo, buyerToken, adminToken);
+    }
+
+    /** 真实下单、到账核销、两仓分批发货和开票。只有支付渠道回执和外部仓库实现由测试侧提供。 */
+    private void verifyMixedFulfillment(String orderNo, String buyerToken, String adminToken) throws Exception {
+        String txn = "WX-QA-MULTI";
+        assertThatThrownBy(() -> releases.releaseCash(orderNo, txn)).isInstanceOf(BizException.class);
+        jdbc.update("""
+                INSERT INTO finance_payment_txn
+                    (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                SELECT 39892,'TX-QA-MULTI',order_no,'WECHAT',?,payable_amount-0.01,'SUCCEEDED',
+                       UTC_TIMESTAMP(6),current_price_version_no FROM trade_order WHERE order_no=?
+                """, txn, orderNo);
+        assertThatThrownBy(() -> releases.releaseCash(orderNo, txn)).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE finance_payment_txn SET amount=amount+0.01 WHERE id=39892");
+        assertThatThrownBy(() -> releases.releaseCash(orderNo, "WX-OTHER")).isInstanceOf(BizException.class);
+        verify(warehouse, never()).createFulfillment(any());
+        when(warehouse.createFulfillment(any()))
+                .thenReturn(new OrderFulfillment.Progress(orderNo, OrderFulfillment.Stage.READY_TO_SHIP, List.of()))
+                .thenAnswer(call -> {
+                    OrderFulfillment.Create command = call.getArgument(0);
+                    return new OrderFulfillment.Progress(command.orderNo(), OrderFulfillment.Stage.READY_TO_SHIP,
+                            command.lines().stream().map(l -> new OrderFulfillment.LineProgress(l.itemKind(), l.lineId(),
+                                    "TASK-" + l.defaultWarehouseCode(), l.defaultWarehouseCode(), l.quantity(),
+                                    l.quantity(), 0, 0, null)).toList());
+                });
+        assertThatThrownBy(() -> releases.releaseCash(orderNo, txn)).isInstanceOf(BizException.class);
+        assertState(orderNo, "PENDING_PAY");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no=?", Long.class, txn)).isZero();
+        assertThat(releases.releaseCash(orderNo, txn)).isTrue();
+        assertThat(releases.releaseCash(orderNo, txn)).isFalse();
+        assertThatThrownBy(() -> releases.releaseCash(orderNo, "WX-OTHER")).isInstanceOf(BizException.class);
+        assertState(orderNo, "TO_SHIP");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no=?", Long.class, txn)).isOne();
+        var calls = ArgumentCaptor.forClass(OrderFulfillment.Create.class);
+        verify(warehouse, times(2)).createFulfillment(calls.capture());
+        var command = calls.getValue();
+        assertThat(command).isEqualTo(calls.getAllValues().getFirst());
+        assertThat(command.lines()).extracting(l -> l.skuCode() + "/" + l.defaultWarehouseCode())
+                .containsExactlyInAnyOrder("QA-SKU-CASE/QA-WH-HQ", "QA-SKU-PIECE/QA-WH-LY", "QA-SKU-GIFT/QA-WH-HQ");
+        // 仓间调拨即便已收货，也不能替代面向客户的出库回写或签收。
+        jdbc.update("""
+                INSERT INTO supply_transfer_order(id,transfer_no,from_warehouse_id,to_warehouse_id,status)
+                VALUES (39893,'TF-QA-MULTI',39694,39695,'RECEIVED')
+                """);
+        var beforeShipment = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
+        assertThat(beforeShipment.at("/order/orderStatus").asString()).isEqualTo("PENDING_OUTBOUND");
+        assertThat(beforeShipment.at("/logistics/legs").isEmpty()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT SUM(shipped_qty) FROM trade_order_item WHERE order_no=?", Long.class, orderNo)).isZero();
+        String invoices = "/api/mini/v1/finance/invoices";
+        var request = Map.of("orderNos", List.of(orderNo), "title", "开票验收", "invoiceType", "VAT_NORMAL",
+                "receiveEmail", "mixed@example.test");
+        for (String code : List.of("QA-WH-LY", "QA-WH-HQ")) {
+            var lines = command.lines().stream().filter(l -> code.equals(l.defaultWarehouseCode())).toList();
+            String batch = "SHIP-" + code;
+            var shipment = new TradeOrderShipments.Shipment(orderNo, batch, Instant.now(), 39691,
+                    lines.stream().map(l -> new TradeOrderShipments.ShippedLine(l.itemKind(), l.lineId(), l.quantity())).toList());
+            tx.executeWithoutResult(s -> shipments.recordShipment(shipment));
+            boolean last = code.equals("QA-WH-HQ");
+            assertState(orderNo, last ? "SHIPPED" : "PARTIAL_SHIPPED");
+            assertThat(send("POST", invoices, request, buyerToken, "qa-early-" + code).statusCode()).isEqualTo(409);
+            var accepted = new TradeOrderAcceptances.Acceptance(orderNo, batch, "ACK-" + code,
+                    TradeOrderAcceptances.Mode.LOGISTICS, null, Instant.now(), List.of(),
+                    lines.stream().map(l -> new TradeOrderAcceptances.AcceptedLine(l.itemKind(), l.lineId(), l.quantity(), 0)).toList());
+            tx.executeWithoutResult(s -> assertThat(acceptances.recordAcceptance(accepted)).isTrue());
+            assertState(orderNo, last ? "COMPLETED" : "PARTIAL_SHIPPED");
+        }
+        assertThat(releases.releaseCash(orderNo, txn)).isFalse();
+        var result = body(200, send("POST", invoices, request, buyerToken, "qa-mixed-apply"));
+        assertThat(result.get("requestNo").asString()).isNotBlank();
+        var detail = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
+        assertThat(detail.at("/invoice/status").asString()).isEqualTo("PENDING");
+        assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("COMPLETED");
+        assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("PAID");
+        var mine = body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null));
+        for (var response : List.of(detail, mine)) {
+            assertThat(response.get("items").valueStream().map(i -> i.get("itemStatus").asString()).toList())
+                    .containsExactly("SIGNED", "SIGNED", "SIGNED");
+        }
+    }
+
+    private void assertState(String orderNo, String expected) {
+        assertThat(jdbc.queryForObject("SELECT status FROM trade_order WHERE order_no=?", String.class, orderNo))
+                .isEqualTo(expected);
     }
 
     private static void assertCartConflict(JsonNode response) {

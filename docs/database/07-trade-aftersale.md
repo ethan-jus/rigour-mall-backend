@@ -202,9 +202,10 @@ erDiagram
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
         varchar(32) shipment_no UK "发货单号，逻辑关联 supply_shipment.shipment_no"
-        varchar(24) accept_mode "签收方式(BUYER_CONFIRM/STAFF_PROOF/AUTO_TIMEOUT)"
+        varchar(64) acceptance_no UK "签收回执唯一业务编号，历史未采集时为空"
+        varchar(24) accept_mode "客户 BUYER_CONFIRM、员工 STAFF_PROOF、物流 LOGISTICS，历史 AUTO_TIMEOUT"
         bigint confirmer_id "BIGINT UNSIGNED，确认人ID，可空"
-        json proof_keys_json "签收凭证照片Key列表，可空"
+        json proof_keys_json "签收私桶凭证数组，保存 file_key 和空 url，可空"
         datetime(6) accepted_at "有效签收时间(UTC)"
         bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
         datetime(6) created_at "创建时间(UTC)"
@@ -216,10 +217,18 @@ erDiagram
 
     trade_delivery_acceptance_item {
         bigint id PK
-        bigint acceptance_id FK
-        bigint order_item_id FK
-        int accepted_qty
-        int rejected_qty
+        bigint acceptance_id FK "所属签收记录"
+        varchar(8) item_kind "来源类型 SALE 实购或 GIFT 赠品"
+        bigint order_item_id "对应实购或赠品成交行 ID"
+        int accepted_qty "本批实签件数"
+        int rejected_qty "本批拒收件数"
+        int short_qty "本批短少件数"
+        bigint version "乐观锁版本"
+        bigint created_by "创建人"
+        datetime(6) created_at "创建时间"
+        bigint updated_by "更新人"
+        datetime(6) updated_at "更新时间"
+        tinyint(1) deleted "逻辑删除标记"
     }
 
     aftersale_request {
@@ -331,7 +340,8 @@ erDiagram
 | `trade_order_gift` | `order_no` → `trade_order.order_no`<br>`rule_no` → `catalog_promo_gift_rule.rule_no`<br>`sku_code` → `catalog_sku.sku_code` | `idx_trade_order_gift_order_no (order_no)` |
 | `trade_order_status_log` | `order_no` → `trade_order.order_no` | `idx_order_log_order (order_no, id)`<br>`idx_trade_order_status_log_order_no (order_no)` |
 | `trade_club_order_verification` | `order_no` → `trade_order.order_no`<br>`club_code` → `customer_club.club_code`<br>`buyer_no` → `identity_user.user_no` | 唯一 `uk_trade_club_order_verification_challenge_no (challenge_no)`<br>唯一 `uk_trade_club_verification_approval_token_hash (approval_token_hash)`<br>`idx_club_verify_club (club_code, status)`<br>`idx_trade_club_order_verification_buyer_no (buyer_no)`<br>`idx_trade_club_order_verification_club_code (club_code)`<br>`idx_trade_club_order_verification_order_no (order_no)` |
-| `trade_delivery_acceptance` | `order_no` → `trade_order.order_no`<br>`shipment_no` → `supply_shipment.shipment_no` | 唯一 `uk_trade_delivery_acceptance_shipment_no (shipment_no)`<br>`idx_trade_delivery_acceptance_order_no (order_no)` |
+| `trade_delivery_acceptance` | `order_no` → `trade_order.order_no`<br>`shipment_no` → `supply_shipment.shipment_no` | 唯一 `uk_trade_delivery_acceptance_shipment_no (shipment_no)`<br>`idx_trade_delivery_acceptance_order_no (order_no)`<br>唯一 `uk_trade_acceptance_no (acceptance_no)` |
+| `trade_delivery_acceptance_item` | `acceptance_id` → 签收记录，`item_kind + order_item_id` → 成交行 | `idx_acceptance_source (item_kind, order_item_id, acceptance_id)` |
 | `aftersale_request` | `order_no` → `trade_order.order_no`<br>`user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code` | 唯一 `uk_aftersale_request_aftersale_no (aftersale_no)`<br>`idx_aftersale_order (order_no, status, id)`<br>`idx_aftersale_request_club_code (club_code)`<br>`idx_aftersale_request_order_no (order_no)`<br>`idx_aftersale_request_user_no (user_no)`<br>`idx_aftersale_status (status, updated_at, id)`<br>`idx_aftersale_user (user_no, status, id)` |
 | `aftersale_request_item` | `aftersale_no` → `aftersale_request.aftersale_no`<br>`shipment_no` → `supply_shipment.shipment_no`<br>`sku_code` → `catalog_sku.sku_code` | `idx_aftersale_request_item_aftersale_no (aftersale_no)`<br>`idx_aftersale_request_item_shipment_no (shipment_no)`<br>`idx_aftersale_request_item_sku_code (sku_code)` |
 | `aftersale_event` | `aftersale_no` → `aftersale_request.aftersale_no` | `idx_afs_event_req (aftersale_no, id)`<br>`idx_aftersale_event_aftersale_no (aftersale_no)` |

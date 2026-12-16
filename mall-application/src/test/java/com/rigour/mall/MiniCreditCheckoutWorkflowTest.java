@@ -1,7 +1,23 @@
 package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
+import com.rigour.mall.contract.api.CheckoutContracts;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeOrderAdministration;
+import com.rigour.mall.supply.api.OrderFulfillment;
+import com.rigour.mall.supply.api.OrderFulfillment.Create;
+import com.rigour.mall.supply.api.OrderFulfillment.Line;
+import com.rigour.mall.supply.api.OrderFulfillment.LineProgress;
+import com.rigour.mall.supply.api.OrderFulfillment.Progress;
+import com.rigour.mall.supply.api.OrderFulfillment.Stage;
+import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -22,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -30,6 +47,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -37,7 +55,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 通过真实 HTTP 验证俱乐部审批、采购单扣减、额度预占和建单待签约。 */
+/** 经真实 HTTP 验证俱乐部审批、采购单扣减、额度预占和建单，签约后通过仓储测试替身验证放行。 */
 @Testcontainers
 @ActiveProfiles("local")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -67,6 +85,10 @@ class MiniCreditCheckoutWorkflowTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @Autowired StringRedisTemplate tokens;
+    @Autowired OrderFulfillmentRelease release;
+    @Autowired TradeOrderAdministration orderCommands;
+    @Autowired CheckoutContracts checkoutContracts;
+    @MockitoBean OrderFulfillment warehouse;
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Test
@@ -228,6 +250,62 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE id=39712");
         get(403, managed, owner);
         get(404, ORDERS + "/" + orderNo, owner);
+
+        jdbc.update("UPDATE customer_club_purchase_role SET status='ACTIVE', revoked_at=NULL WHERE id=39711");
+        verifyCreditRelease(orderNo, created.get("contractNo").asString(), token);
+    }
+
+    private void verifyCreditRelease(String orderNo, String contractNo, String token) throws Exception {
+        verifyNoInteractions(warehouse);
+        assertThat(orderCommands.awaitingSignature(null, 50)).containsExactly(orderNo);
+        assertThat(orderCommands.awaitingSignature(orderNo, 50)).isEmpty();
+        assertThat(checkoutContracts.signedOrders(List.of(orderNo))).isEmpty();
+        assertThatThrownBy(() -> release.releaseCredit(orderNo, contractNo)).isInstanceOf(BizException.class);
+
+        // 验签由签约模块负责，此处只在隔离库写入签署事实，缺原件或占额不全均不得交仓。
+        jdbc.update("""
+                UPDATE contract_order_agreement SET status='SIGNED', signed_at=UTC_TIMESTAMP(6),
+                    signer_user_no='QA-CREDIT-BUYER'
+                WHERE order_no=? AND contract_no=?
+                """, orderNo, contractNo);
+        assertThatThrownBy(() -> release.releaseCredit(orderNo, contractNo)).isInstanceOf(BizException.class);
+        jdbc.update("""
+                UPDATE contract_order_agreement SET signed_pdf=JSON_OBJECT('file_key',?,'url','')
+                WHERE order_no=? AND contract_no=?
+                """, "mall/private/contracts/" + contractNo + ".pdf", orderNo, contractNo);
+        assertThatThrownBy(() -> release.releaseCredit(orderNo, "OTHER")).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE contract_order_agreement SET signer_user_no='QA-CREDIT-OWNER' WHERE order_no=?", orderNo);
+        assertThatThrownBy(() -> release.releaseCredit(orderNo, contractNo)).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE contract_order_agreement SET signer_user_no='QA-CREDIT-BUYER' WHERE order_no=?", orderNo);
+        jdbc.update("UPDATE credit_reservation SET reserved_amount=39.99 WHERE order_no=?", orderNo);
+        assertThatThrownBy(() -> release.releaseCredit(orderNo, contractNo)).isInstanceOf(BizException.class);
+        assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='PENDING_SIGN'")).isEqualTo(1);
+        verifyNoInteractions(warehouse);
+
+        jdbc.update("UPDATE credit_reservation SET reserved_amount=40 WHERE order_no=?", orderNo);
+        long item = jdbc.queryForObject("SELECT id FROM trade_order_item WHERE order_no=?", Long.class, orderNo);
+        when(warehouse.createFulfillment(any(Create.class))).thenReturn(new Progress(orderNo, Stage.WAITING_STOCK,
+                List.of(new LineProgress("SALE", item, "QA-CREDIT-TASK", "QA-CREDIT-HQ", 2, 1, 1, 0, "QA-URGENT"))));
+        assertThat(checkoutContracts.signedOrders(List.of(orderNo))).containsExactly(new CheckoutContracts.SignedOrder(orderNo, contractNo));
+        assertThat(release.releaseCredit(orderNo, contractNo)).isTrue();
+        assertThat(orderCommands.awaitingSignature(null, 50)).isEmpty();
+        assertThat(release.releaseCredit(orderNo, contractNo)).isFalse();
+        var command = ArgumentCaptor.forClass(Create.class);
+        verify(warehouse).createFulfillment(command.capture());
+        assertThat(command.getValue().orderNo()).isEqualTo(orderNo);
+        assertThat(command.getValue().requestKey()).matches("[!-~]{1,128}");
+        assertThat(command.getValue().lines()).containsExactly(new Line("SALE", item, "QA-CREDIT-SKU", "QA-CREDIT-HQ", 2));
+        assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='TO_SHIP'")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM trade_order_status_log WHERE to_status='TO_SHIP'")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM finance_receivable WHERE status='OPEN' AND received_amount=0")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM credit_movement")).isEqualTo(1);
+        assertThat(usedCredit()).isEqualByComparingTo("50.00");
+        var detail = get(200, ORDERS + "/" + orderNo, token);
+        assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("PENDING_OUTBOUND");
+        assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("UNPAID");
+        assertThat(detail.get("canApplyInvoice").asBoolean()).isFalse();
+        assertThat(detail.toString()).doesNotContain("QA-URGENT", "QA-CREDIT-TASK");
+        verifyNoMoreInteractions(warehouse);
     }
 
     private String issueMiniToken(long userId) {

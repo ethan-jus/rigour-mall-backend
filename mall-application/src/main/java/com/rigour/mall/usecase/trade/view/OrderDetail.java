@@ -13,6 +13,7 @@ import java.util.List;
  * @param items 成交商品及赠品。
  * @param amounts 成交和财务金额。
  * @param logistics 有事实支撑的配送和签收。
+ * @param fulfillment 仓库实时履约进度，未接入或返回异常时为空。
  * @param payment 支付和退款事实。
  * @param invoice 发票状态及开具时间。
  * @param afterSales 该订单售后摘要。
@@ -29,6 +30,7 @@ public record OrderDetail(
         @Schema(description = "成交商品及赠品。") List<OrderItemView> items,
         @Schema(description = "成交和财务金额。") OrderAmounts amounts,
         @Schema(description = "有事实支撑的配送和签收。") OrderLogistics logistics,
+        @Schema(description = "仓库实时履约进度，未接入或返回异常时为空。", nullable = true) OrderFulfillmentView fulfillment,
         @Schema(description = "支付和退款事实。") OrderPayment payment,
         @Schema(description = "发票状态及开具时间。") OrderInvoice invoice,
         @Schema(description = "该订单售后摘要。") List<OrderAfterSale> afterSales,

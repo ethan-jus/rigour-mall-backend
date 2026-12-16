@@ -7,6 +7,8 @@ import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.trade.api.OrderWorkflowStatus;
+import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -27,13 +29,15 @@ public class CashPaymentRecovery {
     private final FinanceLedgers finance;
     private final TradeOrderReads orders;
     private final CashPaymentSettlement settlement;
+    private final OrderFulfillmentRelease release;
     private final LocalDateTime since;
     private CashPaymentCandidate after;
 
     CashPaymentRecovery(FinanceLedgers finance, TradeOrderReads orders, CashPaymentSettlement settlement,
-                        @Value("${mall.finance.cash.recovery.since}") String since) {
+                        OrderFulfillmentRelease release, @Value("${mall.finance.cash.recovery.since}") String since) {
         this.finance = finance;
         this.orders = orders;
+        this.release = release;
         this.settlement = settlement;
         this.since = LocalDateTime.ofInstant(Instant.parse(since), ZoneOffset.UTC);
     }
@@ -47,14 +51,19 @@ public class CashPaymentRecovery {
             return;
         }
         var numbers = payments.stream().map(CashPaymentCandidate::orderNo).distinct().toList();
-        var released = orders.heads(numbers).stream()
-                .filter(o -> o.settlementMode() == OrderSettlementMode.CASH && o.paymentStage() == OrderPaymentStage.RELEASED
+        var candidates = orders.heads(numbers).stream()
+                .filter(o -> o.settlementMode() == OrderSettlementMode.CASH
                         && o.createdAt() != null && !o.createdAt().isBefore(since))
-                .map(OrderHead::orderNo).collect(Collectors.toSet());
+                .collect(Collectors.toMap(OrderHead::orderNo, o -> o));
         for (var payment : payments) {
-            if (!released.contains(payment.orderNo())) continue;
+            var order = candidates.get(payment.orderNo());
+            if (order == null) continue;
             try {
-                settlement.settle(payment.orderNo(), payment.transactionNo());
+                if (order.workflowStatus() == OrderWorkflowStatus.PENDING_PAY) {
+                    release.releaseCash(payment.orderNo(), payment.transactionNo());
+                } else if (order.paymentStage() == OrderPaymentStage.RELEASED) {
+                    settlement.settle(payment.orderNo(), payment.transactionNo());
+                }
             } catch (BizException ex) {
                 LOG.warn("现金到账待核对，订单号={}，原因={}", payment.orderNo(), ex.getMessage());
             } catch (RuntimeException ex) {

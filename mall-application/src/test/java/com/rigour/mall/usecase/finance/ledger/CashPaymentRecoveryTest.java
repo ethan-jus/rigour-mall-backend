@@ -17,6 +17,7 @@ import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
+import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -25,11 +26,12 @@ class CashPaymentRecoveryTest {
     private static final LocalDateTime SINCE = LocalDateTime.of(2026, 12, 16, 7, 30);
     private final FinanceLedgers finance = mock(FinanceLedgers.class);
     private final TradeOrderReads orders = mock(TradeOrderReads.class);
+    private final OrderFulfillmentRelease release = mock(OrderFulfillmentRelease.class);
     private final CashPaymentSettlement settlement = mock(CashPaymentSettlement.class);
 
     @Test
     void requiresExplicitCutoffWithOffset() {
-        assertThatThrownBy(() -> new CashPaymentRecovery(finance, orders, settlement, "2026-12-16"))
+        assertThatThrownBy(() -> new CashPaymentRecovery(finance, orders, settlement, release, "2026-12-16"))
                 .isInstanceOf(DateTimeParseException.class);
     }
 
@@ -40,7 +42,10 @@ class CashPaymentRecoveryTest {
         var next = new CashPaymentCandidate(51, SINCE, "DD51", "WX51");
         when(finance.pendingCash(SINCE, null, 50)).thenReturn(rows).thenReturn(List.of());
         when(finance.pendingCash(SINCE, rows.getLast(), 50)).thenReturn(List.of(next));
-        var batch = List.of(
+        var pending = released("DD6", OrderSettlementMode.CASH, SINCE);
+        when(pending.workflowStatus()).thenReturn(com.rigour.mall.trade.api.OrderWorkflowStatus.PENDING_PAY);
+        when(pending.paymentStage()).thenReturn(OrderPaymentStage.WAITING);
+        var batch = List.of(pending,
                 released("DD1", OrderSettlementMode.CASH, SINCE.minusSeconds(1)),
                 released("DD2", OrderSettlementMode.CREDIT, SINCE),
                 released("DD3", OrderSettlementMode.CASH, SINCE),
@@ -51,7 +56,7 @@ class CashPaymentRecoveryTest {
         when(orders.heads(List.of("DD51"))).thenReturn(List.of(last));
         when(settlement.settle("DD3", "WX3")).thenThrow(BizException.stateConflict("报价版本失效"));
         when(settlement.settle("DD4", "WX4")).thenThrow(new IllegalStateException("临时故障"));
-        var task = new CashPaymentRecovery(finance, orders, settlement, "2026-12-16T07:30:00Z");
+        var task = new CashPaymentRecovery(finance, orders, settlement, release, "2026-12-16T07:30:00Z");
         task.retry();
         task.retry();
         task.retry();
@@ -62,7 +67,8 @@ class CashPaymentRecoveryTest {
         verify(settlement).settle("DD4", "WX4");
         verify(settlement).settle("DD5", "WX5");
         verify(settlement).settle("DD51", "WX51");
-        verifyNoMoreInteractions(settlement);
+        verify(release).releaseCash("DD6", "WX6");
+        verifyNoMoreInteractions(settlement, release);
     }
 
     private OrderHead released(String number, OrderSettlementMode mode, LocalDateTime createdAt) {

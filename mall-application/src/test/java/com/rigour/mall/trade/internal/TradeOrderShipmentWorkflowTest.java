@@ -1,0 +1,223 @@
+package com.rigour.mall.trade.internal;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.rigour.mall.AdminHttpTestSupport;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.trade.api.TradeOrderShipments;
+import com.rigour.mall.trade.api.TradeOrderShipments.Shipment;
+import com.rigour.mall.trade.api.TradeOrderShipments.ShippedLine;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** 交易出库回写在真实 MySQL 上的同事务、重放与签收快照验证。 */
+class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
+    private static final Instant AT = Instant.parse("2026-12-16T03:04:05.123456789Z");
+    private static final long ACTOR = 560020012345678901L;
+
+    @Autowired TradeOrderShipments shipments;
+    @Autowired TradeOrderShipmentMapper mapper;
+    @Autowired TransactionTemplate tx;
+
+    @Test
+    void itemsAndGiftsShareIdsWithoutSharingCountsAndReplayAfterFinalDispatch() {
+        String order = seed(79100, "TO_SHIP");
+        var sale = new ShippedLine("SALE", 79100, 3);
+        var gift = new ShippedLine("GIFT", 79100, 1);
+        var first = new Shipment(order, "SHIP-TEST-ONE", AT, ACTOR, List.of(sale, gift));
+        assertThatThrownBy(() -> shipments.recordShipment(first)).isInstanceOf(IllegalTransactionStateException.class);
+        write(first);
+        check(order, "PARTIAL_SHIPPED", 3, 1, 1);
+        tx.executeWithoutResult(status -> {
+            assertThat(mapper.recordedAt(order, first.shipmentNo())).isEqualTo(LocalDateTime.parse("2026-12-16T03:04:05.123456"));
+            assertThat(mapper.recordedLines(order, first.shipmentNo())).containsExactly(gift, sale);
+            assertThat(mapper.recordedLines(order.toLowerCase(), first.shipmentNo())).isEmpty();
+            assertThat(mapper.recordedAt(order, "ship-test-one")).isNull();
+            assertThat(mapper.recordedLines(order, "ship-test-one")).isEmpty();
+            assertThat(mapper.recordedAt("OTHER", first.shipmentNo())).isNull();
+        });
+        var second = new Shipment(order, "SHIP-TEST-TWO", AT.plusSeconds(60), ACTOR, List.of(gift));
+        write(second);
+        check(order, "SHIPPED", 3, 2, 2);
+        write(new Shipment(order, first.shipmentNo(), AT.minusNanos(789), ACTOR, List.of(gift, sale)));
+        write(second);
+        check(order, "SHIPPED", 3, 2, 2);
+        assertThat(mapper.recordedLines(order, second.shipmentNo())).containsExactly(gift);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_status_log
+                WHERE order_no=? AND operator_id=? AND created_by=? AND operator_type='STAFF'
+                  AND remark LIKE '%SHIP-TEST-ONE%' AND occurred_at='2026-12-16 03:04:05.123456'
+                """, Integer.class, order, ACTOR, ACTOR)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_admin_request
+                WHERE request_key=? AND actor_id=0 AND created_by=? AND updated_by=?
+                  AND result_json->>'$.actorId'=?
+                """, Integer.class, first.shipmentNo(), ACTOR, ACTOR, Long.toString(ACTOR))).isEqualTo(1);
+
+        var reused = ErrorCode.IDEMPOTENCY_KEY_REUSED;
+        reject(new Shipment(order, first.shipmentNo(), AT, ACTOR + 1, first.lines()), reused);
+        reject(new Shipment(order, first.shipmentNo(), AT.plusNanos(1000), ACTOR, first.lines()), reused);
+        reject(new Shipment(order, first.shipmentNo(), AT, ACTOR, List.of(gift)), reused);
+        reject(new Shipment(seed(79101, "TO_SHIP"), first.shipmentNo(), AT, ACTOR, first.lines()), reused);
+        reject(new Shipment(order, "SHIP-EXTRA", AT, ACTOR, List.of(gift)), ErrorCode.STATE_CONFLICT);
+        check(order, "SHIPPED", 3, 2, 2);
+    }
+
+    @Test
+    void invalidLineOrFailureInCallerRollsBackWholeBatchIncludingReceiptAndStatusLog() {
+        String order = seed(79200, "TO_SHIP");
+        String waiting = seed(79201, "PENDING_PAY");
+        var sale = new ShippedLine("SALE", 79200, 1);
+        var other = new ShippedLine("SALE", 79201, 1);
+        var batch = "SHIP-ROLLBACK";
+        reject(new Shipment("MISSING-ORDER", batch, AT, ACTOR, List.of(sale)), ErrorCode.STATE_CONFLICT);
+        reject(new Shipment(waiting, batch, AT, ACTOR, List.of(other)), ErrorCode.STATE_CONFLICT);
+        reject(new Shipment(order, batch, AT, ACTOR, List.of(sale, other)), ErrorCode.STATE_CONFLICT);
+        reject(new Shipment(order, batch, AT, ACTOR, List.of(new ShippedLine("SALE", 79200, 4))), ErrorCode.STATE_CONFLICT);
+        reject(new Shipment(order, batch, AT, ACTOR, List.of(sale, new ShippedLine("GIFT", 79200, 3))), ErrorCode.STATE_CONFLICT);
+        reject(new Shipment(order, batch, AT, ACTOR, List.of(sale, sale)), ErrorCode.INVALID_PARAMETER);
+        var valid = new Shipment(order, batch, AT, ACTOR, List.of(sale));
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            shipments.recordShipment(valid);
+            check(order, "PARTIAL_SHIPPED", 1, 0, 1);
+            throw new IllegalStateException("模拟同事务后续操作失败");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("模拟同事务后续操作失败");
+        check(order, "TO_SHIP", 0, 0, 0);
+        check(waiting, "PENDING_PAY", 0, 0, 0);
+        assertThat(mapper.reservation(batch)).isNull();
+        write(valid);
+        check(order, "PARTIAL_SHIPPED", 1, 0, 1);
+        reject(new Shipment(order, "SHIP-CUMULATIVE", AT, ACTOR,
+                List.of(new ShippedLine("SALE", 79200, 3))), ErrorCode.STATE_CONFLICT);
+        check(order, "PARTIAL_SHIPPED", 1, 0, 1);
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void shipsSixtyThenFortyAndNeverCountsAnInvalidOrRepeatedBatch(CapturedOutput output) {
+        long lineId = 79500;
+        String order = seed(lineId, "TO_SHIP");
+        jdbc.update("UPDATE trade_order_item SET ordered_qty=100,default_warehouse_code='QA-CITY' WHERE order_no=?", order);
+        jdbc.update("UPDATE trade_order_gift SET deleted=1 WHERE order_no=?", order);
+        var first = new Shipment(order, "SHIP001", AT, ACTOR, List.of(new ShippedLine("SALE", lineId, 60)));
+        var second = new Shipment(order, "SHIP002", AT.plusSeconds(600), ACTOR, List.of(new ShippedLine("SALE", lineId, 40)));
+        write(first);
+        check(order, "PARTIAL_SHIPPED", 60, 0, 1);
+        write(first);
+        check(order, "PARTIAL_SHIPPED", 60, 0, 1);
+        reject(new Shipment(order, "SHIP001", AT, ACTOR, List.of(new ShippedLine("SALE", lineId, 40))),
+                ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        reject(new Shipment(order, "SHIP002", second.shippedAt(), ACTOR, List.of(new ShippedLine("SALE", lineId, 41))),
+                ErrorCode.STATE_CONFLICT);
+        check(order, "PARTIAL_SHIPPED", 60, 0, 1);
+        assertThat(mapper.reservation("SHIP002")).isNull();
+        write(second);
+        write(first);
+        write(second);
+        check(order, "SHIPPED", 100, 0, 2);
+        var log = output.getAll().lines().filter(line -> line.contains("recordShipment ") && line.contains(order)).toList();
+        assertThat(log).anyMatch(line -> line.contains("SHIP001") && line.contains("未重复累计"))
+                .anyMatch(line -> line.contains("SHIP002") && line.contains("STATE_CONFLICT"))
+                .anyMatch(line -> line.contains("SHIP002") && line.contains("结果=回滚"))
+                .anyMatch(line -> line.contains("SHIP002") && line.contains("结果=提交") && line.contains("总耗时毫秒="));
+        assertThat(jdbc.queryForList("""
+                SELECT CONCAT(from_status,'>',to_status) FROM trade_order_status_log
+                WHERE order_no=? ORDER BY occurred_at,id
+                """, String.class, order)).containsExactly("TO_SHIP>PARTIAL_SHIPPED", "PARTIAL_SHIPPED>SHIPPED");
+        assertThat(jdbc.queryForObject("SELECT completed_at FROM trade_order WHERE order_no=?",
+                LocalDateTime.class, order)).isNull();
+    }
+
+    @Test
+    void cityWarehouseCanDispatchBeforeHeadOfficeWithoutConsumingItsGift() {
+        String order = seed(79400, "TO_SHIP");
+        jdbc.update("UPDATE trade_order_item SET default_warehouse_code='QA-CITY' WHERE order_no=?", order);
+        jdbc.update("UPDATE trade_order_gift SET default_warehouse_code='QA-HQ' WHERE order_no=?", order);
+        jdbc.update("""
+                INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,default_warehouse_code,
+                    spu_name_snapshot,sku_spec_snapshot,ordered_qty,shipped_qty,accepted_qty,unit_price,line_payable_amount)
+                VALUES (79401,?,'SAL79401','QA-PRODUCT','QA-SKU-2','QA-CITY','实购测试用球','蓝色',2,0,0,10,20),
+                       (79402,?,'SAL79402','QA-CLOTH','QA-SKU-3','QA-HQ','实购测试台呢','绿色',1,0,0,20,20)
+                """, order, order);
+        var city = new Shipment(order, "SHIP-QA-CITY", AT, ACTOR,
+                List.of(new ShippedLine("SALE", 79400, 3), new ShippedLine("SALE", 79401, 2)));
+        var hq = new Shipment(order, "SHIP-QA-HQ", AT.plusSeconds(300), ACTOR + 1,
+                List.of(new ShippedLine("SALE", 79402, 1), new ShippedLine("GIFT", 79400, 2)));
+        write(city);
+        check(order, "PARTIAL_SHIPPED", 5, 0, 1);
+        assertThat(jdbc.queryForObject("SELECT shipped_qty FROM trade_order_item WHERE id=79402", Integer.class)).isZero();
+        write(hq);
+        write(city);
+        check(order, "SHIPPED", 6, 2, 2);
+        assertThat(mapper.recordedLines(order, city.shipmentNo())).containsExactlyElementsOf(city.lines());
+        assertThat(mapper.recordedLines(order, hq.shipmentNo())).containsExactlyInAnyOrderElementsOf(hq.lines());
+    }
+
+    @Test
+    void concurrentDuplicateIsOneWrite() throws Exception {
+        String order = seed(79300, "TO_SHIP");
+        var shipment = new Shipment(order, "SHIP-CONCURRENT", AT, ACTOR, List.of(new ShippedLine("SALE", 79300, 1)));
+        var ready = new CountDownLatch(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var writes = java.util.stream.IntStream.range(0, 2).mapToObj(i -> pool.submit(() -> {
+                ready.countDown();
+                assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+                write(shipment);
+                return i;
+            })).toList();
+            for (var write : writes) {
+                write.get(15, TimeUnit.SECONDS);
+            }
+        }
+        check(order, "PARTIAL_SHIPPED", 1, 0, 1);
+    }
+
+    private String seed(long id, String state) {
+        String order = "QA-SHIP-" + id;
+        jdbc.update("""
+                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
+                                         payable_amount,status,created_at)
+                VALUES (?,?,'PERSONAL','CASH','QA-SHIP-USER',30,0,30,?,'2026-12-16 02:00:00')
+                """, id, order, state);
+        jdbc.update("""
+                INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,
+                                              sku_spec_snapshot,ordered_qty,shipped_qty,accepted_qty,unit_price,line_payable_amount)
+                VALUES (?,?,'SAL79100','QA-PRODUCT','QA-SKU','实购测试用球','绿色',3,0,0,10,30)
+                """, id, order);
+        jdbc.update("""
+                INSERT INTO trade_order_gift (id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty,delivered_qty)
+                VALUES (?,?,'QA-GIFT-RULE','QA-GIFT-SKU','测试赠品',2,0)
+                """, id, order);
+        return order;
+    }
+
+    private void write(Shipment shipment) {
+        tx.executeWithoutResult(status -> shipments.recordShipment(shipment));
+    }
+
+    private void reject(Shipment shipment, ErrorCode expected) {
+        assertThatThrownBy(() -> write(shipment)).isInstanceOfSatisfying(BizException.class,
+                ex -> assertThat(ex.errorCode()).isEqualTo(expected));
+    }
+
+    private void check(String order, String status, int sold, int gifts, int logs) {
+        assertThat(jdbc.queryForObject("SELECT status FROM trade_order WHERE order_no=?", String.class, order)).isEqualTo(status);
+        assertThat(jdbc.queryForObject("SELECT version FROM trade_order WHERE order_no=?", Integer.class, order)).isEqualTo(1 + logs);
+        assertThat(jdbc.queryForObject("SELECT SUM(shipped_qty) FROM trade_order_item WHERE order_no=?", Integer.class, order)).isEqualTo(sold);
+        assertThat(jdbc.queryForObject("SELECT delivered_qty FROM trade_order_gift WHERE order_no=?", Integer.class, order)).isEqualTo(gifts);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=?", Integer.class, order)).isEqualTo(logs);
+    }
+}

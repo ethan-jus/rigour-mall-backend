@@ -39,7 +39,7 @@ public record MiniOrderDetail(MiniOrderSummary order, BigDecimal goodsAmount, Bi
      * @param shippedQty 已出库件数。
      * @param acceptedQty 已签收件数。
      * @param subtotal 成交行金额，元。
-     * @param itemStatus 实购商品履约或售后状态，未放行和赠品为空。
+     * @param itemStatus 实购及赠品按各自来源行展示履约状态。未放行、取消、关闭或历史已完成订单缺少赠品签收依据时为空。
      * @param warehouseCode 下单时分配的发货仓编号。
      */
     public record Item(String itemId, String itemKind, String offerId, String skuCode, String productName,

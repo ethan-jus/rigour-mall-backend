@@ -31,7 +31,7 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
 
     @Override
     public OrderContractView forBuyer(String orderNo, String clubCode, String userNo) {
-        return mapper.forBuyer(orderNo, clubCode, userNo);
+        return mapper.forBuyer(orderNo, clubCode, userNo, false);
     }
 
     @Override
@@ -54,5 +54,16 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
         if (mapper.insert(agreement) != 1) {
             throw new IllegalStateException("待签约合同写入失败");
         }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public OrderContractView lockForRelease(String orderNo, String clubCode, String userNo) {
+        return mapper.forBuyer(orderNo, clubCode, userNo, true);
+    }
+
+    @Override
+    public List<SignedOrder> signedOrders(List<String> orderNos) {
+        return orderNos.isEmpty() ? List.of() : mapper.signedOrders(orderNos);
     }
 }

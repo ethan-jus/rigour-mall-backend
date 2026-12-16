@@ -79,6 +79,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -99,6 +100,7 @@ public class ManageOrderQueries {
     private final OrderClubReads customer;
     private final OrderCatalogReads catalog;
     private final OrderSupplyReads supply;
+    private final OrderFulfillmentQuery fulfillment;
     private final OrderFinanceReads finance;
     private final FinanceLedgers ledgers;
     private final OrderAfterSaleReads afterSale;
@@ -112,7 +114,8 @@ public class ManageOrderQueries {
                        OrderCatalogReads catalog, OrderSupplyReads supply, OrderFinanceReads finance, FinanceLedgers ledgers,
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
                        OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files,
-                       SystemDictionaries dictionaries) {
+                       SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment) {
+        this.fulfillment = fulfillment;
         this.dictionaries = dictionaries;
         this.trade = trade;
         this.identity = identity;
@@ -227,11 +230,15 @@ public class ManageOrderQueries {
         var references = references(goods.values(), OrderGoodsSummary::skuCode);
         var numbers = orders.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
         var invoices = index(finance.invoices(numbers), OrderInvoiceRead::orderId);
-        var defaults = trade.defaultWarehouses(List.copyOf(numbers.values()));
-        var warehouseLabels = warehouseLabels(defaults.stream().map(OrderDefaultWarehouse::warehouseCode).toList());
+        var tasks = supply.tasks(numbers).stream().filter(task -> task.warehouseName() != null && !task.warehouseName().isBlank())
+                .collect(Collectors.groupingBy(OrderWarehouseTask::orderId));
+        var assigned = tasks.keySet().stream().map(numbers::get).collect(Collectors.toSet());
+        // 一个仓先接单不能遮住其他仓。已有实际任务的订单，只追加还没发完的默认仓。
+        var defaults = trade.defaultWarehouses(List.copyOf(numbers.values())).stream()
+                .filter(w -> w.pending() || !assigned.contains(w.orderNo())).toList();
+        var warehouseLabels = warehouseLabels(dispatchWarehouses(defaults.stream().map(OrderDefaultWarehouse::warehouseCode).toList()));
         var defaultsByOrder = defaults.stream().collect(Collectors.groupingBy(OrderDefaultWarehouse::orderNo,
                 Collectors.mapping(w -> warehouseLabels.getOrDefault(w.warehouseCode(), w.warehouseCode()), Collectors.toList())));
-        var tasks = supply.tasks(numbers).stream().collect(Collectors.groupingBy(OrderWarehouseTask::orderId));
         var creditOrders = orders.stream().filter(row -> row.settlementMode() == OrderSettlementMode.CREDIT)
                 .collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
         var agreements = creditOrders.isEmpty() ? Map.<Long, OrderAgreementFact>of()
@@ -300,12 +307,17 @@ public class ManageOrderQueries {
         var tasks = supply.tasks(orderKey);
         var shipments = supply.shipments(order.orderNo());
         var shipmentLines = supply.shipmentLines(order.orderNo());
-        var labels = warehouseLabels(lines.stream().map(OrderReadLine::defaultWarehouseCode)
+        var progress = fulfillment.read(order.orderNo(), id, lines);
+        var locations = dispatchWarehouses(Stream.concat(lines.stream().map(OrderReadLine::defaultWarehouseCode),
+                        progress == null ? Stream.empty() : progress.warehouseCodes())
                 .filter(Objects::nonNull).distinct().sorted().toList());
+        var labels = warehouseLabels(locations);
         var display = new OrderDetailLabels(dictionaries.orderDetailLabels());
+        var fulfillmentView = progress == null ? null : progress.view(labels, display,
+                AdminOrderPermissions.allowed(actor, "stockPlans"));
         var items = lineViews(order, lines, shipments, shipmentLines, relatedAfterSales, focusAfterSaleNo, labels, display);
         var names = items.stream().flatMap(item -> item.warehouseNames().stream()).distinct().toList();
-        var logistics = logistics(party, lines, tasks, shipments, trade.acceptances(id), names, display);
+        var logistics = logistics(party, lines, tasks, shipments, trade.acceptances(id), names, locations, display);
         var receipts = finance.collections(order.orderNo());
         var cash = order.settlementMode() == OrderSettlementMode.CASH ? finance.cashPayment(order.orderNo()) : null;
         var refunds = finance.latestRefund(order.orderNo());
@@ -365,7 +377,7 @@ public class ManageOrderQueries {
         allLogs.sort(Comparator.comparing(OrderTimelineNode::occurredAt, Comparator.nullsLast(Comparator.naturalOrder())));
         return new OrderDetail(summary, discount,
                 nodes, party, items, new OrderAmounts(order.goodsAmount(), order.discountAmount(), order.freightAmount(),
-                        received, order.payableAmount(), outstanding), logistics, payment, invoiceView, requests,
+                        received, order.payableAmount(), outstanding), logistics, fulfillmentView, payment, invoiceView, requests,
                 List.copyOf(allLogs), List.of(), agreement == null ? null
                         : files.signedContract(agreement.status(), agreement.signedPdfKey()), receivableView);
     }
@@ -407,8 +419,9 @@ public class ManageOrderQueries {
             var warehouseNames = gift ? List.<String>of() : deliveredByLine.getOrDefault(line.id(), List.of()).stream()
                     .map(delivery -> shipmentsById.get(delivery.shipmentId())).filter(Objects::nonNull)
                     .map(OrderDeliveryShipment::warehouseName).filter(Objects::nonNull).distinct().toList();
-            if (warehouseNames.isEmpty() && line.defaultWarehouseCode() != null) {
-                warehouseNames = List.of(warehouseLabels.getOrDefault(line.defaultWarehouseCode(), line.defaultWarehouseCode()));
+            if ((warehouseNames.isEmpty() || line.shippedQty() < line.quantity()) && line.defaultWarehouseCode() != null) {
+                var assigned = warehouseLabels.getOrDefault(line.defaultWarehouseCode(), line.defaultWarehouseCode());
+                warehouseNames = Stream.concat(warehouseNames.stream(), Stream.of(assigned)).distinct().toList();
             }
             var cover = line.coverFileKey() == null ? null : new OrderFileReference(
                     line.coverFileKey(), storage.publicImageUrl(line.coverFileKey()).orElse(null));
@@ -419,7 +432,7 @@ public class ManageOrderQueries {
                     line.quantity(), ref == null ? null : display.label("product_unit", ref.baseUnit()), gift ? null : discountBps(order),
                     line.lineDiscountAmount(), line.subtotal(), supplier == null ? List.of() : List.of(supplier.name()), warehouseNames,
                     line.itemKind(), chosen == null ? null : afterSaleStatus(chosen), Long.toUnsignedString(line.id()),
-                    gift || order.displayStatus() == null ? null : lineStatus(line, related), chosen == null ? null : chosen.afterSaleNo());
+                    lineStatus(order, line, related), chosen == null ? null : chosen.afterSaleNo());
         }).toList();
     }
 
@@ -428,6 +441,16 @@ public class ManageOrderQueries {
             return matches.stream().filter(row -> row.afterSaleNo().equals(focus)).findFirst().orElse(null);
         }
         return matches.stream().map(OrderAfterSaleRead::afterSaleNo).distinct().limit(2).count() == 1 ? matches.getFirst() : null;
+    }
+
+    static OrderItemStatus lineStatus(OrderHead order, OrderReadLine line, List<OrderAfterSaleRead> requests) {
+        if (order.displayStatus() == null) return null;
+        if ("GIFT".equals(line.itemKind())) {
+            // 旧已完成订单未采集独立的赠品签收凭证，不能根据已发数补造实签或关联同 ID 的实购售后。
+            if (order.displayStatus() == OrderFulfillmentStatus.COMPLETED && line.acceptedQty() < line.quantity()) return null;
+            return lineStatus(line, List.of());
+        }
+        return lineStatus(line, requests);
     }
 
     static OrderItemStatus lineStatus(OrderReadLine item, List<OrderAfterSaleRead> requests) {
@@ -475,12 +498,11 @@ public class ManageOrderQueries {
 
     private static OrderLogistics logistics(OrderParty party, List<OrderReadLine> lines, List<OrderWarehouseTask> tasks,
                                              List<OrderDeliveryShipment> shipments, List<OrderAcceptance> acceptances,
-                                             List<String> defaults, OrderDetailLabels display) {
+                                             List<String> defaults, List<DispatchWarehouse> locations, OrderDetailLabels display) {
         var byShipment = index(acceptances, OrderAcceptance::shipmentNo);
         var warehouseNames = warehouses(tasks, defaults);
         boolean whollySigned = !acceptances.isEmpty() && lines.stream().anyMatch(item -> item.itemKind().equals("SALE"))
-                && lines.stream().filter(item -> item.itemKind().equals("SALE"))
-                .allMatch(item -> item.acceptedQty() >= item.quantity());
+                && lines.stream().allMatch(item -> item.acceptedQty() == item.quantity());
         var legs = shipments.stream().map(shipment -> {
             var accepted = byShipment.get(shipment.shipmentNo());
             return new OrderLogisticsLeg("CUSTOMER_DELIVERY", shipment.warehouseName(), party.receiverName(),
@@ -489,7 +511,9 @@ public class ManageOrderQueries {
                     utc(shipment.shippedAt()), null, accepted == null ? null : utc(accepted.acceptedAt()), shipment.shipmentNo());
         }).toList();
         var taskNumbers = tasks.stream().map(OrderWarehouseTask::taskNo).distinct().toList();
-        String route = warehouseNames.isEmpty() ? null : String.join("、", warehouseNames)
+        var routeNames = locations.stream().collect(Collectors.groupingBy(DispatchWarehouse::warehouseName));
+        String route = warehouseNames.isEmpty() ? null : warehouseNames.stream()
+                .map(name -> routeWarehouse(name, routeNames.getOrDefault(name, List.of()))).collect(Collectors.joining("、"))
                 + (party.receiverName() == null ? "" : " → " + party.receiverName());
         return new OrderLogistics(route, null, whollySigned ? "SIGNED" : acceptances.isEmpty() ? "WAITING" : "PART_SIGNED",
                 whollySigned ? utc(acceptances.getLast().acceptedAt()) : null, null, legs,
@@ -587,14 +611,26 @@ public class ManageOrderQueries {
         return new OrderStatusNodes(current, List.copyOf(steps), List.copyOf(services));
     }
 
-    private Map<String, String> warehouseLabels(List<String> codes) {
-        return codes.isEmpty() ? Map.of() : supply.warehouseLabels(codes.stream().distinct().toList()).stream()
-                .collect(Collectors.toMap(DispatchWarehouse::warehouseCode, DispatchWarehouse::warehouseName));
+    private List<DispatchWarehouse> dispatchWarehouses(List<String> codes) {
+        return codes.isEmpty() ? List.of() : supply.warehouseLabels(codes.stream().distinct().toList());
+    }
+
+    private static Map<String, String> warehouseLabels(List<DispatchWarehouse> locations) {
+        return locations.stream().collect(Collectors.toMap(DispatchWarehouse::warehouseCode, DispatchWarehouse::warehouseName));
+    }
+
+    private static String routeWarehouse(String name, List<DispatchWarehouse> matches) {
+        // 历史任务可能只有仓名，缺少唯一的仓库资料时不推测仓别。
+        if (matches.size() != 1) {
+            return name;
+        }
+        String type = matches.getFirst().headquarters() ? "总部仓" : "城市仓";
+        return name.contains(type) ? name : name + "（" + type + "）";
     }
 
     private static List<String> warehouses(List<OrderWarehouseTask> tasks, List<String> defaults) {
-        var actual = tasks.stream().map(OrderWarehouseTask::warehouseName).filter(Objects::nonNull).distinct().toList();
-        return actual.isEmpty() ? defaults : actual;
+        return Stream.concat(tasks.stream().map(OrderWarehouseTask::warehouseName), defaults.stream())
+                .filter(Objects::nonNull).map(String::strip).filter(name -> !name.isEmpty()).distinct().toList();
     }
 
     private static BigDecimal remaining(OrderHead order, OrderCollectionsRead receivable, BigDecimal received) {

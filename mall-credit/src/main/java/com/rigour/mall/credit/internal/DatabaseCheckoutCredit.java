@@ -54,4 +54,10 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
             throw new IllegalStateException("账期预占记录写入不完整");
         }
     }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean lockReservation(String orderNo, String clubCode, BigDecimal amount) {
+        return mapper.lockReservation(orderNo, clubCode, amount) != null;
+    }
 }

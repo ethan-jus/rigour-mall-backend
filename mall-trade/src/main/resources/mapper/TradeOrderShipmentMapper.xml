@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.trade.internal.TradeOrderShipmentMapper">
+    <select id="lockStatus" resultType="string">
+        SELECT status
+        FROM trade_order
+        WHERE order_no=#{orderNo} AND CAST(order_no AS BINARY)=CAST(#{orderNo} AS BINARY) AND deleted=0
+        FOR UPDATE
+    </select>
+
+    <!-- 配送单号全局唯一。系统作用域 0 不分出库员工，实际员工记入审计字段、摘要与状态日志。 -->
+    <insert id="reserve">
+        INSERT INTO trade_order_admin_request
+            (id, actor_id, action_code, request_key, request_hash, created_by, updated_by)
+        VALUES (#{id}, 0, 'RECORD_SHIPMENT', UPPER(#{shipment.shipmentNo}), #{hash}, #{shipment.actorId}, #{shipment.actorId})
+        ON DUPLICATE KEY UPDATE id=id
+    </insert>
+    <sql id="batchKey">
+        actor_id=0 AND action_code='RECORD_SHIPMENT' AND request_key=UPPER(#{shipmentNo}) AND deleted=0
+    </sql>
+    <select id="reservation" resultType="com.rigour.mall.trade.api.AdminOrderRequestFact">
+        SELECT request_hash, CAST(result_json AS CHAR) AS result_json
+        FROM trade_order_admin_request
+        WHERE <include refid="batchKey"/>
+        FOR UPDATE
+    </select>
+
+    <sql id="shipmentLines">
+        <foreach collection="lines" item="line" open="(" close=")" separator=" UNION ALL ">
+            SELECT CAST(#{line.lineId} AS UNSIGNED) AS id, CAST(#{line.shippedQty} AS SIGNED) AS qty
+        </foreach>
+    </sql>
+    <update id="shipItems">
+        UPDATE trade_order_item i
+        JOIN <include refid="shipmentLines"/> AS batch ON batch.id=i.id
+        SET i.shipped_qty=i.shipped_qty+batch.qty, i.version=i.version+1,
+            i.updated_by=#{shipment.actorId}, i.updated_at=UTC_TIMESTAMP(6)
+        WHERE i.order_no=#{shipment.orderNo} AND i.deleted=0
+          AND i.shipped_qty BETWEEN 0 AND i.ordered_qty-batch.qty
+    </update>
+    <update id="shipGifts">
+        UPDATE trade_order_gift g
+        JOIN <include refid="shipmentLines"/> AS batch ON batch.id=g.id
+        SET g.delivered_qty=g.delivered_qty+batch.qty, g.version=g.version+1,
+            g.updated_by=#{shipment.actorId}, g.updated_at=UTC_TIMESTAMP(6)
+        WHERE g.order_no=#{shipment.orderNo} AND g.deleted=0
+          AND g.delivered_qty BETWEEN 0 AND g.planned_qty-batch.qty
+    </update>
+
+    <!-- 只依据本订单生效的成交明细推进履约状态，不查当前商品主档或库存。 -->
+    <update id="advance">
+        UPDATE trade_order o
+        SET o.status=CASE
+                WHEN EXISTS (SELECT 1 FROM trade_order_item i
+                             WHERE i.order_no=o.order_no AND i.deleted=0 AND i.shipped_qty &lt; i.ordered_qty)
+                  OR EXISTS (SELECT 1 FROM trade_order_gift g
+                             WHERE g.order_no=o.order_no AND g.deleted=0 AND g.delivered_qty &lt; g.planned_qty)
+                THEN 'PARTIAL_SHIPPED' ELSE 'SHIPPED' END,
+            o.version=o.version+1, o.updated_by=#{shipment.actorId}, o.updated_at=UTC_TIMESTAMP(6)
+        WHERE o.order_no=#{shipment.orderNo} AND o.deleted=0 AND o.status=#{previous}
+    </update>
+
+    <!-- 快照只包含交易侧签收核对所需的批次事实，所有数量都是本次实发增量。 -->
+    <update id="complete">
+        UPDATE trade_order_admin_request
+        SET result_json=JSON_OBJECT(
+                'orderNo', #{shipment.orderNo}, 'shipmentNo', #{shipment.shipmentNo},
+                'actorId', CAST(#{shipment.actorId} AS UNSIGNED),
+                'shippedAt', DATE_FORMAT(#{utc}, '%Y-%m-%d %H:%i:%s.%f'),
+                'lines', JSON_ARRAY(
+                    <foreach collection="shipment.lines" item="line" separator=",">
+                        JSON_OBJECT('itemKind', #{line.itemKind}, 'lineId', CAST(#{line.lineId} AS UNSIGNED),
+                                    'shippedQty', CAST(#{line.shippedQty} AS SIGNED))
+                    </foreach>
+                )),
+            version=version+1, updated_by=#{shipment.actorId}, updated_at=UTC_TIMESTAMP(6)
+        WHERE actor_id=0 AND action_code='RECORD_SHIPMENT' AND request_key=UPPER(#{shipment.shipmentNo})
+          AND result_json IS NULL AND deleted=0
+    </update>
+    <sql id="matchingShipment">
+        <include refid="batchKey"/>
+        AND CAST(result_json->>'$.orderNo' AS BINARY)=CAST(#{orderNo} AS BINARY)
+        AND CAST(result_json->>'$.shipmentNo' AS BINARY)=CAST(#{shipmentNo} AS BINARY)
+    </sql>
+    <select id="recordedAt" resultType="java.time.LocalDateTime">
+        SELECT CAST(result_json->>'$.shippedAt' AS DATETIME(6))
+        FROM trade_order_admin_request
+        WHERE <include refid="matchingShipment"/>
+        FOR UPDATE
+    </select>
+    <select id="recordedLines" resultType="com.rigour.mall.trade.api.TradeOrderShipments$ShippedLine">
+        SELECT l.item_kind, l.line_id, l.shipped_qty
+        FROM trade_order_admin_request r
+        JOIN JSON_TABLE(r.result_json, '$.lines[*]' COLUMNS(
+            item_kind VARCHAR(8) PATH '$.itemKind',
+            line_id BIGINT UNSIGNED PATH '$.lineId',
+            shipped_qty INT PATH '$.shippedQty'
+        )) AS l
+        WHERE <include refid="matchingShipment"/>
+        ORDER BY l.item_kind, l.line_id
+        FOR UPDATE OF r
+    </select>
+</mapper>
