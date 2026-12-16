@@ -624,7 +624,7 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         when(head.id()).thenReturn(1L);
         when(head.orderNo()).thenReturn(order);
         when(reads.heads(List.of(order))).thenReturn(List.of(head));
-        when(reads.acceptances(1L)).thenReturn(List.of(new OrderAcceptance(shipment, LocalDateTime.now())));
+        when(reads.acceptances(1L)).thenReturn(List.of(new OrderAcceptance(shipment, "BUYER-ACK", LocalDateTime.now())));
         var buyerSigned = operator.read(list).at("/items/0");
         assertThat(buyerSigned.get("canAccept").asBoolean()).isFalse();
         assertThat(buyerSigned.get("acceptanceBlockedReason").asString()).contains("交易侧已签收");
@@ -656,7 +656,7 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
             assertThat(attempts.getLast().get()).isEqualTo(response);
             number = response.get("acceptanceNo").asString();
         }
-        when(reads.acceptances(1L)).thenReturn(List.of(new OrderAcceptance(shipment, LocalDateTime.now())));
+        when(reads.acceptances(1L)).thenReturn(List.of(new OrderAcceptance(shipment, number, LocalDateTime.now())));
         assertThat(operator.write("POST", url, body, 201).get("acceptanceNo").asString()).isEqualTo(number);
         operator.write("POST", url, change(body, "requestKey", key()), 409);
         assertThat(operator.write("POST", url, change(body, "lines", List.of(counted("SALE", 3, 0), gift)), 409)

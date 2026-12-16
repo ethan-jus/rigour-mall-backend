@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rigour.mall.AdminHttpTestSupport;
+import com.rigour.mall.OrderShipmentFixture;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.trade.api.TradeOrderShipments;
@@ -38,6 +39,7 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
         var sale = new ShippedLine("SALE", 79100, 3);
         var gift = new ShippedLine("GIFT", 79100, 1);
         var first = new Shipment(order, "SHIP-TEST-ONE", AT, ACTOR, List.of(sale, gift));
+        OrderShipmentFixture.save(jdbc, first, "QA-CITY");
         assertThatThrownBy(() -> shipments.recordShipment(first)).isInstanceOf(IllegalTransactionStateException.class);
         write(first);
         check(order, "PARTIAL_SHIPPED", 3, 1, 1);
@@ -50,6 +52,7 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
             assertThat(mapper.recordedAt("OTHER", first.shipmentNo())).isNull();
         });
         var second = new Shipment(order, "SHIP-TEST-TWO", AT.plusSeconds(60), ACTOR, List.of(gift));
+        OrderShipmentFixture.save(jdbc, second, "QA-CITY");
         write(second);
         check(order, "SHIPPED", 3, 2, 2);
         write(new Shipment(order, first.shipmentNo(), AT.minusNanos(789), ACTOR, List.of(gift, sale)));
@@ -83,13 +86,14 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
         var sale = new ShippedLine("SALE", 79200, 1);
         var other = new ShippedLine("SALE", 79201, 1);
         var batch = "SHIP-ROLLBACK";
+        var valid = new Shipment(order, batch, AT, ACTOR, List.of(sale));
+        OrderShipmentFixture.save(jdbc, valid, "QA-CITY");
         reject(new Shipment("MISSING-ORDER", batch, AT, ACTOR, List.of(sale)), ErrorCode.STATE_CONFLICT);
         reject(new Shipment(waiting, batch, AT, ACTOR, List.of(other)), ErrorCode.STATE_CONFLICT);
         reject(new Shipment(order, batch, AT, ACTOR, List.of(sale, other)), ErrorCode.STATE_CONFLICT);
         reject(new Shipment(order, batch, AT, ACTOR, List.of(new ShippedLine("SALE", 79200, 4))), ErrorCode.STATE_CONFLICT);
         reject(new Shipment(order, batch, AT, ACTOR, List.of(sale, new ShippedLine("GIFT", 79200, 3))), ErrorCode.STATE_CONFLICT);
         reject(new Shipment(order, batch, AT, ACTOR, List.of(sale, sale)), ErrorCode.INVALID_PARAMETER);
-        var valid = new Shipment(order, batch, AT, ACTOR, List.of(sale));
         assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
             shipments.recordShipment(valid);
             check(order, "PARTIAL_SHIPPED", 1, 0, 1);
@@ -100,8 +104,10 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
         assertThat(mapper.reservation(batch)).isNull();
         write(valid);
         check(order, "PARTIAL_SHIPPED", 1, 0, 1);
-        reject(new Shipment(order, "SHIP-CUMULATIVE", AT, ACTOR,
-                List.of(new ShippedLine("SALE", 79200, 3))), ErrorCode.STATE_CONFLICT);
+        var excessive = new Shipment(order, "SHIP-CUMULATIVE", AT, ACTOR,
+                List.of(new ShippedLine("SALE", 79200, 3)));
+        OrderShipmentFixture.save(jdbc, excessive, "QA-CITY");
+        reject(excessive, ErrorCode.STATE_CONFLICT);
         check(order, "PARTIAL_SHIPPED", 1, 0, 1);
     }
 
@@ -114,6 +120,8 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("UPDATE trade_order_gift SET deleted=1 WHERE order_no=?", order);
         var first = new Shipment(order, "SHIP001", AT, ACTOR, List.of(new ShippedLine("SALE", lineId, 60)));
         var second = new Shipment(order, "SHIP002", AT.plusSeconds(600), ACTOR, List.of(new ShippedLine("SALE", lineId, 40)));
+        OrderShipmentFixture.save(jdbc, first, "QA-CITY");
+        OrderShipmentFixture.save(jdbc, second, "QA-CITY");
         write(first);
         check(order, "PARTIAL_SHIPPED", 60, 0, 1);
         write(first);
@@ -156,6 +164,8 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
                 List.of(new ShippedLine("SALE", 79400, 3), new ShippedLine("SALE", 79401, 2)));
         var hq = new Shipment(order, "SHIP-QA-HQ", AT.plusSeconds(300), ACTOR + 1,
                 List.of(new ShippedLine("SALE", 79402, 1), new ShippedLine("GIFT", 79400, 2)));
+        OrderShipmentFixture.save(jdbc, city, "QA-CITY");
+        OrderShipmentFixture.save(jdbc, hq, "QA-HQ");
         write(city);
         check(order, "PARTIAL_SHIPPED", 5, 0, 1);
         assertThat(jdbc.queryForObject("SELECT shipped_qty FROM trade_order_item WHERE id=79402", Integer.class)).isZero();
@@ -167,9 +177,55 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void requiresCustomerShipmentAndPinsActualWarehouseAndTaskAcrossRetries() {
+        String order = seed(79600, "TO_SHIP");
+        jdbc.update("UPDATE trade_order_item SET default_warehouse_code='QA-HQ' WHERE order_no=?", order);
+        var batch = new Shipment(order, "SHIP-TRANSFER", AT, ACTOR, List.of(new ShippedLine("SALE", 79600, 1)));
+        var conflict = ErrorCode.STATE_CONFLICT;
+        reject(batch, conflict);
+        var id = OrderShipmentFixture.save(jdbc, batch, "QA-ACTUAL-CITY");
+        jdbc.update("UPDATE supply_fulfillment_task SET order_no='OTHER' WHERE id=?", id);
+        reject(batch, conflict);
+        jdbc.update("UPDATE supply_fulfillment_task SET order_no=?,status='CANCELLED' WHERE id=?", order, id);
+        reject(batch, conflict);
+        jdbc.update("UPDATE supply_fulfillment_task SET status='SHIPPED',warehouse_id=0 WHERE id=?", id);
+        reject(batch, conflict);
+        jdbc.update("UPDATE supply_fulfillment_task SET warehouse_id=? WHERE id=?", id, id);
+        jdbc.update("UPDATE supply_shipment SET deleted=1 WHERE id=?", id);
+        reject(batch, conflict);
+        check(order, "TO_SHIP", 0, 0, 0);
+        assertThat(mapper.reservation(batch.shipmentNo())).isNull();
+
+        // 允许调拨后由实际城市仓发给客户，不能用下单默认总部仓替代实发仓。
+        jdbc.update("UPDATE supply_shipment SET deleted=0 WHERE id=?", id);
+        write(batch);
+        var receipt = mapper.reservation(batch.shipmentNo());
+        assertThat(receipt.warehouseCode()).isEqualTo("QA-ACTUAL-CITY");
+        assertThat(receipt.taskNo()).isEqualTo("TASK-" + id);
+        jdbc.update("UPDATE supply_fulfillment_task SET task_no='TASK-SWAPPED' WHERE id=?", id);
+        reject(batch, ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        jdbc.update("UPDATE supply_fulfillment_task SET task_no=? WHERE id=?", receipt.taskNo(), id);
+        jdbc.update("UPDATE supply_warehouse SET warehouse_code='QA-SWAPPED' WHERE id=?", id);
+        reject(batch, ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        jdbc.update("UPDATE supply_shipment SET deleted=1 WHERE id=?", id);
+        reject(batch, conflict);
+        check(order, "PARTIAL_SHIPPED", 1, 0, 1);
+
+        // 无任务与仓库快照的历史回执不补造数据，只接受原请求完全相同的重放。
+        jdbc.update("""
+                UPDATE trade_order_admin_request SET result_json=JSON_REMOVE(result_json,'$.taskNo','$.warehouseCode')
+                WHERE actor_id=0 AND action_code='RECORD_SHIPMENT' AND request_key=?
+                """, batch.shipmentNo());
+        write(batch);
+        reject(new Shipment(order, batch.shipmentNo(), AT, ACTOR + 1, batch.lines()), ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        check(order, "PARTIAL_SHIPPED", 1, 0, 1);
+    }
+
+    @Test
     void concurrentDuplicateIsOneWrite() throws Exception {
         String order = seed(79300, "TO_SHIP");
         var shipment = new Shipment(order, "SHIP-CONCURRENT", AT, ACTOR, List.of(new ShippedLine("SALE", 79300, 1)));
+        OrderShipmentFixture.save(jdbc, shipment, "QA-CITY");
         var ready = new CountDownLatch(2);
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var writes = java.util.stream.IntStream.range(0, 2).mapToObj(i -> pool.submit(() -> {

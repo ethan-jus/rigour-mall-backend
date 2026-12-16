@@ -8,9 +8,10 @@ import java.util.List;
  */
 public interface OrderFulfillment {
     /**
-     * 同事务先锁定交易单，经授权后优先识别重放。首次放行按整单销售行和赠品行创建各仓任务。
-     * 先占现货，仅对缺口生成订单加急备货。接单失败，放行与仓储写入一起回滚。
-     * 缺货也是成功，返回首次接单快照。相同请求重放返回原快照，最新值由查询接口读取。
+     * 放行提交后，应用层在独立推送事务中锁单、复核待出库状态并调用本接口。
+     * 仓储先按请求键识别重放，首次接单按整单实购行和赠品行创建各仓任务，先占现货，仅对缺口生成加急备货。
+     * 接单失败仅回滚本次推送及仓储写入，保留已提交的订单放行和现金核销结果。
+     * 缺货接单也算成功。同键同参重试必须返回首次接单快照，不再创建任务或预占。最新进度由查询接口读取。
      * 同键异参报 IDEMPOTENCY_KEY_REUSED，订单已用其他键建单或无有效发货仓报 STATE_CONFLICT。
      * 非法数量、重复行或行类型无效报 INVALID_PARAMETER。任一行失败，整单不落部分任务。
      */
@@ -29,7 +30,7 @@ public interface OrderFulfillment {
      */
     void cancelFulfillment(Cancel command);
 
-    /** orderNo 是正式订单号。requestKey 为 1 至 128 个可见 ASCII 字符，重试不变。lines 为全部成交行。 */
+    /** orderNo 是正式订单号。requestKey 为 1 至 128 个可见 ASCII 字符，订单侧固定用 release- 加订单号。lines 为全部成交行。 */
     record Create(String orderNo, String requestKey, List<Line> lines) {}
 
     /**

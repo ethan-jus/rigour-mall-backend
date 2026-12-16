@@ -1,6 +1,7 @@
 package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -8,12 +9,14 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.FileStorage;
 import com.rigour.mall.trade.api.OrderAcceptance;
 import com.rigour.mall.trade.api.OrderReadEvent;
 import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.trade.OrderFulfillmentDispatcher;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -28,10 +31,12 @@ import java.util.concurrent.atomic.AtomicLong;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.JsonNode;
 
 /** 仅替换对象存储。从模拟到账流水开始，核验实际放行、分仓、出库和员工签收。 */
+@TestPropertySource(properties = "mall.trade.fulfillment.cron=-")
 class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
     private static final String ORDER = "DD126160017817604098";
     private static final String PAYMENT = "WX-QA-WAREHOUSE";
@@ -39,6 +44,7 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
     private static final long LINE_ID = 83202L;
 
     @Autowired OrderFulfillmentRelease releases;
+    @Autowired OrderFulfillmentDispatcher dispatcher;
     @Autowired TradeOrderReads orders;
     @MockitoBean FileStorage storage;
 
@@ -72,6 +78,18 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
         assertThat(releases.releaseCash(ORDER, PAYMENT)).isTrue();
         assertThat(releases.releaseCash(ORDER, PAYMENT)).isFalse();
         assertThat(orders.find(ORDER).workflowStatus()).isEqualTo(OrderWorkflowStatus.TO_SHIP);
+        assertThat(admin.read("trade/orders/" + ORDER).at("/fulfillment/stage").asString()).isEqualTo("NOT_STARTED");
+        // 放行已提交。模拟一仓停用导致推送失败，核销仍有效，恢复后只接单一次。
+        jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE id=?", gift.get("id").asLong());
+        assertThatThrownBy(() -> dispatcher.dispatch(ORDER)).isInstanceOf(BizException.class)
+                .hasMessageContaining("默认发货仓");
+        assertThat(tasks(sale).get("total").asInt()).isZero();
+        assertThat(orders.find(ORDER).workflowStatus()).isEqualTo(OrderWorkflowStatus.TO_SHIP);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no=?",
+                Integer.class, PAYMENT)).isOne();
+        jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE id=?", gift.get("id").asLong());
+        assertThat(dispatcher.dispatch(ORDER)).isTrue();
+        assertThat(dispatcher.dispatch(ORDER)).isFalse();
         assertThat(admin.read("trade/orders/" + ORDER).at("/fulfillment/stage").asString()).isEqualTo("WAITING_STOCK");
         var missing = tasks(gift).at("/items/0/lines/0");
         assertThat(missing.get("reservedQty").asInt()).isOne();
@@ -154,6 +172,10 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
         var result = admin.write("POST", url, body, 201);
         assertThat(admin.write("POST", url, body, 201)).isEqualTo(result);
         assertThat(tasks(warehouse).at("/items/0/acceptanceNo")).isEqualTo(result.get("acceptanceNo"));
+        var legs = admin.read("trade/orders/" + ORDER).at("/logistics/legs");
+        assertThat(legs.valueStream().filter(leg -> shipment.equals(leg.get("shipmentNo").asString()))
+                .map(leg -> leg.get("acceptanceNo").asString()).toList())
+                .containsExactly(result.get("acceptanceNo").asString());
         assertThat(admin.download("supply/evidence/" + proof).body()).isEqualTo(png.toByteArray());
         // 两侧按订单及配送批次对账。交易保存私桶键，员工端凭证仍按所属仓和批次受控读取。
         long shipmentId = jdbc.queryForObject("""

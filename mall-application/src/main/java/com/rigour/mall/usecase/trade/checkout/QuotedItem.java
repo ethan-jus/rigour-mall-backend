@@ -36,5 +36,5 @@ public record QuotedItem(
         BigDecimal linePayableAmount,
         @Schema(description = "确认时的在售目录版本。")
         String catalogVersion,
-        @Schema(description = "本行默认发货仓编码，成交时按报价复核。")
+        @Schema(description = "本行默认发货仓编码，提交时重新选仓。暂无可用总部仓时可能为空，不阻止下单。", nullable = true)
         String defaultWarehouseCode) {}

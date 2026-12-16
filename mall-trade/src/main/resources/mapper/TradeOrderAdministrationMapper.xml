@@ -100,6 +100,40 @@
         ORDER BY order_no LIMIT #{limit}
     </select>
 
+    <!-- 只由首次放行写入。旧版已同步接单的订单没有该凭据，不按订单状态全量补建。 -->
+    <insert id="enqueueFulfillment">
+        INSERT INTO trade_order_admin_request (id, actor_id, action_code, request_key, request_hash, created_by, updated_by)
+        VALUES (#{id}, 0, 'CREATE_FULFILLMENT', #{orderNo}, SHA2(CONCAT('release-', #{orderNo}), 256), 0, 0)
+    </insert>
+    <sql id="pendingFulfillment">
+        FROM trade_order_admin_request r
+        JOIN trade_order o ON o.order_no=CONVERT(r.request_key USING utf8mb4) COLLATE utf8mb4_0900_ai_ci
+        WHERE r.actor_id=0 AND r.action_code='CREATE_FULFILLMENT' AND r.result_json IS NULL AND r.deleted=0
+          AND o.status='TO_SHIP' AND o.paid_at IS NOT NULL AND o.deleted=0
+          AND o.cancelled_at IS NULL AND o.completed_at IS NULL
+    </sql>
+    <select id="pendingFulfillments" resultType="string">
+        SELECT r.request_key <include refid="pendingFulfillment"/>
+        <if test="after != null">AND r.request_key &gt; #{after}</if>
+        ORDER BY r.request_key LIMIT #{limit}
+    </select>
+    <select id="lockPendingFulfillment" resultType="long">
+        SELECT o.id <include refid="pendingFulfillment"/>
+          AND r.request_key=#{orderNo} AND o.order_no=#{orderNo}
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <sql id="assignMissing">
+        SET default_warehouse_code=#{code}, version=version+1, updated_at=UTC_TIMESTAMP(6), updated_by=0
+        WHERE order_no=#{orderNo} AND deleted=0 AND default_warehouse_code IS NULL
+    </sql>
+    <update id="assignItems">
+        UPDATE trade_order_item <include refid="assignMissing"/> AND shipped_qty=0 AND accepted_qty=0
+    </update>
+    <update id="assignGifts">
+        UPDATE trade_order_gift <include refid="assignMissing"/> AND delivered_qty=0
+    </update>
+
     <update id="release">
         UPDATE trade_order SET status='TO_SHIP', paid_at=#{at}, version=version+1,
                                updated_at=UTC_TIMESTAMP(6), updated_by=NULL

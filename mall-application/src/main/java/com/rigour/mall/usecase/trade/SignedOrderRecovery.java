@@ -1,37 +1,32 @@
 package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.contract.api.CheckoutContracts;
-import com.rigour.mall.supply.api.OrderFulfillment;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** 仅仓储接单服务可用时扫描待签订单，签约通知遗漏或首次接单回滚时自动重查。 */
+/** 扫描待签订单，签约通知遗漏或核验失败时自动重查，放行不依赖仓储接单。 */
 @Component
 class SignedOrderRecovery {
     private static final Logger LOG = LoggerFactory.getLogger(SignedOrderRecovery.class);
     private static final int BATCH = 50;
-    private final ObjectProvider<OrderFulfillment> warehouse;
     private final TradeOrderAdministration orders;
     private final CheckoutContracts contracts;
     private final OrderFulfillmentRelease release;
     private String after;
 
-    SignedOrderRecovery(ObjectProvider<OrderFulfillment> warehouse, TradeOrderAdministration orders,
+    SignedOrderRecovery(TradeOrderAdministration orders,
                         CheckoutContracts contracts, OrderFulfillmentRelease release) {
-        this.warehouse = warehouse;
         this.orders = orders;
         this.contracts = contracts;
         this.release = release;
     }
 
     /** 只读批查候选，按单号去重、每单独立事务。扫描至尾部后重新核对之前失败的订单。 */
-    @Scheduled(initialDelay = 30000, fixedDelay = 30000)
+    @Scheduled(initialDelayString = "${mall.trade.signatures.initial-delay-ms:30000}", fixedDelay = 30000)
     public void retry() {
-        if (warehouse.getIfAvailable() == null) return;
         var pending = orders.awaitingSignature(after, BATCH);
         if (!pending.isEmpty()) {
             var signed = contracts.signedOrders(pending);

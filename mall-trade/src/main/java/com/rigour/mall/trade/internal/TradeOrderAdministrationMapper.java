@@ -45,6 +45,16 @@ interface TradeOrderAdministrationMapper extends BaseMapper<AdminOrderPriceVersi
 
     List<String> awaitingSignature(@Param("after") String after, @Param("limit") int limit);
 
+    List<String> pendingFulfillments(@Param("after") String after, @Param("limit") int limit);
+
+    Long lockPendingFulfillment(@Param("orderNo") String orderNo);
+
+    int assignItems(@Param("orderNo") String orderNo, @Param("code") String code);
+
+    int assignGifts(@Param("orderNo") String orderNo, @Param("code") String code);
+
+    int enqueueFulfillment(@Param("id") long id, @Param("orderNo") String orderNo);
+
     int release(@Param("o") com.rigour.mall.trade.api.OrderHead order,
                 @Param("at") java.time.LocalDateTime releasedAt);
 

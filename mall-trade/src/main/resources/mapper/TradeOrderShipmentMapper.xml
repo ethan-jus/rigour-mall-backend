@@ -18,8 +18,9 @@
     <sql id="batchKey">
         actor_id=0 AND action_code='RECORD_SHIPMENT' AND request_key=UPPER(#{shipmentNo}) AND deleted=0
     </sql>
-    <select id="reservation" resultType="com.rigour.mall.trade.api.AdminOrderRequestFact">
-        SELECT request_hash, CAST(result_json AS CHAR) AS result_json
+    <select id="reservation" resultType="com.rigour.mall.trade.internal.TradeOrderShipmentMapper$Reservation">
+        SELECT request_hash, result_json IS NOT NULL AS completed,
+               result_json->>'$.taskNo' AS task_no, result_json->>'$.warehouseCode' AS warehouse_code
         FROM trade_order_admin_request
         WHERE <include refid="batchKey"/>
         FOR UPDATE
@@ -60,11 +61,12 @@
         WHERE o.order_no=#{shipment.orderNo} AND o.deleted=0 AND o.status=#{previous}
     </update>
 
-    <!-- 快照只包含交易侧签收核对所需的批次事实，所有数量都是本次实发增量。 -->
+    <!-- 首次归属与实发增量一并冻结，供重放和签收核对。 -->
     <update id="complete">
         UPDATE trade_order_admin_request
         SET result_json=JSON_OBJECT(
                 'orderNo', #{shipment.orderNo}, 'shipmentNo', #{shipment.shipmentNo},
+                'taskNo', #{origin.taskNo}, 'warehouseCode', #{origin.warehouseCode},
                 'actorId', CAST(#{shipment.actorId} AS UNSIGNED),
                 'shippedAt', DATE_FORMAT(#{utc}, '%Y-%m-%d %H:%i:%s.%f'),
                 'lines', JSON_ARRAY(

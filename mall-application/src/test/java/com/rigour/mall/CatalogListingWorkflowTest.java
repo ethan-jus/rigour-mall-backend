@@ -182,6 +182,8 @@ class CatalogListingWorkflowTest {
         assertThat(row.get("supplierName").asString()).isEqualTo("联调台球器材供应商");
         assertThat(row.get("stockQuantity").asLong()).isEqualTo(4);
         assertThat(row.get("stockWarning").asBoolean()).isTrue();
+        assertThat(matched.at("/stats/offShelfCount").asInt()).isZero();
+        assertThat(matched.at("/stats/pendingCount").asInt()).isOne();
         assertThat(row.get("totalSalesQuantity").asLong()).isEqualTo(27);
         assertThat(row.get("coverImage").get("url").asString()).isEqualTo(coverUrl);
         JsonNode editOptions = response(200, send("GET", ADMIN + "/products/options?saleProductNo=" + number
@@ -265,6 +267,10 @@ class CatalogListingWorkflowTest {
         assertThat(edited.get("boxQty").asInt()).isEqualTo(1);
         assertThat(edited.get("defaultPackQty").asInt()).isEqualTo(6);
         var editedPublic = response(200, send("GET", miniDetailPath, null, null, null));
+        // 改成按件售卖后，小程序与后台的可用量和预警应一致，均排除停用或已删除的库存。
+        assertThat(edited.get("stockQuantity")).isEqualTo(row.get("stockQuantity"));
+        assertThat(editedPublic.at("/purchase/stockQuantity").asLong()).isEqualTo(4);
+        assertThat(editedPublic.at("/purchase/stockWarning").asBoolean()).isTrue();
         assertThat(editedPublic.get("images").get(0).get("file_key").asString()).isEqualTo("catalog/qa-new.png");
         assertThat(editedPublic.get("offers").get(0).get("packQty").asInt()).isEqualTo(1);
         assertThat(new BigDecimal(editedPublic.get("offers").get(0).get("listPrice").asString()))
@@ -276,6 +282,9 @@ class CatalogListingWorkflowTest {
         var withdraw = Map.of("status", "OFF_SHELF", "version", 3);
         assertThat(response(200, send("PATCH", statusPath, withdraw, token, "withdraw"))
                 .get("status").asString()).isEqualTo("OFF_SHELF");
+        var withdrawn = response(200, send("GET", LISTINGS, null, token, null));
+        assertThat(withdrawn.at("/stats/offShelfCount").asInt()).isOne();
+        assertThat(withdrawn.at("/stats/pendingCount").asInt()).isZero();
         assertThat(send("GET", miniDetailPath, null, null, null).statusCode()).isEqualTo(404);
         assertThat(response(200, send("GET", MINI + "/products", null, null, null)).get("items")).isEmpty();
         assertThat(response(200, send("PATCH", statusPath, publish, token, "publish"))).isEqualTo(published);
@@ -618,14 +627,17 @@ class CatalogListingWorkflowTest {
                        (934, 931, 911, 921, 5.00, '件', '2000-01-01')
                 """);
         jdbc.update("""
-                INSERT INTO supply_warehouse (id, warehouse_code, name, iam_unit_id, status)
-                VALUES (935, 'QA-WH-01', '联调仓一', 935, 'ENABLED'),
-                       (936, 'QA-WH-02', '联调仓二', 936, 'DISABLED')
+                INSERT INTO supply_warehouse (id, warehouse_code, name, iam_unit_id, status, deleted)
+                VALUES (935, 'QA-WH-01', '联调仓一', 935, 'ENABLED', 0),
+                       (936, 'QA-WH-02', '联调仓二', 936, 'DISABLED', 0),
+                       (943, 'QA-WH-03', '已删除仓', 943, 'ENABLED', 1),
+                       (944, 'QA-WH-04', '库存已删除仓', 944, 'ENABLED', 0)
                 """);
         jdbc.update("""
                 INSERT INTO supply_warehouse_inventory
-                    (id, warehouse_id, sku_id, available_qty, safety_stock_qty)
-                VALUES (937, 935, 921, 4, 5), (938, 936, 921, 100, 20)
+                    (id, warehouse_id, sku_id, available_qty, safety_stock_qty, deleted)
+                VALUES (937, 935, 921, 4, 5, 0), (938, 936, 921, 100, 20, 0),
+                       (945, 943, 921, 200, 30, 0), (946, 944, 921, 300, 40, 1)
                 """);
         jdbc.update("""
                 INSERT INTO trade_order

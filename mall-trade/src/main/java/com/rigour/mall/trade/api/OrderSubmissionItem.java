@@ -22,7 +22,7 @@ import java.math.BigDecimal;
  * @param linePayableAmount 行应付小计，人民币元。
  * @param catalogVersion 本次结算核验的在售目录版本。
  * @param coverFileKey 成交时显示的商品封面对象键，无封面时为空。
- * @param defaultWarehouseCode 按成交时品类与收货城市确定的默认发货仓编码，历史未分仓为空。
+ * @param defaultWarehouseCode 按成交时品类与收货城市确定的默认发货仓编码，等待总部仓分配或历史未分仓时为空。
  */
 public record OrderSubmissionItem(long listingId, long spuId, long skuId, String saleProductNo, String productCode,
                                   String skuCode, String productName, String skuSpec, String saleUnit, int saleQuantity,

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 import com.rigour.mall.AdminHttpTestSupport;
+import com.rigour.mall.OrderShipmentFixture;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.trade.api.OrderReadEvent;
@@ -210,7 +211,11 @@ class TradeAcceptanceWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void ship(String order, String shipment, Instant at, ShippedLine... lines) {
-        tx.executeWithoutResult(s -> shipments.recordShipment(new Shipment(order, shipment, at, EMPLOYEE, List.of(lines))));
+        var actual = new Shipment(order, shipment, at, EMPLOYEE, List.of(lines));
+        tx.executeWithoutResult(s -> {
+            OrderShipmentFixture.save(jdbc, actual, "QA-ACCEPT-WH");
+            shipments.recordShipment(actual);
+        });
     }
 
     private List<AcceptedLine> complete(long id) {

@@ -29,8 +29,8 @@
         ), stock AS (
             SELECT i.sku_id, SUM(i.available_qty) AS available_qty, SUM(i.safety_stock_qty) AS safety_qty
             FROM page_skus s
-            JOIN supply_warehouse_inventory i ON i.sku_id = s.id
-            JOIN supply_warehouse w ON w.id = i.warehouse_id AND w.status = 'ENABLED'
+            JOIN supply_warehouse_inventory i ON i.sku_id = s.id AND i.deleted = 0
+            JOIN supply_warehouse w ON w.id = i.warehouse_id AND w.status = 'ENABLED' AND w.deleted = 0
             GROUP BY i.sku_id
         ), sales AS (
             SELECT i.sku_code, SUM(i.ordered_qty) AS total_sales_qty

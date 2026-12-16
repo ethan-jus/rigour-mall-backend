@@ -152,7 +152,7 @@
         ORDER BY d.occurred_at, d.id
     </select>
     <select id="acceptances" resultType="com.rigour.mall.trade.api.OrderAcceptance">
-        SELECT d.shipment_no, d.accepted_at FROM trade_delivery_acceptance d <include refid="oneOrder"/>
+        SELECT d.shipment_no, d.acceptance_no, d.accepted_at FROM trade_delivery_acceptance d <include refid="oneOrder"/>
         AND NOT EXISTS (SELECT 1 FROM trade_delivery_acceptance_item i WHERE i.acceptance_id=d.id
                         AND i.deleted=0 AND (i.rejected_qty&gt;0 OR i.short_qty&gt;0))
         ORDER BY d.accepted_at, d.id

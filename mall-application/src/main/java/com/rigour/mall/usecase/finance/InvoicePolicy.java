@@ -6,6 +6,9 @@ import com.rigour.mall.finance.api.invoice.InvoiceQuery;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
+import com.rigour.mall.usecase.dictionary.DictOption;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** 列表、导出和单据操作共用财务权限及字段边界。 */
@@ -48,6 +51,20 @@ final class InvoicePolicy {
             throw BizException.badRequest("业务类型或票种无效");
         }
         return new InvoiceQuery(status, clean(keyword, 128), business, type);
+    }
+
+    /** 供应商主档存本组编码。兼容直接存财务编码的旧档案，其他编码须在两组启用项间唯一匹配。 */
+    static String supplierType(String raw, Map<String, List<DictOption>> options) {
+        String code = raw.strip();
+        var source = options.get("invoice_type").stream().filter(item -> code.equals(item.code())).findFirst();
+        var matches = options.get("finance_invoice_type").stream()
+                .filter(item -> code.equals(item.code()) || source.isPresent()
+                        && (code.equals(item.label()) || source.get().label().equals(item.label())))
+                .toList();
+        if (matches.size() != 1 || !TYPES.contains(matches.getFirst().code())) {
+            throw BizException.stateConflict("供应商票种无法唯一对应有效财务票种，请核对供应商档案和开票字典");
+        }
+        return matches.getFirst().code();
     }
 
     static InvoiceProfile validate(InvoiceProfile p) {

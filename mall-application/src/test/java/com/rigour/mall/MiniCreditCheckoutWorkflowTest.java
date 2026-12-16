@@ -2,7 +2,9 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -17,6 +19,7 @@ import com.rigour.mall.supply.api.OrderFulfillment.Line;
 import com.rigour.mall.supply.api.OrderFulfillment.LineProgress;
 import com.rigour.mall.supply.api.OrderFulfillment.Progress;
 import com.rigour.mall.supply.api.OrderFulfillment.Stage;
+import com.rigour.mall.usecase.trade.OrderFulfillmentDispatcher;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -37,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,10 +59,11 @@ import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 经真实 HTTP 验证俱乐部审批、采购单扣减、额度预占和建单，签约后通过仓储测试替身验证放行。 */
+/** 经真实 HTTP 验证俱乐部审批、采购单扣减、额度预占和建单，签约放行后独立补推仓库。 */
 @Testcontainers
 @ActiveProfiles("local")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"mall.trade.fulfillment.cron=* * * * * *", "mall.trade.signatures.initial-delay-ms=3600000"})
 class MiniCreditCheckoutWorkflowTest {
     @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
     @Container static final GenericContainer<?> redis = new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
@@ -86,6 +91,7 @@ class MiniCreditCheckoutWorkflowTest {
     @Autowired ObjectMapper json;
     @Autowired StringRedisTemplate tokens;
     @Autowired OrderFulfillmentRelease release;
+    @Autowired OrderFulfillmentDispatcher dispatcher;
     @Autowired TradeOrderAdministration orderCommands;
     @Autowired CheckoutContracts checkoutContracts;
     @MockitoBean OrderFulfillment warehouse;
@@ -131,6 +137,7 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE id=39761");
         var quote = post(200, ORDERS + "/quote", checkout, token, null);
         assertThat(quote.get("clubId").asString()).isEqualTo("39710");
+        assertThat(quote.at("/items/0/defaultWarehouseCode").asString()).isEqualTo("QA-CREDIT-HQ");
         assertThat(quote.get("approvalRequired").asBoolean()).isTrue();
         assertThat(quote.get("creditTermDays").asInt()).isEqualTo(30);
         assertThat(new BigDecimal(quote.get("payableAmount").asString())).isEqualByComparingTo("40.00");
@@ -174,14 +181,10 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(usedCredit()).isEqualByComparingTo("120.00");
 
         jdbc.update("UPDATE credit_account SET used_amount=10.00 WHERE id=39752");
-        // 洛阳无可用城市仓，且总部仓暂停时，不能挪用郑州仓、消耗凭证或占用额度。
+        // 洛阳无同城仓，总部仓在报价后暂停。允许按已确认的金额下单，不挪用郑州仓。
         jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
-        post(409, ORDERS, submission, token, ORDER_KEY);
-        assertNoCommittedOrder();
-        assertThat(usedCredit()).isEqualByComparingTo("10.00");
-        assertThat(cartQuantity()).isEqualTo(3);
-        jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
         var created = post(201, ORDERS, submission, token, ORDER_KEY);
+        assertThat(created.get("defaultWarehouseCodes").isEmpty()).isTrue();
         assertThat(created.get("displayStatus").isNull()).isTrue();
         assertThat(created.get("paymentStatus").asString()).isEqualTo("UNPAID");
         assertThat(created.get("settlementAuthorizationStatus").asString()).isEqualTo("PENDING");
@@ -199,9 +202,9 @@ class MiniCreditCheckoutWorkflowTest {
         post(409, ORDERS, submission, token, "qa-credit-new-key");
 
         String orderNo = created.get("orderNo").asString();
-        // 俱乐部账期单待签约时就要保存总部兜底仓，重复提交不重复创建履约记录。
+        // 待签约期间保留未分配状态，重复提交不创建履约记录。
         assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_item WHERE order_no=?",
-                String.class, orderNo)).isEqualTo("QA-CREDIT-HQ");
+                String.class, orderNo)).isNull();
         assertThat(count("SELECT COUNT(*) FROM supply_fulfillment_task")).isZero();
         long orderId = jdbc.queryForObject("SELECT id FROM trade_order WHERE order_no=?", Long.class, orderNo);
         assertThat(orderNo).isEqualTo("DD" + orderId);
@@ -280,20 +283,48 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE credit_reservation SET reserved_amount=39.99 WHERE order_no=?", orderNo);
         assertThatThrownBy(() -> release.releaseCredit(orderNo, contractNo)).isInstanceOf(BizException.class);
         assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='PENDING_SIGN'")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM trade_order_admin_request WHERE action_code='CREATE_FULFILLMENT'")).isZero();
+        assertThat(dispatcher.dispatch(orderNo)).isFalse();
         verifyNoInteractions(warehouse);
 
         jdbc.update("UPDATE credit_reservation SET reserved_amount=40 WHERE order_no=?", orderNo);
         long item = jdbc.queryForObject("SELECT id FROM trade_order_item WHERE order_no=?", Long.class, orderNo);
-        when(warehouse.createFulfillment(any(Create.class))).thenReturn(new Progress(orderNo, Stage.WAITING_STOCK,
-                List.of(new LineProgress("SALE", item, "QA-CREDIT-TASK", "QA-CREDIT-HQ", 2, 1, 1, 0, "QA-URGENT"))));
         assertThat(checkoutContracts.signedOrders(List.of(orderNo))).containsExactly(new CheckoutContracts.SignedOrder(orderNo, contractNo));
+        // 模拟仓库已按请求键建单但首次应答丢失，重试必须复用原键、原明细。缺货也算接单成功。
+        var accepted = new ConcurrentHashMap<String, Progress>();
+        when(warehouse.createFulfillment(any(Create.class))).thenAnswer(call -> {
+            Create request = call.getArgument(0);
+            var previous = accepted.putIfAbsent(request.requestKey(), new Progress(orderNo, Stage.WAITING_STOCK,
+                    List.of(new LineProgress("SALE", item, "QA-CREDIT-TASK", "QA-CREDIT-HQ", 2, 1, 1, 0, "QA-URGENT"))));
+            if (previous == null) throw new IllegalStateException("仓库应答超时");
+            return previous;
+        });
         assertThat(release.releaseCredit(orderNo, contractNo)).isTrue();
         assertThat(orderCommands.awaitingSignature(null, 50)).isEmpty();
         assertThat(release.releaseCredit(orderNo, contractNo)).isFalse();
+        assertThatThrownBy(() -> release.releaseCredit(orderNo, "OTHER")).isInstanceOf(BizException.class);
+        assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='TO_SHIP'")).isOne();
+
+        // 即使签约已放行，缺仓时也不能发送不完整的接单请求。
+        assertThat(orderCommands.pendingFulfillments(null, 50)).containsExactly(orderNo);
+        verifyNoInteractions(warehouse);
+        // 总部仓恢复后由真实调度线程补齐默认仓，首次超时后再次接单并提交回执。
+        jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
+        await().atMost(Duration.ofSeconds(10)).until(() -> orderCommands.pendingFulfillments(null, 50).isEmpty());
+        assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_item WHERE order_no=?",
+                String.class, orderNo)).isEqualTo("QA-CREDIT-HQ");
+        assertThat(dispatcher.dispatch(orderNo)).isFalse();
+        assertThat(orderCommands.pendingFulfillments(null, 50)).isEmpty();
+        assertThat(accepted).containsOnlyKeys("release-" + orderNo);
+        assertThat(jdbc.queryForObject("""
+                SELECT JSON_UNQUOTE(result_json) FROM trade_order_admin_request
+                WHERE actor_id=0 AND action_code='CREATE_FULFILLMENT' AND request_key=? AND deleted=0
+                """, String.class, orderNo)).isEqualTo("WAITING_STOCK");
         var command = ArgumentCaptor.forClass(Create.class);
-        verify(warehouse).createFulfillment(command.capture());
+        verify(warehouse, times(2)).createFulfillment(command.capture());
+        assertThat(command.getAllValues()).containsOnly(command.getValue());
         assertThat(command.getValue().orderNo()).isEqualTo(orderNo);
-        assertThat(command.getValue().requestKey()).matches("[!-~]{1,128}");
+        assertThat(command.getValue().requestKey()).isEqualTo("release-" + orderNo);
         assertThat(command.getValue().lines()).containsExactly(new Line("SALE", item, "QA-CREDIT-SKU", "QA-CREDIT-HQ", 2));
         assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='TO_SHIP'")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM trade_order_status_log WHERE to_status='TO_SHIP'")).isEqualTo(1);
