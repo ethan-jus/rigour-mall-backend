@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.operations.internal.BannerMapper">
+    <sql id="columns">
+        target_type, category_code, sale_product_no, start_at, end_at,
+        image_file_id, image_key, (target_id IS NOT NULL OR target_url IS NOT NULL) AS legacy_target,
+        enabled, first_enabled_at, sort_order, version, updated_at, updated_by,
+        (content IS NOT NULL AND CHAR_LENGTH(TRIM(content)) BETWEEN 1 AND 20000) AS has_content
+    </sql>
+    <sql id="notDeleted">deleted = 0</sql>
+    <sql id="live">FROM operations_banner WHERE <include refid="notDeleted"/></sql>
+    <sql id="order">ORDER BY sort_order, id</sql>
+    <select id="get" resultType="com.rigour.mall.operations.api.Banners$Banner">
+        SELECT id, title, subtitle, content, <include refid="columns"/> <include refid="live"/> AND id = #{id}
+    </select>
+    <select id="list" resultType="com.rigour.mall.operations.api.Banners$Banner">
+        SELECT id, title, subtitle, NULL AS content, <include refid="columns"/>
+        FROM operations_banner FORCE INDEX (idx_ops_banner_order)
+        WHERE <include refid="notDeleted"/> <include refid="order"/>
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="counts" resultType="com.rigour.mall.operations.api.Banners$Counts">
+        SELECT COUNT(*) AS total, COUNT(IF(enabled = 1, 1, NULL)) AS enabled,
+               COUNT(IF(enabled = 0 AND first_enabled_at IS NULL, 1, NULL)) AS pending,
+               COUNT(IF(enabled = 0 AND first_enabled_at IS NOT NULL, 1, NULL)) AS disabled
+        <include refid="live"/>
+    </select>
+    <select id="candidates" resultType="com.rigour.mall.operations.api.Banners$Banner">
+        SELECT id, title, subtitle, NULL AS content, <include refid="columns"/> <include refid="live"/>
+          AND enabled = 1 AND end_at &gt; #{now}
+        <include refid="order"/>
+    </select>
+    <select id="setting" resultType="com.rigour.mall.operations.api.Banners$Setting">
+        SELECT banner_interval_sec AS interval_seconds, version FROM operations_home_setting WHERE deleted = 0
+        <if test="lock">FOR UPDATE</if>
+    </select>
+    <sql id="audit">
+        updated_by = #{staffId}, updated_at = CURRENT_TIMESTAMP(6), version = version + 1
+    </sql>
+    <update id="interval">
+        UPDATE operations_home_setting
+        SET banner_interval_sec = #{seconds}, <include refid="audit"/>
+        WHERE deleted = 0 AND version = #{version}
+    </update>
+    <select id="created" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM operations_banner
+                      WHERE created_by = #{staffId} AND create_request_key = UUID_TO_BIN(#{key}))
+    </select>
+    <select id="lastOrder" resultType="int">
+        SELECT sort_order <include refid="live"/> ORDER BY sort_order DESC, id DESC LIMIT 1 FOR UPDATE
+    </select>
+    <select id="positions" resultType="com.rigour.mall.operations.internal.BannerMapper$Position">
+        SELECT id, sort_order, version <include refid="live"/> <include refid="order"/> FOR UPDATE
+    </select>
+    <insert id="insert">
+        INSERT INTO operations_banner
+            (id, title, subtitle, content, image_file_id, image_key, target_type, category_code, sale_product_no,
+             start_at, end_at, sort_order, enabled, created_by, updated_by, create_request_key)
+        VALUES
+            (#{id}, #{draft.title}, #{draft.subtitle}, #{draft.content}, #{image.fileId}, #{image.key},
+             #{draft.targetType}, #{draft.categoryCode}, #{draft.saleProductNo}, #{draft.startAt}, #{draft.endAt},
+             #{sortOrder}, 0, #{staffId}, #{staffId}, UUID_TO_BIN(#{key}))
+    </insert>
+    <sql id="editable">WHERE id = #{id} AND deleted = 0 AND enabled = 0 AND version = #{version}</sql>
+    <update id="edit">
+        UPDATE operations_banner
+        SET title = #{draft.title}, subtitle = #{draft.subtitle}, content = #{draft.content},
+            target_type = #{draft.targetType}, category_code = #{draft.categoryCode},
+            sale_product_no = #{draft.saleProductNo}, target_id = NULL, target_url = NULL,
+            image_file_id = #{image.fileId}, image_key = #{image.key},
+            start_at = #{draft.startAt}, end_at = #{draft.endAt}, <include refid="audit"/>
+        <include refid="editable"/>
+    </update>
+    <update id="visibility">
+        UPDATE operations_banner
+        SET enabled = #{enabled},
+            first_enabled_at = IF(#{enabled}, COALESCE(first_enabled_at, CURRENT_TIMESTAMP(6)), first_enabled_at),
+            <include refid="audit"/>
+        WHERE id = #{banner.id} AND deleted = 0 AND version = #{banner.version} AND enabled != #{enabled}
+    </update>
+    <update id="move">
+        UPDATE operations_banner
+        SET sort_order = #{sortOrder}, <include refid="audit"/>
+        WHERE id = #{row.id} AND deleted = 0 AND version = #{row.version}
+    </update>
+    <update id="delete">
+        UPDATE operations_banner SET deleted = 1, <include refid="audit"/>
+        <include refid="editable"/>
+    </update>
+    <select id="lockReference" resultType="long">
+        SELECT id FROM operations_banner WHERE id = #{bannerId} FOR SHARE
+    </select>
+    <select id="referenced" resultType="boolean">
+        SELECT EXISTS(SELECT 1 <include refid="live"/> AND image_file_id = #{fileId})
+            OR EXISTS(SELECT 1 <include refid="live"/> AND image_key = #{key})
+    </select>
+</mapper>

@@ -36,6 +36,10 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 默认仅监听本机，后端 8080、MySQL 33306、Redis 36379。数据库迁移位于 [db/migration](mall-application/src/main/resources/db/migration)，本地仅在显式设置 `MALL_RUN_MIGRATIONS=true` 时自动执行。空库须先迁移再启动，测试使用独立临时容器。Docker 运行时启动后，执行 `./mvnw verify` 即可编译、验证架构约束并跑完整 HTTP 集成测试。在使用 OrbStack 且 Testcontainers 未自动找到套接字的 Mac 上，可为此命令设置 `DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"` 与 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`。
 
+## 首页 Banner
+
+[运营接口、客户端接入与发布验收](docs/architecture/首页Banner.md) 覆盖小程序首页轮播和独立图文详情。管理端通过全局 `banners` 页面和六项操作权限维护，使用独立的 `banner` 公桶素材域。上线前核对首页设置、IAM 权限及[三组固定字典](docs/development/master-data-dictionaries.md#首页-banner)，按[分阶段发布说明](docs/architecture/首页Banner.md#上线前检查与回退)先执行 V202612161101，后端全部升级后再执行 V202612161102。本次混合版本发布不能直接套用默认全量迁移流程。接口定义见运行时 `/v3/api-docs`。
+
 ## 商城文件联调
 
 后端业务模块通过构造器注入 [`FileStorage`](mall-foundation/src/main/java/com/rigour/mall/foundation/FileStorage.java)，用业务域、单据 ID 和文件 ID 操作公有或私有文件。支持上传、查元数据、列附件、生成下载地址、流式下载、单个和批量删除。[接入示例与权限说明](docs/development/file-storage.md)包含配置、迁移和失败重试方式。

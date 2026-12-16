@@ -148,6 +148,13 @@ erDiagram
     operations_banner {
         bigint id PK
         varchar title
+        varchar subtitle
+        mediumtext content
+        bigint image_file_id
+        varchar category_code
+        varchar sale_product_no
+        datetime first_enabled_at
+        binary create_request_key
         varchar image_key
         varchar target_type
         bigint target_id
@@ -191,6 +198,7 @@ erDiagram
         int banner_interval_sec
         varchar hot_recommend_mode
         int default_sales_threshold
+        tinyint deleted
         bigint version
     }
 
@@ -313,7 +321,7 @@ erDiagram
 
 ## 3. 其他约束说明
 
-- **首页结构化拆表**：`operations_banner`、`operations_announcement`、`operations_hot_recommendation` 独立建表，直接对应管理后台增删改查、排序与上海时间排期（`start_at`/`end_at` 入库转 UTC）；发布变更时失效 Redis 首页缓存。
+- **首页配置**按 Banner、公告和热销分别维护。[Banner 配置](../architecture/首页Banner.md) 采用上海排期、UTC 存储和左闭右开区间。实时查询公开目录及图片归属，不使用首页 Redis 缓存。旧 `target_id` 和 `target_url` 仅保留兼容结构。
 - **公共基础设施三剑客**：
   - `sys_file_object`：统一管理全系统受控附件元数据，下载时强制校验业务单据归属权后签发短时地址；
   - `sys_callback_inbox`：`uk_inbox_channel_event (channel, event_id)`，支付/签约/物流回调先验签落表去重，再推进业务状态；

@@ -308,6 +308,37 @@
         </if>
         ORDER BY sort_order, id
     </select>
+    <!-- 与 offer.buyable 一致，按箱计价时需乘箱规，不推断实时库存。 -->
+    <sql id="buyable">
+        <include refid="listingTables"/>
+        <include refid="categoryAncestors"/>
+        WHERE <include refid="publicListing"/>
+          AND s.base_price * CASE WHEN l.sale_unit_mode = 'CASE' THEN l.box_qty ELSE 1 END &gt; 0
+    </sql>
+    <sql id="buyableFilter">
+        <include refid="buyable"/>
+          AND c.code = #{category}
+        <if test="term != null">
+          AND (INSTR(p.name, #{term}) &gt; 0 OR INSTR(l.sale_product_no, #{term}) &gt; 0)
+        </if>
+    </sql>
+    <select id="buyableListings" resultType="com.rigour.mall.catalog.api.ListingCatalog$PublishedListing">
+        SELECT c.code AS category_code, l.sale_product_no, p.name AS product_name
+        <include refid="buyable"/>
+          AND l.sale_product_no IN
+        <foreach collection="numbers" item="number" open="(" separator="," close=")">#{number}</foreach>
+    </select>
+    <select id="buyableOptions" resultType="com.rigour.mall.catalog.api.ListingCatalog$PublishedListing">
+        SELECT c.code AS category_code, l.sale_product_no, p.name AS product_name
+        <include refid="buyableFilter"/>
+        ORDER BY l.sort_order, l.id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+    <select id="countBuyableOptions" resultType="long">
+        SELECT COUNT(*)
+        <include refid="buyableFilter"/>
+    </select>
+
     <select id="publishedCategories" resultType="com.rigour.mall.catalog.api.dto.Category">
         SELECT c.code AS category_code, c.name AS category_name, c.sort_order
         FROM catalog_category c

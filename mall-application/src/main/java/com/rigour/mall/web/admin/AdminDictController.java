@@ -42,7 +42,7 @@ public class AdminDictController {
     }
 
     @Operation(operationId = "adminSystemDicts", summary = "按编码查询字典项，history=true 时包含停用的历史值",
-            description = "按组校验在售、订单、发票及会员页面全局权限。订单也可读取发票字典，会员可读发票状态和票种。默认只返回启用项。")
+            description = "按组校验首页 Banner、在售、订单、发票及会员页面全局权限。订单也可读取发票字典，会员可读发票状态和票种。默认只返回启用项。")
     @ApiResponse(responseCode = "200", description = "按类型编码分组的字典项")
     @ApiResponse(responseCode = "400", description = "字典编码格式或数量错误")
     @ApiResponse(responseCode = "401", description = "后台登录凭据无效")

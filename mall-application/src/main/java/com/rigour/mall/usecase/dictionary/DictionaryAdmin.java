@@ -96,6 +96,9 @@ public class DictionaryAdmin {
         if (remark.length() > 255 || input.enabled() == null) throw BizException.badRequest("请检查备注长度和状态");
         if (id == null) {
             require(actor, "create");
+            if (SystemDictionaries.BANNER_CODES.contains(code)) {
+                throw BizException.stateConflict("首页 Banner 流程字典由系统初始化");
+            }
             if (!input.enabled()) require(actor, "status");
             id = ids.nextId();
             mapper.insertGroup(id, code, name, remark, input.enabled(), actor.access().id());

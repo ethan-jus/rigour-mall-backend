@@ -23,6 +23,18 @@
 - 品类名称必填。商品名称、已启用并发布的品类、主单位及规格必填。主辅单位、销售方式、税率读取字典，辅助单位存在时校验换算比例。
 - 变更字段时同步核对表单、保存与启停、导入模板、导出和历史数据。回归用例见 MasterDataWorkflowTest 及前端 tests/master-fields.test.mjs。
 
+## 首页 Banner
+
+管理端按 `banners` 页面全局权限一次读取以下三组固定字典，混合请求逐组授权。维护还须有 `dictionaries` 页面及 `dictionaries.edit` 动作。允许改显示名称和选项排序，禁止手工创建这三组、改编码、新增选项或启停。分类与在售目标从公开目录选择。间隔是 3 或 5 秒的数值配置。
+
+| 字典编码 | 用途 | 初始选项 |
+| --- | --- | --- |
+| `operations_banner_status` | 管理状态 | `PENDING` 待上架、`ENABLED` 已上架、`DISABLED` 已下架 |
+| `operations_banner_display_phase` | 实际展示阶段 | `PENDING` 尚未发布、`SCHEDULED` 未开始、`ACTIVE` 展示中、`ENDED` 已结束、`INVALID` 暂不可用、`DISABLED` 人工停止 |
+| `operations_banner_target_type` | 详情底部按钮的目标类型 | `ALL_CATEGORIES` 全部品类、`CATEGORY` 指定品类、`LISTING` 在售商品 |
+
+相同编码按分组独立显示。后台改名不影响排期、展示资格、按钮文案或小程序路由。旧节点不识别这些权限，按[首页 Banner 发布说明](../architecture/首页Banner.md#上线前检查与回退)分阶段初始化。
+
 ## 在售、订单、发票与档案中的关联记录
 
 按功能向 `GET /api/admin/v1/system/dicts` 传 `codes`，英文逗号分隔，去重后最多 30 组。混合查询逐组授权，任一组未授权则整批返回 403。历史查询参数 `history=true` 不用于新选择。业务单据保留业务编码。下表的流程字典只允许改名和排序，禁止增减流程状态。

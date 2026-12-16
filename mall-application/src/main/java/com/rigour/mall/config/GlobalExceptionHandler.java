@@ -3,6 +3,7 @@ package com.rigour.mall.config;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.usecase.operations.BannerFieldError;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.util.List;
@@ -18,6 +19,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -29,6 +31,7 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.core.JacksonException;
 
 /**
  * 全应用统一异常处理，所有控制器错误统一返回 RFC 9457 ProblemDetail（application/problem+json）。
@@ -48,7 +51,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BizException.class)
     public ResponseEntity<ProblemDetail> handleBiz(BizException ex, HttpServletRequest req) {
         recordAuditIfStaff(req, ex.getMessage());
-        return problem(ex.httpStatus(), ex.errorCode().name(), ex.getMessage(), null);
+        var errors = ex instanceof BannerFieldError field
+                ? List.of(new FieldViolation(field.field(), ex.errorCode().name(), ex.getMessage())) : null;
+        return problem(ex.httpStatus(), ex.errorCode().name(), ex.getMessage(), errors);
     }
 
     @ExceptionHandler(StaffPlatform.Problem.class)
@@ -96,18 +101,52 @@ public class GlobalExceptionHandler {
             MethodArgumentTypeMismatchException.class,
             IllegalArgumentException.class
     })
-    public ResponseEntity<ProblemDetail> handleBadRequest(Exception ex) {
-        return problem(
-                HttpStatus.BAD_REQUEST.value(),
-                ErrorCode.INVALID_PARAMETER.name(),
-                "请求参数格式错误或缺少必填项",
-                null);
+    public ResponseEntity<ProblemDetail> handleBadRequest(Exception ex, HttpServletRequest req) {
+        String detail = "请求参数格式错误或缺少必填项";
+        if (bannerRequest(req)) {
+            String field = switch (ex) {
+                case MissingServletRequestPartException missing -> missing.getRequestPartName();
+                case MissingRequestHeaderException missing -> missing.getHeaderName();
+                case MissingServletRequestParameterException missing -> missing.getParameterName();
+                case MethodArgumentTypeMismatchException invalid -> invalid.getName();
+                case HandlerMethodValidationException invalid when !invalid.getParameterValidationResults().isEmpty()
+                        -> invalid.getParameterValidationResults().getFirst().getMethodParameter().getParameterName();
+                default -> "config";
+            };
+            if (ex.getCause() instanceof JacksonException json && !json.getPath().isEmpty()) {
+                field = json.getPath().getFirst().getPropertyName();
+            }
+            return problem(400, ErrorCode.INVALID_PARAMETER.name(), detail,
+                    List.of(new FieldViolation(field == null ? "config" : field, "INVALID_PARAMETER", detail)));
+        }
+        return problem(400, ErrorCode.INVALID_PARAMETER.name(), detail, null);
+    }
+
+    private static boolean bannerRequest(HttpServletRequest req) {
+        String path = req.getRequestURI().substring(req.getContextPath().length());
+        return path.equals("/api/admin/v1/home/banner-interval") || path.equals("/api/admin/v1/banners")
+                || path.startsWith("/api/admin/v1/banners/");
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleUnsupportedMedia(HttpServletRequest req) {
+        if (bannerRequest(req)) {
+            String detail = "请以 multipart/form-data 提交，config 部分须为 application/json";
+            return problem(400, ErrorCode.INVALID_PARAMETER.name(), detail,
+                    List.of(new FieldViolation("config", "INVALID_PARAMETER", detail)));
+        }
+        return problem(415, ErrorCode.INVALID_PARAMETER.name(), "不支持的请求媒体类型", null);
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ProblemDetail> handleUploadSize(HttpServletRequest req) {
         String path = req.getRequestURI().substring(req.getContextPath().length());
         String detail;
+        if (bannerRequest(req)) {
+            String message = "Banner 图片不得超过 8 MiB";
+            return problem(413, ErrorCode.PAYLOAD_TOO_LARGE.name(), message,
+                    List.of(new FieldViolation("image", "PAYLOAD_TOO_LARGE", message)));
+        }
         if (path.startsWith("/api/admin/v1/supply/")) {
             detail = "入库文件或凭证图片不得超过 1 MiB";
         } else if (path.equals("/api/admin/v1/catalog/listings/imports")) {

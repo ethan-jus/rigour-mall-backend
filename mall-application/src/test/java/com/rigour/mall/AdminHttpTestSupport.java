@@ -39,8 +39,8 @@ public abstract class AdminHttpTestSupport {
     protected static final String BOOTSTRAP = UUID.randomUUID().toString();
     protected static final String EMPLOYEE_PASSWORD = "T8" + UUID.randomUUID().toString().substring(0, 12);
     @LocalServerPort int port;
-    @Autowired ObjectMapper json;
-    @Autowired JdbcTemplate jdbc;
+    @Autowired protected ObjectMapper json;
+    @Autowired protected JdbcTemplate jdbc;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry p) {
@@ -97,15 +97,15 @@ public abstract class AdminHttpTestSupport {
         }
     }
 
-    URI uri(String path) {
+    protected URI uri(String path) {
         return URI.create("http://127.0.0.1:" + port + "/api/admin/v1/" + path);
     }
 
-    Map<String, String> grant(String code, String scope) {
+    protected Map<String, String> grant(String code, String scope) {
         return Map.of("code", code, "scope", scope);
     }
 
-    Map<String, Object> account(String username, long unit, String code) {
+    protected Map<String, Object> account(String username, long unit, String code) {
         return Map.of("username", username, "name", username, "password", EMPLOYEE_PASSWORD,
                 "roles", List.of(code), "units", List.of(unit));
     }

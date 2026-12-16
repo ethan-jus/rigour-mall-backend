@@ -13,7 +13,9 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -83,6 +85,34 @@ final class CosFileStorage implements FileStorage {
     }
 
     @Override
+    public Map<Owner, PublicFile> publicFiles(String domain, Map<Owner, Long> references) {
+        if (references.isEmpty()) {
+            return Map.of();
+        }
+        cos.requirePublicDomain(domain);
+        Map<Owner, PublicFile> result = new HashMap<>();
+        for (var row : files.references(domain, references.values())) {
+            var owner = new Owner(domain, row.businessId());
+            if (!Objects.equals(references.get(owner), row.id())) {
+                continue;
+            }
+            try {
+                if (cos.fileBucket(owner, row.objectKey()) == Bucket.PUBLIC) {
+                    var file = new Metadata(row.id(), Bucket.PUBLIC, row.objectKey(), row.originalName(), row.mimeType(),
+                            row.size(), row.sha256(), row.uploader(), row.uploaderId(), row.createdAt());
+                    result.put(owner, new PublicFile(file, cos.fileUrl(Bucket.PUBLIC, row.objectKey())));
+                }
+            } catch (BizException ex) {
+                // 历史路径不属于该业务域时只跳过这一项，基础设施异常不能伪装成文件缺失。
+                if (ex.errorCode() != ErrorCode.NOT_FOUND) {
+                    throw ex;
+                }
+            }
+        }
+        return result;
+    }
+
+    @Override
     public String downloadUrl(Owner owner, long fileId) {
         var file = metadata(owner, fileId);
         return cos.fileUrl(file.bucket(), file.objectKey());
@@ -94,6 +124,19 @@ final class CosFileStorage implements FileStorage {
         Objects.requireNonNull(destination);
         var file = metadata(owner, fileId);
         cos.getFile(file.bucket(), file.objectKey(), destination);
+    }
+
+    @Override
+    public void deletePublic(Owner owner, long fileId, String expectedKey) {
+        requireOutsideTransaction();
+        var row = find(owner, fileId);
+        if (!row.deleted()) {
+            var file = metadata(owner, row);
+            if (file.bucket() != Bucket.PUBLIC || !file.objectKey().equals(expectedKey)) {
+                throw missing();
+            }
+            remove(owner, file);
+        }
     }
 
     @Override

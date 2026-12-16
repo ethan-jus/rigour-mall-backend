@@ -398,6 +398,20 @@ class CatalogListingService implements ListingCatalog {
     }
 
     @Override
+    public List<PublishedListing> buyableListings(List<String> saleProductNos) {
+        return saleProductNos.isEmpty() ? List.of() : mapper.buyableListings(saleProductNos);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<PublishedListing> buyableOptions(String categoryCode, String keyword, int page, int size) {
+        long start = offset(page, size);
+        String term = clean(keyword);
+        return PageResponse.of(mapper.buyableOptions(categoryCode, term, start, size),
+                mapper.countBuyableOptions(categoryCode, term), page, size);
+    }
+
+    @Override
     public List<Category> publishedCategories() {
         return mapper.publishedCategories();
     }

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.usecase.operations.BannerCleanupMapper">
+    <insert id="enqueue">
+        INSERT INTO sys_outbox_event
+            (id, event_type, aggregate_type, aggregate_id, payload_json, next_retry_at)
+        VALUES (#{id}, 'BANNER_IMAGE_CLEANUP', 'BANNER', #{bannerId},
+                JSON_OBJECT('fileId', #{fileId}, 'objectKey', #{objectKey}), CURRENT_TIMESTAMP(6))
+    </insert>
+    <sql id="pending">
+        event_type = 'BANNER_IMAGE_CLEANUP' AND aggregate_type = 'BANNER' AND deleted = 0
+        AND status = 'PENDING' AND next_retry_at &lt;= CURRENT_TIMESTAMP(6)
+    </sql>
+    <select id="due" resultType="com.rigour.mall.usecase.operations.BannerCleanupMapper$Job">
+        SELECT id, aggregate_id, JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.fileId')),
+               JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.objectKey'))
+        FROM sys_outbox_event
+        WHERE <include refid="pending"/>
+        ORDER BY next_retry_at, id LIMIT 20
+    </select>
+    <update id="claim">
+        UPDATE sys_outbox_event
+        SET retry_count = retry_count + 1, next_retry_at = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 5 MINUTE),
+            version = version + 1
+        WHERE id = #{id} AND <include refid="pending"/>
+    </update>
+    <update id="finish">
+        UPDATE sys_outbox_event SET status = 'SENT', next_retry_at = NULL, version = version + 1
+        WHERE id = #{id} AND event_type = 'BANNER_IMAGE_CLEANUP' AND status = 'PENDING'
+    </update>
+</mapper>

@@ -19,6 +19,11 @@ interface FileObjectMapper {
 
     List<Row> find(@Param("owner") Owner owner, @Param("ids") Collection<Long> ids);
 
+    record Reference(long businessId, long id, String objectKey, String originalName, String mimeType,
+                     long size, String sha256, Uploader uploader, long uploaderId, Instant createdAt) {}
+
+    List<Reference> references(@Param("domain") String domain, @Param("ids") Collection<Long> ids);
+
     List<Row> list(@Param("owner") Owner owner);
 
     int markDeleted(@Param("owner") Owner owner, @Param("id") long id);

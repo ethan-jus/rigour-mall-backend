@@ -11,6 +11,12 @@
     <description>商城唯一启动入口及应用编排</description>
 
     <dependencies>
+        <!-- JDK ImageIO 原生不支持 WebP，保存前与 PNG/JPEG 一样做完整解码。 -->
+        <dependency>
+            <groupId>com.twelvemonkeys.imageio</groupId>
+            <artifactId>imageio-webp</artifactId>
+            <version>3.15.3</version>
+        </dependency>
         <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-csv</artifactId>

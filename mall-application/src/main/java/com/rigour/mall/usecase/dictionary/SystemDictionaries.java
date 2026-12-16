@@ -11,6 +11,9 @@ import org.springframework.stereotype.Service;
 /** 后台字典查询。一次读取全部分组，不跨请求缓存，避免停用字典后仍参与展示。 */
 @Service
 public class SystemDictionaries {
+    /** 首页 Banner 的管理状态、展示阶段和跳转类型只用于后台展示。 */
+    public static final List<String> BANNER_CODES = List.of(
+            "operations_banner_status", "operations_banner_display_phase", "operations_banner_target_type");
     /** 在售页面包含买赠活动，不复用主档启停状态。 */
     public static final List<String> LISTING_CODES = List.of(
             "catalog_listing_status", "catalog_listing_publishing_status", "catalog_listing_unit_mode",
@@ -39,13 +42,17 @@ public class SystemDictionaries {
 
     /** 流程编码由业务代码解释。在字典管理中只允许改名、修改说明和排序。 */
     static boolean fixed(String code) {
-        return ORDER_EVENT.equals(code) || ORDER_CODES.contains(code) || LISTING_CODES.contains(code)
+        return BANNER_CODES.contains(code) || ORDER_EVENT.equals(code)
+                || ORDER_CODES.contains(code) || LISTING_CODES.contains(code)
                 || INVOICE_CODES.contains(code) || MEMBER_CODES.contains(code);
     }
 
     /** 管理需要对应菜单全局范围，会员记录额外只读票种和发票状态，不开放票据操作权限。 */
     static boolean visible(Actor actor, String code) {
         var access = actor.access().permissions();
+        if (BANNER_CODES.contains(code)) {
+            return access.get("banners") == Scope.ALL;
+        }
         if (ORDER_EVENT.equals(code) || ORDER_CODES.contains(code)) return access.get("orders") == Scope.ALL;
         if (LISTING_CODES.contains(code)) return access.get("onSale") == Scope.ALL;
         if (INVOICE_CODES.contains(code)) {

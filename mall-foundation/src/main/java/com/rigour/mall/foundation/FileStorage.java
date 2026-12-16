@@ -5,6 +5,7 @@ import java.io.OutputStream;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -58,11 +59,22 @@ public interface FileStorage {
     /** 按上传时间和文件 ID 排序，排除已删除文件。 */
     List<Metadata> list(Owner owner);
 
+    record PublicFile(Metadata metadata, String url) {}
+
+    /**
+     * 批量核对同域的一单一文件引用，返回已授权公开的文件和稳定地址，不生成私有签名。
+     * 缺失、已删、非公桶或归属不匹配的引用不返回，存储配置错误仍上抛。
+     */
+    Map<Owner, PublicFile> publicFiles(String domain, Map<Owner, Long> references);
+
     /** 公有文件返回稳定地址，私有文件返回本次授权的短期地址。 */
     String downloadUrl(Owner owner, long fileId);
 
     /** 流式下载，调用者管理输出流。 */
     void download(Owner owner, long fileId, OutputStream destination);
+
+    /** 清理已退役的公桶图片。重复删除成功，归属、桶或键不匹配时拒绝，交由调用方核查。 */
+    void deletePublic(Owner owner, long fileId, String expectedKey);
 
     /** 重复删除同一归属下已删除的文件视为成功。 */
     void delete(Owner owner, long fileId);

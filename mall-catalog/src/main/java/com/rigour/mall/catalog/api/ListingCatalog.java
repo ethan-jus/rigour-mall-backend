@@ -90,6 +90,15 @@ public interface ListingCatalog {
     /** 返回至少有一个当前有效在售 SKU 的启用品类。 */
     List<Category> publishedCategories();
 
+    /** 公开目录中当前可购买的货架，不含图集、价格或后台资料。 */
+    record PublishedListing(String categoryCode, String saleProductNo, String productName) {}
+
+    /** 批量核对货架。空集合返回空列表，失效编号不返回，调用方仍须逐个核对品类归属。 */
+    List<PublishedListing> buyableListings(List<String> saleProductNos);
+
+    /** 在指定公开品类内按名称或在售编号选品，页码或大小非法时返回参数错误。 */
+    PageResponse<PublishedListing> buyableOptions(String categoryCode, String keyword, int page, int size);
+
     /** 只对外提供当前有效且在售的 SKU。 */
     PageResponse<Product> publishedProducts(ProductSearch search);
 

@@ -156,6 +156,13 @@ final class CosRestObjectStorage implements CosObjectStorage {
         put(bucket, publicEndpoint, objectKey, contentType, sizeBytes, content);
     }
 
+    void requirePublicDomain(String domain) {
+        requirePublicConfigured();
+        if (!properties.miniDisplayDomains().contains(domain) || !matches(PREFIX, properties.publicFilePrefix())) {
+            throw unavailable();
+        }
+    }
+
     String newFileKey(Upload upload) {
         if (upload.bucket() == Bucket.PUBLIC && !properties.miniDisplayDomains().contains(upload.owner().domain())) {
             throw BizException.badRequest("该业务未配置为小程序公开展示，请使用私桶");
