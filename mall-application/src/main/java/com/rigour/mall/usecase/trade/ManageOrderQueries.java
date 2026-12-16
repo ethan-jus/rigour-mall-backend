@@ -1,6 +1,7 @@
 package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.aftersale.api.OrderAfterSaleRead;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.aftersale.api.OrderAfterSaleReads;
 import com.rigour.mall.catalog.api.OrderCatalogReads;
 import com.rigour.mall.catalog.api.OrderCatalogReference;
@@ -9,6 +10,7 @@ import com.rigour.mall.contract.api.OrderAgreementFact;
 import com.rigour.mall.contract.api.OrderContractReads;
 import com.rigour.mall.customer.api.OrderClubIdentity;
 import com.rigour.mall.customer.api.OrderClubReads;
+import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.OrderCollectionsRead;
 import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.finance.api.OrderInvoiceRead;
@@ -25,7 +27,9 @@ import com.rigour.mall.supply.api.OrderDeliveryLine;
 import com.rigour.mall.supply.api.OrderDeliveryShipment;
 import com.rigour.mall.supply.api.OrderSupplierLabel;
 import com.rigour.mall.supply.api.OrderSupplyReads;
+import com.rigour.mall.supply.api.DispatchWarehouse;
 import com.rigour.mall.supply.api.OrderWarehouseTask;
+import com.rigour.mall.trade.api.OrderDefaultWarehouse;
 import com.rigour.mall.trade.api.OrderAcceptance;
 import com.rigour.mall.trade.api.OrderCollectionGroup;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
@@ -92,6 +96,7 @@ public class ManageOrderQueries {
 
     private static final Set<String> AFTER_SALE_PENDING = Set.of("PENDING_REVIEW", "APPROVED", "RETURNING", "INSPECTING");
 
+    private final SystemDictionaries dictionaries;
     private final TradeOrderReads trade;
     private final OrderIdentityReads identity;
     private final OrderClubReads customer;
@@ -108,7 +113,9 @@ public class ManageOrderQueries {
     ManageOrderQueries(TradeOrderReads trade, OrderIdentityReads identity, OrderClubReads customer,
                        OrderCatalogReads catalog, OrderSupplyReads supply, OrderFinanceReads finance,
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
-                       OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files) {
+                       OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files,
+                       SystemDictionaries dictionaries) {
+        this.dictionaries = dictionaries;
         this.trade = trade;
         this.identity = identity;
         this.customer = customer;
@@ -260,9 +267,14 @@ public class ManageOrderQueries {
         var buyers = buyers(orders);
         var clubs = clubs(orders);
         var goods = index(trade.goods(ids), OrderGoodsSummary::orderId);
+        var units = dictionaries.productUnits();
         var references = references(goods.values(), OrderGoodsSummary::skuCode);
         var numbers = orders.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
         var invoices = index(finance.invoices(numbers), OrderInvoiceRead::orderId);
+        var defaults = trade.defaultWarehouses(List.copyOf(numbers.values()));
+        var warehouseLabels = warehouseLabels(defaults.stream().map(OrderDefaultWarehouse::warehouseCode).toList());
+        var defaultsByOrder = defaults.stream().collect(Collectors.groupingBy(OrderDefaultWarehouse::orderNo,
+                Collectors.mapping(w -> warehouseLabels.getOrDefault(w.warehouseCode(), w.warehouseCode()), Collectors.toList())));
         var tasks = supply.tasks(numbers).stream().collect(Collectors.groupingBy(OrderWarehouseTask::orderId));
         var creditOrders = orders.stream().filter(row -> row.settlementMode() == OrderSettlementMode.CREDIT)
                 .collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
@@ -289,12 +301,14 @@ public class ManageOrderQueries {
                     : agreement == null || "VOID".equals(agreement.status()) ? null : agreement.dueDate();
             return new OrderListRow(row.orderNo(), utc(row.createdAt()), club == null ? null : club.name(),
                     buyer == null ? null : buyer.displayName(),
-                    first == null ? new OrderGoods(null, 0, null, 0)
+                    first == null ? new OrderGoods(null, 0, null, null, 0)
                             : new OrderGoods(first.productName(), first.quantity(),
+                                    units.base(first.lineCount() == 1 && category != null ? category.baseUnit() : "件"),
                                     category == null ? null : category.categoryName(), first.lineCount()),
                     row.goodsAmount(), row.settlementMode().name(), discountBps(row), discountSource(row),
-                    row.payableAmount(), warehouses(tasks.getOrDefault(row.id(), List.of())), status,
-                    invoice == null ? null : invoice.status(),
+                    row.payableAmount(), warehouses(tasks.getOrDefault(row.id(), List.of()),
+                            defaultsByOrder.getOrDefault(row.orderNo(), List.of())), status,
+                    invoice == null ? InvoiceStatus.NOT_APPLIED : invoice.status(),
                     operations.actions(actor, row, related, discount), row.version(), row.displayStatus(),
                     utc(row.closedAt()),
                     payments.get(row.orderNo()).status().name(),
@@ -330,8 +344,12 @@ public class ManageOrderQueries {
         var tasks = supply.tasks(orderKey);
         var shipments = supply.shipments(order.orderNo());
         var shipmentLines = supply.shipmentLines(order.orderNo());
-        var logistics = logistics(party, lines, tasks, shipments, trade.acceptances(id));
-        var items = lineViews(order, lines, shipments, shipmentLines, relatedAfterSales, focusAfterSaleNo);
+        var labels = warehouseLabels(lines.stream().map(OrderReadLine::defaultWarehouseCode)
+                .filter(Objects::nonNull).distinct().sorted().toList());
+        var display = new OrderDetailLabels(dictionaries.orderDetailLabels());
+        var items = lineViews(order, lines, shipments, shipmentLines, relatedAfterSales, focusAfterSaleNo, labels, display);
+        var names = items.stream().flatMap(item -> item.warehouseNames().stream()).distinct().toList();
+        var logistics = logistics(party, lines, tasks, shipments, trade.acceptances(id), names, display);
         var receipts = finance.collections(order.orderNo());
         var cash = order.settlementMode() == OrderSettlementMode.CASH ? finance.cashPayment(order.orderNo()) : null;
         var refunds = finance.latestRefund(order.orderNo());
@@ -371,17 +389,18 @@ public class ManageOrderQueries {
                 receivable.receivableAmount().subtract(receivable.adjustedAmount()).subtract(receivable.receivedAmount()).max(BigDecimal.ZERO),
                 receivable.dueDate() == null ? null : receivable.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant());
         var summary = new OrderOverview(order.orderNo(), utc(order.createdAt()), null, order.orderType(),
-                orderTypeName(order.orderType()), status,
+                display.label("trade_order_type", order.orderType()), status,
                 order.settlementMode().name(), operations.actions(actor, order, related, discount), order.version(),
                 order.displayStatus(),
                 utc(order.closedAt()),
                 paymentStatus, enumName(order.paymentStage()));
-        var logs = timelineLogs(events, party, staff);
-        var nodes = workflow(order, logs, requests, invoiceView, logistics,
+        var logs = timelineLogs(events, party, staff, display);
+        var nodes = workflow(order, events, logs, requests, invoiceView, logistics, display,
                 cash == null ? null : utc(cash.paidAt()), agreement == null ? null : utc(agreement.signedAt()));
         var allLogs = new ArrayList<>(logs);
         for (var event : prices) {
-            allLogs.add(new OrderTimelineNode("SALES_RESTORE".equals(event.source()) ? "恢复原订单折扣" : "设置销售折扣",
+            allLogs.add(new OrderTimelineNode(display.label("trade_order_price_action",
+                    "SALES_RESTORE".equals(event.source()) ? "SALES_RESTORE" : "SALES_ADJUST"),
                     "DONE", utc(event.createdAt()), event.reason(), employeeName(staff, event.actorId())));
         }
         allLogs.sort(Comparator.comparing(OrderTimelineNode::occurredAt, Comparator.nullsLast(Comparator.naturalOrder())));
@@ -408,7 +427,8 @@ public class ManageOrderQueries {
 
     private List<OrderItemView> lineViews(OrderHead order, List<OrderReadLine> lines, List<OrderDeliveryShipment> shipments,
                                           List<OrderDeliveryLine> deliveries, List<OrderAfterSaleRead> requests,
-                                          String focusAfterSaleNo) {
+                                          String focusAfterSaleNo, Map<String, String> warehouseLabels,
+                                          OrderDetailLabels display) {
         var references = references(lines, OrderReadLine::skuCode);
         var suppliers = resolveBatch(references.values(), OrderCatalogReference::supplierCode,
                 supply::supplierLabels, OrderSupplierLabel::supplierCode);
@@ -428,13 +448,16 @@ public class ManageOrderQueries {
             var warehouseNames = gift ? List.<String>of() : deliveredByLine.getOrDefault(line.id(), List.of()).stream()
                     .map(delivery -> shipmentsById.get(delivery.shipmentId())).filter(Objects::nonNull)
                     .map(OrderDeliveryShipment::warehouseName).filter(Objects::nonNull).distinct().toList();
+            if (warehouseNames.isEmpty() && line.defaultWarehouseCode() != null) {
+                warehouseNames = List.of(warehouseLabels.getOrDefault(line.defaultWarehouseCode(), line.defaultWarehouseCode()));
+            }
             var cover = line.coverFileKey() == null ? null : new OrderFileReference(
                     line.coverFileKey(), storage.publicImageUrl(line.coverFileKey()).orElse(null));
             return new OrderItemView(cover, line.productName(), ref == null ? null : ref.categoryName(),
                     line.productCode() != null || ref == null ? line.productCode() : ref.productCode(),
                     line.skuCode() != null || ref == null ? line.skuCode() : ref.skuCode(),
                     line.skuSpec() != null || ref == null ? line.skuSpec() : ref.spec(), line.unitPrice(),
-                    line.quantity(), ref == null ? null : ref.baseUnit(), line.itemKind().equals("GIFT") ? null : discountBps(order),
+                    line.quantity(), ref == null ? null : display.label("product_unit", ref.baseUnit()), gift ? null : discountBps(order),
                     line.lineDiscountAmount(), line.subtotal(), supplier == null ? List.of() : List.of(supplier.name()), warehouseNames,
                     line.itemKind(), chosen == null ? null : afterSaleStatus(chosen), Long.toUnsignedString(line.id()),
                     gift || order.displayStatus() == null ? null : lineStatus(line, related), chosen == null ? null : chosen.afterSaleNo());
@@ -492,16 +515,17 @@ public class ManageOrderQueries {
     }
 
     private static OrderLogistics logistics(OrderParty party, List<OrderReadLine> lines, List<OrderWarehouseTask> tasks,
-                                             List<OrderDeliveryShipment> shipments, List<OrderAcceptance> acceptances) {
+                                             List<OrderDeliveryShipment> shipments, List<OrderAcceptance> acceptances,
+                                             List<String> defaults, OrderDetailLabels display) {
         var byShipment = index(acceptances, OrderAcceptance::shipmentNo);
-        var warehouseNames = warehouses(tasks);
+        var warehouseNames = warehouses(tasks, defaults);
         boolean whollySigned = !acceptances.isEmpty() && lines.stream().anyMatch(item -> item.itemKind().equals("SALE"))
                 && lines.stream().filter(item -> item.itemKind().equals("SALE"))
                 .allMatch(item -> item.acceptedQty() >= item.quantity());
         var legs = shipments.stream().map(shipment -> {
             var accepted = byShipment.get(shipment.shipmentNo());
             return new OrderLogisticsLeg("CUSTOMER_DELIVERY", shipment.warehouseName(), party.receiverName(),
-                    shipment.status(), deliveryStatus(shipment.status()), shipment.deliveryMode(),
+                    shipment.status(), display.label("trade_order_shipment_status", shipment.status()), shipment.deliveryMode(),
                     shipment.carrierName(), shipment.trackingNo(),
                     utc(shipment.shippedAt()), null, accepted == null ? null : utc(accepted.acceptedAt()), shipment.shipmentNo());
         }).toList();
@@ -548,7 +572,7 @@ public class ManageOrderQueries {
     }
 
     private List<OrderTimelineNode> timelineLogs(List<OrderReadEvent> events, OrderParty party,
-                                                 Map<Long, OrderDisplayName> staff) {
+                                                 Map<Long, OrderDisplayName> staff, OrderDetailLabels display) {
         return events.stream().map(event -> {
             var employee = event.operatorId() == null ? null : staff.get(event.operatorId());
             String name = switch (event.operatorType()) {
@@ -557,38 +581,44 @@ public class ManageOrderQueries {
                 case "SYSTEM" -> "系统";
                 default -> null;
             };
-            return new OrderTimelineNode(statusLabel(event.toStatus()), "DONE", utc(event.occurredAt()), event.remark(), name);
+            return new OrderTimelineNode(display.status(event.toStatus()), "DONE", utc(event.occurredAt()), event.remark(), name);
         }).toList();
     }
 
-    private static OrderStatusNodes workflow(OrderHead order, List<OrderTimelineNode> logs, List<OrderAfterSale> requests,
-                                             OrderInvoice invoice, OrderLogistics logistics, Instant cashAt, Instant signedAt) {
-        String current = statusLabel(order.workflowStatus().name());
+    private static OrderStatusNodes workflow(OrderHead order, List<OrderReadEvent> events, List<OrderTimelineNode> logs,
+                                             List<OrderAfterSale> requests,
+                                             OrderInvoice invoice, OrderLogistics logistics, OrderDetailLabels display,
+                                             Instant cashAt, Instant signedAt) {
+        String currentCode = order.workflowStatus().name();
+        String current = display.status(currentCode);
         var currentStep = new OrderTimelineNode(current, "CURRENT", null, null, null);
         var steps = new ArrayList<OrderTimelineNode>();
-        steps.add(new OrderTimelineNode("已下单", "DONE", utc(order.createdAt()), null, null));
+        steps.add(new OrderTimelineNode(display.event("PLACED"), "DONE", utc(order.createdAt()), null, null));
         // 状态日志按发生时间、主键升序读取。同一状态取最近一条记录补充当前节点。
-        for (var log : logs) {
-            if (current.equals(log.title())) {
+        for (int i = 0; i < logs.size(); i++) {
+            var log = logs.get(i);
+            // 字典允许同名，只有业务编码可用于判定当前节点。
+            if (currentCode.equals(OrderDetailLabels.workflowCode(events.get(i).toStatus()))) {
                 currentStep = new OrderTimelineNode(current, "CURRENT", log.occurredAt(), log.summary(), log.actorName());
             } else {
                 steps.add(log);
             }
         }
         if (cashAt != null) {
-            steps.add(new OrderTimelineNode("现金已到账", "DONE", cashAt, null, null));
+            steps.add(new OrderTimelineNode(display.event("CASH_RECEIVED"), "DONE", cashAt, null, null));
         }
         if (signedAt != null) {
-            steps.add(new OrderTimelineNode("合同已签署", "DONE", signedAt, null, null));
+            steps.add(new OrderTimelineNode(display.event("CONTRACT_SIGNED"), "DONE", signedAt, null, null));
         }
         if (logistics.signedAt() != null) {
-            steps.add(new OrderTimelineNode("客户已签收", "DONE", logistics.signedAt(), null, null));
+            steps.add(new OrderTimelineNode(display.event("RECEIVED"), "DONE", logistics.signedAt(), null, null));
         }
         steps.sort(Comparator.comparing(OrderTimelineNode::occurredAt, Comparator.nullsLast(Comparator.naturalOrder())));
         steps.add(currentStep);
         var services = new ArrayList<OrderTimelineNode>();
         if (invoice.issuedAt() != null || invoice.appliedAt() != null) {
-            services.add(new OrderTimelineNode(invoice.issuedAt() == null ? "已申请开票" : "已开票", "DONE",
+            services.add(new OrderTimelineNode(invoice.issuedAt() == null ? display.event("INVOICE_REQUESTED")
+                    : display.label("finance_invoice_status", "ISSUED"), "DONE",
                     invoice.issuedAt() == null ? invoice.appliedAt() : invoice.issuedAt(), null, null));
         }
         for (var request : requests) {
@@ -598,8 +628,14 @@ public class ManageOrderQueries {
         return new OrderStatusNodes(current, List.copyOf(steps), List.copyOf(services));
     }
 
-    private static List<String> warehouses(List<OrderWarehouseTask> tasks) {
-        return tasks.stream().map(OrderWarehouseTask::warehouseName).filter(Objects::nonNull).distinct().toList();
+    private Map<String, String> warehouseLabels(List<String> codes) {
+        return codes.isEmpty() ? Map.of() : supply.warehouseLabels(codes.stream().distinct().toList()).stream()
+                .collect(Collectors.toMap(DispatchWarehouse::warehouseCode, DispatchWarehouse::warehouseName));
+    }
+
+    private static List<String> warehouses(List<OrderWarehouseTask> tasks, List<String> defaults) {
+        var actual = tasks.stream().map(OrderWarehouseTask::warehouseName).filter(Objects::nonNull).distinct().toList();
+        return actual.isEmpty() ? defaults : actual;
     }
 
     private static BigDecimal remaining(OrderHead order, OrderCollectionsRead receivable, BigDecimal received) {
@@ -619,15 +655,7 @@ public class ManageOrderQueries {
         // 申请条件只解释为什么不能申请，不产生额外的发票状态。
         String reason = pendingAfterSale ? "该订单有尚未处理完的售后"
                 : order.displayStatus() != OrderFulfillmentStatus.COMPLETED ? "订单尚未完成" : null;
-        return new OrderInvoice(null, null, null, null, null, null, null, null, reason);
-    }
-
-    private static String orderTypeName(String type) {
-        return switch (type) {
-            case "PERSONAL" -> "个人订单";
-            case "CLUB" -> "俱乐部订单";
-            default -> null;
-        };
+        return new OrderInvoice(InvoiceStatus.NOT_APPLIED, null, null, null, null, null, null, null, reason);
     }
 
     private static String discountSource(OrderHead order) {
@@ -647,31 +675,6 @@ public class ManageOrderQueries {
     private static Integer rateBps(BigDecimal rate) {
         return rate == null || rate.signum() < 0 || rate.compareTo(BigDecimal.ONE) > 0
                 ? null : rate.movePointRight(4).intValue();
-    }
-
-    private static String deliveryStatus(String status) {
-        return switch (status) {
-            case "SHIPPED" -> "已发货";
-            case "DELIVERED" -> "已送达";
-            case "ACCEPTED" -> "已签收";
-            case "EXCEPTION" -> "配送异常";
-            default -> status;
-        };
-    }
-
-    // 时间线显示当时发生的交易节点，待签约不能翻译成商品待签收。
-    private static String statusLabel(String status) {
-        return switch (status) {
-            case "PENDING_PAYMENT", "PENDING_PAY" -> "待支付";
-            case "PENDING_AUTHORIZATION", "PENDING_SIGN" -> "待账期授权";
-            case "PENDING_OUTBOUND", "TO_SHIP" -> "待出库";
-            case "PARTIAL_OUTBOUND", "PARTIAL_SHIPPED" -> "部分出库";
-            case "SHIPPED" -> "待签收";
-            case "COMPLETED" -> "已完成";
-            case "CANCELED", "CANCELLED" -> "已取消";
-            case "CLOSED" -> "已关闭";
-            default -> status;
-        };
     }
 
     private static Instant utc(LocalDateTime time) {

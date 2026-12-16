@@ -5,6 +5,7 @@ import com.rigour.mall.trade.api.OrderPaymentStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 
 /** 首次提交产生的订单凭据，重试返回相同内容。 */
 public record SubmittedOrder(
@@ -31,4 +32,6 @@ public record SubmittedOrder(
         @Schema(description = "下一步操作。")
         CheckoutNextAction nextAction,
         @Schema(description = "结算授权状态，建单时为 PENDING 待授权。")
-        String settlementAuthorizationStatus) {}
+        String settlementAuthorizationStatus,
+        @Schema(description = "销售行和赠品的下单默认仓编码，去重排序，重试沿用原单。")
+        List<String> defaultWarehouseCodes) {}

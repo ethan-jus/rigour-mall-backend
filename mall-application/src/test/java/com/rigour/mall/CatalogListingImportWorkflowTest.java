@@ -89,12 +89,19 @@ class CatalogListingImportWorkflowTest {
         assertThat(template.headers().firstValue("Content-Type")).contains(XLS);
         assertThat(template.headers().firstValue("Content-Disposition")).hasValueSatisfying(value ->
                 assertThat(value).contains("attachment", "-%E5%AF%BC%E5%85%A5%E6%A8%A1%E6%9D%BF.xls"));
+        // 下载旧模板后模拟运营调整字典名称，历史表格和最新名称须在同一次导入中都可识别。
+        jdbc.update("""
+                UPDATE sys_dict_item SET item_label = CASE id
+                    WHEN 12001 THEN '正在售卖' WHEN 12003 THEN '尚未上架'
+                    WHEN 12101 THEN '公开展示' WHEN 12202 THEN '按整箱销售' END
+                WHERE id IN (12001, 12003, 12101, 12202)
+                """);
         byte[] legacy = legacyTemplate();
         byte[] initial = fill(legacy, List.of(
                 List.of("IMPORT-SKU-A", "SINGLE", "1", "原始描述", "catalog/test-a.png", "", ""),
                 List.of("IMPORT-SKU-A", "SINGLE", "1", "重复描述", "catalog/test-a.png", "", ""),
                 List.of("MISSING-SKU", "SINGLE", "1", "不存在", "catalog/test-missing.png", "", ""),
-                List.of("IMPORT-SKU-C", "CASE", "6", "待删除", "catalog/test-c.png", "", "")));
+                List.of("IMPORT-SKU-C", "按整箱销售", "6", "待删除", "catalog/test-c.png", "尚未上架", "")));
         JsonNode imported = response(200, upload(token, initial, "CREATE_ONLY", "SKIP", "batch-initial"));
         assertThat(imported.get("createdCount").asInt()).isEqualTo(2);
         assertThat(imported.get("updatedCount").asInt()).isZero();
@@ -337,7 +344,7 @@ class CatalogListingImportWorkflowTest {
         assertThat(snapshot.saleProductNo()).isEqualTo(before.get("saleProductNo").asString());
         assertThat(snapshot.version()).isEqualTo(before.get("version").asLong());
         byte[] changes = csv("IMPORT-SKU-B,,,,单个,,,,,",
-                "IMPORT-SKU-B,假品类,999,321,整箱,假供应商,200,101,在售,TRUE",
+                "IMPORT-SKU-B,假品类,999,321,按整箱销售,假供应商,200,101,正在售卖,公开展示",
                 "PROTOTYPE-SKU-A,,,,整箱,,,,在售,TRUE",
                 "PROTOTYPE-SKU-B,,,,整箱,,,,待发布,FALSE");
         assertThat(importCsv(token, changes, "CREATE_ONLY", "OVERWRITE", "ten-create-only")

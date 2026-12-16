@@ -129,7 +129,9 @@ class AdminOrderReadWorkflowTest {
         assertThat(waiting.at("/order/orderType").asString()).isEqualTo("PERSONAL");
         assertThat(waiting.at("/order/orderTypeName").asString()).isEqualTo("个人订单");
         assertThat(waiting.at("/invoice/businessType").isNull()).isTrue();
-        assertThat(waiting.at("/invoice/status").isNull()).isTrue();
+        assertThat(waiting.at("/invoice/status").asString()).isEqualTo("NOT_APPLIED");
+        assertThat(waiting.at("/invoice/appliedAt").isNull()).isTrue();
+        assertThat(waiting.at("/invoice/issuedAt").isNull()).isTrue();
         assertThat(waiting.at("/invoice/blockedReason").asString()).isEqualTo("订单尚未完成");
         assertThat(waiting.at("/payment/refundStatus").asString()).isEqualTo("NOT_REQUIRED");
         assertThat(waiting.at("/order/displayStatus").isNull()).isTrue();
@@ -197,6 +199,10 @@ class AdminOrderReadWorkflowTest {
         assertOrderNumber(api.at("/components/schemas/OrderListRow/properties/orderNo/example"), NEW_ORDER_NO);
         assertOrderNumber(api.at("/components/schemas/OrderOverview/properties/orderNo/example"), NEW_ORDER_NO);
 
+        for (String property : List.of("OrderListRow/properties/invoiceStatus", "OrderInvoice/properties/status")) {
+            assertThat(api.at("/components/schemas/" + property + "/enum").valueStream().map(JsonNode::asString))
+                    .containsExactly("NOT_APPLIED", "PENDING", "ISSUED");
+        }
         assertInvoiceFacts(token);
 
         // 取消退出履约，已收款事实仍然有效。未收款即取消才计入已取消。
@@ -293,7 +299,7 @@ class AdminOrderReadWorkflowTest {
         for (String status : List.of("REJECTED", "CANCELLED", "ISSUED")) {
             // 只有申请标成已开票、没有有效蓝票，同样不能推断已开票。
             jdbc.update("UPDATE finance_invoice_request SET status=? WHERE request_no='QA-INV-TWO'", status);
-            var empty = invoiceForOrder(token, null);
+            var empty = invoiceForOrder(token, "NOT_APPLIED");
             assertThat(empty.get("invoiceType").isNull()).isTrue();
             assertThat(empty.get("appliedAt").isNull()).isTrue();
             assertThat(empty.get("issuedAt").isNull()).isTrue();
@@ -304,11 +310,7 @@ class AdminOrderReadWorkflowTest {
         var list = body(200, get(ORDERS + "?keyword=" + NEW_ORDER_NO, token));
         var invoice = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token)).get("invoice");
         assertThat(list.at("/items/0/invoiceStatus")).isEqualTo(invoice.get("status"));
-        if (expected == null) {
-            assertThat(invoice.get("status").isNull()).isTrue();
-        } else {
-            assertThat(invoice.get("status").asString()).isEqualTo(expected);
-        }
+        assertThat(invoice.get("status").asString()).isEqualTo(expected);
         return invoice;
     }
 

@@ -24,7 +24,10 @@ public class SystemDictionaries {
             "trade_order_financial_status", "trade_order_contract_status", "trade_order_refund_status",
             "trade_order_after_sale_status", "trade_order_after_sale_type", "trade_order_after_sale_stage",
             "trade_order_after_sale_result", "trade_order_discount_source", "trade_cash_rule_status",
-            "trade_cash_region_mode", "trade_order_price_action");
+            "trade_cash_region_mode", "trade_order_price_action", "trade_credit_rule_type",
+            "trade_credit_reminder", "trade_contract_template_status", "trade_credit_due_status");
+    /** 时间线事件仅供详情、历史日志使用，与页面的四种履约状态分开。 */
+    private static final String ORDER_EVENT = "trade_order_event";
     /** 财务发票和订单开票摘要共享；与供应商的进项票类型独立。 */
     public static final List<String> INVOICE_CODES = List.of(
             "finance_invoice_status", "finance_invoice_type", "finance_invoice_document_type",
@@ -36,14 +39,14 @@ public class SystemDictionaries {
 
     /** 流程编码由业务代码解释。在字典管理中只允许改名、修改说明和排序。 */
     static boolean fixed(String code) {
-        return ORDER_CODES.contains(code) || LISTING_CODES.contains(code)
+        return ORDER_EVENT.equals(code) || ORDER_CODES.contains(code) || LISTING_CODES.contains(code)
                 || INVOICE_CODES.contains(code) || MEMBER_CODES.contains(code);
     }
 
     /** 管理需要对应菜单全局范围，会员记录额外只读票种和发票状态，不开放票据操作权限。 */
     static boolean visible(Actor actor, String code) {
         var access = actor.access().permissions();
-        if (ORDER_CODES.contains(code)) return access.get("orders") == Scope.ALL;
+        if (ORDER_EVENT.equals(code) || ORDER_CODES.contains(code)) return access.get("orders") == Scope.ALL;
         if (LISTING_CODES.contains(code)) return access.get("onSale") == Scope.ALL;
         if (INVOICE_CODES.contains(code)) {
             return access.get("invoicePending") == Scope.ALL || access.get("invoiceDone") == Scope.ALL
@@ -89,23 +92,38 @@ public class SystemDictionaries {
         return grouped;
     }
 
+    /** 同一页或一次报价内的实购行、赠品和箱规共用一次主档字典查询。 */
+    public ProductUnitLabels productUnits() {
+        var units = labels(List.of("product_unit", "product_aux_unit"));
+        return new ProductUnitLabels(units.get("product_unit"), units.get("product_aux_unit"));
+    }
+
+    /** 订单详情一次读取展示名称。主单位沿用商品主档，历史订单仍能显示停用的计量单位。 */
+    public Map<String, Map<String, String>> orderDetailLabels() {
+        return labels(List.of(ORDER_EVENT, "trade_order_status", "trade_order_payment_status", "trade_order_type",
+                "trade_order_price_action", "trade_order_shipment_status", "finance_invoice_status", "product_unit"));
+    }
+
     /** 订单导出鉴权后调用一次，按类型编码、业务编码查展示名称。停用项不参与映射。 */
     public Map<String, Map<String, String>> orderLabels() {
         return labels(List.of("trade_order_status", "trade_order_pay_mode", "trade_order_payment_status",
                 "trade_order_item_status", "trade_order_item_kind", "finance_invoice_status"));
     }
 
-    /** 在售商品导入导出按当次启用的字典项转换。 */
+    /** 在售商品导入导出复用主档单位。停用单位仅用于历史回显，不参与售卖方式选择。 */
     public Map<String, Map<String, String>> listingLabels() {
-        return labels(List.of("catalog_listing_status", "catalog_listing_publishing_status", "catalog_listing_unit_mode"));
+        return labels(List.of("catalog_listing_status", "catalog_listing_publishing_status",
+                "catalog_listing_unit_mode", "product_unit"));
     }
 
     private Map<String, Map<String, String>> labels(List<String> codes) {
         Map<String, Map<String, String>> labels = new LinkedHashMap<>();
-        options(codes).forEach((type, options) -> {
+        options(codes, codes.contains("product_unit")).forEach((type, options) -> {
             Map<String, String> names = new LinkedHashMap<>();
             for (var option : options) {
-                names.put(option.code(), option.label());
+                if (option.enabled() || "product_unit".equals(type) || "product_aux_unit".equals(type)) {
+                    names.put(option.code(), option.label());
+                }
             }
             labels.put(type, names);
         });

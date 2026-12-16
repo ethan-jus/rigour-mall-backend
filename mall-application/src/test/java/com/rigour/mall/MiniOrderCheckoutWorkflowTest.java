@@ -122,7 +122,9 @@ class MiniOrderCheckoutWorkflowTest {
         jdbc.update("UPDATE catalog_sku SET base_price=12.50,version=version+1 WHERE sku_code='QA-SKU-CASE'");
         assertThat(countOrders()).isZero();
 
+        jdbc.update("UPDATE sys_dict_item SET item_label='整件箱' WHERE dict_code='product_aux_unit' AND item_code='箱'");
         var quoted = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        jdbc.update("UPDATE sys_dict_item SET item_label='箱' WHERE dict_code='product_aux_unit' AND item_code='箱'");
         String quoteToken = quoteToken(quoted);
         assertMoney(quoted, "/goodsAmount", "190.00");
         assertMoney(quoted, "/discountAmount", "38.00");
@@ -131,6 +133,8 @@ class MiniOrderCheckoutWorkflowTest {
         var caseLine = quoted.get("items").valueStream()
                 .filter(item -> CASE_OFFER.equals(item.get("offerId").asString())).findFirst().orElseThrow();
         assertThat(caseLine.get("quantity").asInt()).isEqualTo(2);
+        assertThat(caseLine.get("saleUnitName").asString()).isEqualTo("整件箱");
+        assertThat(caseLine.get("defaultWarehouseCode").asString()).isIn("QA-WH-HQ", "QA-WH-LY");
         assertThat(caseLine.get("packQty").asInt()).isEqualTo(6);
         assertThat(caseLine.get("baseUnitQuantity").asInt()).isEqualTo(12);
         assertMoney(caseLine, "/unitPrice", "75.00");
@@ -150,6 +154,7 @@ class MiniOrderCheckoutWorkflowTest {
         body(409, send("POST", ORDERS, submission(purchase, tampered, null), buyerToken, "qa-tampered"));
         assertThat(countOrders()).isZero();
 
+        verifyWarehouseConflicts(buyerToken, purchase, payload);
         var request = request("POST", ORDERS, payload, buyerToken, "qa-parallel");
         var first = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         var second = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
@@ -186,15 +191,37 @@ class MiniOrderCheckoutWorkflowTest {
                 String.class, orderNo)).isEqualTo("结算验收测试地址");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_payment_txn WHERE order_no=?", Long.class, orderNo))
                 .isZero();
+        // 未支付时已经按商品和赠品分仓，但不能提前产生真实出库任务。
+        assertThat(jdbc.queryForList("""
+                SELECT default_warehouse_code FROM trade_order_item WHERE order_no=? ORDER BY sku_code
+                """, String.class, orderNo)).containsExactly("QA-WH-HQ", "QA-WH-LY");
+        assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_gift WHERE order_no=?",
+                String.class, orderNo)).isEqualTo("QA-WH-LY");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM supply_fulfillment_task WHERE order_no=?",
+                Long.class, orderNo)).isZero();
 
+        // 调整后续订单的直发品类，首次下单的仓库不能按新规则重新推断。
+        jdbc.update("""
+                UPDATE supply_fulfillment_policy
+                SET hq_only_categories_json=JSON_ARRAY('QA-CHECKOUT-CATEGORY','QA-GIFT-CATEGORY'), version=version+1
+                WHERE policy_version='QA-CHECKOUT-ROUTE'
+                """);
+        assertThat(body(200, send("POST", ORDERS, payload, buyerToken, "qa-parallel"))).isEqualTo(created);
         var login = body(200, send("POST", "/api/admin/v1/auth/login",
                 Map.of("username", "qa-checkout-admin", "password", CASH_PASSWORD), null, null));
         String adminToken = login.get("accessToken").asString();
         var adminList = body(200, send("GET", ADMIN_ORDERS + "?keyword=" + orderNo, null, adminToken, null));
         assertThat(adminList.get("total").asLong()).isEqualTo(1);
         assertThat(adminList.at("/items/0/orderNo").asString()).isEqualTo(orderNo);
+        assertThat(adminList.at("/items/0/warehouseNames").valueStream().map(JsonNode::asString).toList())
+                .containsExactlyInAnyOrder("结算验收总部仓", "结算验收洛阳仓");
         var detail = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
         assertThat(detail.at("/order/orderNo").asString()).isEqualTo(orderNo);
+        assertThat(detail.at("/logistics/warehouseNames").valueStream().map(JsonNode::asString).toList())
+                .containsExactlyInAnyOrder("结算验收总部仓", "结算验收洛阳仓");
+        assertThat(detail.get("items").valueStream()
+                .map(item -> item.get("skuCode").asString() + ":" + item.at("/warehouseNames/0").asString()).toList())
+                .containsExactlyInAnyOrder("QA-SKU-CASE:结算验收总部仓", "QA-SKU-PIECE:结算验收洛阳仓", "QA-SKU-GIFT:结算验收洛阳仓");
         assertMoney(detail, "/amounts/freightAmount", "0.00");
         assertThat(detail.get("items").valueStream()
                 .filter(item -> "QA-SKU-CASE".equals(item.get("skuCode").asString()))
@@ -205,6 +232,23 @@ class MiniOrderCheckoutWorkflowTest {
                 .containsExactlyInAnyOrder("SALE", "SALE", "GIFT");
 
         verifyCartConflictRollsBack(buyerToken);
+    }
+
+    private void verifyWarehouseConflicts(String buyerToken, Map<String, Object> purchase,
+                                          Map<String, Object> payload) throws Exception {
+        // 同城多仓不能任取一座。预结算后仓库变化，提交时也要复核。
+        jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE warehouse_code='QA-WH-LY-SECOND'");
+        body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        body(409, send("POST", ORDERS, payload, buyerToken, "qa-parallel"));
+        jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-WH-LY-SECOND'");
+
+        // 台呢的上级品类要求总部直发，即使洛阳仓仍在营业也不能代发。
+        jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-WH-HQ'");
+        body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        body(409, send("POST", ORDERS, payload, buyerToken, "qa-parallel"));
+        jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE warehouse_code='QA-WH-HQ'");
+        assertThat(countOrders()).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_submission", Long.class)).isZero();
     }
 
     @Test
@@ -286,6 +330,12 @@ class MiniOrderCheckoutWorkflowTest {
         var created = body(201, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back"));
         assertThat(body(200, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back"))).isEqualTo(created);
         assertThat(countOrders()).isEqualTo(2);
+        String orderNo = created.get("orderNo").asString();
+        assertThat(jdbc.queryForList("""
+                SELECT default_warehouse_code FROM trade_order_item WHERE order_no=? ORDER BY sku_code
+                """, String.class, orderNo)).containsExactly("QA-WH-HQ", "QA-WH-LY");
+        assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_gift WHERE order_no=?",
+                String.class, orderNo)).isEqualTo("QA-WH-HQ");
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_cart_item WHERE id=39682", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39683", Integer.class)).isEqualTo(20);
@@ -379,15 +429,32 @@ class MiniOrderCheckoutWorkflowTest {
                 VALUES (39611,39601,'结算验收收件人','13800000053','410000','410300','410311','结算验收测试地址')
                 """);
         jdbc.update("""
+                INSERT INTO iam_unit (id,code,name,kind)
+                VALUES (39691,'QA-WH-HQ','结算验收总部仓','WAREHOUSE'),
+                       (39692,'QA-WH-LY','结算验收洛阳仓','WAREHOUSE'),
+                       (39693,'QA-WH-LY-SECOND','结算验收洛阳二仓','WAREHOUSE')
+                """);
+        jdbc.update("""
+                INSERT INTO supply_warehouse (id,warehouse_code,name,warehouse_type,iam_unit_id,province_code,city_code,status)
+                VALUES (39694,'QA-WH-HQ','结算验收总部仓','HQ',39691,'410000','410100','ENABLED'),
+                       (39695,'QA-WH-LY','结算验收洛阳仓','REGIONAL',39692,'410000','410300','ENABLED'),
+                       (39696,'QA-WH-LY-SECOND','结算验收洛阳二仓','REGIONAL',39693,'410000','410300','DISABLED')
+                """);
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_policy (id,policy_version,hq_only_categories_json,effective_at)
+                VALUES (39697,'QA-CHECKOUT-ROUTE',JSON_ARRAY('QA-CHECKOUT-PARENT'),UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
+                """);
+        jdbc.update("""
                 INSERT INTO catalog_category (id,code,name,parent_code,level,status,published)
-                VALUES (39618,'QA-CHECKOUT-PARENT','台球用品',NULL,1,'ENABLED',1),
+                VALUES (39617,'QA-CASE-ACCESSORY','球具配件',NULL,1,'ENABLED',1),
+                       (39618,'QA-CHECKOUT-PARENT','台呢及台布',NULL,1,'ENABLED',1),
                        (39619,'QA-GIFT-CATEGORY','清洁耗材',NULL,1,'ENABLED',1),
-                       (39620,'QA-CHECKOUT-CATEGORY','结算验收品类','QA-CHECKOUT-PARENT',2,'ENABLED',1)
+                       (39620,'QA-CHECKOUT-CATEGORY','色卡样品','QA-CHECKOUT-PARENT',2,'ENABLED',1)
                 """);
         jdbc.update("""
                 INSERT INTO catalog_spu (id,code,name,category_code,master_status)
-                VALUES (39621,'QA-SPU-CASE','验收整箱巧粉','QA-CHECKOUT-CATEGORY','ACTIVE'),
-                       (39622,'QA-SPU-PIECE','验收单件球套','QA-CHECKOUT-CATEGORY','ACTIVE'),
+                VALUES (39621,'QA-SPU-CASE','训练台呢整箱色卡','QA-CHECKOUT-CATEGORY','ACTIVE'),
+                       (39622,'QA-SPU-PIECE','验收单件球套','QA-CASE-ACCESSORY','ACTIVE'),
                        (39623,'QA-SPU-GIFT','验收买赠清洁布','QA-GIFT-CATEGORY','ACTIVE')
                 """);
         jdbc.update("""
@@ -402,7 +469,7 @@ class MiniOrderCheckoutWorkflowTest {
                     (id,sale_product_no,channel_code,product_code,sku_code,display_title,sale_price,
                      status,sale_unit_mode,box_qty,case_pack_qty,description,first_published_at,published_at)
                 VALUES (39641,?,'MINI_PROGRAM','QA-SPU-CASE','QA-SKU-CASE',
-                        '验收整箱巧粉',12.50,'ON_SALE','CASE',6,6,'整箱售卖',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),
+                        '训练台呢整箱色卡',12.50,'ON_SALE','CASE',6,6,'整箱售卖',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),
                        (39642,?,'MINI_PROGRAM','QA-SPU-PIECE','QA-SKU-PIECE',
                         '验收单件球套',20.00,'ON_SALE','SINGLE',1,1,'单件售卖',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                 """, CASE_OFFER, PIECE_OFFER);

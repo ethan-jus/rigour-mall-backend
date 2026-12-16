@@ -1,6 +1,31 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.supply.internal.OrderSupplyReadsMapper">
+    <select id="headquartersCategories" resultType="string">
+        SELECT CAST(hq_only_categories_json AS CHAR CHARACTER SET utf8mb4)
+        FROM supply_fulfillment_policy
+        WHERE status = 'ACTIVE' AND deleted = 0 AND effective_at &lt;= #{now}
+        ORDER BY effective_at DESC, id DESC LIMIT 1
+        <if test="lock">FOR SHARE</if>
+    </select>
+    <sql id="dispatchColumns">
+        warehouse_code, name AS warehouse_name, warehouse_type = 'HQ' AS headquarters
+    </sql>
+    <select id="dispatchCandidates" resultType="com.rigour.mall.supply.api.DispatchWarehouse">
+        SELECT <include refid="dispatchColumns"/> FROM supply_warehouse
+        WHERE deleted = 0 AND status = 'ENABLED'
+          AND (warehouse_type = 'HQ' OR (warehouse_type = 'REGIONAL' AND
+              (city_code = #{cityCode}
+               <if test="cityCode == '419000' or cityCode == '419001'">
+                   OR (province_code = '410000' AND city_code IN ('419000', '419001'))
+               </if>)))
+        ORDER BY id
+        <if test="lock">FOR SHARE</if>
+    </select>
+    <select id="warehouseLabels" resultType="com.rigour.mall.supply.api.DispatchWarehouse">
+        SELECT <include refid="dispatchColumns"/> FROM supply_warehouse WHERE warehouse_code IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+    </select>
     <sql id="authorizedOrders">
         WITH authorized AS (
             <foreach collection="orders" index="id" item="no" separator=" UNION ALL ">

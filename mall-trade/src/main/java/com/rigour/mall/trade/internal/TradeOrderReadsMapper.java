@@ -2,6 +2,7 @@ package com.rigour.mall.trade.internal;
 
 import com.rigour.mall.trade.api.OrderAcceptance;
 import com.rigour.mall.trade.api.OrderAddress;
+import com.rigour.mall.trade.api.OrderDefaultWarehouse;
 import com.rigour.mall.trade.api.OrderGoodsSummary;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderReadEvent;
@@ -29,6 +30,9 @@ interface TradeOrderReadsMapper extends TradeOrderReads {
 
     @Override
     List<OrderGoodsSummary> goods(@Param("orderIds") List<Long> orderIds);
+
+    @Override
+    List<OrderDefaultWarehouse> defaultWarehouses(@Param("orderNos") List<String> orderNos);
 
     @Override
     List<OrderReadLine> lines(@Param("orderId") long orderId);

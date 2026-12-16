@@ -1,6 +1,8 @@
 package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.catalog.api.dto.Image;
+import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.ContractTemplate;
@@ -13,12 +15,14 @@ import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.CheckoutBuyer;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.integration.cos.CosObjectStorage;
+import com.rigour.mall.trade.api.OrderDefaultWarehouse;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderSubmissionAddress;
 import com.rigour.mall.trade.api.OrderSubmissionDraft;
 import com.rigour.mall.trade.api.OrderSubmissionReceipt;
 import com.rigour.mall.trade.api.TradeCheckoutOrders;
+import com.rigour.mall.trade.api.TradeOrderReads;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -37,9 +41,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MiniCheckout {
     private static final Logger LOG = LoggerFactory.getLogger(MiniCheckout.class);
+    private final SystemDictionaries dictionaries;
     private final CheckoutBuyerReads buyers;
     private final CheckoutCustomerReads customers;
     private final TradeCheckoutOrders orders;
+    private final TradeOrderReads orderReads;
     private final CheckoutCredit credit;
     private final CheckoutContracts contracts;
     private final CheckoutCalculator calculator;
@@ -49,7 +55,10 @@ public class MiniCheckout {
 
     MiniCheckout(CheckoutBuyerReads buyers, CheckoutCustomerReads customers, TradeCheckoutOrders orders,
             CheckoutCredit credit, CheckoutContracts contracts, CheckoutCalculator calculator, QuoteTickets tickets,
-            CosObjectStorage images, MiniCheckoutSubjects subjects) {
+            CosObjectStorage images, MiniCheckoutSubjects subjects, TradeOrderReads orderReads,
+            SystemDictionaries dictionaries) {
+        this.dictionaries = dictionaries;
+        this.orderReads = orderReads;
         this.buyers = buyers;
         this.customers = customers;
         this.orders = orders;
@@ -67,13 +76,14 @@ public class MiniCheckout {
         var buyer = buyers.findActiveBuyer(requested.buyerId());
         var club = subjects.select(buyer, requested.clubId(), false);
         var intent = requested.withClub(club == null ? null : club.clubId());
-        var facts = resolve(intent, buyer, club, choice, LocalDateTime.now(ZoneOffset.UTC), false);
+        var units = dictionaries.productUnits();
+        var facts = resolve(intent, buyer, club, choice, LocalDateTime.now(ZoneOffset.UTC), false, units);
         var pricing = facts.pricing();
         if (intent.source() == CheckoutSource.CART) {
             orders.validateCart(buyer.userNo(), club == null ? null : club.clubCode(), pricing.items());
         }
         var terms = facts.credit();
-        var items = quotedItems(pricing);
+        var items = quotedItems(pricing, units);
         var ticket = tickets.issue(intent, facts);
         return new OrderQuote(ticket.token(), ticket.expiresAt(), items, pricing.goods(), pricing.discount(),
                 pricing.freight(), pricing.payable(), intent.termCode(), terms == null ? null : terms.termName(),
@@ -113,7 +123,7 @@ public class MiniCheckout {
             throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "请先完成本次订单的负责人验证");
         }
         var now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-        var facts = resolve(intent, buyer, club, ticket.selectionId(), now, true);
+        var facts = resolve(intent, buyer, club, ticket.selectionId(), now, true, ProductUnitLabels.CODES);
         tickets.verify(ticket, facts);
         var prices = facts.pricing();
         LOG.info("下单复核通过 traceId={} 结算方式={} 货架数={} 赠品行数={} 应付={}",
@@ -148,7 +158,7 @@ public class MiniCheckout {
     }
 
     private CheckoutFacts resolve(OrderIntention intent, CheckoutBuyer buyer, CheckoutClub club, String choice,
-                                  LocalDateTime now, boolean lock) {
+                                  LocalDateTime now, boolean lock, ProductUnitLabels units) {
         requireSettlement(intent, club);
         // 编号只取服务端已复核的主档，避免新订单再落成只能通过 ID 查询的历史单。
         if (buyer.userNo() == null || buyer.userNo().isBlank()
@@ -164,7 +174,7 @@ public class MiniCheckout {
             throw BizException.notFound("收货地址不存在或不属于本次采购主体");
         }
         var prices = calculator.calculate(intent, address.provinceCode(), address.cityCode(), club == null ? null : club.levelDiscountRate(),
-                choice, now, lock);
+                choice, now, lock, units);
         CreditConditions term = null;
         ContractTemplate template = null;
         if (intent.settlementMode() == OrderSettlementMode.CREDIT) {
@@ -187,7 +197,7 @@ public class MiniCheckout {
         }
     }
 
-    private List<QuotedItem> quotedItems(CheckoutPricing pricing) {
+    private List<QuotedItem> quotedItems(CheckoutPricing pricing, ProductUnitLabels units) {
         var items = new ArrayList<QuotedItem>();
         for (int i = 0; i < pricing.items().size(); i++) {
             var item = pricing.items().get(i);
@@ -196,9 +206,9 @@ public class MiniCheckout {
             var cover = key == null ? null : new Image(key, images.publicImageUrl(key).orElse(null), 0);
             items.add(new QuotedItem(offer.offerId(), item.saleProductNo(), item.skuCode(), item.productName(),
                     item.skuSpec(), offer.categoryName(), cover,
-                    offer.saleUnitMode() == SaleUnitMode.CASE ? "箱" : offer.baseUnit(), item.saleQuantity(),
+                    offer.saleUnitMode() == SaleUnitMode.CASE ? units.box() : units.base(offer.baseUnit()), item.saleQuantity(),
                     item.packQuantity(), item.quantity(), item.unitPrice(), item.lineDiscountAmount(),
-                    item.linePayableAmount(), item.catalogVersion()));
+                    item.linePayableAmount(), item.catalogVersion(), item.defaultWarehouseCode()));
         }
         return items;
     }
@@ -207,13 +217,17 @@ public class MiniCheckout {
         return "HT" + receipt.orderId();
     }
 
-    private static CheckoutResult result(OrderSubmissionReceipt receipt, boolean replayed) {
+    private CheckoutResult result(OrderSubmissionReceipt receipt, boolean replayed) {
         boolean cash = receipt.settlementMode() == OrderSettlementMode.CASH;
+        var codes = orderReads.defaultWarehouses(List.of(receipt.orderNo())).stream()
+                .map(OrderDefaultWarehouse::warehouseCode).toList();
+        LOG.info("下单默认仓已确认 traceId={} 订单号={} 默认仓编码={} 幂等重放={}",
+                MDC.get("orderTraceId"), receipt.orderNo(), codes, replayed);
         return new CheckoutResult(new SubmittedOrder(receipt.orderNo(), receipt.version(), receipt.pricingVersion(),
                 null, null,
                 OrderPaymentStatus.UNPAID, receipt.payableAmount(),
                 cash ? receipt.paymentDeadlineAt().toInstant(ZoneOffset.UTC) : null, receipt.termCode(),
                 cash ? null : contractNumber(receipt), cash ? CheckoutNextAction.PAY : CheckoutNextAction.SIGN_CONTRACT,
-                "PENDING"), replayed);
+                "PENDING", codes), replayed);
     }
 }

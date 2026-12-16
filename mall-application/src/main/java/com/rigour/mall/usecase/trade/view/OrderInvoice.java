@@ -7,7 +7,7 @@ import java.time.Instant;
 /**
  * 开票摘要。
  *
- * @param status PENDING 待开票、ISSUED 已开票，无有效开票事实时为空。
+ * @param status NOT_APPLIED 未申请、PENDING 待开票、ISSUED 已开票。
  * @param businessType 发票业务类型，商城销售订单为 MERCHANT_ORDER。
  * @param invoiceType 有效申请的票种，VAT_NORMAL 普票、VAT_SPECIAL 专票。
  * @param documentType 票据方向，BLUE 蓝字、RED 红字，尚未开具时为空。
@@ -18,7 +18,7 @@ import java.time.Instant;
  * @param blockedReason 可确认的开票阻止原因。
  */
 public record OrderInvoice(
-        @Schema(description = "PENDING 待开票、ISSUED 已开票，无有效开票事实时为空。", nullable = true)
+        @Schema(description = "NOT_APPLIED 未申请、PENDING 待开票、ISSUED 已开票。", requiredMode = Schema.RequiredMode.REQUIRED)
         InvoiceStatus status,
         @Schema(description = "业务类型，按商户订单号关联的销项发票。", allowableValues = {"MERCHANT_ORDER"},
                 nullable = true) String businessType,

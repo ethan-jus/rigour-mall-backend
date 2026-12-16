@@ -3,6 +3,7 @@ package com.rigour.mall.usecase.catalog;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -43,6 +44,7 @@ class CatalogListingExportTest {
         seedPage(1, FIRST_PAGE);
         seedPage(2, finalPage);
         when(dictionaries.listingLabels()).thenReturn(Map.of(
+                "product_unit", Map.of("卷", "标准卷"),
                 "catalog_listing_status", Map.of("ON_SALE", "上架中", "OFF_SHELF", "暂停销售"),
                 "catalog_listing_publishing_status", Map.of("PUBLISHED", "已公开", "UNPUBLISHED", "未公开")));
         when(operations.metrics(FIRST_PAGE)).thenReturn(Map.of(
@@ -68,7 +70,7 @@ class CatalogListingExportTest {
             assertThat(first.getCell(0).getStringCellValue()).isEqualTo("=原始主档名");
             assertThat(first.getCell(2).getNumericCellValue()).isEqualTo(75.25);
             assertThat(first.getCell(3).getNumericCellValue()).isEqualTo(45.50);
-            assertThat(first.getCell(4).getStringCellValue()).isEqualTo("卷");
+            assertThat(first.getCell(4).getStringCellValue()).isEqualTo("标准卷");
             assertThat(first.getCell(5).getStringCellValue()).isEqualTo("+供应商");
             assertThat(first.getCell(6).getNumericCellValue()).isEqualTo(17);
             assertThat(first.getCell(7).getStringCellValue()).isEqualTo("9000000000000001");
@@ -124,7 +126,41 @@ class CatalogListingExportTest {
         assertThat(rows.get(2).patch().published()).isFalse();
         assertThat(rows.get(3).patch().status()).isEqualTo(ListingStatus.ON_SALE);
         assertThat(rows.get(3).patch().published()).isTrue();
-        verify(dictionaries).listingLabels();
+        verify(dictionaries, times(2)).listingLabels();
+    }
+
+    @Test
+    void templateAndImportUseDictionaryNamesAndRejectAmbiguousUnitConversions() throws Exception {
+        when(dictionaries.listingLabels()).thenReturn(Map.of(
+                "product_unit", Map.of("卷", "标准卷", "盒", "整盒"),
+                "catalog_listing_unit_mode", Map.of("SINGLE", "整盒", "CASE", "每箱"),
+                "catalog_listing_status", Map.of("ON_SALE", "正在售卖"),
+                "catalog_listing_publishing_status", Map.of("PUBLISHED", "公开展示")));
+        var reader = new ListingWorkbook(dictionaries);
+        var data = new ByteArrayOutputStream();
+        try (var book = WorkbookFactory.create(new ByteArrayInputStream(reader.template()))) {
+            var sheet = book.getSheetAt(0);
+            var example = sheet.getRow(1);
+            assertThat(example.getCell(4).getStringCellValue()).isEqualTo("标准卷");
+            assertThat(example.getCell(8).getStringCellValue()).isEqualTo("正在售卖");
+            assertThat(example.getCell(9).getBooleanCellValue()).isTrue();
+            var box = sheet.createRow(2);
+            box.createCell(0).setCellValue("SKU-A");
+            box.createCell(4).setCellValue("每箱");
+            box.createCell(8).setCellValue("正在售卖");
+            box.createCell(9).setCellValue("公开展示");
+            var conflict = sheet.createRow(3);
+            conflict.createCell(0).setCellValue("SKU-B");
+            conflict.createCell(4).setCellValue("整盒");
+            book.write(data);
+        }
+        var rows = reader.read("改名.xls", data.toByteArray());
+        assertThat(rows).hasSize(2);
+        assertThat(rows.getFirst().patch().saleUnitMode()).isEqualTo(SaleUnitMode.CASE);
+        assertThat(rows.getFirst().patch().status()).isEqualTo(ListingStatus.ON_SALE);
+        assertThat(rows.getFirst().patch().published()).isTrue();
+        assertThat(rows.getLast().error()).contains("重名");
+        verify(dictionaries, times(2)).listingLabels();
     }
 
     @Test

@@ -61,8 +61,7 @@ public final class ListingImports {
         management.requireImport(actor, mode, strategy);
         byte[] data = readFile(file);
         String filename = Objects.toString(file.getOriginalFilename(), "").toLowerCase(Locale.ROOT);
-        List<ListingWorkbookRow> rows = filename.endsWith(".csv")
-                ? ListingCsv.read(data) : workbook.read(filename, data);
+        List<ListingWorkbookRow> rows = workbook.read(filename, data);
         String requestHash = digest(data, mode, strategy);
 
         return transactions.execute(transaction -> {

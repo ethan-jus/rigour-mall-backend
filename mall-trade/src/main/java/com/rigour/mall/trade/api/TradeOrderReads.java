@@ -17,6 +17,9 @@ public interface TradeOrderReads {
     /** 批量返回当前页销售商品汇总，入参非空。 */
     List<OrderGoodsSummary> goods(List<Long> orderIds);
 
+    /** 按授权范围内非空订单号批查所有实购和赠品行的默认仓。 */
+    List<OrderDefaultWarehouse> defaultWarehouses(List<String> orderNos);
+
     /** 读取订单成交销售行及赠品。 */
     List<OrderReadLine> lines(long orderId);
 

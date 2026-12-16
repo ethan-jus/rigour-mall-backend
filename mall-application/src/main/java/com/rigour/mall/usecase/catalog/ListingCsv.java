@@ -10,6 +10,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVRecord;
 
@@ -17,7 +18,7 @@ import org.apache.commons.csv.CSVRecord;
 final class ListingCsv {
     private ListingCsv() {}
 
-    static List<ListingWorkbookRow> read(byte[] bytes) {
+    static List<ListingWorkbookRow> read(byte[] bytes, Map<String, Map<String, String>> labels) {
         String content = decode(bytes);
         if (content.indexOf('\0') >= 0) {
             throw BizException.badRequest("CSV 文件包含无效字符，请按模板另存为 UTF-8 CSV");
@@ -41,7 +42,7 @@ final class ListingCsv {
                 int number = Math.toIntExact(row.getRecordNumber());
                 try {
                     validateCells(row);
-                    var patch = ListingWorkbook.patch(cell(row, 0), cell(row, 4), cell(row, 8), cell(row, 9));
+                    var patch = ListingWorkbook.patch(cell(row, 0), cell(row, 4), cell(row, 8), cell(row, 9), labels);
                     rows.add(new ListingWorkbookRow(number, null, patch, null));
                 } catch (BizException invalidRow) {
                     rows.add(new ListingWorkbookRow(number, null, null, invalidRow.getMessage()));

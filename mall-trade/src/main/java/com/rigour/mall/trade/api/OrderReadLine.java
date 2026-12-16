@@ -19,6 +19,7 @@ import java.math.BigDecimal;
  * @param coverFileKey 成交首图对象键。
  * @param lineDiscountAmount 本行成交优惠金额（元）。
  * @param itemKind SALE 销售品或 GIFT 赠品。
+ * @param defaultWarehouseCode 按成交时品类与收货城市确定的默认发货仓编码，历史未分仓为空。
  */
 public record OrderReadLine(
         long orderId,
@@ -34,4 +35,4 @@ public record OrderReadLine(
         String productCode,
         String skuCode,
         String coverFileKey,
-        BigDecimal lineDiscountAmount) {}
+        BigDecimal lineDiscountAmount, String defaultWarehouseCode) {}

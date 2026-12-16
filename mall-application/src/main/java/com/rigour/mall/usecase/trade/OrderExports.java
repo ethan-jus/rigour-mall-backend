@@ -129,11 +129,10 @@ public class OrderExports {
         text(row, 6, label(labels, "trade_order_pay_mode", item.settlementMode()));
         amount(row, 7, item.goodsAmount(), money);
         amount(row, 8, item.payableAmount(), money);
-        text(row, 9, String.join("、", item.warehouseNames()));
+        text(row, 9, item.warehouseNames().isEmpty() ? "-" : String.join("、", item.warehouseNames()));
         text(row, 10, label(labels, "trade_order_status", item.displayStatus()));
         text(row, 11, label(labels, "trade_order_payment_status", item.paymentStatus()));
-        text(row, 12, label(labels, "finance_invoice_status",
-                item.invoiceStatus() == null ? null : item.invoiceStatus().name()));
+        text(row, 12, label(labels, "finance_invoice_status", item.invoiceStatus().name()));
         text(row, 13, item.dueDate() == null ? null : item.dueDate().toString());
     }
 
@@ -150,7 +149,7 @@ public class OrderExports {
         text(row, 8, item.saleUnitName());
         amount(row, 9, item.discountAmount(), money);
         amount(row, 10, item.subtotal(), money);
-        text(row, 11, String.join("、", item.warehouseNames()));
+        text(row, 11, item.warehouseNames().isEmpty() ? "-" : String.join("、", item.warehouseNames()));
         text(row, 12, label(labels, "trade_order_item_status",
                 item.itemStatus() == null ? null : item.itemStatus().name()));
     }
