@@ -32,8 +32,9 @@ class DatabaseClubDirectory implements ClubDirectory {
 
     @Override
     public PageResponse<ClubItem> list(ClubFilter filter) {
-        int page = Math.max(1, filter.page());
-        int size = Math.min(100, Math.max(1, filter.size()));
+        int page = filter.page();
+        int size = filter.size();
+        PageResponse.validate(page, size);
         long offset = (long) (page - 1) * size;
         String status = filter.status() == null ? null : filter.status().name();
         var items = mapper.selectPage(
@@ -86,6 +87,7 @@ class DatabaseClubDirectory implements ClubDirectory {
     @Transactional
     public ClubDetail create(ClubSaveCommand cmd, long operatorId) {
         String name = requiredText(cmd.name(), 128, "俱乐部名称");
+        validateRegion(cmd);
         long id = idGenerator.nextId();
         String code = resolveCode(cmd.clubCode(), id);
         if (mapper.existsByCode(code)) {
@@ -103,7 +105,7 @@ class DatabaseClubDirectory implements ClubDirectory {
                 optionalText(cmd.provinceCode(), 12, "省级区划码"),
                 optionalText(cmd.cityCode(), 12, "市级区划码"),
                 optionalText(cmd.districtCode(), 12, "区县区划码"),
-                optionalText(cmd.detailAddress(), 255, "俱乐部详细地址"),
+                requiredText(cmd.detailAddress(), 255, "俱乐部详细地址"),
                 optionalText(cmd.invoiceTitle(), 128, "开票抬头"),
                 optionalText(cmd.taxNo(), 64, "税号"),
                 optionalText(cmd.remark(), 500, "备注"),
@@ -124,6 +126,7 @@ class DatabaseClubDirectory implements ClubDirectory {
             throw BizException.notFound("俱乐部不存在或已删除");
         }
         String name = requiredText(cmd.name(), 128, "俱乐部名称");
+        validateRegion(cmd);
         String level = normalizeLevel(cmd.levelCode() == null ? existing.levelCode() : cmd.levelCode());
         ClubStatus status = cmd.status() == null ? existing.status() : cmd.status();
         int updated = mapper.updateClubByVersion(
@@ -136,7 +139,7 @@ class DatabaseClubDirectory implements ClubDirectory {
                 optionalText(cmd.provinceCode(), 12, "省级区划码"),
                 optionalText(cmd.cityCode(), 12, "市级区划码"),
                 optionalText(cmd.districtCode(), 12, "区县区划码"),
-                optionalText(cmd.detailAddress(), 255, "俱乐部详细地址"),
+                requiredText(cmd.detailAddress(), 255, "俱乐部详细地址"),
                 optionalText(cmd.invoiceTitle(), 128, "开票抬头"),
                 optionalText(cmd.taxNo(), 64, "税号"),
                 optionalText(cmd.remark(), 500, "备注"),
@@ -240,14 +243,18 @@ class DatabaseClubDirectory implements ClubDirectory {
         return mapper.selectActiveLevelRules();
     }
 
+    private void validateRegion(ClubSaveCommand cmd) {
+        if (!mapper.validRegion(blankToNull(cmd.provinceCode()), blankToNull(cmd.cityCode()),
+                blankToNull(cmd.districtCode()))) {
+            throw BizException.badRequest("请选择有效且相互匹配的省、市、区县");
+        }
+    }
+
     private void replaceRoles(
             long clubId, String ownerName, String ownerPhone, List<ManagerInput> managers, long operatorId) {
-        if (ownerName == null && ownerPhone == null && managers == null) return;
         var desired = new LinkedHashMap<String, String>();
-        String owner = blankToNull(ownerPhone);
-        if (blankToNull(ownerName) != null || owner != null) {
-            desired.put(mobile(owner, "负责人"), requiredText(ownerName, 80, "负责人姓名"));
-        }
+        String owner = mobile(ownerPhone, "负责人");
+        desired.put(owner, requiredText(ownerName, 80, "负责人姓名"));
         if (managers != null) {
             for (var m : managers) {
                 String phone = mobile(m.memberPhone(), "店长");

@@ -31,6 +31,7 @@
   - `com.rigour.mall.usecase.<domain>`：跨模块事务与流程编排服务；
   - `com.rigour.mall.integration.<channel>`：外部渠道轻封装客户端。
 - **共享技术组件**：无业务语义的通用分页 DTO、统一错误码与业务异常基类、ID 生成器、时间工具等放在 `mall-foundation`。
+- **导入导出复用**。用字段定义封装表头、校验和取值。流程一致的全局主档继承 `MasterWorkbookController`，通过多态实现字段映射、分页查询和新增操作。仅导出或数据范围不同的业务组合使用公共列和文件工具，保留各自的权限检查。避免按模块名集中编写分支。见[接入指南](import-export.md)。
 
 ## 4. MyBatis 与 SQL 规范
 

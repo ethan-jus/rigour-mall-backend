@@ -1,31 +1,37 @@
 package com.rigour.mall.web.admin.identity;
 
+import static com.rigour.mall.foundation.tabular.ExportColumns.column;
+
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
-import com.rigour.mall.usecase.dictionary.SystemDictionaries;
-import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.foundation.tabular.ExportColumns;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
-import com.rigour.mall.identity.api.UserDirectory;
+import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.UserDirectory.UserDetail;
 import com.rigour.mall.identity.api.UserDirectory.UserFilter;
 import com.rigour.mall.identity.api.UserDirectory.UserItem;
 import com.rigour.mall.identity.api.UserDirectory.UserStatus;
 import com.rigour.mall.identity.api.UserDirectory.UserSummary;
 import com.rigour.mall.identity.api.UserDirectory.UserUpdateCommand;
+import com.rigour.mall.identity.api.UserDirectory;
+import com.rigour.mall.usecase.dictionary.SystemDictionaries;
+import com.rigour.mall.web.admin.CsvExport;
+import com.rigour.mall.web.admin.ExcelExport;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -129,57 +135,55 @@ public class AdminUserController {
         return saved;
     }
 
-    @Operation(summary = "导出用户列表 CSV（非事务只读导出）")
-    @GetMapping(path = "/export", produces = "text/csv;charset=UTF-8")
+    public enum Format {
+        csv, xlsx
+    }
+
+    @Operation(summary = "按列表条件导出最多 5000 名用户，省略 format 时保持 CSV")
+    @ApiResponse(responseCode = "200", description = "下载 UTF-8 CSV 或 XLSX 文件")
+    @ApiResponse(responseCode = "400", description = "日期、格式无效或超过导出上限")
+    @ApiResponse(responseCode = "403", description = "缺少用户页面或导出权限")
+    @GetMapping(path = "/export", produces = {"text/csv;charset=UTF-8", ExcelExport.MIME})
     @PreAuthorize("hasAuthority('users') and hasAuthority('users.export')")
-    public ResponseEntity<byte[]> export(
-            @RequestAttribute Actor actor,
+    public void export(
+            @Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,
+            @RequestParam(defaultValue = "csv") Format format,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Long clubId,
             @RequestParam(required = false) UserStatus status,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate regStart,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate regEnd) {
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate regEnd) throws IOException {
         List<UserItem> rows = users.exportAll(new UserFilter(keyword, clubId, status, regStart, regEnd, 1, 5000));
         var statuses = dictionaries.options(List.of("user_status")).get("user_status").stream()
                 .collect(java.util.stream.Collectors.toMap(o -> o.code(), o -> o.label()));
-        StringBuilder csv = new StringBuilder("\uFEFF");
-        csv.append("用户编号,用户名字,手机号,所属俱乐部,浏览商品次数,下单商品总数,已购金额,已购订单数,账期订单数,账期未付金额,售后数量,申请开票数量,状态,注册时间\n");
-        for (var u : rows) {
-            csv.append(csvCell(u.userNo())).append(',')
-                    .append(csvCell(u.displayName())).append(',')
-                    .append(csvCell(u.verifiedPhone())).append(',')
-                    .append(csvCell(u.clubName())).append(',')
-                    .append(u.browseCount()).append(',')
-                    .append(u.orderGoodsCount()).append(',')
-                    .append(u.paidAmount()).append(',')
-                    .append(u.paidOrderCount()).append(',')
-                    .append(u.accountOrderCount()).append(',')
-                    .append(u.accountUnpaidAmount()).append(',')
-                    .append(u.afterSaleCount()).append(',')
-                    .append(u.invoiceCount()).append(',')
-                    .append(csvCell(statuses.getOrDefault(u.status().name(), u.status().name()))).append(',')
-                    .append(csvCell(u.createdAt() == null ? "" : u.createdAt().plusHours(8).toString().replace('T', ' '))).append('\n');
+        var fields = new ExportColumns<UserItem>(List.of(
+                column("用户编号", UserItem::userNo), column("用户名字", UserItem::displayName),
+                column("手机号", UserItem::verifiedPhone), column("所属俱乐部", UserItem::clubName),
+                column("浏览商品次数", UserItem::browseCount), column("下单商品总数", UserItem::orderGoodsCount),
+                column("已购金额", UserItem::paidAmount), column("已购订单数", UserItem::paidOrderCount),
+                column("账期订单数", UserItem::accountOrderCount), column("账期未付金额", UserItem::accountUnpaidAmount),
+                column("售后数量", UserItem::afterSaleCount), column("申请开票数量", UserItem::invoiceCount),
+                column("状态", u -> statuses.getOrDefault(u.status().name(), u.status().name())),
+                column("注册时间", u -> u.createdAt() == null ? "" : u.createdAt().plusHours(8).toString().replace('T', ' '))));
+        if (format == Format.xlsx) {
+            try (var book = new ExcelExport(fields.headers())) {
+                for (var user : rows) {
+                    book.row(fields.values(user));
+                }
+                book.write(response, "users.xlsx");
+            }
+        } else {
+            byte[] bytes = CsvExport.encode(fields, rows);
+            var disposition = ContentDisposition.attachment().filename("用户列表.csv", StandardCharsets.UTF_8).build();
+            response.setHeader("Content-Disposition", disposition.toString());
+            response.setContentType("text/csv;charset=UTF-8");
+            response.setContentLength(bytes.length);
+            response.getOutputStream().write(bytes);
         }
         staff.record(actor, "用户列表", "导出用户数据", "共导出 " + rows.size() + " 条", true);
-        byte[] bytes = csv.toString().getBytes(StandardCharsets.UTF_8);
-        var disposition = ContentDisposition.attachment().filename("用户列表.csv", StandardCharsets.UTF_8).build();
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
-                .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
-                .contentLength(bytes.length)
-                .body(bytes);
     }
 
     private static String safeLabel(String value) {
         return value == null || value.isBlank() ? "未命名用户" : value;
-    }
-
-    private static String csvCell(String raw) {
-        if (raw == null) return "";
-        String value = raw.replace("\"", "\"\"");
-        if (!value.isBlank() && "=+-@".indexOf(value.stripLeading().charAt(0)) >= 0) {
-            value = "'" + value;
-        }
-        return "\"" + value + "\"";
     }
 }

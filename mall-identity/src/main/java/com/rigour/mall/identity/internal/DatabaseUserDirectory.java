@@ -35,8 +35,9 @@ class DatabaseUserDirectory implements UserDirectory {
 
     @Override
     public PageResponse<UserItem> list(UserFilter filter) {
-        int page = Math.max(1, filter.page());
-        int size = Math.min(100, Math.max(1, filter.size()));
+        int page = filter.page();
+        int size = filter.size();
+        PageResponse.validate(page, size);
         long offset = (long) (page - 1) * size;
         checkDates(filter);
         String status = filter.status() == null ? null : filter.status().name();

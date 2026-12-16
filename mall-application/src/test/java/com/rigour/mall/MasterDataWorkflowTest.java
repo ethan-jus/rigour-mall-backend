@@ -216,7 +216,10 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM catalog_spu WHERE name LIKE '导入主档%'", Long.class))
                     .isZero();
             sheet.getRow(2).getCell(4).setCellValue(30);
-            assertThat(upload(token, book).statusCode()).isEqualTo(200);
+            var bytes = new ByteArrayOutputStream();
+            book.write(bytes);
+            assertThat(upload(token, bytes.toByteArray()).statusCode()).isEqualTo(200);
+            assertThat(upload(token, bytes.toByteArray()).statusCode()).isEqualTo(409);
         }
         try (var out = new XSSFWorkbook(new ByteArrayInputStream(
                 admin.download(base + "export?masterStatus=DRAFT&keyword=%E5%AF%BC%E5%85%A5").body()))) {
@@ -226,10 +229,16 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
     }
 
     private HttpResponse<String> upload(String token, XSSFWorkbook book) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        book.write(bytes);
+        return upload(token, bytes.toByteArray());
+    }
+
+    private HttpResponse<String> upload(String token, byte[] content) throws Exception {
         var body = new ByteArrayOutputStream();
         body.write(("--batch\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.xlsx\"\r\n"
                 + "Content-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-        book.write(body);
+        body.write(content);
         body.write("\r\n--batch--\r\n".getBytes(StandardCharsets.UTF_8));
         var request = HttpRequest.newBuilder(uri("master-data/products/import"))
                 .header("Authorization", "Bearer " + token)

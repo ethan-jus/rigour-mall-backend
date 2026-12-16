@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.usecase.masterdata.ImportJobMapper">
+    <insert id="insert">
+        INSERT INTO sys_import_job (
+            id, job_no, biz_type, source_file_key, total_rows, success_rows,
+            status, finished_at, created_by, updated_by
+        ) VALUES (
+            #{id}, #{number}, #{type}, #{source}, #{count}, #{count},
+            'SUCCEEDED', UTC_TIMESTAMP(6), #{operator}, #{operator}
+        )
+    </insert>
+</mapper>

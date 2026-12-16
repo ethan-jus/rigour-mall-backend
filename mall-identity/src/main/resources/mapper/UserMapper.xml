@@ -64,9 +64,9 @@
         WHERE u.deleted = 0
         <if test="keyword != null and keyword != ''">
           AND (
-              COALESCE(u.display_name, '') LIKE CONCAT('%', #{keyword}, '%')
-              OR COALESCE(u.verified_phone, '') LIKE CONCAT('%', #{keyword}, '%')
-              OR u.user_no LIKE CONCAT('%', #{keyword}, '%')
+              INSTR(COALESCE(u.display_name, ''), #{keyword}) &gt; 0
+              OR INSTR(COALESCE(u.verified_phone, ''), #{keyword}) &gt; 0
+              OR INSTR(u.user_no, #{keyword}) &gt; 0
           )
         </if>
         <if test="status != null and status != ''">

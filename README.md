@@ -180,5 +180,5 @@ GROUP BY s.supplier_code, s.name, s.main_category_name;
 - 普通保存也检查状态和版本。供应商先存停用的待审核档案，正式合作需要简称、18 位信用代码和有效报价。前端回传报价 id、spuId、skuId，保留已有报价范围。历史空到期日按长期处理，新增或改写报价须填晚于上海当天的到期日。
 - 品类和商品默认为草稿。新建商品、启用及上架选品校验启用和已发布的品类，可售且启用的商品至少有一个启用规格。已有上架记录不做批量下架。品类、供应商筛选分别保留原参数和新增的 mainCategoryCode 精确筛选。
 - 管理端前缀 `/api/admin/v1`。GET `/catalog/products/supplier-matches` 按 productId 或新增时的 name 匹配合作供货商。GET `/catalog/products/stock` 仅按 warehouseDetail 的授权仓库汇总可用库存，无仓库范围时 available 为 false。
-- `/master-data/{module}` 支持 suppliers、categories、products。GET /template 和 POST /import 需要页面、.create 与 .import，GET /export 需要页面与 .export。迁移不自动给普通角色授权。POST 使用 multipart 的 file 字段，一份 xlsx 单表最多 2 MB、500 行，整批事务新增，失败返回出错行。GET /export 沿用列表筛选，最多 5 万条，排除银行账号、证照、信用代码、联系人和成本价。
+- `/master-data/{module}` 支持 suppliers、categories、products、clubs。参见[导入导出接入指南](docs/development/import-export.md)。俱乐部专项权限尚未登记，默认关闭。GET /template 和 POST /import 需要页面、.create 与 .import，GET /export 需要页面与 .export。迁移不自动给普通角色授权。POST 使用 multipart 的 file 字段，一份 xlsx 单表最多 2 MB、500 行，整批事务新增，失败返回出错行。GET /export 沿用列表筛选，最多 5 万条，排除银行账号、证照、信用代码、供应商联系人和成本价，俱乐部负责人电话脱敏。
 - 回归入口为 `MasterDataWorkflowTest`、`CatalogListingWorkflowTest`、`CatalogListingImportWorkflowTest` 与 `CatalogPromotionWorkflowTest`。集成测试默认通过 Testcontainers 启动独立 MySQL 和 Redis。

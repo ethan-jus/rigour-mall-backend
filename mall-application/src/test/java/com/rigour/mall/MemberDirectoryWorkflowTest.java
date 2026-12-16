@@ -164,4 +164,19 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
         assertThat(editor.get("identity/users/export").statusCode()).isEqualTo(403);
         assertThat(editor.get("identity/users?regStart=2026-12-02&regEnd=2026-12-01").statusCode()).isEqualTo(400);
     }
+
+    @Test
+    void directoryFiltersTreatWildcardsLiterallyAndValidatePageBounds() throws Exception {
+        for (String path : List.of("identity/users", "customer/clubs")) {
+            assertThat(admin.get(path + "?page=0").statusCode()).isEqualTo(400);
+            assertThat(admin.get(path + "?size=101").statusCode()).isEqualTo(400);
+            assertThat(admin.read(path + "?keyword=%25_").get("total").asInt()).isZero();
+            var beyond = admin.read(path + "?page=100&size=20");
+            assertThat(beyond.get("items").size()).isZero();
+            assertThat(beyond.get("total").asInt()).isPositive();
+        }
+        assertThat(admin.download("master-data/clubs/template").statusCode()).isEqualTo(403);
+        assertThat(admin.download("master-data/clubs/export").statusCode()).isEqualTo(403);
+        assertThat(admin.download("identity/users/export?format=xlsx").body()).startsWith((byte) 'P', (byte) 'K');
+    }
 }
