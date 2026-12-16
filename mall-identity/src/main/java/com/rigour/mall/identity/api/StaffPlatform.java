@@ -106,7 +106,8 @@ public interface StaffPlatform {
             String password,
             Set<String> roles,
             Set<Long> units,
-            Long version) {}
+            Long version,
+            Boolean enabled) {}
 
     record Role(
             String code,
@@ -114,9 +115,17 @@ public interface StaffPlatform {
             boolean builtin,
             boolean enabled,
             long version,
-            List<Grant> grants) {}
+            List<Grant> grants,
+            String description) {}
 
-    record RoleInput(String code, String name, boolean enabled, Long version, List<Grant> grants) {}
+    record RoleInput(
+            String code,
+            String name,
+            boolean enabled,
+            Long version,
+            List<Grant> grants,
+            String description,
+            String copyFrom) {}
 
     record MenuInput(
             Long parentId,
@@ -131,7 +140,9 @@ public interface StaffPlatform {
 
     record MenuCatalog(List<Menu> menus, List<Capability> capabilities) {}
 
-    record Options(List<RoleRef> roles, List<RoleRef> filterRoles, List<Unit> units) {}
+    record RoleFilter(String code, String name, long accountCount) {}
+
+    record Options(List<RoleRef> roles, List<RoleFilter> filterRoles, List<Unit> units) {}
 
     record Audit(
             long id,
@@ -220,7 +231,7 @@ public interface StaffPlatform {
 
     List<Role> roles(Access access);
 
-    void saveRole(Actor actor, String code, RoleInput input);
+    RoleRef saveRole(Actor actor, String code, RoleInput input);
 
     void deleteRole(Actor actor, String code, long version);
 

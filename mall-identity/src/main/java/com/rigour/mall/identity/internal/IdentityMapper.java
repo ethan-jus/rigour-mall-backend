@@ -28,7 +28,8 @@ interface IdentityMapper {
 
     record MemberUnit(long accountId, long id, String code, String name, String kind) {}
 
-    record RoleRow(String code, String name, boolean builtin, boolean enabled, long version) {}
+    record RoleRow(
+            String code, String name, boolean builtin, boolean enabled, long version, String description) {}
 
     record RoleGrant(String roleCode, String code, Scope scope) {}
 
@@ -42,18 +43,23 @@ interface IdentityMapper {
 
     Long unitIdByCode(@Param("code") String code);
 
+    boolean loginTaken(@Param("username") String username, @Param("renameAction") String renameAction);
+
     void insertAccount(
             @Param("id") long id,
             @Param("username") String username,
             @Param("name") String name,
             @Param("phone") String phone,
-            @Param("hash") String hash);
+            @Param("hash") String hash,
+            @Param("status") String status);
 
     int editAccount(
             @Param("id") long id,
             @Param("version") long version,
             @Param("name") String name,
-            @Param("phone") String phone);
+            @Param("phone") String phone,
+            @Param("username") String username,
+            @Param("status") String status);
 
     int status(
             @Param("id") long id,
@@ -103,7 +109,7 @@ interface IdentityMapper {
             @Param("role") String role,
             @Param("status") String status);
 
-    List<RoleRef> visibleRoles(@Param("actor") long actor, @Param("scope") String scope);
+    List<RoleFilter> visibleRoles(@Param("actor") long actor, @Param("scope") String scope);
 
     List<Unit> units();
 
@@ -123,7 +129,8 @@ interface IdentityMapper {
             @Param("id") long id,
             @Param("code") String code,
             @Param("name") String name,
-            @Param("enabled") boolean enabled);
+            @Param("enabled") boolean enabled,
+            @Param("description") String description);
 
     int editRole(
             @Param("code") String code,
