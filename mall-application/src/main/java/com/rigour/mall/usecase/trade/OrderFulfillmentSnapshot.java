@@ -27,7 +27,7 @@ final class OrderFulfillmentSnapshot {
         this.rows = rows;
     }
 
-    /** 首次放行只接受按下单默认仓接单的未出库整单，缺货为正常接单结果。 */
+    /** 首次接单仅接受按下单默认仓分配的未出库整单，缺货为正常接单结果。 */
     static boolean created(String orderNo, long orderId, List<OrderReadLine> lines, Progress result) {
         var snapshot = match(orderNo, orderId, lines, result);
         return snapshot != null && (snapshot.stage == Stage.WAITING_STOCK || snapshot.stage == Stage.READY_TO_SHIP)

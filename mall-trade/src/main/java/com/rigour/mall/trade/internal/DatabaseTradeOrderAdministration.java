@@ -100,9 +100,21 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
     }
 
     @Override
+    public List<String> pendingFulfillments(String after, int limit) {
+        return mapper.pendingFulfillments(after, limit);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Long lockPendingFulfillment(String orderNo) {
+        return mapper.lockPendingFulfillment(orderNo);
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void release(com.rigour.mall.trade.api.OrderHead order, java.time.LocalDateTime releasedAt) {
-        if (mapper.release(order, releasedAt) != 1 || mapper.logRelease(ids.nextId(), order) != 1) {
+        if (mapper.release(order, releasedAt) != 1 || mapper.logRelease(ids.nextId(), order) != 1
+                || mapper.enqueueFulfillment(ids.nextId(), order.orderNo()) != 1) {
             throw BizException.stateConflict("订单放行状态、时间或报价已变更");
         }
     }

@@ -5,7 +5,6 @@ import com.rigour.mall.credit.api.CheckoutCredit;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.supply.api.OrderFulfillment;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
@@ -19,12 +18,11 @@ import java.util.List;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 仅接收支付、签约服务验真并落库后的通知。在订单事务内复核已有事实，整单交给仓库拆任务。 */
+/** 仅接收支付、签约服务验真并落库后的通知。核验、放行、登记待推请求同事务提交，仓储另行接单。 */
 @Service
 public class OrderFulfillmentRelease {
     private static final Logger LOG = LoggerFactory.getLogger(OrderFulfillmentRelease.class);
@@ -35,11 +33,10 @@ public class OrderFulfillmentRelease {
     private final CheckoutContracts contracts;
     private final CheckoutCredit credit;
     private final AdminOrderIdempotency retries;
-    private final ObjectProvider<OrderFulfillment> supply;
 
     OrderFulfillmentRelease(TradeOrderAdministration writes, TradeOrderReads orders, FinanceLedgers finance,
                             CashPaymentSettlement settlement, CheckoutContracts contracts, CheckoutCredit credit,
-                            AdminOrderIdempotency retries, ObjectProvider<OrderFulfillment> supply) {
+                            AdminOrderIdempotency retries) {
         this.writes = writes;
         this.orders = orders;
         this.finance = finance;
@@ -47,7 +44,6 @@ public class OrderFulfillmentRelease {
         this.contracts = contracts;
         this.credit = credit;
         this.retries = retries;
-        this.supply = supply;
     }
 
     /** 微信到账后调用。仅首次放行返回 true。金额、报价、时效和全额核销复用财务校验。 */
@@ -82,7 +78,7 @@ public class OrderFulfillmentRelease {
                         || order.payableAmount().signum() <= 0) {
                     throw BizException.stateConflict("订单状态或报价不满足放行条件");
                 }
-                return dispatch(order, evidence);
+                return settleAndEnqueue(order, evidence);
             });
             LOG.info("订单放行处理结果，订单号={}，首次放行={}，耗时毫秒={}", no, pending, (System.nanoTime() - start) / 1_000_000);
             return pending;
@@ -93,20 +89,8 @@ public class OrderFulfillmentRelease {
         }
     }
 
-    private String dispatch(OrderHead order, String evidence) {
-        var warehouse = supply.getIfAvailable();
-        if (warehouse == null) {
-            LOG.warn("createFulfillment 仓储服务暂不可用，保留原订单状态，订单号={}", order.orderNo());
-            throw BizException.stateConflict("仓储接单服务暂不可用，保留原订单状态，等待重试");
-        }
+    private String settleAndEnqueue(OrderHead order, String evidence) {
         String no = order.orderNo();
-        var lines = orders.lines(order.id());
-        if (lines.stream().noneMatch(l -> "SALE".equals(l.itemKind()))
-                || lines.stream().anyMatch(l -> l.orderId() != order.id() || l.id() <= 0 || l.quantity() <= 0
-                || l.shippedQty() != 0 || l.acceptedQty() != 0 || l.skuCode() == null || l.skuCode().isBlank()
-                || l.defaultWarehouseCode() == null || l.defaultWarehouseCode().isBlank())) {
-            throw BizException.stateConflict("订单成交明细、数量或默认发货仓不完整");
-        }
         if (order.settlementMode() == OrderSettlementMode.CASH) {
             finance.receivableByOrder(no, true);
             var txns = finance.transactions(List.of(no), true);
@@ -118,29 +102,8 @@ public class OrderFulfillmentRelease {
         } else {
             writes.release(order, signedAt(order, evidence));
         }
-        var sources = lines.stream().map(line -> new OrderFulfillment.Line(line.itemKind(), line.id(),
-                line.skuCode(), line.defaultWarehouseCode(), line.quantity())).toList();
-        var command = new OrderFulfillment.Create(no, "release-" + no, sources);
-        long start = System.nanoTime();
-        LOG.info("createFulfillment 请求仓库接单，订单号={} 请求键={} 明细数={} 发货仓={}", no, command.requestKey(),
-                sources.size(), sources.stream().map(OrderFulfillment.Line::defaultWarehouseCode).distinct().toList());
-        try {
-            var result = warehouse.createFulfillment(command);
-            if (!OrderFulfillmentSnapshot.created(no, order.id(), lines, result)) {
-                LOG.warn("createFulfillment 订单、明细、分仓、数量或阶段不符，订单号={} 返回阶段={}",
-                        no, result == null ? null : result.stage());
-                throw BizException.stateConflict("仓库接单结果的订单、明细、分仓、数量或阶段不符");
-            }
-            LOG.info("createFulfillment 仓库接单，订单号={} 阶段={} 明细数={} 预占={} 缺货={} 耗时毫秒={}",
-                    no, result.stage(), result.lines().size(), result.lines().stream().mapToLong(l -> l.reservedQty()).sum(),
-                    result.lines().stream().mapToLong(l -> l.shortageQty()).sum(), (System.nanoTime() - start) / 1_000_000);
-            return result.stage().name();
-        } catch (RuntimeException ex) {
-            LOG.warn("createFulfillment 仓库接单失败，订单号={} 请求键={} 异常={} 耗时毫秒={}", no, command.requestKey(),
-                    ex instanceof BizException biz ? biz.errorCode() : ex.getClass().getSimpleName(),
-                    (System.nanoTime() - start) / 1_000_000);
-            throw ex;
-        }
+        LOG.info("订单放行已登记待推仓储请求，订单号={}，方式={}，请求键=release-{}", no, order.settlementMode(), no);
+        return OrderWorkflowStatus.TO_SHIP.name();
     }
 
     private LocalDateTime signedAt(OrderHead order, String contractNo) {

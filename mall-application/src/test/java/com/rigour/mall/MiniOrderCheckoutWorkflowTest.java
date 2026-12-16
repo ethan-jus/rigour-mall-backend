@@ -12,7 +12,9 @@ import static org.mockito.Mockito.when;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.supply.api.OrderFulfillment;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
+import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderShipments;
+import com.rigour.mall.usecase.trade.OrderFulfillmentDispatcher;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -30,6 +32,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -52,7 +57,7 @@ import tools.jackson.databind.ObjectMapper;
 /** 用真实 MySQL、Redis 和 HTTP 验证现金订单从确认到后台可查的交易闭环。 */
 @Testcontainers
 @ActiveProfiles("local")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "mall.trade.fulfillment.cron=-")
 class MiniOrderCheckoutWorkflowTest {
     @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
     @Container static final GenericContainer<?> redis = new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
@@ -81,6 +86,8 @@ class MiniOrderCheckoutWorkflowTest {
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
     @Autowired OrderFulfillmentRelease releases;
+    @Autowired OrderFulfillmentDispatcher dispatcher;
+    @Autowired TradeOrderAdministration orderCommands;
     @Autowired TradeOrderShipments shipments;
     @Autowired TradeOrderAcceptances acceptances;
     @Autowired TransactionTemplate tx;
@@ -422,28 +429,81 @@ class MiniOrderCheckoutWorkflowTest {
         assertThatThrownBy(() -> releases.releaseCash(orderNo, txn)).isInstanceOf(BizException.class);
         jdbc.update("UPDATE finance_payment_txn SET amount=amount+0.01 WHERE id=39892");
         assertThatThrownBy(() -> releases.releaseCash(orderNo, "WX-OTHER")).isInstanceOf(BizException.class);
+        assertState(orderNo, "PENDING_PAY");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no=?", Long.class, txn)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_admin_request
+                WHERE actor_id=0 AND action_code='CREATE_FULFILLMENT' AND request_key=?
+                """, Long.class, orderNo)).isZero();
+        assertThat(dispatcher.dispatch(orderNo)).isFalse();
+        assertThat(releases.releaseCash(orderNo, txn)).isTrue();
+        assertThat(releases.releaseCash(orderNo, txn)).isFalse();
+        assertThatThrownBy(() -> releases.releaseCash(orderNo, "WX-OTHER")).isInstanceOf(BizException.class);
         verify(warehouse, never()).createFulfillment(any());
+        assertThat(orderCommands.pendingFulfillments(null, 50)).containsExactly(orderNo);
+        assertThat(orderCommands.pendingFulfillments(orderNo, 50)).isEmpty();
+        assertThat(fulfillmentResult(orderNo)).isNull();
+
+        // 已被其他操作关闭或已开始出库的订单，即使有遗留的待推记录，也不能补建。
+        jdbc.update("UPDATE trade_order SET status='PARTIAL_SHIPPED' WHERE order_no=?", orderNo);
+        assertThat(orderCommands.pendingFulfillments(null, 50)).isEmpty();
+        assertThat(dispatcher.dispatch(orderNo)).isFalse();
+        jdbc.update("UPDATE trade_order SET status='TO_SHIP',cancelled_at=UTC_TIMESTAMP(6) WHERE order_no=?", orderNo);
+        assertThat(dispatcher.dispatch(orderNo)).isFalse();
+        jdbc.update("UPDATE trade_order SET cancelled_at=NULL WHERE order_no=?", orderNo);
+        verify(warehouse, never()).createFulfillment(any());
+
+        // 仓储异常和错误回包均保留已核销的现金单，只能重试同一接单请求。
+        var entered = new CountDownLatch(1);
+        var proceed = new CountDownLatch(1);
         when(warehouse.createFulfillment(any()))
+                .thenThrow(new IllegalStateException("仓储暂不可用"))
                 .thenReturn(new OrderFulfillment.Progress(orderNo, OrderFulfillment.Stage.READY_TO_SHIP, List.of()))
                 .thenAnswer(call -> {
+                    entered.countDown();
+                    assertThat(proceed.await(10, TimeUnit.SECONDS)).isTrue();
                     OrderFulfillment.Create command = call.getArgument(0);
                     return new OrderFulfillment.Progress(command.orderNo(), OrderFulfillment.Stage.READY_TO_SHIP,
                             command.lines().stream().map(l -> new OrderFulfillment.LineProgress(l.itemKind(), l.lineId(),
                                     "TASK-" + l.defaultWarehouseCode(), l.defaultWarehouseCode(), l.quantity(),
                                     l.quantity(), 0, 0, null)).toList());
                 });
-        assertThatThrownBy(() -> releases.releaseCash(orderNo, txn)).isInstanceOf(BizException.class);
-        assertState(orderNo, "PENDING_PAY");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no=?", Long.class, txn)).isZero();
-        assertThat(releases.releaseCash(orderNo, txn)).isTrue();
+        assertThatThrownBy(() -> dispatcher.dispatch(orderNo)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> dispatcher.dispatch(orderNo)).isInstanceOf(BizException.class);
+        assertThat(fulfillmentResult(orderNo)).isNull();
+        assertThat(orderCommands.pendingFulfillments(null, 50)).containsExactly(orderNo);
         assertThat(releases.releaseCash(orderNo, txn)).isFalse();
-        assertThatThrownBy(() -> releases.releaseCash(orderNo, "WX-OTHER")).isInstanceOf(BizException.class);
         assertState(orderNo, "TO_SHIP");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no=?", Long.class, txn)).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finance_receivable WHERE order_no=? AND status='PAID' AND deleted=0
+                """, Long.class, orderNo)).isOne();
+        var waiting = body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null));
+        assertThat(waiting.at("/order/paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(waiting.at("/order/orderStatus").asString()).isEqualTo("PENDING_OUTBOUND");
+        assertThat(waiting.get("canApplyInvoice").asBoolean()).isFalse();
+
+        // 仓库响应尚未返回时，192 次并发补推均应跳过，不能再次进入仓库。
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> dispatcher.dispatch(orderNo));
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                var attempts = java.util.stream.IntStream.range(0, 192)
+                        .mapToObj(i -> pool.submit(() -> dispatcher.dispatch(orderNo))).toList();
+                for (var attempt : attempts) assertThat(attempt.get(5, TimeUnit.SECONDS)).isFalse();
+            } finally {
+                proceed.countDown();
+            }
+            assertThat(first.get(5, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(dispatcher.dispatch(orderNo)).isFalse();
+        assertThat(fulfillmentResult(orderNo)).isEqualTo("READY_TO_SHIP");
+        assertThat(orderCommands.pendingFulfillments(null, 50)).isEmpty();
         var calls = ArgumentCaptor.forClass(OrderFulfillment.Create.class);
-        verify(warehouse, times(2)).createFulfillment(calls.capture());
+        verify(warehouse, times(3)).createFulfillment(calls.capture());
         var command = calls.getValue();
-        assertThat(command).isEqualTo(calls.getAllValues().getFirst());
+        assertThat(calls.getAllValues()).containsOnly(command);
+        assertThat(command.requestKey()).isEqualTo("release-" + orderNo);
         assertThat(command.lines()).extracting(l -> l.skuCode() + "/" + l.defaultWarehouseCode())
                 .containsExactlyInAnyOrder("QA-SKU-CASE/QA-WH-HQ", "QA-SKU-PIECE/QA-WH-LY", "QA-SKU-GIFT/QA-WH-HQ");
         // 仓间调拨即便已收货，也不能替代面向客户的出库回写或签收。
@@ -474,6 +534,8 @@ class MiniOrderCheckoutWorkflowTest {
             assertState(orderNo, last ? "COMPLETED" : "PARTIAL_SHIPPED");
         }
         assertThat(releases.releaseCash(orderNo, txn)).isFalse();
+        assertThat(dispatcher.dispatch(orderNo)).isFalse();
+        verify(warehouse, times(3)).createFulfillment(any());
         var result = body(200, send("POST", invoices, request, buyerToken, "qa-mixed-apply"));
         assertThat(result.get("requestNo").asString()).isNotBlank();
         var detail = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
@@ -485,6 +547,13 @@ class MiniOrderCheckoutWorkflowTest {
             assertThat(response.get("items").valueStream().map(i -> i.get("itemStatus").asString()).toList())
                     .containsExactly("SIGNED", "SIGNED", "SIGNED");
         }
+    }
+
+    private String fulfillmentResult(String orderNo) {
+        return jdbc.queryForObject("""
+                SELECT JSON_UNQUOTE(result_json) FROM trade_order_admin_request
+                WHERE actor_id=0 AND action_code='CREATE_FULFILLMENT' AND request_key=? AND deleted=0
+                """, String.class, orderNo);
     }
 
     private void assertState(String orderNo, String expected) {

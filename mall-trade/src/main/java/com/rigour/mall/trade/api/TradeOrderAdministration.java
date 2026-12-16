@@ -34,6 +34,12 @@ public interface TradeOrderAdministration {
     /** 按订单号游标批量读取未放行的账期订单号，供已签约通知补偿。 */
     List<String> awaitingSignature(String after, int limit);
 
-    /** 在订单锁及仓库接单事务内按原交易状态、版本及报价条件放行并记录状态。 */
+    /** 按单号游标分批查询本轮已放行、尚未获仓储确认的订单。 */
+    List<String> pendingFulfillments(String after, int limit);
+
+    /** 在接单事务内锁定待推凭据和有效待出库订单，已被处理或占用时返回空。 */
+    Long lockPendingFulfillment(String orderNo);
+
+    /** 首次放行时按原交易状态、版本及报价条件更新，和状态日志、待推凭据原子提交。 */
     void release(OrderHead order, java.time.LocalDateTime releasedAt);
 }
