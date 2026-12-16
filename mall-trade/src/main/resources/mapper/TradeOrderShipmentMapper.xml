@@ -8,6 +8,13 @@
         FOR UPDATE
     </select>
 
+    <select id="pendingFulfillmentId" resultType="long">
+        SELECT id FROM trade_order_admin_request
+        WHERE actor_id=0 AND action_code='CREATE_FULFILLMENT' AND request_key=#{orderNo}
+          AND result_json IS NULL AND deleted=0
+        FOR SHARE
+    </select>
+
     <!-- 配送单号全局唯一。系统作用域 0 不分出库员工，实际员工记入审计字段、摘要与状态日志。 -->
     <insert id="reserve">
         INSERT INTO trade_order_admin_request

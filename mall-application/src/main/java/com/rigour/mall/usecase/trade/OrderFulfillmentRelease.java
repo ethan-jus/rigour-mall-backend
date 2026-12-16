@@ -64,6 +64,7 @@ public class OrderFulfillmentRelease {
             LOG.warn("订单放行参数无效，方式={}", mode);
             throw BizException.badRequest("放行须提供有效订单号和支付流水号或签约合同号");
         }
+        DeliveryTransactionLog.observe("releaseOrder", no, "release-" + no, start);
         LOG.info("核验订单放行，订单号={}，方式={}", no, mode);
         try {
             if (writes.lockOrder(no) == null) throw BizException.notFound("订单不存在或已删除");

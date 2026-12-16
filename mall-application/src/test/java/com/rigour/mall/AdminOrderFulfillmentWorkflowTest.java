@@ -14,6 +14,9 @@ import com.rigour.mall.supply.api.OrderFulfillment.Stage;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -28,7 +31,8 @@ class AdminOrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
     @Autowired PlatformTransactionManager transactions;
 
     @Test
-    void readsLatestProgressAfterAuthorizationAndKeepsTheOrderWhenProgressIsUnavailable() throws Exception {
+    @ExtendWith(OutputCaptureExtension.class)
+    void readsLatestProgressAfterAuthorizationAndKeepsTheOrderWhenProgressIsUnavailable(CapturedOutput output) throws Exception {
         seed();
         var admin = new Browser();
         assertThat(admin.get(DETAIL).statusCode()).isEqualTo(401);
@@ -56,7 +60,8 @@ class AdminOrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
                 new LineProgress("SALE", 36301, "TASK-S", "WAREHOUSE", 3, 3, 0, 0, "URGENT")));
         when(warehouse.getFulfillmentProgress(ORDER))
                 .thenReturn(new Progress(ORDER, Stage.NOT_STARTED, List.of()), waiting, waiting, ready,
-                        new Progress("OTHER", Stage.WAITING_STOCK, waiting.lines()))
+                        new Progress("OTHER", Stage.WAITING_STOCK, List.of(new LineProgress("SALE", 36301,
+                                "PRIVATE-TASK", "PRIVATE-WH", 3, 1, 2, 0, "PRIVATE-PLAN"))))
                 .thenThrow(new IllegalStateException("仓库查询失败"))
                 .thenAnswer(invocation -> new TransactionTemplate(transactions).execute(status -> {
                     throw new IllegalStateException("仓库事务参与外层订单查询时失败");
@@ -96,6 +101,10 @@ class AdminOrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
             assertThat(detail.toString()).doesNotContain("URGENT", "TASK-S");
         }
         verify(warehouse, times(7)).getFulfillmentProgress(ORDER);
+        var logs = output.getAll().lines().filter(line -> line.contains("getFulfillmentProgress ")).toList();
+        assertThat(logs).anyMatch(line -> line.contains("来源行=SALE/36301 任务=TASK-S 仓=WAREHOUSE")
+                && line.contains("预占=1 缺货=2 实发=0 加急备货号=URGENT"));
+        assertThat(String.join("\n", logs)).doesNotContain("PRIVATE-TASK", "PRIVATE-WH", "PRIVATE-PLAN");
         verifyMixedDispatch(admin);
     }
 

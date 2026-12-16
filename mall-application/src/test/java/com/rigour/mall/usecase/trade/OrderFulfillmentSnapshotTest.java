@@ -21,18 +21,46 @@ class OrderFulfillmentSnapshotTest {
         var both = List.of(line("SALE", 0), line("GIFT", 0));
         var gift = detail("GIFT", 2, 1, 0);
         var waiting = new Progress(ORDER, Stage.WAITING_STOCK, List.of(gift, READY));
-        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, both, waiting)).isTrue();
-        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, SALES, progress(Stage.READY_TO_SHIP, READY))).isTrue();
-        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, SALES, waiting)).isFalse();
-        assertThat(OrderFulfillmentSnapshot.created(ORDER, 6, both, waiting)).isFalse();
-        assertThat(OrderFulfillmentSnapshot.created("OTHER", 5, both, waiting)).isFalse();
-        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, both, progress(Stage.READY_TO_SHIP, READY, READY))).isFalse();
-        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, both, progress(Stage.NOT_STARTED))).isFalse();
-        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, both, progress(Stage.CANCELLED))).isFalse();
+        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, both, waiting)).isNotNull();
+        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, SALES, progress(Stage.READY_TO_SHIP, READY))).isNotNull();
+        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, SALES, waiting)).isNull();
+        assertThat(OrderFulfillmentSnapshot.created(ORDER, 6, both, waiting)).isNull();
+        assertThat(OrderFulfillmentSnapshot.created("OTHER", 5, both, waiting)).isNull();
+        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, both, progress(Stage.READY_TO_SHIP, READY, READY))).isNull();
+        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, both, progress(Stage.NOT_STARTED))).isNull();
+        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, both, progress(Stage.CANCELLED))).isNull();
         assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, SALES, progress(Stage.READY_TO_SHIP,
-                new LineProgress("SALE", ID, "TASK", "OTHER", 3, 3, 0, 0, null)))).isFalse();
+                new LineProgress("SALE", ID, "TASK", "OTHER", 3, 3, 0, 0, null)))).isNull();
         assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, List.of(line("SALE", 3)),
-                progress(Stage.SHIPPED, detail("SALE", 0, 0, 3)))).isFalse();
+                progress(Stage.SHIPPED, detail("SALE", 0, 0, 3)))).isNull();
+    }
+
+    @Test
+    void rejectsATaskSharedAcrossWarehousesAndAllowsSeparateTasks() {
+        var sources = List.of(line("SALE", 0), new OrderReadLine(5, ID, "赠品", null, 3, 0, 0, null, null,
+                "GIFT", "SP", "SKU", null, null, "HQ", null, null, null, null));
+        for (String sameTask : List.of("TASK", "task")) {
+            var other = new LineProgress("GIFT", ID, sameTask, "HQ", 3, 3, 0, 0, null);
+            var invalid = progress(Stage.READY_TO_SHIP, READY, other);
+            assertThat(read(sources, invalid)).isNull();
+            assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, sources, invalid)).isNull();
+        }
+        var gift = new LineProgress("GIFT", ID, "TASK-2", "HQ", 3, 3, 0, 0, null);
+        var valid = progress(Stage.READY_TO_SHIP, READY, gift);
+        assertThat(OrderFulfillmentSnapshot.created(ORDER, 5, sources, valid)).isNotNull();
+    }
+
+    @Test
+    void logSummaryLimitsSamplesButCountsAllQuantitiesAndHidesInvalidIdentifiers() {
+        var sources = java.util.stream.LongStream.range(1, 11).mapToObj(id ->
+                new OrderReadLine(5, id, "客户信息", null, 3, 1, 0, null, null,
+                        "SALE", "SP", "SKU", null, null, "WH", null, null, null, null)).toList();
+        var details = sources.stream().map(source -> new LineProgress("SALE", source.id(), "TASK", "WH",
+                3, 1, 1, 1, source.id() == 1 ? "PLAN" : "异常\n内容")).toList();
+        var snapshot = read(sources, new Progress(ORDER, Stage.PARTIAL_SHIPPED, details));
+        assertThat(snapshot.logSummary()).contains("明细数=10 预占=10 缺货=10 实发=10", "省略行数=2",
+                "来源行=SALE/1 任务=TASK 仓=WH 预占=1 缺货=1 实发=1 加急备货号=PLAN", "加急备货号=[已隐藏]")
+                .doesNotContain("客户信息", "异常", "\n", "SALE/9 ");
     }
 
     @Test

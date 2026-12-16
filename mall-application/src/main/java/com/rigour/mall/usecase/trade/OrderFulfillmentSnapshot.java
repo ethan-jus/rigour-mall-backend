@@ -10,7 +10,10 @@ import com.rigour.mall.usecase.trade.view.OrderFulfillmentView.OrderFulfillmentL
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.StringJoiner;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /** 单次后台详情请求内，将仓库进度与已授权订单的成交行核对，校验通过后才能对外展示。 */
@@ -19,6 +22,8 @@ final class OrderFulfillmentSnapshot {
     private record LineKey(String itemKind, long lineId) {}
     private record Row(OrderReadLine source, LineProgress progress) {}
 
+    private static final int LOG_LIMIT = 8;
+    private static final Pattern LOG_CODE = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private final Stage stage;
     private final List<Row> rows;
 
@@ -28,10 +33,13 @@ final class OrderFulfillmentSnapshot {
     }
 
     /** 首次接单仅接受按下单默认仓分配的未出库整单，缺货为正常接单结果。 */
-    static boolean created(String orderNo, long orderId, List<OrderReadLine> lines, Progress result) {
+    static OrderFulfillmentSnapshot created(String orderNo, long orderId, List<OrderReadLine> lines, Progress result) {
         var snapshot = match(orderNo, orderId, lines, result);
-        return snapshot != null && (snapshot.stage == Stage.WAITING_STOCK || snapshot.stage == Stage.READY_TO_SHIP)
-                && snapshot.rows.stream().allMatch(row -> row.progress().warehouseCode().equals(row.source().defaultWarehouseCode()));
+        if (snapshot == null || (snapshot.stage != Stage.WAITING_STOCK && snapshot.stage != Stage.READY_TO_SHIP)) {
+            return null;
+        }
+        return snapshot.rows.stream().allMatch(row -> row.progress().warehouseCode().equals(row.source().defaultWarehouseCode()))
+                ? snapshot : null;
     }
 
     static OrderFulfillmentSnapshot match(String orderNo, long orderId, List<OrderReadLine> lines, Progress result) {
@@ -45,6 +53,7 @@ final class OrderFulfillmentSnapshot {
             return null;
         }
         var byLine = new HashMap<LineKey, LineProgress>();
+        var taskWarehouses = new HashMap<String, String>();
         for (var detail : result.lines()) {
             if (detail == null || (!"SALE".equals(detail.itemKind()) && !"GIFT".equals(detail.itemKind()))
                     || detail.taskNo() == null || detail.taskNo().isBlank()
@@ -54,6 +63,10 @@ final class OrderFulfillmentSnapshot {
                     || byLine.put(new LineKey(detail.itemKind(), detail.lineId()), detail) != null) {
                 return null;
             }
+            // 任务号在仓储侧唯一。同仓可有多行，同一任务不能指向两个发货仓。
+            String task = detail.taskNo().strip().toUpperCase(Locale.ROOT);
+            String warehouse = taskWarehouses.putIfAbsent(task, detail.warehouseCode());
+            if (warehouse != null && !warehouse.equals(detail.warehouseCode())) return null;
         }
         boolean shipped = false;
         boolean pending = false;
@@ -74,6 +87,31 @@ final class OrderFulfillmentSnapshot {
         Stage expected = shipped ? (pending ? Stage.PARTIAL_SHIPPED : Stage.SHIPPED)
                 : (shortage ? Stage.WAITING_STOCK : Stage.READY_TO_SHIP);
         return expected == result.stage() ? new OrderFulfillmentSnapshot(result.stage(), rows) : null;
+    }
+
+    /** 仅汇总通过整单校验的回包。数量覆盖整单，最多展示八行，不记录客户、地址或原始报文。 */
+    String logSummary() {
+        long reserved = 0, shortage = 0, shipped = 0;
+        var sample = new StringJoiner("；", "[", "]");
+        for (int i = 0; i < rows.size(); i++) {
+            var line = rows.get(i).progress();
+            reserved += line.reservedQty();
+            shortage += line.shortageQty();
+            shipped += line.shippedQty();
+            if (i < LOG_LIMIT) {
+                sample.add("来源行=" + line.itemKind() + "/" + line.lineId()
+                        + " 任务=" + logCode(line.taskNo()) + " 仓=" + logCode(line.warehouseCode())
+                        + " 预占=" + line.reservedQty() + " 缺货=" + line.shortageQty() + " 实发=" + line.shippedQty()
+                        + " 加急备货号=" + logCode(line.urgentPlanNo()));
+            }
+        }
+        return "明细数=" + rows.size() + " 预占=" + reserved + " 缺货=" + shortage + " 实发=" + shipped
+                + " 明细=" + sample + " 省略行数=" + Math.max(0, rows.size() - LOG_LIMIT);
+    }
+
+    static String logCode(String value) {
+        if (value == null || value.isBlank()) return "-";
+        return LOG_CODE.matcher(value).matches() ? value : "[已隐藏]";
     }
 
     Stream<String> warehouseCodes() {

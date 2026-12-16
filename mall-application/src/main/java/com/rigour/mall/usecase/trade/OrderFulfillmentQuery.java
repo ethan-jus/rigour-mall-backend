@@ -48,14 +48,11 @@ final class OrderFulfillmentQuery {
         }
         var snapshot = OrderFulfillmentSnapshot.match(orderNo, orderId, lines, result);
         if (snapshot == null) {
-            log.warn("getFulfillmentProgress 订单、数量或阶段不符，忽略进度，traceId={} 订单号={} 阶段={} 耗时毫秒={}",
-                    trace, orderNo, result == null ? null : result.stage(), elapsed(start));
+            log.warn("getFulfillmentProgress 订单、任务、分仓、数量或阶段不符，忽略进度，traceId={} 订单号={} 耗时毫秒={}",
+                    trace, orderNo, elapsed(start));
         } else {
-            log.info("getFulfillmentProgress 查询完成，traceId={} 订单号={} 阶段={} 明细数={} 预占={} 缺货={} 已发={} 耗时毫秒={}",
-                    trace, orderNo, result.stage(), result.lines().size(),
-                    result.lines().stream().mapToLong(l -> l.reservedQty()).sum(),
-                    result.lines().stream().mapToLong(l -> l.shortageQty()).sum(),
-                    result.lines().stream().mapToLong(l -> l.shippedQty()).sum(), elapsed(start));
+            log.info("getFulfillmentProgress 查询完成，traceId={} 订单号={} 阶段={} {} 耗时毫秒={}",
+                    trace, orderNo, result.stage(), snapshot.logSummary(), elapsed(start));
         }
         return snapshot;
     }

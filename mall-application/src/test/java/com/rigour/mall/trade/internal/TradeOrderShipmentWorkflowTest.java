@@ -138,6 +138,8 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
         check(order, "SHIPPED", 100, 0, 2);
         var log = output.getAll().lines().filter(line -> line.contains("recordShipment ") && line.contains(order)).toList();
         assertThat(log).anyMatch(line -> line.contains("SHIP001") && line.contains("未重复累计"))
+                .anyMatch(line -> line.contains("SHIP001") && line.contains("SALE#79500 实发=60"))
+                .anyMatch(line -> line.contains("SHIP002") && line.contains("SALE#79500 实发=40"))
                 .anyMatch(line -> line.contains("SHIP002") && line.contains("STATE_CONFLICT"))
                 .anyMatch(line -> line.contains("SHIP002") && line.contains("结果=回滚"))
                 .anyMatch(line -> line.contains("SHIP002") && line.contains("结果=提交") && line.contains("总耗时毫秒="));
@@ -219,6 +221,68 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
         write(batch);
         reject(new Shipment(order, batch.shipmentNo(), AT, ACTOR + 1, batch.lines()), ErrorCode.IDEMPOTENCY_KEY_REUSED);
         check(order, "PARTIAL_SHIPPED", 1, 0, 1);
+    }
+
+    @Test
+    void pendingFulfillmentBlocksNewShipmentsButNotExistingReceipts() {
+        String order = seed(79700, "TO_SHIP");
+        var first = new Shipment(order, "SHIP-QUEUE-ONE", AT, ACTOR, List.of(new ShippedLine("SALE", 79700, 1)));
+        var second = new Shipment(order, "SHIP-QUEUE-TWO", AT, ACTOR, List.of(new ShippedLine("SALE", 79700, 2)));
+        OrderShipmentFixture.save(jdbc, first, "QA-CITY");
+        OrderShipmentFixture.save(jdbc, second, "QA-CITY");
+        jdbc.update("""
+                INSERT INTO trade_order_admin_request (id,actor_id,action_code,request_key,request_hash,created_by,updated_by)
+                VALUES (79700,0,'CREATE_FULFILLMENT',?,SHA2(CONCAT('release-',?),256),0,0)
+                """, order, order);
+        reject(first, ErrorCode.STATE_CONFLICT);
+        assertThat(mapper.reservation(first.shipmentNo())).isNull();
+        check(order, "TO_SHIP", 0, 0, 0);
+        jdbc.update("UPDATE trade_order_admin_request SET result_json=JSON_QUOTE('READY_TO_SHIP') WHERE id=79700");
+        write(first);
+        check(order, "PARTIAL_SHIPPED", 1, 0, 1);
+        jdbc.update("UPDATE trade_order_admin_request SET result_json=NULL WHERE id=79700");
+        write(first);
+        reject(second, ErrorCode.STATE_CONFLICT);
+        check(order, "PARTIAL_SHIPPED", 1, 0, 1);
+        jdbc.update("UPDATE trade_order_admin_request SET result_json=JSON_QUOTE('READY_TO_SHIP') WHERE id=79700");
+        write(second);
+        check(order, "PARTIAL_SHIPPED", 3, 0, 2);
+    }
+
+    @Test
+    void matchesBatchTimeSaleQuantitiesAndGiftTotalWithoutGuessingGiftSource() {
+        String order = seed(79800, "TO_SHIP");
+        var sale = new ShippedLine("SALE", 79800, 2);
+        var gift = new ShippedLine("GIFT", 79800, 1);
+        var batch = new Shipment(order, "SHIP-DETAIL", AT, ACTOR, List.of(sale, gift));
+        long id = OrderShipmentFixture.save(jdbc, batch, "QA-CITY");
+        var next = new Shipment(order, "SHIP-DETAIL-NEXT", AT.plusSeconds(60), ACTOR, List.of(gift));
+        long nextId = OrderShipmentFixture.save(jdbc, next, "QA-HQ");
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id,shipment_id,order_item_id,sku_id,is_gift,shipped_qty,deleted)
+                VALUES (79801,?,79800,1,0,1,0),(79802,?,79800,1,0,1,0),(79803,?,NULL,2,1,1,0),
+                       (79804,?,79800,1,0,1,1),(79805,?,NULL,2,1,1,0)
+                """, id, id, id, id, nextId);
+        var conflict = ErrorCode.STATE_CONFLICT;
+        reject(new Shipment(order, batch.shipmentNo(), AT.plusNanos(1000), ACTOR, batch.lines()), conflict);
+        reject(new Shipment(order, batch.shipmentNo(), AT, ACTOR,
+                List.of(new ShippedLine("SALE", 79800, 3), gift)), conflict);
+        reject(new Shipment(order, batch.shipmentNo(), AT, ACTOR, List.of(sale)), conflict);
+        reject(new Shipment(order, batch.shipmentNo(), AT, ACTOR, List.of(gift)), conflict);
+        reject(new Shipment(order, batch.shipmentNo(), AT, ACTOR,
+                List.of(sale, new ShippedLine("GIFT", 79800, 2))), conflict);
+        jdbc.update("UPDATE supply_shipment_item SET order_item_id=79888 WHERE id=79801");
+        reject(batch, conflict);
+        jdbc.update("UPDATE supply_shipment_item SET order_item_id=NULL WHERE id=79801");
+        reject(batch, conflict);
+        jdbc.update("UPDATE supply_shipment_item SET order_item_id=79800 WHERE id=79801");
+        check(order, "TO_SHIP", 0, 0, 0);
+        assertThat(mapper.reservation(batch.shipmentNo())).isNull();
+        write(batch);
+        write(batch);
+        check(order, "PARTIAL_SHIPPED", 2, 1, 1);
+        write(next);
+        check(order, "PARTIAL_SHIPPED", 2, 2, 2);
     }
 
     @Test

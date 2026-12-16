@@ -50,7 +50,7 @@
     </select>
     <!-- 本批配送与任务必须同单同仓。调拨单不能替代客户配送，禁止按订单默认仓猜测实际仓。 -->
     <select id="lockShipmentOrigin" resultType="com.rigour.mall.supply.api.OrderSupplyReads$ShipmentOrigin">
-        SELECT t.task_no, w.warehouse_code
+        SELECT t.task_no, w.warehouse_code, s.id AS shipment_id, s.shipped_at
         FROM supply_shipment s
         JOIN supply_fulfillment_task t ON t.id = s.task_id AND t.warehouse_id = s.warehouse_id
             AND CAST(t.order_no AS BINARY) = CAST(s.order_no AS BINARY)
@@ -69,10 +69,17 @@
         WHERE <include refid="shipmentOrder"/>
         ORDER BY s.shipped_at, s.id
     </select>
-    <select id="shipmentLines" resultType="com.rigour.mall.supply.api.OrderDeliveryLine">
+    <sql id="deliveryLines">
         SELECT i.shipment_id, i.order_item_id, i.is_gift AS gift, i.shipped_qty
         FROM supply_shipment s JOIN supply_shipment_item i ON i.shipment_id = s.id
-        WHERE <include refid="shipmentOrder"/> ORDER BY s.id, i.id
+        WHERE <include refid="shipmentOrder"/> AND i.deleted = 0
+    </sql>
+    <select id="lockShipmentLines" resultType="com.rigour.mall.supply.api.OrderDeliveryLine">
+        <include refid="deliveryLines"/> AND s.id = #{shipmentId}
+        ORDER BY i.id FOR SHARE
+    </select>
+    <select id="shipmentLines" resultType="com.rigour.mall.supply.api.OrderDeliveryLine">
+        <include refid="deliveryLines"/> ORDER BY s.id, i.id
     </select>
     <select id="supplierLabels" resultType="com.rigour.mall.supply.api.OrderSupplierLabel">
         SELECT id, supplier_code, name FROM supply_supplier

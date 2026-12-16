@@ -116,7 +116,8 @@ class TradeAcceptanceWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
-    void shortDeliveryAndRejectedGiftsCannotCompleteOrderOrCountAsValidAcceptance() {
+    @ExtendWith(OutputCaptureExtension.class)
+    void shortDeliveryAndRejectedGiftsCannotCompleteOrderOrCountAsValidAcceptance(CapturedOutput output) {
         long id = 82104L;
         String order = seed(id);
         dispatchAll(order, "SHIP-ISSUE", id);
@@ -127,6 +128,10 @@ class TradeAcceptanceWorkflowTest extends AdminHttpTestSupport {
         check(id, order, "SHIPPED", 1, 0, 1, null);
         assertThat(reads.acceptances(id)).isEmpty();
         assertThat(reads.events(id).getLast().remark()).contains("实签 1 件", "拒收 2 件", "短收 2 件", "待异常处理");
+        var log = output.getAll().lines().filter(line -> line.contains("recordAcceptance 订单签收回写")
+                && line.contains(order) && line.contains("SHIP-ISSUE") && line.contains("RC-ISSUE")).toList();
+        assertThat(log).singleElement().asString()
+                .contains("SALE#82104 实签=1 拒收=0 短收=2", "GIFT#82104 实签=0 拒收=2 短收=0");
         assertThat(jdbc.queryForList("""
                 SELECT CONCAT(item_kind, ':', accepted_qty, ':', rejected_qty, ':', short_qty)
                 FROM trade_delivery_acceptance_item WHERE order_item_id=? ORDER BY item_kind

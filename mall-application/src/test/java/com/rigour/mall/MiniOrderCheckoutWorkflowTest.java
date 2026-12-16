@@ -268,11 +268,19 @@ class MiniOrderCheckoutWorkflowTest {
                 .containsExactlyInAnyOrder("SALE", "SALE", "GIFT");
 
         verifyCartConflictRollsBack(buyerToken, adminToken);
+        var releaseLogs = output.getAll().lines().filter(line -> line.contains("releaseOrder ")).toList();
+        assertThat(releaseLogs).anyMatch(line -> line.contains("结果=提交") && line.contains("release-DD"))
+                .anyMatch(line -> line.contains("结果=回滚") && line.contains("release-DD"));
+        assertThat(String.join("\n", releaseLogs)).doesNotContain(buyerToken, adminToken, "结算验收测试地址");
         var fulfillmentLogs = output.getAll().lines()
                 .filter(line -> line.contains("createFulfillment ") || line.contains("getFulfillmentProgress "))
                 .toList();
         assertThat(fulfillmentLogs).anyMatch(line -> line.contains("createFulfillment ") && line.contains("请求键=release-"))
                 .anyMatch(line -> line.contains("createFulfillment ") && line.contains("阶段=READY_TO_SHIP") && line.contains("耗时毫秒="))
+                .anyMatch(line -> line.contains("createFulfillment ") && line.contains("结果=提交"))
+                .anyMatch(line -> line.contains("createFulfillment ") && line.contains("结果=回滚"))
+                .anyMatch(line -> line.contains("createFulfillment ") && line.contains("来源行=GIFT/")
+                        && line.contains("任务=TASK-QA-WH-HQ 仓=QA-WH-HQ"))
                 .anyMatch(line -> line.contains("getFulfillmentProgress ") && line.contains("订单号=" + orderNo) && line.contains("traceId="));
         assertThat(String.join("\n", fulfillmentLogs))
                 .doesNotContain(buyerToken, adminToken, "结算验收测试地址", "WX-QA-MULTI");

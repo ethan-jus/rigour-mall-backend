@@ -30,6 +30,9 @@ interface OrderSupplyReadsMapper extends OrderSupplyReads {
     ShipmentOrigin lockShipmentOrigin(@Param("orderNo") String orderNo, @Param("shipmentNo") String shipmentNo);
 
     @Override
+    List<OrderDeliveryLine> lockShipmentLines(@Param("orderNo") String orderNo, @Param("shipmentId") long shipmentId);
+
+    @Override
     List<OrderDeliveryShipment> shipments(@Param("orderNo") String orderNo);
 
     @Override

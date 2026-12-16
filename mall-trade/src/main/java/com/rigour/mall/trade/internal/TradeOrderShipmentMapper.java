@@ -15,6 +15,9 @@ import org.apache.ibatis.annotations.Param;
 interface TradeOrderShipmentMapper extends BaseMapper<ShipmentStatusEvent> {
     String lockStatus(@Param("orderNo") String orderNo);
 
+    /** 订单加锁后查询尚未接单的推送记录。无记录的历史订单、已接单的订单返回空。 */
+    Long pendingFulfillmentId(@Param("orderNo") String orderNo);
+
     void reserve(@Param("id") long id, @Param("shipment") Shipment shipment, @Param("hash") String hash);
 
     Reservation reservation(@Param("shipmentNo") String shipmentNo);

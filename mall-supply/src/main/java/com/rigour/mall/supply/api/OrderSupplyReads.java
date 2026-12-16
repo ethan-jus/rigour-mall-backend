@@ -27,8 +27,13 @@ public interface OrderSupplyReads {
     /**
      * @param taskNo 本批客户配送对应的履约任务编号
      * @param warehouseCode 实际出库仓业务编码，允许与订单默认仓不同
+     * @param shipmentId 本批配送主键，用于同事务读取其配送明细
+     * @param shippedAt 仓库实际出库时间，UTC，精确到微秒
      */
-    record ShipmentOrigin(String taskNo, String warehouseCode) {}
+    record ShipmentOrigin(String taskNo, String warehouseCode, long shipmentId, LocalDateTime shippedAt) {}
+
+    /** 仅锁读已核实订单及配送批次下未删除的实发明细。 */
+    List<OrderDeliveryLine> lockShipmentLines(String orderNo, long shipmentId);
 
     /** 查询订单的实际发货批次。 */
     List<OrderDeliveryShipment> shipments(String orderNo);

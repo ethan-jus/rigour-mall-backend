@@ -69,18 +69,19 @@ public class OrderFulfillmentDispatcher {
                 line.skuCode(), line.defaultWarehouseCode(), line.quantity())).toList();
         var command = new OrderFulfillment.Create(no, "release-" + no, sources);
         long start = System.nanoTime();
+        DeliveryTransactionLog.observe("createFulfillment", no, command.requestKey(), start);
         LOG.info("createFulfillment 请求仓库接单，订单号={} 请求键={} 明细数={} 发货仓={}", no, command.requestKey(),
-                sources.size(), sources.stream().map(OrderFulfillment.Line::defaultWarehouseCode).distinct().toList());
+                sources.size(), sources.stream().map(OrderFulfillment.Line::defaultWarehouseCode)
+                        .distinct().limit(8).map(OrderFulfillmentSnapshot::logCode).toList());
         try {
             var result = warehouse.createFulfillment(command);
-            if (!OrderFulfillmentSnapshot.created(no, orderId, lines, result)) {
-                LOG.warn("createFulfillment 订单、明细、分仓、数量或阶段不符，订单号={} 返回阶段={}",
-                        no, result == null ? null : result.stage());
+            var snapshot = OrderFulfillmentSnapshot.created(no, orderId, lines, result);
+            if (snapshot == null) {
+                LOG.warn("createFulfillment 订单、任务、分仓、数量或阶段不符，忽略回包，订单号={}", no);
                 throw BizException.stateConflict("仓库接单结果的订单、明细、分仓、数量或阶段不符");
             }
-            LOG.info("createFulfillment 仓库接单，订单号={} 阶段={} 明细数={} 预占={} 缺货={} 耗时毫秒={}",
-                    no, result.stage(), result.lines().size(), result.lines().stream().mapToLong(l -> l.reservedQty()).sum(),
-                    result.lines().stream().mapToLong(l -> l.shortageQty()).sum(), (System.nanoTime() - start) / 1_000_000);
+            LOG.info("createFulfillment 接单回包校验通过，订单号={} 阶段={} {} 耗时毫秒={}",
+                    no, result.stage(), snapshot.logSummary(), (System.nanoTime() - start) / 1_000_000);
             writes.completeRequest(0L, "CREATE_FULFILLMENT", no, json.writeValueAsString(result.stage().name()));
             return true;
         } catch (RuntimeException ex) {

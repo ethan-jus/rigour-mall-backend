@@ -126,7 +126,11 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
                 || db.log(ids.nextId(), r, before, after, remark, utc, employeeId) != 1) {
             throw BizException.stateConflict("订单签收状态已变化");
         }
-        LOG.log(missing + rejected > 0 ? System.Logger.Level.WARNING : System.Logger.Level.INFO, "recordAcceptance 订单签收回写，订单={0} 结果={1} 状态={2}", r.orderNo(), remark, after);
+        LOG.log(missing + rejected > 0 ? System.Logger.Level.WARNING : System.Logger.Level.INFO,
+                "recordAcceptance 订单签收回写，订单={0} 批次={1} 回执={2} 结果={3} 状态={4} 签收来源行={5}",
+                r.orderNo(), r.shipmentNo(), r.acceptanceNo(), remark, after, rows.stream().map(row ->
+                        row.line().itemKind() + "#" + row.line().lineId() + " 实签=" + row.line().acceptedQty()
+                                + " 拒收=" + row.line().rejectedQty() + " 短收=" + row.shortQty()).toList());
         return true;
     }
 

@@ -52,7 +52,9 @@ class DatabaseTradeOrderShipments implements TradeOrderShipments {
                     shipment.orderNo(), shipment.shipmentNo(), Long.toString(shipment.actorId()),
                     shipment.shippedAt(), shipment.lines().size(),
                     shipment.lines().stream().mapToLong(ShippedLine::shippedQty).sum());
-            LOG.log(System.Logger.Level.DEBUG, "recordShipment 批次={0} 实发来源行={1}", shipment.shipmentNo(), shipment.lines());
+            LOG.log(System.Logger.Level.INFO, "recordShipment 订单={0} 批次={1} 实发来源行={2}",
+                    shipment.orderNo(), shipment.shipmentNo(), shipment.lines().stream()
+                            .map(line -> line.itemKind() + "#" + line.lineId() + " 实发=" + line.shippedQty()).toList());
             String result = apply(shipment);
             LOG.log(System.Logger.Level.INFO, "recordShipment 订单出库回写，订单={0} 批次={1} 结果={2} 耗时毫秒={3}",
                     shipment.orderNo(), shipment.shipmentNo(), result, (System.nanoTime() - start) / 1_000_000);
@@ -88,7 +90,11 @@ class DatabaseTradeOrderShipments implements TradeOrderShipments {
         if (!receipt.completed() && !"TO_SHIP".equals(previous) && !"PARTIAL_SHIPPED".equals(previous)) {
             throw BizException.stateConflict("当前订单状态不允许出库");
         }
-        var origin = origins.lock(shipment.orderNo(), shipment.shipmentNo());
+        // 先等仓库确认接单，避免提前推进到部分出库后，调度任务再也扫不到这笔待推请求。
+        if (!receipt.completed() && mapper.pendingFulfillmentId(shipment.orderNo()) != null) {
+            throw BizException.stateConflict("仓储尚未确认接单，请待接单完成后重试出库");
+        }
+        var origin = origins.lock(shipment, receipt.completed());
         if (origin == null || origin.taskNo() == null || origin.taskNo().isBlank()
                 || origin.warehouseCode() == null || origin.warehouseCode().isBlank()) {
             throw BizException.stateConflict("缺少有效的客户配送单，或配送单与履约任务的订单、发货仓不一致");
