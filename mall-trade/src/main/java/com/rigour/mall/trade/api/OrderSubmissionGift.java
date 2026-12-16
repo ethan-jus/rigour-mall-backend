@@ -9,5 +9,6 @@ package com.rigour.mall.trade.api;
  * @param skuCode 赠品 SKU 业务编码。
  * @param productName 当时的赠品名称。
  * @param quantity 应配送的赠品基础件数。
+ * @param defaultWarehouseCode 按成交时品类与收货城市确定的默认发货仓编码，历史未分仓为空。
  */
-public record OrderSubmissionGift(long ruleId, long skuId, String ruleNo, String skuCode, String productName, int quantity) {}
+public record OrderSubmissionGift(long ruleId, long skuId, String ruleNo, String skuCode, String productName, int quantity, String defaultWarehouseCode) {}

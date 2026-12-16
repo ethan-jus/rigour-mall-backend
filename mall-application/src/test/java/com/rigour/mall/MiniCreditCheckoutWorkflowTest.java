@@ -152,6 +152,13 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(usedCredit()).isEqualByComparingTo("120.00");
 
         jdbc.update("UPDATE credit_account SET used_amount=10.00 WHERE id=39752");
+        // 洛阳无可用城市仓，且总部仓暂停时，不能挪用郑州仓、消耗凭证或占用额度。
+        jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
+        post(409, ORDERS, submission, token, ORDER_KEY);
+        assertNoCommittedOrder();
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
+        assertThat(cartQuantity()).isEqualTo(3);
+        jdbc.update("UPDATE supply_warehouse SET status='ENABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
         var created = post(201, ORDERS, submission, token, ORDER_KEY);
         assertThat(created.get("displayStatus").isNull()).isTrue();
         assertThat(created.get("paymentStatus").asString()).isEqualTo("UNPAID");
@@ -170,6 +177,10 @@ class MiniCreditCheckoutWorkflowTest {
         post(409, ORDERS, submission, token, "qa-credit-new-key");
 
         String orderNo = created.get("orderNo").asString();
+        // 俱乐部账期单待签约时就要保存总部兜底仓，重复提交不重复创建履约记录。
+        assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_item WHERE order_no=?",
+                String.class, orderNo)).isEqualTo("QA-CREDIT-HQ");
+        assertThat(count("SELECT COUNT(*) FROM supply_fulfillment_task")).isZero();
         long orderId = jdbc.queryForObject("SELECT id FROM trade_order WHERE order_no=?", Long.class, orderNo);
         assertThat(orderNo).isEqualTo("DD" + orderId);
         assertThat(created.get("contractNo").asString()).isEqualTo("HT" + orderId);
@@ -236,6 +247,7 @@ class MiniCreditCheckoutWorkflowTest {
 
     private void assertNoCommittedOrder() {
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM trade_order_submission")).isZero();
         assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isZero();
         assertThat(count("SELECT COUNT(*) FROM contract_order_agreement")).isZero();
         assertThat(jdbc.queryForObject("SELECT order_no FROM trade_club_order_verification WHERE id=39754", String.class)).isNull();
@@ -267,6 +279,22 @@ class MiniCreditCheckoutWorkflowTest {
     }
 
     private void seed() {
+        jdbc.update("""
+                INSERT INTO iam_unit (id,code,name,kind)
+                VALUES (39771,'QA-CREDIT-HQ','账期验收总部仓','WAREHOUSE'),
+                       (39772,'QA-CREDIT-ZZ','账期验收郑州仓','WAREHOUSE'),
+                       (39773,'QA-CREDIT-LY','账期验收洛阳仓','WAREHOUSE')
+                """);
+        jdbc.update("""
+                INSERT INTO supply_warehouse (id,warehouse_code,name,warehouse_type,iam_unit_id,province_code,city_code,status)
+                VALUES (39774,'QA-CREDIT-HQ','账期验收总部仓','HQ',39771,'110000','110100','ENABLED'),
+                       (39775,'QA-CREDIT-ZZ','账期验收郑州仓','REGIONAL',39772,'410000','410100','ENABLED'),
+                       (39776,'QA-CREDIT-LY','账期验收洛阳仓','REGIONAL',39773,'410000','410300','DISABLED')
+                """);
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_policy (id,policy_version,hq_only_categories_json,effective_at)
+                VALUES (39777,'QA-CREDIT-ROUTE',JSON_ARRAY(),UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
+                """);
         jdbc.update("""
                 INSERT INTO identity_user (id,user_no,display_name,verified_phone,phone_verified_at)
                 VALUES (39701,'QA-CREDIT-BUYER','测试采购员','13800000061',UTC_TIMESTAMP(6)),

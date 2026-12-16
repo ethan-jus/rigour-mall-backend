@@ -15,7 +15,8 @@
                (SELECT image.file_ref->>'$.file_key'
                 FROM catalog_listing_image image
                 WHERE image.sale_product_no = l.sale_product_no AND image.deleted = 0
-                ORDER BY image.sort_order, image.id LIMIT 1) AS cover_file_key
+                ORDER BY image.sort_order, image.id LIMIT 1) AS cover_file_key,
+               cp.code AS parent_category_code, cg.code AS root_category_code
         <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.listingTables"/>
         <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
         WHERE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.publicListing"/>
@@ -53,7 +54,8 @@
     <select id="giftItems" resultType="com.rigour.mall.catalog.internal.model.CheckoutGiftItemRow">
         SELECT i.rule_no, i.item_role, s.id AS sku_id, s.sku_code, p.id AS product_id, p.code AS product_code,
                p.name AS product_name, s.spec_summary AS sku_spec, p.unit_name AS base_unit, i.quantity,
-               i.unit_mode, i.pack_qty, s.version AS sku_version
+               i.unit_mode, i.pack_qty, s.version AS sku_version, c.code AS category_code,
+               cp.code AS parent_category_code, cg.code AS root_category_code
         FROM catalog_promo_gift_rule_item i
         JOIN catalog_sku s ON s.sku_code = i.sku_code
         JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>

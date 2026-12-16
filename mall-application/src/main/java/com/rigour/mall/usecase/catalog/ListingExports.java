@@ -130,7 +130,8 @@ public class ListingExports {
         row.getCell(2).setCellStyle(money);
         numeric(row, 3, metrics == null ? null : metrics.costPrice());
         row.getCell(3).setCellStyle(money);
-        text(row, 4, listing.baseUnit());
+        String unit = listing.baseUnit();
+        text(row, 4, unit == null ? null : labels.getOrDefault("product_unit", Map.of()).getOrDefault(unit, unit));
         text(row, 5, metrics == null ? null : metrics.supplierName());
         numeric(row, 6, metrics == null || metrics.stockQuantity() == null
                 ? null : BigDecimal.valueOf(metrics.stockQuantity()));

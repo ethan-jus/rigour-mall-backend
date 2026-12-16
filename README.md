@@ -75,6 +75,8 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 [compose.dev.yaml](compose.dev.yaml) 运行管理 Web 和后端。后端使用开发机共享网络中的 MySQL、Redis，连接商城专用库和 Redis ACL 账号。Web 默认监听开发机回环地址 `127.0.0.1:18180`，可通过 SSH 转发访问。接入 HTTPS 网关时设置 `MALL_COOKIE_SECURE=true`。
 
+`/actuator/health` 通过商城业务使用的 `StringRedisTemplate` 执行 Redis `PING`，无需开放 `INFO` 权限。仅收到 `PONG` 时 Redis 检查通过，连接异常、无权执行或其他返回值均为 `DOWN`。业务键读写权限还需通过登录等流程验证。就绪探针仍检查应用就绪状态和数据库。
+
 将两个仓库对应提交构建好的 Linux 镜像填入 `MALL_API_IMAGE`、`MALL_WEB_IMAGE`。数据库、Redis 和现有网络的变量名见 Compose 文件。配置保存在服务器的 `config/dev.env` 中，文件权限设为 `0600`。首次在空库中创建员工时临时设置 `MALL_BOOTSTRAP_USERNAME` 和 `MALL_BOOTSTRAP_PASSWORD`，成功登录后移除并重新创建 API 容器。
 
 在发布目录使用开发库迁移账号执行下面的第一条命令，再使用商城运行账号启动服务。两步可以分别指定受限的环境文件。

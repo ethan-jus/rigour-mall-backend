@@ -49,7 +49,7 @@ class AdminOrderDictionaryWorkflowTest extends AdminHttpTestSupport {
         assertThat(finance.read(PATH + "product_unit").get("product_unit").size()).isPositive();
         var invoiceCodes = String.join(",", SystemDictionaries.INVOICE_CODES);
         var invoices = finance.read(PATH + invoiceCodes);
-        verify(invoices, "finance_invoice_status", "PENDING=待开票", "ISSUED=已开票");
+        verify(invoices, "finance_invoice_status", "NOT_APPLIED=未申请", "PENDING=待开票", "ISSUED=已开票");
         verify(invoices, "finance_invoice_type", "VAT_NORMAL=增值税普通发票", "VAT_SPECIAL=增值税专用发票");
         verify(invoices, "finance_invoice_document_type", "BLUE=蓝字发票", "RED=红字发票");
         assertThat(finance.get(PATH + invoiceCodes + ",CATALOG_LISTING_STATUS").statusCode()).isEqualTo(403);
@@ -62,17 +62,26 @@ class AdminOrderDictionaryWorkflowTest extends AdminHttpTestSupport {
         verify(orders, "trade_order_type", "PERSONAL=个人订单", "CLUB=俱乐部订单");
         verify(orders, "trade_cash_region_mode", "NATIONWIDE=全国", "PROVINCE=按省份多选");
         verify(invoices, "finance_invoice_business_type", "MERCHANT_ORDER=商户订单", "SUPPLIER_PAYABLE=供应商账款");
+        assertThat(orders.size()).isEqualTo(30);
+        verify(orders, "trade_credit_rule_type", "A=台呢 / 鹰眼设备", "B=快消品（方便面 / 水）");
+        verify(orders, "trade_credit_reminder", "0=不提醒", "3=到期前 3 天提醒", "7=到期前 7 天提醒");
+        verify(orders, "trade_contract_template_status", "DRAFT=已确认 · 待生效", "ACTIVE=生效中", "RETIRED=已停用");
+        verify(orders, "trade_credit_due_status", "OVERDUE=已逾期", "NOT_DUE=未到期", "SETTLED=已结清");
+        assertThat(finance.get(PATH + "trade_order_event").statusCode()).isEqualTo(403);
+        assertThat(dictionaries.orderDetailLabels().get("trade_order_event")).containsEntry("PLACED", "已下单");
         var member = admin.read(PATH + String.join(",", SystemDictionaries.MEMBER_CODES));
         SystemDictionaries.MEMBER_CODES.forEach(code -> assertThat(member.get(code).size()).as(code).isPositive());
-        // 业务流程的状态只能改名、排序，不能通过字典管理增设第三种开票状态。
+        // 业务流程的状态只能改名、排序，不能通过字典管理增设额外的开票状态。
         String invoiceItems = "system/dicts/manage/147/items";
         admin.write("POST", invoiceItems, Map.of("code", "TEST", "label", "测试", "enabled", true, "sortOrder", 30), 409);
         admin.write("PUT", invoiceItems + "/14701",
                 Map.of("code", "PENDING", "label", "待开票", "enabled", false, "sortOrder", 10, "version", 1), 409);
         admin.write("PUT", invoiceItems + "/14701",
                 Map.of("code", "PENDING", "label", "业务待开票", "enabled", true, "sortOrder", 10, "version", 1), 200);
-        verify(finance.read(PATH + "finance_invoice_status"), "finance_invoice_status", "PENDING=业务待开票", "ISSUED=已开票");
-        assertThat(dictionaries.orderLabels().get("finance_invoice_status")).containsEntry("PENDING", "业务待开票");
+        verify(finance.read(PATH + "finance_invoice_status"), "finance_invoice_status",
+                "NOT_APPLIED=未申请", "PENDING=业务待开票", "ISSUED=已开票");
+        assertThat(dictionaries.orderLabels().get("finance_invoice_status"))
+                .containsEntry("NOT_APPLIED", "未申请").containsEntry("PENDING", "业务待开票");
         assertThat(admin.get(PATH).statusCode()).isEqualTo(400);
         assertThat(admin.get(PATH + "trade_order_status%0D%0Ainvalid").statusCode()).isEqualTo(400);
         String overLimit = IntStream.range(0, 31).mapToObj(i -> "dict_" + i).collect(Collectors.joining(","));
@@ -115,10 +124,12 @@ class AdminOrderDictionaryWorkflowTest extends AdminHttpTestSupport {
     }
 
     private static void verify(JsonNode groups, String type, String... expected) {
+        // 未申请前置到排序 0，不改写原待开票、已开票的排序 10、20。
+        int firstSort = "finance_invoice_status".equals(type) ? 0 : 10;
         var actual = new ArrayList<String>();
         for (var option : groups.get(type)) {
             actual.add(option.get("code").asString() + "=" + option.get("label").asString());
-            assertThat(option.get("sortOrder").asInt()).isEqualTo(actual.size() * 10);
+            assertThat(option.get("sortOrder").asInt()).isEqualTo(firstSort + (actual.size() - 1) * 10);
         }
         assertThat(actual).containsExactly(expected);
     }

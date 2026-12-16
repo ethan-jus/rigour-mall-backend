@@ -65,6 +65,6 @@ class MemberInvoiceQueries implements UserInvoiceReads, ClubInvoiceReads {
     }
 
     private static String status(MemberInvoiceRead row) {
-        return row.status() == null ? null : row.status().name();
+        return Objects.requireNonNullElse(row.status(), InvoiceStatus.NOT_APPLIED).name();
     }
 }

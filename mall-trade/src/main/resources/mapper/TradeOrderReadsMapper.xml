@@ -106,14 +106,26 @@
         SELECT order_id, spu_name_snapshot AS product_name, sku_code, quantity, line_count
         FROM amounts WHERE position = 1
     </select>
+    <sql id="assignedOrders">
+        deleted = 0 AND default_warehouse_code IS NOT NULL AND order_no IN
+        <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
+    </sql>
+    <select id="defaultWarehouses" resultType="com.rigour.mall.trade.api.OrderDefaultWarehouse">
+        SELECT order_no, default_warehouse_code AS warehouse_code
+        FROM trade_order_item WHERE <include refid="assignedOrders"/>
+        UNION
+        SELECT order_no, default_warehouse_code AS warehouse_code
+        FROM trade_order_gift WHERE <include refid="assignedOrders"/>
+        ORDER BY order_no, warehouse_code
+    </select>
     <select id="lines" resultType="com.rigour.mall.trade.api.OrderReadLine">
         SELECT o.id AS order_id, d.id, d.spu_name_snapshot AS product_name, d.sku_spec_snapshot AS sku_spec,
                d.ordered_qty AS quantity, d.shipped_qty, d.accepted_qty, d.unit_price, d.line_payable_amount AS subtotal, 'SALE' AS item_kind,
-               d.product_code, d.sku_code, d.cover_file_snapshot->>'$.file_key' AS cover_file_key, d.line_discount_amount
+               d.product_code, d.sku_code, d.cover_file_snapshot->>'$.file_key' AS cover_file_key, d.line_discount_amount, d.default_warehouse_code
         FROM trade_order_item d <include refid="oneOrder"/>
         UNION ALL
         SELECT o.id, d.id, d.gift_name_snapshot, NULL, d.planned_qty, d.delivered_qty, 0, 0, 0, 'GIFT',
-               NULL, d.sku_code, NULL, NULL
+               NULL, d.sku_code, NULL, NULL, d.default_warehouse_code
         FROM trade_order_gift d <include refid="oneOrder"/>
         ORDER BY item_kind DESC, id
     </select>

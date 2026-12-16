@@ -45,16 +45,17 @@ final class ListingWorkbook {
     static final String SAMPLE_LABEL = "（示例行，导入前请删除）";
     static final List<String> TEMPLATE_COLUMNS = List.of(
             "商品名称", "品类", "售卖价格", "成本价", "单位", "供应商名称", "库存", "累计销量", "商品状态", "发布状态");
-    private static final List<Object> SAMPLE = List.of(
-            SAMPLE_LABEL, "台呢 / 台布", 1280, 680, "卷", "瑞森纺织", 4, 307, "在售", true);
     private static final List<Integer> COLUMN_WIDTH = List.of(24, 12, 10, 9, 7, 13, 7, 10, 10, 10);
     private static final List<String> LEGACY_COLUMNS =
             List.of("SKU编码", "售卖单位", "箱规", "商品描述", "图片对象键", "货架状态", "当前版本");
-    // 旧版十列文件继续接受原有中文、编码和布尔值，不能随展示名称修改而失效。
+    // 保留既有文件中的中文、编码和布尔值，字典改名后仍能识别。
+    private static final Map<String, String> MODE_ALIASES = Map.of(
+            "SINGLE", "SINGLE", "单个", "SINGLE", "按件", "SINGLE", "CASE", "CASE", "整箱", "CASE", "按箱", "CASE");
     private static final Map<String, String> STATUS_ALIASES = Map.of(
             "PENDING", "PENDING", "待发布", "PENDING", "ON_SALE", "ON_SALE", "在售", "ON_SALE",
             "OFF_SHELF", "OFF_SHELF", "停售", "OFF_SHELF");
     private static final Map<String, String> PUBLISHING_ALIASES = Map.of(
+            "PUBLISHED", "PUBLISHED", "UNPUBLISHED", "UNPUBLISHED",
             "是", "PUBLISHED", "TRUE", "PUBLISHED", "已发布", "PUBLISHED", "否", "UNPUBLISHED",
             "FALSE", "UNPUBLISHED", "待发布", "UNPUBLISHED", "未发布", "UNPUBLISHED");
     private final SystemDictionaries dictionaries;
@@ -64,6 +65,10 @@ final class ListingWorkbook {
     }
 
     byte[] template() {
+        var labels = dictionaries.listingLabels();
+        var sample = List.of(SAMPLE_LABEL, "台呢 / 台布", 1280, 680,
+                labels.getOrDefault("product_unit", Map.of()).getOrDefault("卷", "卷"), "瑞森纺织", 4, 307,
+                labels.getOrDefault("catalog_listing_status", Map.of()).getOrDefault("ON_SALE", "ON_SALE"), true);
         try (var book = new HSSFWorkbook(); var output = new ByteArrayOutputStream()) {
             var rowStyle = book.createCellStyle();
             rowStyle.setBorderTop(BorderStyle.THIN);
@@ -95,7 +100,7 @@ final class ListingWorkbook {
                 title.setCellStyle(headerStyle);
                 sheet.setColumnWidth(column, COLUMN_WIDTH.get(column) * 256);
                 var cell = example.createCell(column);
-                Object sampleValue = SAMPLE.get(column);
+                Object sampleValue = sample.get(column);
                 if (sampleValue instanceof Integer number) {
                     cell.setCellValue(number);
                 } else if (sampleValue instanceof Boolean published) {
@@ -113,6 +118,10 @@ final class ListingWorkbook {
     }
 
     List<ListingWorkbookRow> read(String filename, byte[] file) {
+        var labels = dictionaries.listingLabels();
+        if (filename.endsWith(".csv")) {
+            return ListingCsv.read(file, labels);
+        }
         try (var workbook = open(filename, file)) {
             var sheet = workbook.getSheet(TEMPLATE_NAME);
             if (sheet == null) {
@@ -128,7 +137,6 @@ final class ListingWorkbook {
             if (!prototype && !headerMatches(sheet.getRow(0), LEGACY_COLUMNS)) {
                 throw invalidTemplate();
             }
-            Map<String, Map<String, String>> labels = prototype ? dictionaries.listingLabels() : Map.of();
             var result = new ArrayList<ListingWorkbookRow>();
             for (Row row : sheet) {
                 if (row.getRowNum() == 0 || blank(row) || (prototype && sample(row.getCell(0)))) {
@@ -142,7 +150,7 @@ final class ListingWorkbook {
                     validateCells(row, prototype ? TEMPLATE_COLUMNS.size() : LEGACY_COLUMNS.size());
                     var parsed = prototype
                             ? new ListingWorkbookRow(rowNumber, null, patch(row, labels), null)
-                            : new ListingWorkbookRow(rowNumber, legacyDraft(row), null, null);
+                            : new ListingWorkbookRow(rowNumber, legacyDraft(row, labels), null, null);
                     result.add(parsed);
                 } catch (BizException invalidRow) {
                     result.add(new ListingWorkbookRow(rowNumber, null, null, invalidRow.getMessage()));
@@ -255,41 +263,56 @@ final class ListingWorkbook {
         return patch(text(row, 0, "商品名称或 SKU 编码"), text(row, 4, "单位"), text(row, 8, "商品状态"), published, labels);
     }
 
-    static ListingImportPatch patch(String reference, String unit, String status, String published) {
-        return patch(reference, unit, status, published, Map.of());
-    }
-
     // Excel 与 CSV 共用状态校验。是否可发布须在锁定真实货架后，按员工权限、有效主档及图文复核。
-    private static ListingImportPatch patch(String reference, String unit, String status, String published,
-                                            Map<String, Map<String, String>> labels) {
+    static ListingImportPatch patch(String reference, String unit, String status, String published,
+                                    Map<String, Map<String, String>> labels) {
         if (reference.isEmpty() || reference.length() > 160) {
             throw BizException.badRequest("商品名称须填写商品主档准确名称或 SKU 编码");
         }
-        // 卷、盒等基础单位只作展示，不得将已有整箱货架隐式改成单个。
-        SaleUnitMode mode = switch (unit.toUpperCase(Locale.ROOT)) {
-            case "单个", "SINGLE" -> SaleUnitMode.SINGLE;
-            case "整箱", "CASE" -> SaleUnitMode.CASE;
-            default -> null;
-        };
-        ListingStatus target = switch (resolve(status, "商品状态", STATUS_ALIASES,
-                labels.getOrDefault("catalog_listing_status", Map.of()))) {
-            case "" -> null;
-            case "PENDING" -> ListingStatus.PENDING;
-            case "ON_SALE" -> ListingStatus.ON_SALE;
-            case "OFF_SHELF" -> ListingStatus.OFF_SHELF;
-            default -> throw BizException.badRequest("商品状态请填写待发布、在售、停售或留空");
-        };
+        SaleUnitMode mode = saleMode(unit, labels, false);
+        ListingStatus target = listingStatus(status, labels);
         Boolean publish = switch (resolve(published, "发布状态", PUBLISHING_ALIASES,
                 labels.getOrDefault("catalog_listing_publishing_status", Map.of()))) {
             case "" -> null;
             case "UNPUBLISHED" -> false;
             case "PUBLISHED" -> true;
-            default -> throw BizException.badRequest("发布状态请填写是、否、TRUE、FALSE 或留空");
+            case null, default -> throw BizException.badRequest("发布状态无法识别，请填写有效状态、TRUE、FALSE 或留空");
         };
         if (target != null && publish != null && publish != (target == ListingStatus.ON_SALE)) {
             throw BizException.badRequest("商品状态与发布状态不一致，仅在售商品为已发布");
         }
         return new ListingImportPatch(reference, mode, target, publish);
+    }
+
+    private static ListingStatus listingStatus(String value, Map<String, Map<String, String>> labels) {
+        return switch (resolve(value, "商品状态", STATUS_ALIASES, labels.getOrDefault("catalog_listing_status", Map.of()))) {
+            case "" -> null;
+            case "PENDING" -> ListingStatus.PENDING;
+            case "ON_SALE" -> ListingStatus.ON_SALE;
+            case "OFF_SHELF" -> ListingStatus.OFF_SHELF;
+            case null, default -> throw BizException.badRequest("商品状态无法识别，请填写有效状态或留空");
+        };
+    }
+
+    private static SaleUnitMode saleMode(String unit, Map<String, Map<String, String>> labels, boolean legacy) {
+        String code = resolve(unit, "售卖单位", MODE_ALIASES, labels.getOrDefault("catalog_listing_unit_mode", Map.of()));
+        SaleUnitMode mode = switch (code) {
+            case "SINGLE" -> SaleUnitMode.SINGLE;
+            case "CASE" -> SaleUnitMode.CASE;
+            case null, default -> null;
+        };
+        if (legacy && mode == null) {
+            throw BizException.badRequest("售卖单位须填写 SINGLE、CASE 或对应字典名称");
+        }
+        // 十列模板的单位列同时承担主档单位回显和显式改售卖方式。重名时拒绝该行，避免回导改变原箱规。
+        if (!legacy && mode != null) {
+            var units = labels.getOrDefault("product_unit", Map.of());
+            if (units.entrySet().stream().anyMatch(entry -> unit.equalsIgnoreCase(entry.getKey())
+                    || unit.equalsIgnoreCase(entry.getValue().strip()))) {
+                throw BizException.badRequest("售卖单位与商品主单位重名，请留空保留原售卖方式或填写明确编码");
+            }
+        }
+        return mode;
     }
 
     /** 只在本列查找启用的名称。重名或与旧协议冲突时逐行报错，避免误发布。 */
@@ -307,10 +330,8 @@ final class ListingWorkbook {
             }
             code = entry.getKey();
         }
-        if (code == null || code.isBlank() || "—".equals(value)) {
-            throw BizException.badRequest(field + "无法识别，请填写有效状态或留空");
-        }
-        return code;
+        // 空字符串表示不修改，null 表示非空但没有匹配。十列模板允许填写纯展示的基础单位。
+        return "—".equals(value) ? null : code;
     }
 
     private static boolean sample(Cell cell) {
@@ -318,16 +339,12 @@ final class ListingWorkbook {
                 && SAMPLE_LABEL.equals(cell.getStringCellValue().strip());
     }
 
-    private static ListingImportDraft legacyDraft(Row row) {
+    private static ListingImportDraft legacyDraft(Row row, Map<String, Map<String, String>> labels) {
         String sku = text(row, 0, "SKU编码");
         if (sku.isEmpty() || sku.length() > 64) {
             throw BizException.badRequest("SKU 编码须填写 1–64 个字符的文本");
         }
-        SaleUnitMode mode = switch (text(row, 1, "售卖单位").toUpperCase(Locale.ROOT)) {
-            case "SINGLE", "单个", "按件" -> SaleUnitMode.SINGLE;
-            case "CASE", "整箱", "按箱" -> SaleUnitMode.CASE;
-            default -> throw BizException.badRequest("售卖单位须填写 SINGLE 或 CASE");
-        };
+        SaleUnitMode mode = saleMode(text(row, 1, "售卖单位"), labels, true);
         Long legacyPackQty = wholeNumber(row, 2, "箱规");
         if (legacyPackQty == null || legacyPackQty < 1 || legacyPackQty > Integer.MAX_VALUE) {
             throw BizException.badRequest("箱规须填写大于 0 的整数");
@@ -336,13 +353,7 @@ final class ListingWorkbook {
         String imageKeys = text(row, 4, "图片对象键");
         List<String> images = Arrays.stream(imageKeys.split("[;；\\r\\n]+"))
                 .map(String::strip).filter(key -> !key.isEmpty()).toList();
-        ListingStatus status = switch (text(row, 5, "货架状态").toUpperCase(Locale.ROOT)) {
-            case "" -> null;
-            case "PENDING", "待发布" -> ListingStatus.PENDING;
-            case "ON_SALE", "在售" -> ListingStatus.ON_SALE;
-            case "OFF_SHELF", "停售" -> ListingStatus.OFF_SHELF;
-            default -> throw BizException.badRequest("货架状态须填写 PENDING、ON_SALE、OFF_SHELF 或留空");
-        };
+        ListingStatus status = listingStatus(text(row, 5, "货架状态"), labels);
         int boxQty = mode == SaleUnitMode.SINGLE ? 1 : legacyPackQty.intValue();
         Integer casePackQty = mode == SaleUnitMode.SINGLE && legacyPackQty == 1 ? null : legacyPackQty.intValue();
         Long version = wholeNumber(row, 6, "当前版本");

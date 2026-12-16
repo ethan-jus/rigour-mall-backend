@@ -10,10 +10,13 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class ListingCsvTest {
     private static final String HEADER = "商品名称,品类,售卖价格,成本价,单位,供应商名称,库存,累计销量,商品状态,发布状态\r\n";
+
+    private final ListingWorkbook workbook = new ListingWorkbook(mock(SystemDictionaries.class));
 
     @Test
     void preservesQuotedCommasQuotesAndLineBreaksAndReportsSpreadsheetRows() {
@@ -21,7 +24,7 @@ class ListingCsvTest {
                 + "\r\n\"竞技台呢,\"\"赛事版\"\"\",台呢 / 台布,1280,680,卷,\"瑞森\r\n纺织\",4,307,待发布,FALSE\r\n"
                 + "台呢-02,,,,,,,,在售,TRUE\r\n";
         for (Charset charset : new Charset[] {StandardCharsets.UTF_8, Charset.forName("GBK"), Charset.forName("GB18030")}) {
-            var rows = ListingCsv.read(input.getBytes(charset));
+            var rows = workbook.read("商品.csv", input.getBytes(charset));
             assertThat(rows).hasSize(2);
             assertThat(rows.getFirst().rowNumber()).isEqualTo(4);
             assertThat(rows.getFirst().productReference()).isEqualTo("竞技台呢,\"赛事版\"");
@@ -38,7 +41,7 @@ class ListingCsvTest {
     void rejectsFormulaCellsExtraDataAndInconsistentStatusPerRow() {
         String input = HEADER + "台呢, =1+1\n+123\n@SKU\n-123\n球杆,,,,,,,,,,多余数据\n"
                 + "巧克粉,,,,,,,,待发布,是\n TIP-125M ";
-        var rows = ListingCsv.read(input.getBytes(StandardCharsets.UTF_8));
+        var rows = workbook.read("商品.csv", input.getBytes(StandardCharsets.UTF_8));
         assertThat(rows).hasSize(7);
         assertThat(rows.subList(0, 4)).allSatisfy(row -> assertThat(row.error()).contains("不能使用公式"));
         assertThat(rows.get(4).error()).contains("模板以外");
@@ -48,34 +51,33 @@ class ListingCsvTest {
 
     @Test
     void distinguishesMissingFieldsFromExplicitUnitAndPublicationChanges() {
-        var retained = ListingWorkbook.patch("TIP", "盒", "", "");
+        var retained = ListingWorkbook.patch("TIP", "盒", "", "", Map.of());
         assertThat(retained.saleUnitMode()).isNull();
         assertThat(retained.targetStatus(ListingStatus.ON_SALE)).isEqualTo(ListingStatus.ON_SALE);
-        var unpublish = ListingWorkbook.patch("TIP", "整箱", "", "否");
+        var unpublish = ListingWorkbook.patch("TIP", "整箱", "", "否", Map.of());
         assertThat(unpublish.saleUnitMode()).isEqualTo(SaleUnitMode.CASE);
         assertThat(unpublish.targetStatus(ListingStatus.ON_SALE)).isEqualTo(ListingStatus.PENDING);
         assertThat(unpublish.targetStatus(ListingStatus.OFF_SHELF)).isEqualTo(ListingStatus.OFF_SHELF);
-        var publish = ListingWorkbook.patch("TIP", "单个", "", "已发布");
+        var publish = ListingWorkbook.patch("TIP", "单个", "", "已发布", Map.of());
         assertThat(publish.saleUnitMode()).isEqualTo(SaleUnitMode.SINGLE);
         assertThat(publish.targetStatus(ListingStatus.PENDING)).isEqualTo(ListingStatus.ON_SALE);
-        assertThatThrownBy(() -> ListingWorkbook.patch("TIP", "", "在售", "FALSE"))
+        assertThatThrownBy(() -> ListingWorkbook.patch("TIP", "", "在售", "FALSE", Map.of()))
                 .isInstanceOf(BizException.class).hasMessageContaining("不一致");
-        assertThatThrownBy(() -> ListingWorkbook.patch("TIP", "", "停售", "TRUE"))
+        assertThatThrownBy(() -> ListingWorkbook.patch("TIP", "", "停售", "TRUE", Map.of()))
                 .isInstanceOf(BizException.class).hasMessageContaining("不一致");
     }
 
     @Test
     void rejectsUnreadableFilesAndEmptyTemplatesWithoutReturningPartialResults() {
         for (String text : new String[] {"商品名称,库存\n皮头,10", HEADER, HEADER + "皮头\n\"无结尾引号", HEADER + "皮\0头"}) {
-            assertThatThrownBy(() -> ListingCsv.read(text.getBytes(StandardCharsets.UTF_8)))
+            assertThatThrownBy(() -> workbook.read("商品.csv", text.getBytes(StandardCharsets.UTF_8)))
                     .isInstanceOf(BizException.class);
         }
         byte[] corrupt = ("\uFEFF" + HEADER + "皮头").getBytes(StandardCharsets.UTF_8);
         corrupt[corrupt.length - 1] = (byte) 0xff;
-        assertThatThrownBy(() -> ListingCsv.read(corrupt)).isInstanceOf(BizException.class).hasMessageContaining("编码");
-        var workbook = new ListingWorkbook(mock(SystemDictionaries.class));
+        assertThatThrownBy(() -> workbook.read("商品.csv", corrupt)).isInstanceOf(BizException.class).hasMessageContaining("编码");
         byte[] xls = workbook.template();
-        assertThatThrownBy(() -> ListingCsv.read(xls)).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> workbook.read("商品.csv", xls)).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> workbook.read("test.xlsx", xls)).isInstanceOf(BizException.class)
                 .hasMessageContaining("有效 XLSX");
     }
@@ -83,8 +85,8 @@ class ListingCsvTest {
     @Test
     void limitsCsvToFiveHundredNonEmptyRows() {
         String fiveHundred = HEADER + "\r\n球杆皮头\r\n".repeat(500);
-        assertThat(ListingCsv.read(fiveHundred.getBytes(StandardCharsets.UTF_8))).hasSize(500);
-        assertThatThrownBy(() -> ListingCsv.read((fiveHundred + "最后一条").getBytes(StandardCharsets.UTF_8)))
+        assertThat(workbook.read("商品.csv", fiveHundred.getBytes(StandardCharsets.UTF_8))).hasSize(500);
+        assertThatThrownBy(() -> workbook.read("商品.csv", (fiveHundred + "最后一条").getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(BizException.class).hasMessageContaining("每次最多导入 500");
     }
 }

@@ -35,4 +35,6 @@ public record QuotedItem(
         @Schema(description = "本行实际应付（元）。")
         BigDecimal linePayableAmount,
         @Schema(description = "确认时的在售目录版本。")
-        String catalogVersion) {}
+        String catalogVersion,
+        @Schema(description = "本行默认发货仓编码，成交时按报价复核。")
+        String defaultWarehouseCode) {}

@@ -1,5 +1,6 @@
 package com.rigour.mall.supply.api;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -8,6 +9,15 @@ import java.util.Map;
  * 非空批量参数由订单 ID 映射到订单号，按本次授权的订单 ID 返回结果。
  */
 public interface OrderSupplyReads {
+    /** 查询当前生效的总部直发品类编码数组，提交时锁定策略。 */
+    String headquartersCategories(LocalDateTime now, boolean lock);
+
+    /** 按收货城市查询可用城市仓及总部仓，提交时锁定仓库。 */
+    List<DispatchWarehouse> dispatchCandidates(String cityCode, boolean lock);
+
+    /** 按非空仓库编码集合批量回显历史订单仓名，保留已停用仓。 */
+    List<DispatchWarehouse> warehouseLabels(List<String> codes);
+
     /** 批量读取订单的未取消履约任务。 */
     List<OrderWarehouseTask> tasks(Map<Long, String> orders);
 

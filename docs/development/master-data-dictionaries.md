@@ -25,14 +25,18 @@
 
 ## 在售、订单、发票与档案中的关联记录
 
-按功能向 `GET /api/admin/v1/system/dicts` 传 `codes`，英文逗号分隔，去重后最多 30 组。混合查询逐组授权，任一组未授权则整批返回 403。历史查询参数 `history=true` 不用于新选择。业务单据保留业务编码。下表及原有四组订单流程字典只允许改名和排序，禁止增减流程状态。
+按功能向 `GET /api/admin/v1/system/dicts` 传 `codes`，英文逗号分隔，去重后最多 30 组。混合查询逐组授权，任一组未授权则整批返回 403。历史查询参数 `history=true` 不用于新选择。业务单据保留业务编码。下表的流程字典只允许改名和排序，禁止增减流程状态。
 
 | 功能 | 读取范围 | 说明 |
 | --- | --- | --- |
-| 在售和买赠 | onSale | 一次 9 组，具体操作仍须对应权限 |
-| 订单 | orders | 一次 22 组订单和 4 组发票字典 |
-| 发票 | invoicePending、invoiceDone 或 orders | 发票状态仅两项，无有效开票记录显示「—」 |
+| 在售和买赠 | onSale | 一次读取 9 组业务字典和商品主辅单位，具体操作仍须对应权限 |
+| 订单 | orders | 页面一次读取 26 组订单和 4 组发票字典，详情服务另取时间线事件 |
+| 发票 | invoicePending、invoiceDone 或 orders | 发票状态共三项。既无有效申请也无有效蓝票时显示「未申请」，仅用于展示，不生成申请记录 |
 | 用户与俱乐部关联记录 | users 或 clubs | 按页签读取 member 分组，可读发票状态与票种。查看订单或合同另需 orders |
+
+在售页面随同业务字典传入 `product_unit,product_aux_unit` 和 `history=true`，只有主辅单位可显示停用名称，其他选择项按启用状态过滤。主单位用于基础数量和累计销量，辅助单位“箱”用于箱规。SKU 的 `sale_uom` 取值 `PIECE/BOX`，选品接口将默认值映射到货架的 `SINGLE/CASE`。货架可单独更改售卖方式，买赠门槛和赠品也有各自的计量方式。销售方式、箱规数量和单位名称分别处理。
+
+Excel、CSV 导入兼容原始名称、业务编码与当前字典名。十列模板中的商品基础单位仅作参考，不隐式修改售卖方式。若改名后售卖方式与商品单位重名，对应行报冲突。停用单位仍可回显在历史订单、在售和导出中。调整名称不会改变价格、库存或履约。
 
 | 字典编码 | 功能 | 初始选项 |
 | --- | --- | --- |
@@ -45,6 +49,10 @@
 | `catalog_promotion_type` | 买赠活动类型 | `PRODUCT_GIFT` 商品买赠、`DEFAULT_GIFT` 默认满额赠 |
 | `catalog_promotion_enabled` | 默认买赠启用状态 | `ENABLED` 已开启、`DISABLED` 未开启 |
 | `catalog_promotion_unit_mode` | 买赠商品单位方式 | `CASE` 箱、`SINGLE` 个 |
+| `trade_order_status` | 订单履约状态 | `PENDING_OUTBOUND` 待出库、`PARTIAL_OUTBOUND` 部分出库、`PENDING_SIGN` 待签收、`COMPLETED` 已完成 |
+| `trade_order_pay_mode` | 订单支付方式 | `CASH` 现金支付、`CREDIT` 账期支付 |
+| `trade_order_payment_status` | 订单支付状态 | `UNPAID` 待支付、`PAID` 已支付、`CANCELED` 已取消 |
+| `trade_order_item_status` | 订单明细商品状态 | `PENDING_OUTBOUND` 待出库、`PENDING_SIGN` 待签收、`SIGNED` 已签收、`PENDING_AFTER_SALE` 待售后、`AFTER_SALE_COMPLETED` 已售后 |
 | `trade_order_type` | 订单主体类型 | `PERSONAL` 个人订单、`CLUB` 俱乐部订单 |
 | `trade_order_item_kind` | 订单商品类型 | `SALE` 销售商品、`GIFT` 赠品 |
 | `trade_order_node_status` | 订单节点状态 | `DONE` 已完成、`CURRENT` 当前节点、`WAITING` 待处理、`PROCESSING` 处理中、`BLOCKED` 暂缓、`REJECTED` 已驳回 |
@@ -63,7 +71,12 @@
 | `trade_cash_rule_status` | 现金折扣规则状态 | `ENABLED` 已生效、`DISABLED` 未生效 |
 | `trade_cash_region_mode` | 现金折扣地区范围 | `NATIONWIDE` 全国、`PROVINCE` 按省份多选 |
 | `trade_order_price_action` | 订单销售调价类型 | `SALES_ADJUST` 设置订单销售折扣、`SALES_RESTORE` 恢复原订单折扣 |
-| `finance_invoice_status` | 发票状态 | `PENDING` 待开票、`ISSUED` 已开票 |
+| `trade_credit_rule_type` | 账期规则类型 | `A` 台呢 / 鹰眼设备、`B` 快消品（方便面 / 水） |
+| `trade_credit_reminder` | 账期提醒时间 | `0` 不提醒、`3` 到期前 3 天提醒、`7` 到期前 7 天提醒，提交天数仍为整数 |
+| `trade_credit_due_status` | 账期到期提示 | `OVERDUE` 已逾期、`NOT_DUE` 未到期、`SETTLED` 已结清。命中预警档位时使用该档位名称 |
+| `trade_contract_template_status` | 合同模板版本状态 | `DRAFT` 已确认 · 待生效、`ACTIVE` 生效中、`RETIRED` 已停用 |
+| `trade_order_event` | 订单详情时间线 | `PLACED` 已下单、`PENDING_AUTHORIZATION` 待账期授权、`CASH_RECEIVED` 现金已到账、`CONTRACT_SIGNED` 合同已签署、`RECEIVED` 客户已签收、`INVOICE_REQUESTED` 已申请开票、`CLOSED` 已关闭 |
+| `finance_invoice_status` | 发票状态 | `NOT_APPLIED` 未申请、`PENDING` 待开票、`ISSUED` 已开票 |
 | `finance_invoice_type` | 销项发票类型 | `VAT_NORMAL` 增值税普通发票、`VAT_SPECIAL` 增值税专用发票 |
 | `finance_invoice_document_type` | 发票票据方向 | `BLUE` 蓝字发票、`RED` 红字发票 |
 | `finance_invoice_business_type` | 发票业务类型 | `MERCHANT_ORDER` 商户订单、`SUPPLIER_PAYABLE` 供应商账款 |

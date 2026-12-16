@@ -25,10 +25,13 @@ import java.math.BigDecimal;
  * @param minSaleQty SKU 主档配置的最小起订数量，按 SKU 主档计量模式解释。
  * @param baseUnitPrice SKU 基础售价，人民币元每基础计量单位。
  * @param catalogVersion 货架、SKU、主档及品类版本组成的公开目录版本。
+ * @param parentCategoryCode 上级品类编码，无上级为空
+ * @param rootCategoryCode 三级品类所属的一级品类编码，无祖级为空
  * @param coverFileKey 当前货架首图对象键，无图时为空。
  */
 public record CheckoutOffer(
         long listingId, String offerId, long productId, String productCode, long skuId, String skuCode,
         String productName, String skuSpec, String categoryCode, String categoryName, String baseUnit,
         SaleUnitMode saleUnitMode, int packQty, int casePackQty, String skuSaleUom, int skuPackQty,
-        int minSaleQty, BigDecimal baseUnitPrice, String catalogVersion, String coverFileKey) {}
+        int minSaleQty, BigDecimal baseUnitPrice, String catalogVersion, String coverFileKey,
+        String parentCategoryCode, String rootCategoryCode) {}

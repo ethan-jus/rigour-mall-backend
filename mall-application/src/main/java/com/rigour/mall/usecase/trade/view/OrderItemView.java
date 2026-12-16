@@ -21,7 +21,7 @@ import java.util.List;
  * @param discountAmount 逐行优惠金额，无记录时为空。
  * @param subtotal 成交行应付金额，人民币元。
  * @param supplierNames 可追溯的供应商名称。
- * @param warehouseNames 有实际配送记录关联的仓库。
+ * @param warehouseNames 明细实际配送仓名称，未配送时显示下单默认仓。
  * @param itemKind SALE 正常销售或 GIFT 赠品。
  * @param afterSaleStatus 关联售后状态，无法唯一确定时为空。
  * @param orderItemId 订单销售或赠品行内部 ID，以十进制字符串传输。
@@ -42,7 +42,7 @@ public record OrderItemView(
         @Schema(description = "逐行优惠金额，无记录时为空。") BigDecimal discountAmount,
         @Schema(description = "成交行应付金额，人民币元。") BigDecimal subtotal,
         @Schema(description = "可追溯的供应商名称。") List<String> supplierNames,
-        @Schema(description = "有实际配送记录关联的仓库。") List<String> warehouseNames,
+        @Schema(description = "明细实际配送仓名称，未配送时显示下单默认仓。") List<String> warehouseNames,
         @Schema(description = "SALE 正常销售或 GIFT 赠品。") String itemKind,
         @Schema(description = "关联售后状态，无法唯一确定时为空。") String afterSaleStatus,
         @Schema(description = "订单销售或赠品行内部 ID，以十进制字符串传输。") String orderItemId,

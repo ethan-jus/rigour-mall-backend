@@ -84,7 +84,7 @@ public interface UserDirectory {
      * @param title 申请时的发票抬头。
      * @param totalAmount 申请金额，人民币元。
      * @param invoiceType VAT_NORMAL 增值税普通发票、VAT_SPECIAL 增值税专用发票。
-     * @param status PENDING 待开票、ISSUED 已开票，申请已失效或票据已红冲时为空。
+     * @param status NOT_APPLIED 未申请（既无有效申请也无有效蓝票）、PENDING 待开票、ISSUED 已开票。
      * @param createdAt 申请时间，UTC。
      * @param orderNos 当前用户名下关联该申请的有效订单号，多个以逗号分隔。
      */

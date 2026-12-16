@@ -110,6 +110,7 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(listedExport.headers().firstValue("X-Export-Count")).contains("1");
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(listedExport.body()))) {
             assertThat(workbook.getSheetAt(0).getRow(1).getCell(0).getStringCellValue()).isEqualTo("QA-ADMIN-EDIT");
+            assertThat(workbook.getSheetAt(0).getRow(1).getCell(12).getStringCellValue()).isEqualTo("未申请");
         }
         var itemExport = send("GET", ORDERS + "/export?orderNo=QA-ADMIN-EDIT", token, null, null);
         assertThat(itemExport.statusCode()).isEqualTo(200);

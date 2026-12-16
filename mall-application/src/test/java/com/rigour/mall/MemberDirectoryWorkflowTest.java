@@ -129,8 +129,8 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
                     .containsExactly("MI-E", "MI-D", "MI-C", "MI-B", "MI-A");
             assertThat(items.at("/0/status").asString()).isEqualTo("PENDING");
             assertThat(items.at("/0/orderNos").isNull()).isTrue();
-            assertThat(items.at("/1/status").isNull()).isTrue();
-            assertThat(items.at("/2/status").isNull()).isTrue();
+            assertThat(items.at("/1/status").asString()).isEqualTo("NOT_APPLIED");
+            assertThat(items.at("/2/status").asString()).isEqualTo("NOT_APPLIED");
             assertThat(items.at("/3/status").asString()).isEqualTo("PENDING");
             assertThat(items.at("/3/invoiceType").asString()).isEqualTo("VAT_SPECIAL");
             assertThat(items.at("/3/orderNos").asString()).isEqualTo("MI-1");
@@ -145,7 +145,7 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
                 VALUES (98212,'MI-A','MI-RED','RED','MI-BLUE',-250,'ISSUED','2026-12-15 10:00:00')
                 """);
         for (String url : List.of(user, club)) {
-            assertThat(admin.read(url).at("/invoices/4/status").isNull()).isTrue();
+            assertThat(admin.read(url).at("/invoices/4/status").asString()).isEqualTo("NOT_APPLIED");
         }
     }
 

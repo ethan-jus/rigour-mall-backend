@@ -18,15 +18,18 @@ import com.rigour.mall.catalog.api.enums.SaleUnitMode;
  * @param quantity 规则配置的数量。
  * @param unitMode 规则使用的单位模式。
  * @param packQty 该规则单位换算的基础件数。
+ * @param categoryCode 商品品类编码
+ * @param parentCategoryCode 上级品类编码，无上级为空
+ * @param rootCategoryCode 三级品类所属的一级品类编码，无祖级为空
  * @param skuVersion SKU 主档版本。
  */
 public record CheckoutGiftItemRow(
         String ruleNo, String itemRole, long skuId, String skuCode, long productId, String productCode,
         String productName, String skuSpec, String baseUnit, int quantity, SaleUnitMode unitMode,
-        int packQty, long skuVersion) {
+        int packQty, long skuVersion, String categoryCode, String parentCategoryCode, String rootCategoryCode) {
     /** 返回下单所需的促销商品事实。 */
     public CheckoutPromotionItem item() {
         return new CheckoutPromotionItem(skuId, skuCode, productId, productCode, productName, skuSpec,
-                baseUnit, quantity, unitMode, packQty, skuVersion);
+                baseUnit, quantity, unitMode, packQty, skuVersion, categoryCode, parentCategoryCode, rootCategoryCode);
     }
 }
