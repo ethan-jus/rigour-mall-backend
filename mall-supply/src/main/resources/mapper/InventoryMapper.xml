@@ -5,15 +5,21 @@
         SELECT order_no, NULL AS shipment_no, 'PENDING' AS stage, task_no AS no, NULL AS sku_id,
                NULL AS qty, NULL AS tracking_no, created_at AS occurred_at
         FROM supply_fulfillment_task
-        WHERE warehouse_id = #{warehouse} AND status IN ('PENDING','PARTIAL_SHIPPED')
+        WHERE warehouse_id = #{warehouse} AND deleted = 0 AND status IN ('PENDING','PARTIAL_SHIPPED')
         UNION ALL
-        SELECT d.order_no, d.shipment_no, IF(d.status IN ('DELIVERED','ACCEPTED') OR t.signed_at IS NOT NULL,
-               'SIGNED', 'SHIPPED'), d.shipment_no, i.sku_id, i.shipped_qty, d.tracking_no,
+        <!-- 配送状态和承运商回传不提供客户逐行实签量。此处数量始终是实发件数。 -->
+        SELECT d.order_no, d.shipment_no,
+               CASE WHEN d.status = 'SHIPPED' AND t.signed_at IS NULL AND NOT EXISTS (
+                   SELECT 1 FROM supply_delivery_exception e
+                   WHERE e.order_no = d.order_no AND e.shipment_id = d.id AND e.order_item_id = i.order_item_id
+                     AND e.deleted = 0
+               ) THEN 'SHIPPED' ELSE 'UNVERIFIED' END,
+               d.shipment_no, i.sku_id, i.shipped_qty, d.tracking_no,
                COALESCE(t.signed_at, d.shipped_at)
         FROM supply_shipment d
-        JOIN supply_shipment_item i ON i.shipment_id = d.id
-        LEFT JOIN supply_shipment_tracking t ON t.shipment_id = d.id
-        WHERE d.warehouse_id = #{warehouse}
+        JOIN supply_shipment_item i ON i.shipment_id = d.id AND i.deleted = 0
+        LEFT JOIN supply_shipment_tracking t ON t.shipment_id = d.id AND t.deleted = 0
+        WHERE d.warehouse_id = #{warehouse} AND d.deleted = 0
         ORDER BY occurred_at DESC, no DESC, sku_id
     </select>
     <select id="source" resultType="com.rigour.mall.supply.api.Inventory$Source">
