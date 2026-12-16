@@ -165,6 +165,8 @@ class AdminOrderReadWorkflowTest {
         assertThat(detail.at("/logistics/legs/0/shipmentNo").asString()).isEqualTo("QA-SHIP-ONE");
         assertThat(detail.at("/logistics/signStatus").asString()).isEqualTo("SIGNED");
         assertThat(detail.at("/logistics/legs/0/status").asString()).isEqualTo("ACCEPTED");
+        assertThat(detail.at("/logistics/legs/0/acceptanceNo").asString()).isEqualTo("QA-ACK-ONE");
+        assertThat(detail.at("/logistics/signatureNo").asString()).isEqualTo("QA-ACK-ONE");
         assertThat(detail.at("/logistics/legs/0/statusName").asString()).isEqualTo("已签收");
         assertThat(detail.at("/payment/paymentStatus").asString()).isEqualTo("PAID");
         assertThat(new BigDecimal(detail.at("/amounts/receivedAmount").asString())).isEqualByComparingTo("400.50");
@@ -283,6 +285,13 @@ class AdminOrderReadWorkflowTest {
         assertThat(issued.get("appliedAt").asString()).isEqualTo("2026-12-15T04:20:00Z");
         assertThat(issued.get("issuedAt").asString()).isEqualTo("2026-12-15T05:00:00Z");
         assertThat(issued.get("invoiceType").asString()).isEqualTo("VAT_NORMAL");
+
+        // 已开票但未登记票面日期，仍优先于更新的待补申请，时间线不借用申请时间。
+        jdbc.update("UPDATE finance_invoice_document SET issued_at=NULL WHERE invoice_no='QA-INVOICENO-ONE'");
+        assertThat(invoiceForOrder(token, "ISSUED").get("issuedAt").isNull()).isTrue();
+        var service = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token)).at("/statusNodes/serviceSteps/0");
+        assertThat(service.get("title").asString()).isEqualTo("已开票");
+        assertThat(service.get("occurredAt").isNull()).isTrue();
 
         // 已经开具了红票，即便原蓝票状态还未回写，也只能展示剩余待补资料的申请。
         jdbc.update("""
@@ -407,8 +416,8 @@ class AdminOrderReadWorkflowTest {
                 VALUES (36313,36312,36301,36001,3)
                 """);
         jdbc.update("""
-                INSERT INTO trade_delivery_acceptance (id,order_no,shipment_no,accept_mode,accepted_at)
-                VALUES (36314,?,'QA-SHIP-ONE','BUYER_CONFIRM','2026-12-15 04:00:00')
+                INSERT INTO trade_delivery_acceptance (id,order_no,shipment_no,acceptance_no,accept_mode,accepted_at)
+                VALUES (36314,?,'QA-SHIP-ONE','QA-ACK-ONE','BUYER_CONFIRM','2026-12-15 04:00:00')
                 """, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO trade_order_status_log (id,order_no,from_status,to_status,operator_type,occurred_at,remark)

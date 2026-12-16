@@ -508,7 +508,8 @@ public class ManageOrderQueries {
             return new OrderLogisticsLeg("CUSTOMER_DELIVERY", shipment.warehouseName(), party.receiverName(),
                     shipment.status(), display.label("trade_order_shipment_status", shipment.status()), shipment.deliveryMode(),
                     shipment.carrierName(), shipment.trackingNo(),
-                    utc(shipment.shippedAt()), null, accepted == null ? null : utc(accepted.acceptedAt()), shipment.shipmentNo());
+                    utc(shipment.shippedAt()), null, accepted == null ? null : utc(accepted.acceptedAt()), shipment.shipmentNo(),
+                    accepted == null ? null : accepted.acceptanceNo());
         }).toList();
         var taskNumbers = tasks.stream().map(OrderWarehouseTask::taskNo).distinct().toList();
         var routeNames = locations.stream().collect(Collectors.groupingBy(DispatchWarehouse::warehouseName));
@@ -516,7 +517,8 @@ public class ManageOrderQueries {
                 .map(name -> routeWarehouse(name, routeNames.getOrDefault(name, List.of()))).collect(Collectors.joining("、"))
                 + (party.receiverName() == null ? "" : " → " + party.receiverName());
         return new OrderLogistics(route, null, whollySigned ? "SIGNED" : acceptances.isEmpty() ? "WAITING" : "PART_SIGNED",
-                whollySigned ? utc(acceptances.getLast().acceptedAt()) : null, null, legs,
+                whollySigned ? utc(acceptances.getLast().acceptedAt()) : null,
+                whollySigned && acceptances.size() == 1 ? acceptances.getFirst().acceptanceNo() : null, legs,
                 taskNumbers.size() == 1 ? taskNumbers.getFirst() : null, warehouseNames, null, null);
     }
 
@@ -599,10 +601,12 @@ public class ManageOrderQueries {
         steps.sort(Comparator.comparing(OrderTimelineNode::occurredAt, Comparator.nullsLast(Comparator.naturalOrder())));
         steps.add(currentStep);
         var services = new ArrayList<OrderTimelineNode>();
-        if (invoice.issuedAt() != null || invoice.appliedAt() != null) {
-            services.add(new OrderTimelineNode(invoice.issuedAt() == null ? display.event("INVOICE_REQUESTED")
-                    : display.label("finance_invoice_status", "ISSUED"), "DONE",
-                    invoice.issuedAt() == null ? invoice.appliedAt() : invoice.issuedAt(), null, null));
+        // 线下开票的票面日期可以留空，不能用申请时间代替，也不能据此倒推开票状态。
+        if (invoice.status() == InvoiceStatus.ISSUED) {
+            services.add(new OrderTimelineNode(display.label("finance_invoice_status", "ISSUED"),
+                    "DONE", invoice.issuedAt(), null, null));
+        } else if (invoice.status() == InvoiceStatus.PENDING) {
+            services.add(new OrderTimelineNode(display.event("INVOICE_REQUESTED"), "DONE", invoice.appliedAt(), null, null));
         }
         for (var request : requests) {
             services.add(new OrderTimelineNode("售后 " + request.afterSaleNo(),

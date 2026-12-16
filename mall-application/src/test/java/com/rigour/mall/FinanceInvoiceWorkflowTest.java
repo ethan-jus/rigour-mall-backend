@@ -11,6 +11,7 @@ import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.integration.cos.FinanceObjectStorage;
 import com.rigour.mall.usecase.finance.InvoiceCommands;
+import java.io.ByteArrayInputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -20,6 +21,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -82,15 +84,40 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertFace(history.get(0), SALES_NUMBER, date);
         assertBlankFace(history.get(1));
         send(token, path + "?version=4", "DELETE", null, 409);
-        assertThat(admin.download(BASE + "/export?status=ISSUED").statusCode()).isEqualTo(200);
+        verifyExportDictionaries(admin, no);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_invoice_document_order WHERE order_no='DD-INV-QA'",
                 Integer.class)).isOne();
-        jdbc.update("INSERT INTO supply_supplier(id,supplier_code,name,tax_rate,invoice_type) VALUES (3791,'SUP-INV','专业台球器材','13%','增值税普通发票')");
+        jdbc.update("INSERT INTO supply_supplier(id,supplier_code,name,tax_rate,invoice_type) VALUES (3791,'SUP-INV','专业台球器材','13%','LOCAL')");
         jdbc.update("INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount) VALUES (3792,'AP-INV','SUP-INV',180)");
+        upload(token, BASE + "/supplier/AP-INV", 1, null, null, 409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_supplier_invoice WHERE payable_no='AP-INV'",
+                Integer.class)).isZero();
+        jdbc.update("""
+                INSERT INTO sys_dict_item(id,dict_type_id,dict_code,item_code,item_label)
+                SELECT 379901,id,dict_code,'LOCAL','增值税普通发票' FROM sys_dict_type WHERE dict_code='invoice_type'
+                """);
         verifySupplierReplacements(admin, token, date, salesKey);
         verifySalesReplacements(admin, token, path, date, salesKey);
         verifySupplierInvoiceViews(admin, token, date);
         verifyRedExclusion(admin, no, salesKey);
+    }
+
+    /** 停用税率与票种编码相同，导出各列仍须读取各自字典中的历史名称。 */
+    private void verifyExportDictionaries(Browser admin, String requestNo) throws Exception {
+        jdbc.update("""
+                INSERT INTO sys_dict_item(id,dict_type_id,dict_code,item_code,item_label,enabled)
+                SELECT 379902,id,dict_code,'VAT_NORMAL','历史税率',0 FROM sys_dict_type WHERE dict_code='tax_rate'
+                """);
+        jdbc.update("UPDATE finance_invoice_request SET tax_rate='VAT_NORMAL' WHERE request_no=?", requestNo);
+        var response = admin.download(BASE + "/export?status=ISSUED&keyword=" + requestNo);
+        assertThat(response.statusCode()).isEqualTo(200);
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(response.body()))) {
+            var row = book.getSheetAt(0).getRow(1);
+            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("商户订单");
+            assertThat(row.getCell(9).getStringCellValue()).isEqualTo("增值税普通发票");
+            assertThat(row.getCell(10).getStringCellValue()).isEqualTo("历史税率");
+            assertThat(row.getCell(12).getStringCellValue()).isEqualTo("已开票");
+        }
     }
 
     /** 无蓝票的待补充申请保留，删除的红票不算冲销，生效红票同时排除列表与统计。 */
@@ -121,6 +148,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         String bill = "finance/payables/AP-INV";
         upload(token, uploadPath, 1, SALES_NUMBER, date, 409);
         upload(token, uploadPath, 1);
+        assertThat(admin.read(detail).get("invoiceType").asString()).isEqualTo("VAT_NORMAL");
         assertBlankFace(admin.read(detail));
         var account = admin.read(bill).get("account");
         assertThat(account.path("invoiceStatus").asString()).isEqualTo("ISSUED");

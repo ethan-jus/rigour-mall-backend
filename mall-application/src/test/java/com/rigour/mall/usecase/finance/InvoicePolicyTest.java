@@ -7,8 +7,10 @@ import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.InvoiceGroup;
 import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.usecase.dictionary.DictOption;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /** 开票权限分组、资料边界、精确金额及历史空税率回归。 */
@@ -34,6 +36,25 @@ class InvoicePolicyTest {
                 new InvoiceProfile("俱乐部", null, null, "VAT_SPECIAL", null),
                 new InvoiceProfile("个人", null, "无效邮箱", "VAT_NORMAL", null))) {
             assertThatThrownBy(() -> InvoicePolicy.validate(profile)).isInstanceOf(BizException.class);
+        }
+    }
+
+    @Test
+    void supplierCodeMustResolveToOneSupportedFinanceType() {
+        var supplier = List.of(new DictOption("LOCAL", "普票", 1, true, null),
+                new DictOption("增值税专用发票", "进项专票", 2, true, null));
+        var normal = new DictOption("VAT_NORMAL", "普票", 1, true, null);
+        var special = new DictOption("VAT_SPECIAL", "增值税专用发票", 2, true, null);
+        var groups = Map.of("invoice_type", supplier, "finance_invoice_type", List.of(normal, special));
+        assertThat(InvoicePolicy.supplierType("LOCAL", groups)).isEqualTo("VAT_NORMAL");
+        assertThat(InvoicePolicy.supplierType("增值税专用发票", groups)).isEqualTo("VAT_SPECIAL");
+        assertThat(InvoicePolicy.supplierType("VAT_SPECIAL", groups)).isEqualTo("VAT_SPECIAL");
+        assertThatThrownBy(() -> InvoicePolicy.supplierType("UNKNOWN", groups)).isInstanceOf(BizException.class);
+        var ambiguous = List.of(normal, new DictOption("VAT_SPECIAL", "普票", 2, true, null));
+        var unsupported = List.of(new DictOption("OTHER", "普票", 1, true, null));
+        for (var target : List.of(ambiguous, unsupported, List.of(special))) {
+            assertThatThrownBy(() -> InvoicePolicy.supplierType("LOCAL",
+                    Map.of("invoice_type", supplier, "finance_invoice_type", target))).isInstanceOf(BizException.class);
         }
     }
 

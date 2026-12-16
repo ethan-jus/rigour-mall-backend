@@ -52,7 +52,8 @@
         FROM (
             SELECT order_id, status, invoice_type, document_type, applied_at, issued_at, request_no, has_file,
                    ROW_NUMBER() OVER (
-                       PARTITION BY order_id ORDER BY issued_at DESC, applied_at DESC, document_id DESC, request_id DESC
+                       PARTITION BY order_id ORDER BY (status='ISSUED') DESC,
+                           issued_at DESC, applied_at DESC, document_id DESC, request_id DESC
                    ) AS fact_rank
             FROM facts WHERE status IS NOT NULL
         ) ranked WHERE fact_rank = 1

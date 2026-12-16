@@ -4,6 +4,7 @@ import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.InvoiceMutation;
 import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.usecase.dictionary.DictOption;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.usecase.finance.FinanceFiles;
 import com.rigour.mall.usecase.finance.InvoiceCommands;
@@ -22,6 +23,7 @@ import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.http.ContentDisposition;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -97,9 +99,10 @@ public class AdminInvoiceController {
                        @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
                        @RequestParam(required = false) String invoiceType, HttpServletResponse response) throws IOException {
         var query = queries.exportQuery(actor, status, keyword, businessType, invoiceType);
-        Map<String, String> labels = new HashMap<>();
+        Map<String, Map<String, String>> labels = new HashMap<>();
         dictionaries.options(List.of("finance_invoice_status", "finance_invoice_type", "finance_invoice_business_type",
-                "tax_rate"), true).values().forEach(items -> items.forEach(i -> labels.put(i.code(), i.label())));
+                "tax_rate"), true).forEach((group, items) -> labels.put(group,
+                        items.stream().collect(Collectors.toMap(DictOption::code, DictOption::label))));
         long count = 0;
         try (var sheet = new ExcelExport("序号", "发票申请单", "申请时间", "业务类型", "申请方", "关联单号", "发票抬头",
                 "纳税人识别号", "开票金额", "发票类型", "税率", "发票号码", "状态")) {
@@ -108,16 +111,21 @@ public class AdminInvoiceController {
                 var rows = queries.exportRows(actor, query, count);
                 for (var r : rows) {
                     sheet.row(Long.toString(++count), r.requestNo(), r.createdAt().atZone(ZoneId.of("Asia/Shanghai"))
-                            .toLocalDateTime().toString().replace('T', ' '), labels.get(r.businessType()), r.applicant(),
+                            .toLocalDateTime().toString().replace('T', ' '),
+                            label(labels, "finance_invoice_business_type", r.businessType()), r.applicant(),
                             r.payableNo() == null ? String.join("、", r.orderNos()) : r.payableNo(), r.title(), r.taxNo(),
-                            r.totalAmount().toPlainString(), labels.get(r.invoiceType()), labels.getOrDefault(r.taxRate(), r.taxRate()),
-                            r.invoiceNo(), labels.get(r.status().name()));
+                            r.totalAmount().toPlainString(), label(labels, "finance_invoice_type", r.invoiceType()),
+                            label(labels, "tax_rate", r.taxRate()), r.invoiceNo(), label(labels, "finance_invoice_status", r.status().name()));
                 }
                 if (rows.size() < 500) break;
             }
             sheet.write(response, "invoices.xlsx");
         }
         queries.exported(actor, query, count);
+    }
+
+    private static String label(Map<String, Map<String, String>> labels, String group, String code) {
+        return code == null ? null : labels.get(group).getOrDefault(code, code);
     }
 
     @PutMapping("/{requestNo}")

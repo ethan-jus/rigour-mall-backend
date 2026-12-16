@@ -197,11 +197,9 @@ public class InvoiceCommands {
         if (!"INV_SUPPLIER".equals(action) || bill == null) throw BizException.stateConflict("未找到已开票记录");
         var supplier = supply.suppliers(List.of(bill.supplierCode())).stream().findFirst()
                 .orElseThrow(() -> BizException.stateConflict("未找到关联供应商"));
-        String type = switch (supplier.invoiceType()) {
-            case "增值税普通发票", "VAT_NORMAL" -> "VAT_NORMAL";
-            case "增值税专用发票", "VAT_SPECIAL" -> "VAT_SPECIAL";
-            case null, default -> null;
-        };
+        String type = supplier.invoiceType() == null || supplier.invoiceType().isBlank() ? null
+                : InvoicePolicy.supplierType(supplier.invoiceType(),
+                        dictionaries.options(List.of("invoice_type", "finance_invoice_type")));
         var profile = new InvoiceProfile(supplier.name(), null, null, type, supplier.taxRate());
         invoices.supplier(no, input.version(), profile, source(input, ref, null), user);
         return "登记供应商发票";

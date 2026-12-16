@@ -18,6 +18,7 @@ import java.time.Instant;
  * @param arrivedAt 实际到仓时间，缺记录为空。
  * @param signedAt 签收确认时间，UTC。
  * @param shipmentNo 配送批次业务编号。
+ * @param acceptanceNo 本批有效签收回执编号，未签收或历史缺号时为空。
  */
 public record OrderLogisticsLeg(
         @Schema(description = "实际客户配送用 CUSTOMER_DELIVERY。") String legType,
@@ -32,4 +33,5 @@ public record OrderLogisticsLeg(
         @Schema(description = "发出时间，UTC。") Instant outboundAt,
         @Schema(description = "实际到仓时间，缺记录为空。") Instant arrivedAt,
         @Schema(description = "签收确认时间，UTC。") Instant signedAt,
-        @Schema(description = "配送批次业务编号。") String shipmentNo) {}
+        @Schema(description = "配送批次业务编号。") String shipmentNo,
+        @Schema(description = "本批有效签收回执编号，未签收或历史缺号时为空。") String acceptanceNo) {}

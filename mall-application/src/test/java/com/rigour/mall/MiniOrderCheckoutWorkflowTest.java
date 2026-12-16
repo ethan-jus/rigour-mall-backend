@@ -540,6 +540,7 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(result.get("requestNo").asString()).isNotBlank();
         var detail = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
         assertThat(detail.at("/invoice/status").asString()).isEqualTo("PENDING");
+        assertThat(detail.at("/logistics/signatureNo").isNull()).isTrue();
         assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("COMPLETED");
         assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("PAID");
         var mine = body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null));
