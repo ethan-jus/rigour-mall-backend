@@ -15,18 +15,25 @@ final class OrderContractFiles {
         this.storage = storage;
     }
 
+    String sealUrl(String key) {
+        return signedUrl(key);
+    }
+
+    private String signedUrl(String key) {
+        if (key == null || key.isBlank()) return null;
+        try {
+            return storage.signPrivateGet(key);
+        } catch (BizException failure) {
+            if (failure.errorCode() == ErrorCode.OBJECT_STORAGE_UNAVAILABLE
+                    || failure.errorCode() == ErrorCode.INVALID_PARAMETER) return null;
+            throw failure;
+        }
+    }
+
     OrderFileReference signedContract(String status, String key) {
         if (!"SIGNED".equals(status) || key == null || key.isBlank()) {
             return null;
         }
-        try {
-            return new OrderFileReference(key, storage.signPrivateGet(key));
-        } catch (BizException failure) {
-            if (failure.errorCode() == ErrorCode.OBJECT_STORAGE_UNAVAILABLE
-                    || failure.errorCode() == ErrorCode.INVALID_PARAMETER) {
-                return new OrderFileReference(key, null);
-            }
-            throw failure;
-        }
+        return new OrderFileReference(key, signedUrl(key));
     }
 }

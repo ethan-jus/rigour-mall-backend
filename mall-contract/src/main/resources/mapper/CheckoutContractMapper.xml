@@ -30,7 +30,7 @@
         SELECT a.order_no, a.contract_no, a.template_code, a.template_version_no AS version_no,
                v.title, v.content_html AS content, a.status, a.credit_days, a.due_date,
                a.contract_amount AS amount, a.signed_at,
-               IF(a.status = 'SIGNED', a.signed_pdf->>'$.file_key', NULL) AS signed_pdf_key
+               IF(a.status = 'SIGNED', a.signed_pdf->>'$.file_key', NULL) AS signed_pdf_key, NULL AS seal_file_key
         FROM contract_order_agreement a
         JOIN contract_template_version v ON v.template_code = a.template_code
           AND v.version_no = a.template_version_no AND v.status IN ('ACTIVE','RETIRED') AND v.deleted = 0

@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.api.ledger;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -41,7 +42,10 @@ public interface FinanceLedgers {
     /** 按主键倒序读取一批应付，首次查询 before 为空。 */
     List<LedgerBalance> payables(Long before, int limit);
 
-    /** 批量读取本次授权订单未核销、无退款、具备流水号的成功支付。 */
+    /** 补偿任务按到账时间和主键顺序查待核销的微信流水，锁单后仍需核验。 */
+    List<CashPaymentCandidate> pendingCash(LocalDateTime since, CashPaymentCandidate after, int limit);
+
+    /** 批量读取本次授权订单无退款、有流水号的成功支付。已入账的仅返回归属本单的有效核销。 */
     List<LedgerTransaction> transactions(List<String> orderNos, boolean lock);
 
     /** 按业务编号查看收款及凭证。 */

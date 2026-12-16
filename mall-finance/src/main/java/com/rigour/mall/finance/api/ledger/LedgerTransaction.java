@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
  * @param amount 已到账的人民币金额。
  * @param pricingVersion 原支付绑定的订单报价版本。
  * @param paidAt 支付渠道到账时间，UTC。
+ * @param checkedAt 本次读取的数据库 UTC 时间，只用于核验，不落库。
  */
 public record LedgerTransaction(
         String orderNo,
@@ -19,4 +20,5 @@ public record LedgerTransaction(
         String channel,
         BigDecimal amount,
         Integer pricingVersion,
-        LocalDateTime paidAt) {}
+        LocalDateTime paidAt,
+        LocalDateTime checkedAt) {}

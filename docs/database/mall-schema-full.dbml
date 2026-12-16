@@ -1,10 +1,11 @@
-// 瑞盖体育商城 · 全系统架构总控版 ER 模型 (DBML · 122 张生产级表)
+// 瑞盖体育商城 · 全系统架构总控版 ER 模型 (DBML · 123 张图示表)
 // 渲染方式：复制全文粘贴至 https://dbdiagram.io/d 查看高清彩色分组图并导出 PNG/PDF
-// 图内 51 张业务编号迁移表已按 V202612152000 同步，购物车索引和报价注释同步至 V202612152060。其余表保留 122 表基线，完整物理结构以 Flyway 迁移结果为准。
+// 图内 51 张业务编号迁移表已按 V202612152000 同步，购物车索引和报价注释同步至 V202612152060。
+// 支付档位、内部风控策略、合同模板与签约到期日、支付补偿索引同步至 V202612161513。其他表保留原图基线，完整物理结构以 Flyway 迁移结果为准。
 
 Project rigour_mall_full {
   database_type: 'MySQL'
-  Note: '瑞盖体育商城全系统 12 模块 + 公共底座 122 张表（全库 BIGINT UNSIGNED、DATETIME(6) UTC、无跨模块物理外键）'
+  Note: '瑞盖体育商城全系统 12 模块 + 公共底座 123 张表（全库 BIGINT UNSIGNED、DATETIME(6) UTC、无跨模块物理外键）'
 }
 
 Table sys_dict_type [headercolor: #334155, note: '系统数据字典类型（策略 B）'] {
@@ -1661,35 +1662,46 @@ Table aftersale_evidence [headercolor: #db2777, note: '售后照片凭证（策�
 }
 
 Table credit_payment_term_option [headercolor: #4f46e5, note: '账期档位配置（策略 A）'] {
-  id bigint [pk, note: '主键ID']
-  term_code varchar(32) [not null, unique, note: '档位编码(如NET30/NET60)']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  term_code varchar(32) [not null, note: '支付档位唯一编号，CASH即时、COD货到付款、其余为信用账期']
   term_name varchar(64) [not null, note: '档位名称']
-  credit_days int [not null, note: '账期自然天数']
-  enabled tinyint [not null, note: '启用标记']
-  version bigint [not null, note: '乐观锁版本号']
-  created_by bigint [note: '创建人员工ID']
-  updated_by bigint [note: '最后修改人员工ID']
-  created_at datetime [not null, note: '创建时间(UTC)']
-  updated_at datetime [not null, note: '更新时间(UTC)']
+  credit_days int [not null, note: '下单日起算的自然日数，现金0天，货到付款及信用账期1至30天']
+  enabled tinyint(1) [not null, default: 1, note: '启用标记']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
+  contract_template_code varchar(64) [note: '合同模板业务编码，逻辑关联 contract_template_profile.template_code，非现金档位下单须有已生效版本']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   indexes {
+    (term_code) [unique, name: 'uk_credit_payment_term_option_term_code']
     (enabled) [name: 'idx_credit_term_enabled']
   }
 }
 
 Table credit_risk_policy [headercolor: #4f46e5, note: '账期风控与预警策略版本（策略 A）'] {
-  id bigint [pk, note: '主键ID']
-  policy_version varchar(32) [not null, unique, note: '策略版本号']
-  warn_before_days int [not null, note: '到期前提前预警天数']
-  overdue_freeze_days int [not null, note: '逾期超N天自动冻结账期资格']
-  default_club_limit decimal(18,2) [not null, note: '默认俱乐部授信额度']
-  status varchar(32) [not null, note: '状态(DRAFT/ACTIVE/RETIRED)']
-  effective_at datetime [not null, note: '生效时间(UTC)']
-  version bigint [not null, note: '乐观锁版本号']
-  created_by bigint [note: '创建人员工ID']
-  updated_by bigint [note: '最后修改人员工ID']
-  created_at datetime [not null, note: '创建时间(UTC)']
-  updated_at datetime [not null, note: '更新时间(UTC)']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  policy_version varchar(32) [not null, note: '策略版本号']
+  warn_before_days int [not null, default: 3, note: '到期前提前预警天数']
+  overdue_freeze_days int [not null, default: 7, note: '逾期超N天自动冻结账期资格']
+  default_club_limit decimal(18,2) [not null, default: 50000.00, note: '默认俱乐部授信额度']
+  status varchar(32) [not null, default: 'ACTIVE', note: '状态(DRAFT/ACTIVE/RETIRED)']
+  effective_at datetime(6) [not null, note: '生效时间(UTC)']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
+  cash_discount decimal(4,2) [note: '运营维护的现金支付参考折数，实际成交须匹配有效周期规则']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
+  default_term_code varchar(32) [note: '默认启用项，关联credit_payment_term_option.term_code']
+  risk_basis varchar(12) [note: '内部风险口径 OVERDUE逾期天数 AGING下单日起算账龄']
+  basis_confirmed tinyint(1) [not null, default: 0, note: '内部风控口径已确认标志']
+  stage_one_days "smallint unsigned" [note: '进入第一阶段跟进的天数（含）']
+  stage_two_days "smallint unsigned" [note: '进入第二阶段管控的天数（含）']
   indexes {
+    (policy_version) [unique, name: 'uk_credit_risk_policy_policy_version']
     (status, effective_at) [name: 'idx_credit_policy_status']
   }
 }
@@ -1778,20 +1790,36 @@ Table credit_repayment_reminder [headercolor: #4f46e5, note: '账期到期预警
   }
 }
 
+Table contract_template_profile [headercolor: #6366f1, note: '订单合同模板主档（策略 A）'] {
+  id "bigint unsigned" [pk, not null, note: '合同模板主档主键']
+  template_code varchar(64) [not null, note: '合同模板唯一编码，版本与支付档位以此关联']
+  title varchar(160) [not null, note: '合同模板标题']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本，保存草稿与生效均递增']
+  created_by "bigint unsigned" [not null, note: '创建人员工ID，0为系统初始化']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间（UTC）']
+  updated_by "bigint unsigned" [note: '更新人员工ID']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间（UTC）']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标识，0有效、1已删除']
+  indexes {
+    (template_code) [unique, name: 'uk_contract_template_profile_code']
+  }
+}
+
 Table contract_template_version [headercolor: #6366f1, note: '电子合同模板与电子章版本（策略 A）'] {
-  id bigint [pk, note: '主键ID']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
   template_code varchar(64) [not null, note: '模板编码']
   version_no int [not null, note: '版本号(1起递增)']
   title varchar(160) [not null, note: '合同标题']
-  content_html text [not null, note: '合同正文模板']
-  seal_image_key varchar(512) [note: '企业电子章PNG对象存储Key']
-  status varchar(32) [not null, note: '状态(DRAFT/ACTIVE/RETIRED)']
-  activated_at datetime [note: '生效时间(UTC)']
-  version bigint [not null, note: '乐观锁版本号']
-  created_by bigint [note: '创建人员工ID']
-  updated_by bigint [note: '最后修改人员工ID']
-  created_at datetime [not null, note: '创建时间(UTC)']
-  updated_at datetime [not null, note: '更新时间(UTC)']
+  content_html mediumtext [not null, note: '合同正文模板']
+  seal_image json [note: '合同模板电子章图片引用，file_key 为私桶对象键，url 固定为空串，读取时按权限签发']
+  status varchar(32) [not null, default: 'DRAFT', note: '状态(DRAFT/ACTIVE/RETIRED)']
+  activated_at datetime(6) [note: '生效时间(UTC)']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   indexes {
     (template_code, version_no) [unique, name: 'uk_contract_tpl_ver']
   }
@@ -1811,7 +1839,7 @@ Table contract_order_agreement [headercolor: #6366f1, note: '订单冻结电子�
   signed_pdf json [note: '已签署合同 PDF 引用，file_key 为私桶对象键，url 固定为空串，读取时按权限签发']
   contract_amount decimal(18,2) [not null, note: '合同冻结金额']
   credit_days int [not null, note: '合同账期天数']
-  due_date date [note: '末批签收起算整单到期日']
+  due_date date [note: '下单日起算的约定到期日']
   status varchar(32) [not null, default: 'PENDING_SIGN', note: '状态(PENDING_SIGN/SIGNED/VOID)']
   signed_at datetime(6) [note: '签署生效时间(UTC)']
   version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
@@ -1853,6 +1881,7 @@ Table finance_payment_txn [headercolor: #be123c, note: '在线支付渠道流水
     (channel, channel_txn_no) [unique, name: 'uk_pay_channel_txn']
     (order_no, price_version_no) [name: 'idx_finance_payment_txn_order_no']
     (biz_type, order_no, status) [name: 'idx_pay_order']
+    (biz_type, channel, status, deleted, paid_at, id) [name: 'idx_payment_recovery']
   }
 }
 
@@ -2561,6 +2590,7 @@ TableGroup mall_credit [color: #4f46e5] {
 }
 
 TableGroup mall_contract [color: #6366f1] {
+  contract_template_profile
   contract_template_version
   contract_order_agreement
 }
@@ -2710,6 +2740,9 @@ Ref: aftersale_request_item.aftersale_no > aftersale_request.aftersale_no
 Ref: aftersale_event.aftersale_no > aftersale_request.aftersale_no
 Ref: aftersale_event_item.event_id > aftersale_event.id
 Ref: aftersale_evidence.aftersale_no > aftersale_request.aftersale_no
+Ref: credit_risk_policy.default_term_code > credit_payment_term_option.term_code
+Ref: credit_payment_term_option.contract_template_code > contract_template_profile.template_code
+Ref: contract_template_version.template_code > contract_template_profile.template_code
 Ref: credit_account.club_code - customer_club.club_code
 Ref: credit_reservation.account_id > credit_account.id
 Ref: credit_reservation.order_no - trade_order.order_no

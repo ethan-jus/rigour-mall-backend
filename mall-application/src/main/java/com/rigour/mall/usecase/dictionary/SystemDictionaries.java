@@ -28,7 +28,7 @@ public class SystemDictionaries {
             "trade_order_after_sale_status", "trade_order_after_sale_type", "trade_order_after_sale_stage",
             "trade_order_after_sale_result", "trade_order_discount_source", "trade_cash_rule_status",
             "trade_cash_region_mode", "trade_order_price_action", "trade_credit_rule_type",
-            "trade_credit_reminder", "trade_contract_template_status", "trade_credit_due_status");
+            "trade_credit_risk_basis", "trade_contract_template_status", "trade_credit_due_status");
     /** 时间线事件仅供详情、历史日志使用，与页面的四种履约状态分开。 */
     private static final String ORDER_EVENT = "trade_order_event";
     /** 财务发票和订单开票摘要共享；与供应商的进项票类型独立。 */
@@ -58,7 +58,7 @@ public class SystemDictionaries {
         if ("finance_receivable_status".equals(code)) return access.get("receivables") == Scope.ALL;
         if ("finance_payable_status".equals(code)) return access.get("payables") == Scope.ALL;
         if ("trade_order_pay_mode".equals(code) && access.get("receivables") == Scope.ALL) return true;
-        if (ORDER_EVENT.equals(code) || ORDER_CODES.contains(code)) return access.get("orders") == Scope.ALL;
+        if (ORDER_EVENT.equals(code) || "trade_credit_reminder".equals(code) || ORDER_CODES.contains(code)) return access.get("orders") == Scope.ALL;
         if (LISTING_CODES.contains(code)) return access.get("onSale") == Scope.ALL;
         if (INVOICE_CODES.contains(code)) {
             return access.get("payables") == Scope.ALL || access.get("invoicePending") == Scope.ALL || access.get("invoiceDone") == Scope.ALL

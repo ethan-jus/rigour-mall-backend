@@ -5,6 +5,7 @@ import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerVoucherFile;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.finance.FinanceFiles;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -27,12 +28,15 @@ public class LedgerEvidence {
     private static final Logger LOG = LoggerFactory.getLogger(LedgerEvidence.class);
     private final FinanceFiles storage;
     private final FinanceLedgers ledgers;
+    private final TradeOrderReads orders;
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
 
-    LedgerEvidence(FinanceFiles storage, FinanceLedgers ledgers, StringRedisTemplate redis, ObjectMapper json) {
+    LedgerEvidence(FinanceFiles storage, FinanceLedgers ledgers, TradeOrderReads orders,
+                   StringRedisTemplate redis, ObjectMapper json) {
         this.storage = storage;
         this.ledgers = ledgers;
+        this.orders = orders;
         this.redis = redis;
         this.json = json;
     }
@@ -51,6 +55,10 @@ public class LedgerEvidence {
         }
         if (!LedgerPolicy.open(row) && !supplement) {
             throw BizException.stateConflict("账款状态不支持上传凭证");
+        }
+        if (!supplier && (row.orderNo() == null || !LedgerPolicy.collectible(row, orders.find(row.orderNo()),
+                ledgers.transactions(List.of(row.orderNo()), false)))) {
+            throw BizException.stateConflict("只有已放行且待全额确认的账期订单可以上传收款凭证");
         }
         String name = image.getOriginalFilename();
         if (name == null || name.isBlank() || name.length() > 200 || name.contains("/") || name.contains("\\")

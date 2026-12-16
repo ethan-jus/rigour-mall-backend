@@ -1,24 +1,29 @@
 package com.rigour.mall.web.admin.contract;
 
 import com.rigour.mall.config.OrderRequestLogFilter;
-import com.rigour.mall.usecase.trade.view.OrderContractDetail;
 import com.rigour.mall.contract.api.TemplateEdition;
-import com.rigour.mall.contract.api.TemplateManagement;
 import com.rigour.mall.contract.api.TemplateProfile;
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.usecase.trade.ContractSealUploads;
+import com.rigour.mall.usecase.trade.ContractTemplateSettings;
 import com.rigour.mall.usecase.trade.ManageOrderSettings;
+import com.rigour.mall.usecase.trade.view.OrderContractDetail;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,7 +31,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
+import org.springframework.web.util.WebUtils;
 
 /** 合同模板配置和订单已关联合同读取。正文和印章不写入日志。 */
 @RestController
@@ -38,10 +48,13 @@ public class AdminOrderContractController {
     private static final String TEMPLATE = "/contract/templates/{templateCode}";
     private static final String CODE = "[A-Za-z0-9_-]{1,64}";
     private static final String PERMISSION = "orders.contractTemplates";
-    private final TemplateManagement templates;
+    private final ContractTemplateSettings templates;
+    private final ContractSealUploads seals;
     private final ManageOrderSettings settings;
 
-    AdminOrderContractController(TemplateManagement templates, ManageOrderSettings settings) {
+    AdminOrderContractController(ContractTemplateSettings templates, ManageOrderSettings settings,
+                                 ContractSealUploads seals) {
+        this.seals = seals;
         this.templates = templates;
         this.settings = settings;
     }
@@ -83,7 +96,25 @@ public class AdminOrderContractController {
         long actorId = ManageOrderSettings.require(actor, PERMISSION);
         LOG.info("确认合同入参 traceId={} 操作人={} 模板={} 版本={} 正文长度={}", MDC.get("orderTraceId"),
                 actorId, templateCode, body.version(), body.content().length());
-        return summary(request, templates.confirm(templateCode, body.version(), body.content(), actorId));
+        return summary(request, templates.confirm(templateCode, body.version(), body.content(), null,
+                Boolean.TRUE.equals(body.removeSeal()), actorId));
+    }
+
+    @PostMapping(value = TEMPLATE + "/versions/with-seal", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(operationId = "orderAdminConfirmSealedTemplate", summary = "上传一张私有 PNG 电子章并确认合同待生效版本")
+    TemplateProfile confirmWithSeal(@RequestAttribute Actor actor, HttpServletRequest request,
+                                    @PathVariable @Pattern(regexp = CODE) String templateCode,
+                                    @RequestParam("version") @Positive int version,
+                                    @RequestParam("content") @NotBlank @Size(max = 50000) String content,
+                                    @RequestPart("file") MultipartFile file) {
+        long actorId = ManageOrderSettings.require(actor, PERMISSION);
+        var multipart = WebUtils.getNativeRequest(request, MultipartHttpServletRequest.class);
+        if (multipart == null || multipart.getMultiFileMap().size() != 1 || multipart.getFiles("file").size() != 1) {
+            throw BizException.badRequest("只能上传一张 PNG 电子章");
+        }
+        LOG.info("确认合同电子章入参 traceId={} 操作人={} 模板={} 版本={} 正文长度={} 文件字节={}",
+                MDC.get("orderTraceId"), actorId, templateCode, version, content.length(), file.getSize());
+        return summary(request, seals.confirm(templateCode, version, content, file, actorId));
     }
 
     @PostMapping(TEMPLATE + "/versions/{versionId}/publication")

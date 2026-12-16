@@ -1,110 +1,140 @@
 package com.rigour.mall.credit.internal;
 
-import com.rigour.mall.credit.api.AccountRule;
-import com.rigour.mall.credit.api.AccountRuleSettings;
 import com.rigour.mall.credit.api.AccountSettings;
-import com.rigour.mall.credit.api.WarningTier;
-import com.rigour.mall.credit.internal.model.AccountTierRow;
+import com.rigour.mall.credit.api.AccountSettings.Mode;
+import com.rigour.mall.credit.api.PaymentTerms;
+import com.rigour.mall.credit.internal.model.AccountPolicyRow;
 import com.rigour.mall.foundation.BizException;
-import java.math.BigDecimal;
+import com.rigour.mall.foundation.IdGenerator;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/** 账期和预警作为一个配置单元修改，不追溯修改已签合同、历史授信及订单的到期日。 */
+/** 支付配置按主策略版本串行保存。单据持有自己的档位编号、天数及合同版本。 */
 @Service
-class DatabaseAccountRuleSettings implements AccountRuleSettings {
-    /** 按品类分组的规则入口，与查询映射和公共字典保持一致。扩展时保留已签订单原编码。 */
-    private static final List<String> CATEGORY_RULES = List.of("A", "B");
-    /** 每个品类的预警档位数。 */
-    private static final int TIER_COUNT = 3;
+class DatabaseAccountRuleSettings implements PaymentTerms {
     private final AccountRuleMapper mapper;
+    private final IdGenerator ids;
 
-    DatabaseAccountRuleSettings(AccountRuleMapper mapper) {
+    DatabaseAccountRuleSettings(AccountRuleMapper mapper, IdGenerator ids) {
         this.mapper = mapper;
+        this.ids = ids;
+    }
+
+    private AccountPolicyRow policy(boolean lock) {
+        var p = mapper.policy(lock);
+        if (p == null) throw BizException.stateConflict("缺少当前订单支付策略");
+        return p;
+    }
+
+    @Override
+    public Set<String> readOnlyTemplateCodes() {
+        // 与退出档位互斥，避免模板已退役后旧窗口仍可发布。
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && !TransactionSynchronizationManager.isCurrentTransactionReadOnly()) policy(true);
+        var codes = new HashSet<>(mapper.retired());
+        codes.addAll(List.of("CT-01", "CT-02", "CT-03"));
+        return Set.copyOf(codes);
+    }
+
+    @Override
+    public boolean cashEnabled(boolean lock) {
+        return mapper.cashEnabled(lock);
+    }
+
+    @Override
+    public String defaultCode() {
+        return policy(false).defaultTermCode();
     }
 
     @Override
     @Transactional(readOnly = true)
     public AccountSettings read() {
-        var policy = mapper.policy();
-        var rows = mapper.tiers();
-        if (policy == null || rows.size() != CATEGORY_RULES.size() * TIER_COUNT) {
-            throw BizException.stateConflict("账期预警主档或档位不完整");
-        }
-        var rules = new ArrayList<AccountRule>();
-        for (String code : CATEGORY_RULES) {
-            var tiers = rows.stream().filter(row -> code.equals(row.code())).toList();
-            if (tiers.size() != TIER_COUNT) {
-                throw BizException.stateConflict("每条规则须有三档预警");
-            }
-            var result = new ArrayList<WarningTier>();
-            for (int i = 0; i < TIER_COUNT; i++) {
-                var tier = tiers.get(i);
-                int min = i == TIER_COUNT - 1 ? 0 : tiers.get(i + 1).upperDays();
-                result.add(new WarningTier(tier.tierName(), min, tier.upperDays(), tier.color()));
-            }
-            rules.add(new AccountRule(code, tiers.getFirst().termCode(), tiers.getFirst().days(), result));
-        }
-        return new AccountSettings(policy.version(), policy.cashDiscount(), policy.accountLimit(), policy.remindDays(), rules);
+        var p = policy(false);
+        return new AccountSettings(p.version(), p.cashDiscount(), p.accountLimit(), p.remindDays(),
+                p.defaultTermCode(), mapper.modes(),
+                new AccountSettings.Risk(p.riskBasis(), p.basisConfirmed(), p.stageOneDays(), p.stageTwoDays()));
     }
 
     @Override
     @Transactional
-    public AccountSettings save(AccountSettings settings, long actorId) {
-        var rows = validate(settings);
-        // 整组先争用同一版本，校验影响行数以阻止部分规则落库。
-        if (mapper.changePolicy(settings, actorId) != 1) {
-            throw BizException.versionConflict("账期配置已更新，请刷新后重试");
+    public void saveRisk(RiskChange r, long actor) {
+        if (r == null || r.version() == null || r.basisConfirmed() == null
+                || !("OVERDUE".equals(r.basis()) || "AGING".equals(r.basis()))
+                || r.stageOneDays() == null || r.stageTwoDays() == null || r.stageOneDays() < 1
+                || r.stageOneDays() >= r.stageTwoDays() || r.stageTwoDays() >= 90) {
+            throw BizException.badRequest("请选择风控口径，并满足 1 ≤ 第一阶段 < 第二阶段 < 90 天");
         }
-        if (mapper.changeTerms(settings, actorId) != CATEGORY_RULES.size()
-                || mapper.changeTiers(rows, actorId) != rows.size()) {
-            throw BizException.stateConflict("账期规则缺失，本次保存已回滚");
-        }
-        return read();
+        verify(mapper.risk(r, actor), 1);
     }
 
-    private static List<AccountTierRow> validate(AccountSettings value) {
-        if (value == null || value.version() == null || value.version() < 1
-                || value.cashDiscount() == null || value.cashDiscount().signum() <= 0
-                || value.cashDiscount().compareTo(BigDecimal.TEN) > 0 || value.cashDiscount().stripTrailingZeros().scale() > 1
-                || value.accountLimit() == null || value.accountLimit().signum() <= 0
-                || value.accountLimit().compareTo(BigDecimal.TEN.pow(16)) >= 0 || value.accountLimit().stripTrailingZeros().scale() > 2
-                || value.remindDays() == null || !Set.of(0, 3, 7).contains(value.remindDays())
-                || value.rules() == null || value.rules().size() != CATEGORY_RULES.size()) {
-            throw BizException.badRequest("请检查版本、现金折数、额度、提醒天数及两条账期规则");
+    @Override
+    @Transactional
+    public List<Mode> save(Change change, long actor) {
+        if (change == null || change.version() == null || change.modes() == null
+                || change.modes().size() < 2 || change.modes().size() > 32) {
+            throw BizException.badRequest("须提交现金、货到付款和最多30个信用账期");
         }
-        var codes = new HashSet<String>();
-        var rows = new ArrayList<AccountTierRow>();
-        for (var rule : value.rules()) {
-            if (rule == null || rule.code() == null || !CATEGORY_RULES.contains(rule.code()) || !codes.add(rule.code())
-                    || rule.days() == null || rule.days() < 3 || rule.days() > 365
-                    || rule.tiers() == null || rule.tiers().size() != TIER_COUNT) {
-                throw BizException.badRequest("A、B 各需三档完整预警，账期须为 3 至 365 个自然日");
+        if (policy(true).version() != change.version()) throw conflict();
+        var remaining = new LinkedHashMap<String, Mode>();
+        for (var m : mapper.modes()) remaining.put(m.termCode(), m);
+        var days = new HashSet<Integer>();
+        var newRows = new ArrayList<AccountRuleMapper.NewTerm>();
+        var updates = new ArrayList<Mode>();
+        String preferred = null;
+        for (Draft draft : change.modes()) {
+            if (draft == null || draft.days() == null || draft.name() == null || draft.name().isBlank()
+                    || draft.name().strip().length() > 30 || draft.enabled() == null || draft.preferred() == null) {
+                throw BizException.badRequest("模式名称须为1至30字，天数、启用及默认标志必填");
             }
-            var colors = new HashSet<String>();
-            int bound = rule.days();
-            for (int i = 0; i < TIER_COUNT; i++) {
-                var tier = rule.tiers().get(i);
-                if (tier == null || tier.name() == null || tier.name().isBlank() || tier.name().length() > 40) {
-                    throw BizException.badRequest("预警档位名称必填，最多 40 个字符");
-                }
-                if (tier.max() == null || tier.max() != bound || tier.min() == null
-                        || tier.min() < 0 || tier.min() >= bound || tier.color() == null
-                        || !tier.color().matches("#[0-9a-fA-F]{6}") || !colors.add(tier.color().toUpperCase(Locale.ROOT))) {
-                    throw BizException.badRequest("预警需连续覆盖账期，三档颜色必须有效且不同");
-                }
-                rows.add(new AccountTierRow(rule.code(), null, rule.days(), i + 1, tier.name().strip(), bound, tier.color()));
-                bound = tier.min();
+            String code = draft.termCode();
+            String name = draft.name().strip();
+            int count = draft.days();
+            if ("CASH".equals(code) ? count != 0 : count < 1 || count > 30) {
+                throw BizException.badRequest("现金固定0天，货到付款及信用账期均为1至30天");
             }
-            if (bound != 0) {
-                throw BizException.badRequest("末档下界必须为零");
+            if (!"COD".equals(code) && !days.add(count)) throw BizException.badRequest("信用账期天数不能重复");
+            if (code == null) {
+                long id = ids.nextId();
+                code = "TERM" + id;
+                newRows.add(new AccountRuleMapper.NewTerm(id,
+                        new Mode(code, name, count, draft.enabled(), "CT-TERM-" + id)));
+            } else {
+                Mode stored = remaining.remove(code);
+                if (stored == null || !stored.name().equals(name)
+                        || (!"COD".equals(code) && stored.days() != count)) {
+                    throw BizException.badRequest("未知、重复或已退役档位，已保存的信用账期请删除后重新新增");
+                }
+                if (stored.enabled() != draft.enabled() || count != stored.days()) {
+                    updates.add(new Mode(code, name, count, draft.enabled(), stored.templateCode()));
+                }
+            }
+            if (draft.preferred()) {
+                if (preferred != null || !draft.enabled()) throw BizException.badRequest("只能选择一个已启用的默认支付方式");
+                preferred = code;
             }
         }
-        return rows;
+        if (preferred == null) throw BizException.badRequest("请选择启用中的默认支付方式");
+        if (remaining.containsKey("CASH") || remaining.containsKey("COD")) {
+            throw BizException.badRequest("现金和货到付款为基础支付方式，只能启停");
+        }
+        verify(mapper.choose(change.version(), preferred, actor), 1);
+        if (!remaining.isEmpty()) verify(mapper.retire(List.copyOf(remaining.keySet()), actor), remaining.size());
+        if (!updates.isEmpty()) verify(mapper.change(updates, actor), updates.size());
+        if (!newRows.isEmpty()) verify(mapper.create(newRows, actor), newRows.size());
+        return newRows.stream().map(AccountRuleMapper.NewTerm::value).toList();
+    }
+
+    private static void verify(int actual, int expected) {
+        if (actual != expected) throw conflict();
+    }
+
+    private static BizException conflict() {
+        return BizException.stateConflict("支付与风控设置已更新，请重新打开后再操作");
     }
 }

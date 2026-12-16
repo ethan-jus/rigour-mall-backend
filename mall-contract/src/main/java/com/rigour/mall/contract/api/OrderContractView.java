@@ -18,6 +18,7 @@ import java.time.LocalDate;
  * @param dueDate 北京时间口径的到期日期。
  * @param amount 签约金额，人民币元。
  * @param signedPdfKey 私桶已签合同的对象键，仅供授权后的应用服务签名。
+ * @param sealFileKey 订单冻结版本的印章对象键。
  * @param signedAt 签署时间，未签署时为空。
  */
 public record OrderContractView(
@@ -32,4 +33,5 @@ public record OrderContractView(
         LocalDate dueDate,
         BigDecimal amount,
         Instant signedAt,
-        String signedPdfKey) {}
+        String signedPdfKey,
+        String sealFileKey) {}

@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.internal.ledger;
 
+import com.rigour.mall.finance.api.ledger.CashPaymentCandidate;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerGroup;
 import com.rigour.mall.finance.api.ledger.OpenReceivable;
@@ -7,6 +8,7 @@ import com.rigour.mall.finance.api.ledger.LedgerHistoryLine;
 import com.rigour.mall.finance.api.ledger.LedgerPosting;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -30,6 +32,9 @@ interface LedgerMapper {
 
     boolean confirmed(@Param("number") String number);
 
+    List<CashPaymentCandidate> pendingCash(@Param("since") LocalDateTime since,
+                                            @Param("after") CashPaymentCandidate after, @Param("limit") int limit);
+
     List<LedgerTransaction> transactions(@Param("orders") List<String> orders, @Param("lock") boolean lock);
 
     List<LedgerHistoryLine> receipts(@Param("number") String number);
@@ -40,7 +45,7 @@ interface LedgerMapper {
 
     List<LedgerPart> lockParts(@Param("numbers") List<String> numbers);
 
-    int settleParts(@Param("numbers") List<String> numbers, @Param("actor") long actor);
+    int settleParts(@Param("numbers") List<String> numbers, @Param("actor") Long actor);
 
     boolean existingTransaction(@Param("serials") List<String> serials);
 

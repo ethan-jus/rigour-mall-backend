@@ -1,0 +1,76 @@
+package com.rigour.mall.credit.internal;
+
+import com.rigour.mall.credit.api.CreditRepayments;
+import com.rigour.mall.credit.internal.CreditRepaymentMapper.Movement;
+import com.rigour.mall.credit.internal.CreditRepaymentMapper.Reservation;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.IdGenerator;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.TreeMap;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 按原订单占用释放，保留冻结额、账户状态以及其他订单占用。 */
+@Service
+class DatabaseCreditRepayments implements CreditRepayments {
+    private final CreditRepaymentMapper mapper;
+    private final IdGenerator ids;
+
+    DatabaseCreditRepayments(CreditRepaymentMapper mapper, IdGenerator ids) {
+        this.mapper = mapper;
+        this.ids = ids;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int release(List<Payment> payments, long actor) {
+        if (payments.isEmpty()) return 0;
+        var orders = new HashMap<String, Payment>();
+        for (var payment : payments) {
+            if (orders.putIfAbsent(payment.orderNo(), payment) != null) throw mismatch();
+        }
+        var rows = mapper.reservations(orders.keySet().stream().sorted().toList());
+        var missing = new ArrayList<>(orders.keySet());
+        missing.removeAll(rows.stream().map(Reservation::orderNo).collect(Collectors.toSet()));
+        if (!missing.isEmpty() && mapper.hasReservationHistory(missing)) throw mismatch();
+        if (rows.isEmpty()) return 0;
+
+        var accountIds = rows.stream().map(Reservation::accountId).distinct().sorted().toList();
+        var accounts = mapper.accounts(accountIds).stream()
+                .collect(Collectors.toMap(CreditRepaymentMapper.Account::id, Function.identity()));
+        var balances = new TreeMap<Long, BigDecimal>();
+        var changes = new ArrayList<Movement>();
+        for (var row : rows) {
+            var payment = orders.get(row.orderNo());
+            var account = accounts.get(row.accountId());
+            if (account == null || payment == null || !account.clubCode().equals(payment.clubCode())
+                    || row.reserved().compareTo(payment.payable()) != 0 || row.released().signum() < 0) throw mismatch();
+            var remainder = row.reserved().subtract(row.released());
+            if ("RELEASED".equals(row.status()) && remainder.signum() == 0) continue;
+            String expectedStatus = row.released().signum() == 0 ? "RESERVED" : "PARTIAL_RELEASED";
+            if (!expectedStatus.equals(row.status()) || payment.received().signum() <= 0
+                    || payment.received().compareTo(remainder) > 0) throw mismatch();
+            // 若之前有内部调减，仅归还剩余占额。按订单号顺序计算同账户每笔还款后的余额。
+            var after = balances.getOrDefault(account.id(), account.used()).subtract(remainder);
+            if (after.signum() < 0) throw mismatch();
+            balances.put(account.id(), after);
+            changes.add(new Movement(ids.nextId(), account.id(), row.orderNo(), payment.receivableNo(), remainder.negate(), after));
+        }
+        var accountsToUpdate = balances.entrySet().stream()
+                .map(e -> new CreditRepaymentMapper.Balance(e.getKey(), e.getValue())).toList();
+        if (!changes.isEmpty() && (mapper.releaseAccounts(accountsToUpdate, actor) != balances.size()
+                || mapper.closeReservations(changes, actor) != changes.size()
+                || mapper.append(changes, actor) != changes.size())) throw mismatch();
+        return changes.size();
+    }
+
+    private static BizException mismatch() {
+        return BizException.stateConflict("原订单、授信占额或账户余额不一致，已取消本次收款，请核对授信流水");
+    }
+}

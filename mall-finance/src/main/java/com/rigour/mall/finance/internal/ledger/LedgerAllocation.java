@@ -12,8 +12,8 @@ import java.math.BigDecimal;
  * @param receiptNo 收款单号。
  * @param receivableNo 应收单号。
  * @param allocatedAmount 本次核销金额。
- * @param createdBy 创建人员工主键。
- * @param updatedBy 最后登记人员工主键。
+ * @param createdBy 创建人员工主键，系统自动核销时为空。
+ * @param updatedBy 最后登记人员工主键，系统自动核销时为空。
  */
 @TableName("finance_receipt_allocation")
 public record LedgerAllocation(
@@ -21,5 +21,5 @@ public record LedgerAllocation(
         String receiptNo,
         String receivableNo,
         BigDecimal allocatedAmount,
-        long createdBy,
-        long updatedBy) {}
+        Long createdBy,
+        Long updatedBy) {}

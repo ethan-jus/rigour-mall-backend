@@ -65,10 +65,11 @@ class AdminOrderDictionaryWorkflowTest extends AdminHttpTestSupport {
         verify(orders, "trade_cash_region_mode", "NATIONWIDE=全国", "PROVINCE=按省份多选");
         verify(invoices, "finance_invoice_business_type", "MERCHANT_ORDER=商户订单", "SUPPLIER_PAYABLE=供应商账款");
         assertThat(orders.size()).isEqualTo(30);
-        verify(orders, "trade_credit_rule_type", "A=台呢 / 鹰眼设备", "B=快消品（方便面 / 水）");
-        verify(orders, "trade_credit_reminder", "0=不提醒", "3=到期前 3 天提醒", "7=到期前 7 天提醒");
+        verify(orders, "trade_credit_rule_type", "CASH=现金即时支付", "COD=货到付款", "CREDIT=信用账期");
+        verify(orders, "trade_credit_risk_basis", "OVERDUE=逾期天数", "AGING=账龄天数");
         verify(orders, "trade_contract_template_status", "DRAFT=已确认 · 待生效", "ACTIVE=生效中", "RETIRED=已停用");
-        verify(orders, "trade_credit_due_status", "OVERDUE=已逾期", "NOT_DUE=未到期", "SETTLED=已结清");
+        verify(orders, "trade_credit_due_status", "OVERDUE=已逾期", "NOT_DUE=未到期", "SETTLED=已结清",
+                "FOLLOW_UP=一级风险关注", "CONTROL=二级风险升级", "LEGAL_REVIEW=人工法务评估");
         assertThat(finance.get(PATH + "trade_order_event").statusCode()).isEqualTo(403);
         assertThat(dictionaries.orderDetailLabels().get("trade_order_event")).containsEntry("PLACED", "已下单");
         var member = admin.read(PATH + String.join(",", SystemDictionaries.MEMBER_CODES));

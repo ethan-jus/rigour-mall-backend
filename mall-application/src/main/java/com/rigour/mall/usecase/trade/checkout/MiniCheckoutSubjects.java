@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.trade.checkout;
 
+import com.rigour.mall.credit.api.PaymentTerms;
 import com.rigour.mall.customer.api.CheckoutClub;
 import com.rigour.mall.customer.api.CheckoutCustomerReads;
 import com.rigour.mall.foundation.BizException;
@@ -16,7 +17,10 @@ public class MiniCheckoutSubjects {
     private final CheckoutBuyerReads buyers;
     private final CheckoutCustomerReads customers;
 
-    MiniCheckoutSubjects(CheckoutBuyerReads buyers, CheckoutCustomerReads customers) {
+    private final PaymentTerms payment;
+
+    MiniCheckoutSubjects(CheckoutBuyerReads buyers, CheckoutCustomerReads customers, PaymentTerms payment) {
+        this.payment = payment;
         this.buyers = buyers;
         this.customers = customers;
     }
@@ -28,10 +32,11 @@ public class MiniCheckoutSubjects {
         requireVerified(buyer);
         var items = customers.purchaseClubs(buyer.userId(), buyer.verifiedPhone()).stream()
                 .map(club -> new MiniOrderClubOption(Long.toString(club.clubId()), club.clubCode(), club.clubName(),
-                        club.purchaseRole(), true)).toList();
+                        club.purchaseRole(), creditRole(club.purchaseRole()))).toList();
         String defaultId = items.size() == 1 ? items.getFirst().clubId() : null;
-        var modes = items.isEmpty() ? List.of(OrderSettlementMode.CASH)
-                : List.of(OrderSettlementMode.CASH, OrderSettlementMode.CREDIT);
+        var modes = new java.util.ArrayList<OrderSettlementMode>();
+        if (payment.cashEnabled(false)) modes.add(OrderSettlementMode.CASH);
+        if (items.stream().anyMatch(MiniOrderClubOption::creditAllowed)) modes.add(OrderSettlementMode.CREDIT);
         return new MiniOrderClubOptions(items, defaultId, items.size() > 1, modes);
     }
 
@@ -66,6 +71,18 @@ public class MiniCheckoutSubjects {
             throw BizException.notFound("未找到可采购的俱乐部");
         }
         return club;
+    }
+
+    static boolean creditRole(String role) {
+        return "OWNER".equals(role) || "MANAGER".equals(role);
+    }
+
+    boolean cashEnabled(boolean lock) {
+        return payment.cashEnabled(lock);
+    }
+
+    String defaultCode() {
+        return payment.defaultCode();
     }
 
     private static void requireVerified(CheckoutBuyer buyer) {

@@ -168,6 +168,9 @@ public class MiniCheckout {
     private CheckoutFacts resolve(OrderIntention intent, CheckoutBuyer buyer, CheckoutClub club, String choice,
                                   LocalDateTime now, boolean lock, ProductUnitLabels units) {
         requireSettlement(intent, club);
+        if (intent.settlementMode() == OrderSettlementMode.CASH && !subjects.cashEnabled(lock)) {
+            throw BizException.stateConflict("现金即时支付已停用，请重新选择付款方式");
+        }
         // 编号只取服务端已复核的主档，避免新订单再落成只能通过 ID 查询的历史单。
         if (buyer.userNo() == null || buyer.userNo().isBlank()
                 || club != null && (club.clubCode() == null || club.clubCode().isBlank())) {
@@ -200,7 +203,7 @@ public class MiniCheckout {
     }
 
     private static void requireSettlement(OrderIntention intent, CheckoutClub club) {
-        if (intent.settlementMode() == OrderSettlementMode.CREDIT && (club == null || !club.creditAllowed())) {
+        if (intent.settlementMode() == OrderSettlementMode.CREDIT && (club == null || !club.creditAllowed() || !MiniCheckoutSubjects.creditRole(club.purchaseRole()))) {
             throw BizException.forbidden("个人采购仅支持微信现金支付，账期需俱乐部采购权限");
         }
     }

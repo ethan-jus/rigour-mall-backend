@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
 import com.rigour.mall.integration.cos.FinanceObjectStorage;
+import com.rigour.mall.usecase.finance.ledger.CashPaymentRecovery;
 import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -25,16 +26,19 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
 /** 真实 HTTP、MySQL 和 Redis 会话；仅替换外部私桶，核验最终取出的对象键。 */
+@TestPropertySource(properties = {"mall.finance.cash.recovery.enabled=true", "mall.finance.cash.recovery.since=2020-01-01T00:00:00Z"})
 class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
     private static final String BASE = "/api/mini/v1/finance/invoices";
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired StringRedisTemplate tokens;
     @Autowired FinanceInvoices invoices;
+    @Autowired CashPaymentRecovery recovery;
     @Autowired TransactionTemplate transactions;
     @MockitoBean FinanceObjectStorage storage;
 
@@ -50,6 +54,10 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         seedOrder(3923, "MINI-INV-A");
         seedOrder(3924, "MINI-INV-A");
         seedOrder(3925, "MINI-INV-B");
+        recovery.retry();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE created_by IS NULL", Long.class)).isEqualTo(4);
+        apply(member, List.of("DD-MI3922", "DD-MI3923"), 409);
+        jdbc.update("UPDATE trade_order SET status='COMPLETED', completed_at=UTC_TIMESTAMP(6) WHERE order_no='DD-MI3922'");
         get(null, "", 401);
         get(member, "?status=NOT_APPLIED", 400);
         get(member, "?size=101", 400);
@@ -130,14 +138,18 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
     }
 
     private String apply(String token, List<String> orders) throws Exception {
+        return apply(token, orders, 200);
+    }
+
+    private String apply(String token, List<String> orders, int expected) throws Exception {
         var body = Map.of("orderNos", orders, "title", "台球俱乐部", "invoiceType", "VAT_NORMAL",
                 "receiveEmail", "finance@example.test");
         var request = HttpRequest.newBuilder(endpoint("")).header("Authorization", "Bearer " + token)
                 .header("Content-Type", "application/json").header("Idempotency-Key", UUID.randomUUID().toString())
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
         var result = http.send(request, HttpResponse.BodyHandlers.ofString());
-        assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
-        return json.readTree(result.body()).get("requestNo").asString();
+        assertThat(result.statusCode()).as(result.body()).isEqualTo(expected);
+        return expected == 200 ? json.readTree(result.body()).get("requestNo").asString() : null;
     }
 
     private URI endpoint(String suffix) {
@@ -170,24 +182,22 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         String order = "DD-MI" + id;
         jdbc.update("""
                 INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
-                    payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
-                VALUES (?,?,'CLUB','CASH',?,'CL-INV',180,0,180,'COMPLETED',UTC_TIMESTAMP(6),1,0)
-                """, id, order, userNo);
+                    payable_amount,status,paid_at,pay_expire_at,current_price_version_no,freight_amount,created_at)
+                VALUES (?,?,'CLUB','CASH',?,'CL-INV',180,0,180,?,UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE,UTC_TIMESTAMP(6)+INTERVAL 1 HOUR,1,0,
+                    UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE)
+                """, id, order, userNo, id == 3922 ? "TO_SHIP" : "COMPLETED");
         jdbc.update("""
                 INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
                 VALUES (?,?,1,'SYSTEM_QUOTE',180,1,180)
                 """, id, order);
         jdbc.update("""
                 INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,received_amount,status)
-                VALUES (?,?,?,'CL-INV',180,180,'PAID')
+                VALUES (?,?,?,'CL-INV',180,0,'OPEN')
                 """, id, "AR-MI" + id, order);
         jdbc.update("""
-                INSERT INTO finance_receipt(id,receipt_no,pay_channel,bank_serial_no,amount,unallocated_amount,status,received_at)
-                VALUES (?,?,'WECHAT',?,180,0,'CONFIRMED',UTC_TIMESTAMP(6))
-                """, id, "SK-MI" + id, "WX-MI" + id);
-        jdbc.update("""
-                INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
-                VALUES (?,?,?,180,'ALLOCATE')
-                """, id, "SK-MI" + id, "AR-MI" + id);
+                INSERT INTO finance_payment_txn
+                    (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                VALUES (?,?,?,'WECHAT',?,180,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 2 MINUTE,1)
+                """, id, "TX-MI" + id, order, "WX-MI" + id);
     }
 }

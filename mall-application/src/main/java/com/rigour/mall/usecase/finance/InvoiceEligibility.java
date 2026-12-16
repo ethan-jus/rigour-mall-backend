@@ -9,6 +9,7 @@ import java.util.HashMap;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderHead;
+import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.math.BigDecimal;
@@ -73,7 +74,8 @@ class InvoiceEligibility {
             var bill = confirmed.get(head.orderNo());
             if (bill == null || bill.amount().compareTo(head.payableAmount()) > 0
                     || !Objects.equals(head.clubCode(), bill.clubCode())) {
-                throw BizException.stateConflict("财务尚未确认全额收款");
+                throw BizException.stateConflict(head.settlementMode() == OrderSettlementMode.CASH
+                        ? "微信支付尚未全额核销" : "财务尚未确认全额收款");
             }
             var free = bill.amount().subtract(used.getOrDefault(head.orderNo(), BigDecimal.ZERO));
             if (free.signum() <= 0) throw BizException.stateConflict("订单没有可开余额，请核对已有申请");

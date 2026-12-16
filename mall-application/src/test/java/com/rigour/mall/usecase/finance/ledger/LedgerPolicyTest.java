@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
+import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderSettlementMode;
@@ -19,18 +20,36 @@ import org.junit.jupiter.api.Test;
 class LedgerPolicyTest {
     private static final BigDecimal AMOUNT = new BigDecimal("180.00");
 
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 16, 9, 0);
+
     @Test
     void cashUsesOneSuccessfulTransactionForCurrentPrice() {
         var balance = open(null);
         var order = order(OrderSettlementMode.CASH, null);
         var payment = transaction(AMOUNT, 2);
-        assertThat(LedgerPolicy.collectible(balance, order, List.of())).isFalse();
-        assertThat(LedgerPolicy.collectible(balance, order, List.of(payment, payment))).isFalse();
-        assertThat(LedgerPolicy.collectible(balance, order, List.of(transaction(AMOUNT, 1)))).isFalse();
-        assertThat(LedgerPolicy.collectible(balance, order, List.of(transaction(BigDecimal.ONE, 2)))).isFalse();
-        assertThat(LedgerPolicy.collectible(balance, order, List.of(payment))).isTrue();
-        when(order.workflowStatus()).thenReturn(OrderWorkflowStatus.CANCELLED);
+        when(order.createdAt()).thenReturn(NOW.minusMinutes(1));
+        when(order.paidAt()).thenReturn(NOW);
+        when(order.displayStatus()).thenReturn(OrderFulfillmentStatus.PENDING_OUTBOUND);
+        assertThat(LedgerPolicy.cashMatched(balance, order, List.of(payment))).isFalse();
+        when(order.paymentStage()).thenReturn(OrderPaymentStage.RELEASED);
+        assertThat(LedgerPolicy.cashMatched(balance, order, List.of())).isFalse();
+        assertThat(LedgerPolicy.cashMatched(balance, order, List.of(payment, payment))).isFalse();
+        assertThat(LedgerPolicy.cashMatched(balance, order, List.of(transaction(AMOUNT, 1)))).isFalse();
+        assertThat(LedgerPolicy.cashMatched(balance, order, List.of(transaction(BigDecimal.ONE, 2)))).isFalse();
+        assertThat(LedgerPolicy.cashMatched(balance, order, List.of(payment))).isTrue();
         assertThat(LedgerPolicy.collectible(balance, order, List.of(payment))).isFalse();
+        for (var invalid : List.of(
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.plusSeconds(1), NOW),
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.minusMinutes(2), NOW),
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, null, NOW, NOW),
+                new LedgerTransaction("DD", "WX", "BANK_TRANSFER", AMOUNT, 2, NOW, NOW))) {
+            assertThat(LedgerPolicy.cashMatched(balance, order, List.of(invalid))).isFalse();
+        }
+        when(order.payExpireAt()).thenReturn(NOW.minusSeconds(1));
+        assertThat(LedgerPolicy.cashMatched(balance, order, List.of(payment))).isFalse();
+        when(order.payExpireAt()).thenReturn(NOW);
+        when(order.workflowStatus()).thenReturn(OrderWorkflowStatus.CANCELLED);
+        assertThat(LedgerPolicy.cashMatched(balance, order, List.of(payment))).isFalse();
     }
 
     @Test
@@ -51,11 +70,12 @@ class LedgerPolicyTest {
     }
 
     private static LedgerTransaction transaction(BigDecimal amount, int version) {
-        return new LedgerTransaction("DD", "WX0001", "WECHAT", amount, version, LocalDateTime.now());
+        return new LedgerTransaction("DD", "WX0001", "WECHAT", amount, version, NOW, NOW);
     }
 
     private static OrderHead order(OrderSettlementMode mode, String club) {
         var order = mock(OrderHead.class);
+        when(order.orderNo()).thenReturn("DD");
         when(order.settlementMode()).thenReturn(mode);
         when(order.clubCode()).thenReturn(club);
         when(order.workflowStatus()).thenReturn(OrderWorkflowStatus.COMPLETED);

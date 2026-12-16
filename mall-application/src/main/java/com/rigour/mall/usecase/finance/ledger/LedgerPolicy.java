@@ -49,23 +49,43 @@ final class LedgerPolicy {
                 && row.paidAmount().signum() > 0 && unpaid(row).signum() == 0;
     }
 
-    /** 现金必须有唯一、已核验的渠道付款。账期允许财务登记已核实的银行流水，但不得代替签约放行。 */
+    /** 仅放行的账期单可人工核销，财务一次确认全额，不允许部分到账。 */
     static boolean collectible(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
-        if (!open(balance) || order == null || order.workflowStatus() == OrderWorkflowStatus.CANCELLED
-                || order.workflowStatus() == OrderWorkflowStatus.CLOSED
-                || !Objects.equals(order.clubCode(), balance.clubCode())
+        if (!released(balance, order) || order.settlementMode() != OrderSettlementMode.CREDIT || order.clubCode() == null
+                || !open(balance) || balance.paidAmount().signum() != 0
                 || balance.amount().compareTo(order.payableAmount()) > 0 || payments.size() > 1) {
             return false;
         }
-        boolean credit = order.settlementMode() == OrderSettlementMode.CREDIT;
-        if (credit && (order.paymentStage() != OrderPaymentStage.RELEASED || order.clubCode() == null)) {
+        if (payments.isEmpty()) return true;
+        LedgerTransaction payment = payments.getFirst();
+        return payment.amount().compareTo(balance.amount()) == 0
+                && (payment.pricingVersion() == null || payment.pricingVersion().equals(order.pricingVersion()));
+    }
+
+    /** 现金单只认整单实付，锁定支付流水时已排除未成功、非人民币、处理中及已退款的支付。 */
+    static boolean cashMatched(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
+        if (!released(balance, order) || order.settlementMode() != OrderSettlementMode.CASH
+                || order.displayStatus() == null || order.createdAt() == null || order.paidAt() == null
+                || order.paidAt().isBefore(order.createdAt())
+                || balance.amount().signum() <= 0 || balance.amount().compareTo(order.payableAmount()) != 0
+                || payments.size() != 1) {
             return false;
         }
-        if (payments.isEmpty()) {
-            return credit;
-        }
-        LedgerTransaction payment = payments.getFirst();
-        return payment.amount().compareTo(unpaid(balance)) == 0
-                && (payment.pricingVersion() == null || payment.pricingVersion().equals(order.pricingVersion()));
+        var payment = payments.getFirst();
+        return "WECHAT".equals(payment.channel()) && order.orderNo().equals(payment.orderNo())
+                && payment.transactionNo() != null && !payment.transactionNo().isBlank()
+                && payment.amount().compareTo(balance.amount()) == 0
+                && payment.pricingVersion() != null && payment.pricingVersion().equals(order.pricingVersion())
+                && payment.paidAt() != null && !payment.paidAt().isBefore(order.createdAt())
+                // 支付及放行均按同一次数据库查询的 UTC 时间核验，避免应用与数据库时钟偏差误拒即时回调。
+                && payment.checkedAt() != null && !payment.paidAt().isAfter(payment.checkedAt())
+                && !order.paidAt().isAfter(payment.checkedAt())
+                && (order.payExpireAt() == null || !payment.paidAt().isAfter(order.payExpireAt()));
+    }
+
+    private static boolean released(LedgerBalance balance, OrderHead order) {
+        return order != null && order.paymentStage() == OrderPaymentStage.RELEASED
+                && order.workflowStatus() != OrderWorkflowStatus.CANCELLED && order.workflowStatus() != OrderWorkflowStatus.CLOSED
+                && Objects.equals(balance.orderNo(), order.orderNo()) && Objects.equals(balance.clubCode(), order.clubCode());
     }
 }

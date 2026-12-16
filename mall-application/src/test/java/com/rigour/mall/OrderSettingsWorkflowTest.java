@@ -11,45 +11,55 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
     private static final String SETTINGS = "credit/account-rules";
     private static final String TEMPLATES = "contract/templates";
 
-    private static Map<String, Object> boundarySettings(int days, int length, Object ruleB) {
-        var tiers = List.of(
-                Map.of("name", "正".repeat(length), "min", 20, "max", days, "color", "#2F80ED"),
-                Map.of("name", "关注", "min", 8, "max", 20, "color", "#E9B23C"),
-                Map.of("name", "预警", "min", 0, "max", 8, "color", "#E8664C"));
-        return Map.of("version", 1, "cashDiscount", 8, "accountLimit", 50000, "remindDays", 7,
-                "rules", List.of(Map.of("code", "A", "days", days, "tiers", tiers), ruleB));
+    private static Map<String, Object> mode(String code, String name, int days, boolean enabled, boolean preferred) {
+        return Map.of("termCode", code, "name", name, "days", days, "enabled", enabled, "preferred", preferred);
     }
 
     @Test
-    void updatesBothRulesInOneTransactionAndNeverOverwritesAnOlderContract() throws Exception {
+    void paymentModesRetireWithoutReusingContractsAndRiskCannotChangeTerms() throws Exception {
         var client = new Browser();
         assertThat(client.get(SETTINGS).statusCode()).isEqualTo(401);
         client.login("developer", BOOTSTRAP, 200);
         var response = client.get(SETTINGS);
         assertThat(response.headers().firstValue("X-Trace-Id")).isPresent();
         var settings = json.readTree(response.body());
-        assertThat(settings.get("rules").size()).isEqualTo(2);
-        assertThat(settings.at("/rules/0/termCode").asString()).isEqualTo("APR-30");
-        assertThat(settings.at("/rules/1/termCode").asString()).isEqualTo("APR-60");
-        var invalid = Map.of("version", 1, "cashDiscount", 8, "accountLimit", 50000, "remindDays", 7,
-                "rules", List.of(settings.at("/rules/0"), settings.at("/rules/0")));
-        client.write("PUT", SETTINGS, invalid, 400);
-        var ruleB = settings.at("/rules/1");
-        client.write("PUT", SETTINGS, boundarySettings(365, 41, ruleB), 400);
-        client.write("PUT", SETTINGS, boundarySettings(366, 40, ruleB), 400);
+        assertThat(settings.get("modes").size()).isEqualTo(4);
+        long version = settings.get("version").asLong();
+        var cash = mode("CASH", "现金即时支付", 0, true, true);
+        var cod = mode("COD", "货到付款", 7, true, false);
+        var net15 = mode("NET15", "15天账期", 15, true, false);
+        var net30 = mode("NET30", "30天账期", 30, true, false);
+        var seven = Map.of("name", "七天", "days", 7, "enabled", true, "preferred", false);
+        for (var invalid : List.of(List.of(cash,net15),List.of(cash,cod,seven,seven),
+                List.of(cash,cod,mode("NET15","15天账期",14,true,false)),
+                List.of(cash,mode("COD","货到付款",31,true,false)),
+                List.of(cash,mode("COD","货到付款",1,true,true)))) {
+            client.write("PUT", SETTINGS, Map.of("version", version, "modes", invalid), 400);
+        }
         assertThat(client.read(SETTINGS)).isEqualTo(settings);
-        var update = boundarySettings(365, 40, ruleB);
-        var saved = client.write("PUT", SETTINGS, update, 200);
-        assertThat(saved.at("/rules/0/days").asInt()).isEqualTo(365);
-        assertThat(saved.at("/rules/0/termCode").asString()).isEqualTo("APR-30");
-        assertThat(saved.at("/rules/0/tiers/0/name").asString()).isEqualTo("正".repeat(40));
-        assertThat(saved.get("remindDays").asInt()).isEqualTo(7);
-        assertThat(saved.get("version").asInt()).isEqualTo(2);
-        client.write("PUT", SETTINGS, update, 409);
-        assertThat(client.read(SETTINGS)).isEqualTo(saved);
+        var body = Map.of("version", version,"modes",List.of(cash,cod,net15,net30,seven));
+        var saved = client.write("PUT", SETTINGS, body, 200);
+        assertThat(saved.at("/modes/2/termCode").asString()).startsWith("TERM");
+        var template = saved.at("/modes/2/templateCode").asString();
+        assertThat(client.read(TEMPLATES + "/" + template).get("readOnly").asBoolean()).isFalse();
+        client.write("PUT", SETTINGS, body, 409);
+        String risk = SETTINGS + "/risk";
+        client.write("PUT", risk, Map.of("version",version+1,"basis","AGING","basisConfirmed",true,
+                "stageOneDays",60,"stageTwoDays",60),400);
+        var revised = client.write("PUT", risk, Map.of("version",version+1,"basis","AGING","basisConfirmed",true,
+                "stageOneDays",35,"stageTwoDays",61),200);
+        assertThat(revised.get("modes")).isEqualTo(saved.get("modes"));
+        var removed = client.write("PUT", SETTINGS, Map.of("version",version+2,"modes",List.of(cash,cod,net15,net30)),200);
+        assertThat(removed.at("/risk/basis").asString()).isEqualTo("AGING");
+        assertThat(client.read(TEMPLATES + "/" + template).get("readOnly").asBoolean()).isTrue();
+        client.write("POST", TEMPLATES + "/" + template + "/versions",Map.of("version",1,"content","退役不可写"),409);
+    }
 
-        assertThat(client.read(TEMPLATES).size()).isEqualTo(3);
-        String template = TEMPLATES + "/CT-01";
+    @Test
+    void neverOverwritesAnOlderContract() throws Exception {
+        var client = new Browser();
+        client.login("developer", BOOTSTRAP, 200);
+        String template = TEMPLATES + "/CT-15";
         String versions = template + "/versions";
         String original = "合同编号 {{合同编号}}，订单 {{订单编号}}，金额 {{应付金额}} 元。";
         var first = Map.of("version", 1, "content", original);
@@ -59,8 +69,8 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var versionId = draft.at("/candidate/versionId").asString();
         String path = versions + "/" + versionId;
         client.write("POST", versions, first, 409);
-        client.write("POST", TEMPLATES + "/CT-02/versions/" + versionId + "/publication", Map.of("version", 1), 409);
-        assertThat(client.read(TEMPLATES + "/CT-02").get("version").asInt()).isEqualTo(1);
+        client.write("POST", TEMPLATES + "/CT-30/versions/" + versionId + "/publication", Map.of("version", 1), 409);
+        assertThat(client.read(TEMPLATES + "/CT-30").get("version").asInt()).isEqualTo(1);
         var activated = client.write("POST", path + "/publication", Map.of("version", 2), 200);
         assertThat(activated.at("/active/content").asString()).isEqualTo(original);
         client.write("POST", path + "/publication", Map.of("version", 3), 409);

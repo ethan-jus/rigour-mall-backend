@@ -30,20 +30,21 @@ public class MiniCreditOptionQueries {
     public MiniCreditOptions options(long userId, Long clubId) {
         var buyer = buyers.findActiveBuyer(userId);
         var club = subjects.select(buyer, clubId, false);
+        String fallback = subjects.cashEnabled(false) ? "CASH" : null;
         if (club == null) {
-            return new MiniCreditOptions(null, null, null, List.of());
+            return new MiniCreditOptions(null, null, null, fallback, List.of());
         }
         String id = Long.toString(club.clubId());
-        if (!club.creditAllowed() || club.ownerPhone() == null || club.ownerPhone().isBlank()) {
-            return new MiniCreditOptions(id, club.clubCode(), null, List.of());
+        if (!club.creditAllowed() || !MiniCheckoutSubjects.creditRole(club.purchaseRole()) || club.ownerPhone() == null || club.ownerPhone().isBlank()) {
+            return new MiniCreditOptions(id, club.clubCode(), null, fallback, List.of());
         }
         var terms = credit.options(club.clubCode());
         if (terms.isEmpty()) {
-            return new MiniCreditOptions(id, club.clubCode(), null, List.of());
+            return new MiniCreditOptions(id, club.clubCode(), null, fallback, List.of());
         }
         var available = terms.getFirst().availableAmount();
         if (available.signum() <= 0) {
-            return new MiniCreditOptions(id, club.clubCode(), available, List.of());
+            return new MiniCreditOptions(id, club.clubCode(), available, fallback, List.of());
         }
         var codes = terms.stream().map(CreditConditions::templateCode).distinct().toList();
         var versions = contracts.activeTemplates(codes).stream()
@@ -51,6 +52,9 @@ public class MiniCreditOptionQueries {
         var items = terms.stream().filter(term -> versions.containsKey(term.templateCode()))
                 .map(term -> new MiniCreditOptions.Term(term.termCode(), term.termName(), term.days(),
                         term.templateCode(), versions.get(term.templateCode()))).toList();
-        return new MiniCreditOptions(id, club.clubCode(), available, items);
+        String configured = subjects.defaultCode();
+        String preferred = items.stream().anyMatch(item -> item.termCode().equals(configured)) ? configured : fallback;
+        if (preferred == null && !items.isEmpty()) preferred = items.getFirst().termCode();
+        return new MiniCreditOptions(id, club.clubCode(), available, preferred, items);
     }
 }

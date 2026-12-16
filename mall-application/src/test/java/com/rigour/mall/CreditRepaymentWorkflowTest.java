@@ -1,0 +1,132 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.rigour.mall.credit.api.CreditRepayments;
+import com.rigour.mall.credit.api.CreditRepayments.Payment;
+import com.rigour.mall.foundation.BizException;
+import java.math.BigDecimal;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** 真实 HTTP、MySQL 和 Redis 验证财务全额核销、原单占额释放与重复请求。 */
+class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
+    @Autowired CreditRepayments repayments;
+    @Autowired TransactionTemplate transactions;
+    private final HttpClient client = HttpClient.newHttpClient();
+
+    @Test
+    void settlementIsAtomicAndCreditsEachRemainingReservationOnce() throws Exception {
+        var auth = new Browser().write("POST", "auth/login", Map.of("username", "developer", "password", BOOTSTRAP), 200);
+        String token = auth.get("accessToken").asString();
+        seed();
+        var items = List.of(item(2, 90), item(3, 120), item(1, 120), item(4, 120));
+        var request = Map.of("items", items);
+        // 最后一个账户只有 119，第二个账户失败时整批收款与第一个账户都必须回滚。
+        post(token, "batch-confirm", "before", request, 409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no LIKE 'DD-RC-%'", Integer.class)).isZero();
+        assertThat(used(1)).isEqualTo(260);
+        jdbc.update("UPDATE credit_account SET used_amount=120 WHERE id=79402");
+        post(token, "batch-confirm", "after", request, 200);
+        post(token, "batch-confirm", "after", request, 200);
+        post(token, "batch-confirm", "other", request, 409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt", Integer.class)).isEqualTo(4);
+        // 第一户另有 50 元占用和 10 元冻结。3 号历史订单未占授信，不生成还款额度流水。
+        var first = new Payment("DD-RC-1", "RC-1", "AR-RC-1", BigDecimal.valueOf(120), BigDecimal.valueOf(120));
+        transactions.executeWithoutResult(status -> assertThat(repayments.release(List.of(first), 711L)).isZero());
+        assertThat(used(1)).isEqualTo(50);
+        assertThat(used(2)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM credit_account WHERE id IN (79401,79402)
+                    AND frozen_amount=10 AND version=2 AND updated_by IS NOT NULL AND status='FROZEN'
+                """, Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM credit_reservation WHERE order_no LIKE 'DD-RC-%' AND status='RELEASED'
+                    AND released_amount=reserved_amount AND version=2 AND updated_by IS NOT NULL
+                """, Integer.class)).isEqualTo(3);
+        assertThat(jdbc.queryForList("""
+                SELECT CONCAT(order_no,'/',biz_no,'/',delta_amount,'/',after_used_amount)
+                FROM credit_movement WHERE biz_type='REPAY' AND created_by=updated_by ORDER BY order_no
+                """, String.class)).containsExactly("DD-RC-1/AR-RC-1/-120.00/140.00",
+                "DD-RC-2/AR-RC-2/-90.00/50.00", "DD-RC-4/AR-RC-4/-120.00/0.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no LIKE 'DD-RC-%'", Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void rejectsOrphanedReservationAndWrongClubWithoutChangingCredit() {
+        var amount = BigDecimal.valueOf(60);
+        var paid = new Payment("DD-ORPHAN", "RC-A", "AR-ORPHAN", amount, amount);
+        jdbc.update("INSERT INTO credit_account(id,club_code,credit_limit,used_amount) VALUES(79901,'RC-B',200,60)");
+        jdbc.update("""
+                INSERT INTO credit_movement(id,account_id,order_no,biz_type,biz_no,delta_amount,after_used_amount)
+                VALUES (79902,79901,'DD-ORPHAN','RESERVE','DD-ORPHAN',60,60)
+                """);
+        assertConflict(paid);
+        jdbc.update("""
+                INSERT INTO credit_reservation(id,account_id,order_no,reserved_amount)
+                VALUES (79903,79901,'DD-ORPHAN',60)
+                """);
+        assertConflict(paid);
+        assertThat(jdbc.queryForObject("SELECT used_amount FROM credit_account WHERE id=79901", Integer.class))
+                .isEqualTo(60);
+    }
+
+    private void assertConflict(Payment paid) {
+        assertThatThrownBy(() -> transactions.executeWithoutResult(status -> repayments.release(List.of(paid), 711L)))
+                .isInstanceOf(BizException.class).hasMessageContaining("授信占额");
+    }
+
+    private void seed() {
+        jdbc.update("""
+                INSERT INTO credit_account(id,club_code,credit_limit,used_amount,frozen_amount,status)
+                VALUES(79401,'RC-1',800,260,10,'FROZEN'),(79402,'RC-2',500,119,10,'FROZEN')
+                """);
+        for (int i = 1; i <= 4; i++) {
+            String no = "DD-RC-" + i;
+            String club = i == 4 ? "RC-2" : "RC-1";
+            jdbc.update("""
+                    INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
+                        payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
+                    VALUES (?,?,'CLUB','CREDIT','RC-USER',?,120,0,120,'COMPLETED',UTC_TIMESTAMP(6),1,0)
+                    """, 79500 + i, no, club);
+            jdbc.update("""
+                    INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
+                    VALUES (?,?,1,'SYSTEM_QUOTE',120,1,120)
+                    """, 79600 + i, no);
+            jdbc.update("""
+                    INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,adjusted_amount,due_date)
+                    VALUES (?,?,?,?,120,?,UTC_DATE())
+                    """, 79700 + i, "AR-RC-" + i, no, club, i == 2 ? 30 : 0);
+            if (i != 3) jdbc.update("""
+                    INSERT INTO credit_reservation(id,account_id,order_no,reserved_amount,released_amount,status)
+                    VALUES (?,?,?,120,?,?)
+                    """, 79800 + i, i == 4 ? 79402 : 79401, no, i == 2 ? 30 : 0, i == 2 ? "PARTIAL_RELEASED" : "RESERVED");
+        }
+    }
+
+    private Integer used(long index) {
+        return jdbc.queryForObject("SELECT used_amount FROM credit_account WHERE id=?", Integer.class, 79400 + index);
+    }
+
+    private static Map<String, Object> item(int index, int amount) {
+        return Map.of("receivableNo", "AR-RC-" + index, "transactionNo", "BANK-RC-" + index,
+                "amount", amount, "version", 1);
+    }
+
+    private void post(String token, String route, String key, Object body, int status) throws Exception {
+        var req = HttpRequest.newBuilder(uri("finance/receivables/" + route))
+                .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+                .header("Idempotency-Key", "credit-test-" + key)
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+        var result = client.send(req, HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).as(result.body()).isEqualTo(status);
+    }
+}

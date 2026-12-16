@@ -149,13 +149,15 @@ public class AdminProductController {
         }
     }
 
-    @Operation(operationId = "catalogAdminSaleableProducts", summary = "查询可售且启用的商品（新增在售商品选品）",
-            description = "需要全局 onSale 和 onSale.create 权限。无需参数，不分页。按主档返回启用规格，"
-                    + "已添加的规格标记为 alreadyListed。选品不写入货架，保存新增后进入后台列表，发布后小程序可见。")
+    @Operation(operationId = "catalogAdminSaleableProducts", summary = "查询可售且启用的商品（新增在售、促销选品）",
+            description = "需要全局 onSale，另需 onSale.create 或同时具备 onSale.promotions、onSale.edit 全局权限。"
+                    + "无需参数，不分页。按主档返回启用规格，未启用品类不可选。新增在售排除 alreadyListed 的规格，"
+                    + "满额赠和买赠可选已上架或未上架的规格。选品不写入货架，新增保存和发布分别校验权限。")
     @GetMapping("/saleable-options")
-    @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.create')")
+    @PreAuthorize("hasAuthority('onSale') and (hasAuthority('onSale.create') or "
+            + "(hasAuthority('onSale.promotions') and hasAuthority('onSale.edit')))")
     public List<SaleableProductResponse> saleableOptions(@Parameter(hidden = true) @RequestAttribute Actor actor) {
-        listings.requireCreate(actor);
+        listings.requireSaleableOptions(actor);
         return SaleableProductResponse.from(products.saleableOptions(), imageLinks::previewUrl);
     }
 

@@ -15,6 +15,8 @@ import java.util.List;
  * @param orderTypeName 订单业务类型的兼容中文名称。
  * @param displayStatus 订单履约四态的兼容字段，与 orderStatus 一致。
  * @param settlementMode CASH 现金或 CREDIT 账期结算。
+ * @param termCode 原订单账期档位编码。
+ * @param creditDays 下单时冻结的账期天数。
  * @param allowedActions 当前可执行的操作。
  * @param version 订单当前并发版本。
  * @param orderStatus 订单履约四态，未放行、取消和关闭时为空。
@@ -33,6 +35,8 @@ public record OrderOverview(
         @Schema(description = "订单履约四态的兼容字段，与 orderStatus 一致。", nullable = true,
                 implementation = OrderFulfillmentStatus.class) String displayStatus,
         @Schema(description = "CASH 现金或 CREDIT 账期结算。") String settlementMode,
+        @Schema(description = "原订单账期档位编码，COD 表示货到付款。") String termCode,
+        @Schema(description = "按北京时间下单日起算的账期天数。") Integer creditDays,
         @Schema(description = "当前可执行的操作。") List<String> allowedActions,
         @Schema(description = "订单当前并发版本。") long version,
         @Schema(description = "订单履约四态，未放行、取消和关闭时为空。", nullable = true)

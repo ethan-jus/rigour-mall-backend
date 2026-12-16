@@ -1,41 +1,54 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.credit.internal.AccountRuleMapper">
+    <sql id="current">policy_version='ORDER-WARNING' AND deleted=0 AND status='ACTIVE'</sql>
     <select id="policy" resultType="com.rigour.mall.credit.internal.model.AccountPolicyRow">
-        SELECT version,cash_discount,default_club_limit AS account_limit,warn_before_days AS remind_days
-        FROM credit_risk_policy WHERE policy_version='ORDER-WARNING' AND deleted=0 AND status='ACTIVE'
+        SELECT version,cash_discount,default_club_limit AS account_limit,warn_before_days AS remind_days,
+               default_term_code,risk_basis,basis_confirmed,stage_one_days,stage_two_days
+        FROM credit_risk_policy WHERE <include refid="current"/>
+        <if test="lock"> FOR UPDATE </if>
     </select>
-    <select id="tiers" resultType="com.rigour.mall.credit.internal.model.AccountTierRow">
-        SELECT t.rule_code AS code, t.term_code, t.credit_days AS days, w.tier_no, w.tier_name,
-               CASE WHEN w.tier_no=1 THEN t.credit_days ELSE w.upper_days END AS upper_days, w.color
-        FROM credit_payment_term_option t
-        JOIN credit_warning_tier w ON w.rule_code=t.rule_code AND w.deleted=0
-        WHERE t.rule_code IN ('A','B') AND t.deleted=0
-        ORDER BY t.rule_code,w.tier_no
+    <select id="modes" resultType="com.rigour.mall.credit.api.AccountSettings$Mode">
+        SELECT term_code,term_name AS name,credit_days AS days,enabled,contract_template_code AS template_code
+        FROM credit_payment_term_option WHERE deleted=0
+        ORDER BY CASE term_code WHEN 'CASH' THEN 0 WHEN 'COD' THEN 1 ELSE 2 END,credit_days,term_code
     </select>
-    <update id="changePolicy">
-        UPDATE credit_risk_policy
-        SET version=version+1,updated_by=#{actor},cash_discount=#{value.cashDiscount},
-            default_club_limit=#{value.accountLimit},warn_before_days=#{value.remindDays}
-        WHERE policy_version='ORDER-WARNING' AND status='ACTIVE' AND deleted=0 AND version=#{value.version}
+    <select id="retired" resultType="string">
+        SELECT contract_template_code FROM credit_payment_term_option
+        WHERE deleted=1 AND contract_template_code IS NOT NULL
+    </select>
+    <select id="cashEnabled" resultType="boolean">
+        SELECT enabled FROM credit_payment_term_option WHERE term_code='CASH' AND deleted=0
+        <if test="lock"> FOR SHARE </if>
+    </select>
+    <update id="choose">
+        UPDATE credit_risk_policy SET default_term_code=#{code},version=version+1,updated_by=#{actor}
+        WHERE <include refid="current"/> AND version=#{version}
     </update>
-    <update id="changeTerms">
-        UPDATE credit_payment_term_option
-        SET credit_days=CASE rule_code
-            <foreach collection="value.rules" item="r">WHEN #{r.code} THEN #{r.days} </foreach>
-            END,version=version+1,updated_by=#{actor}
-        WHERE deleted=0 AND rule_code IN ('A','B')
+    <update id="risk">
+        UPDATE credit_risk_policy SET risk_basis=#{r.basis},basis_confirmed=#{r.basisConfirmed},
+          stage_one_days=#{r.stageOneDays},stage_two_days=#{r.stageTwoDays},version=version+1,updated_by=#{actor}
+        WHERE <include refid="current"/> AND version=#{r.version}
     </update>
-    <update id="changeTiers">
-        UPDATE credit_warning_tier w
-        JOIN (
-            <foreach collection="rows" item="r" separator=" UNION ALL ">
-                SELECT #{r.code} AS code,#{r.tierNo} AS level_no,#{r.tierName} AS label,
-                       #{r.upperDays} AS days,#{r.color} AS color
-            </foreach>
-        ) changes ON changes.code=w.rule_code AND changes.level_no=w.tier_no
-        SET w.tier_name=changes.label,w.upper_days=IF(w.tier_no=1,NULL,changes.days),
-            w.color=changes.color,w.version=w.version+1,w.updated_by=#{actor}
-        WHERE w.deleted=0
+    <update id="retire">
+        UPDATE credit_payment_term_option SET enabled=0,deleted=1,version=version+1,updated_by=#{actor}
+        WHERE deleted=0 AND term_code NOT IN ('CASH','COD') AND term_code IN
+        <foreach collection="codes" item="code" open="(" close=")" separator=",">#{code}</foreach>
     </update>
+    <update id="change">
+        UPDATE credit_payment_term_option t JOIN (
+          <foreach collection="rows" item="x" separator=" UNION ALL ">
+            SELECT #{x.termCode} AS code, #{x.days} AS days, #{x.enabled} AS flag
+          </foreach>
+        ) d ON t.term_code=d.code
+        SET t.enabled=d.flag,t.credit_days=d.days,t.version=t.version+1,t.updated_by=#{actor}
+        WHERE t.deleted=0
+    </update>
+    <insert id="create">
+        INSERT INTO credit_payment_term_option
+          (id,term_code,term_name,credit_days,enabled,contract_template_code,created_by,updated_by) VALUES
+        <foreach collection="rows" item="x" separator=",">
+            (#{x.id},#{x.value.termCode},#{x.value.name},#{x.value.days},#{x.value.enabled},#{x.value.templateCode},#{actor},#{actor})
+        </foreach>
+    </insert>
 </mapper>

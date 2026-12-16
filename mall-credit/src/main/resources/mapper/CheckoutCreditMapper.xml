@@ -10,7 +10,7 @@
         CROSS JOIN credit_payment_term_option t
         WHERE a.club_code = #{clubCode}
           AND a.status = 'ACTIVE'
-          AND a.deleted = 0 AND t.deleted = 0 AND t.enabled = 1 AND t.credit_days &gt; 0
+          AND a.deleted = 0 AND t.deleted = 0 AND t.enabled = 1 AND t.credit_days BETWEEN 1 AND 30
           AND t.contract_template_code IS NOT NULL AND TRIM(t.contract_template_code) &lt;&gt; ''
     </sql>
     <select id="options" resultType="com.rigour.mall.credit.api.CreditConditions">

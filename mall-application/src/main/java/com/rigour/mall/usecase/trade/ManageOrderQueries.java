@@ -348,7 +348,8 @@ public class ManageOrderQueries {
                 receivable.dueDate() == null ? null : receivable.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant());
         var summary = new OrderOverview(order.orderNo(), utc(order.createdAt()), null, order.orderType(),
                 display.label("trade_order_type", order.orderType()), status,
-                order.settlementMode().name(), operations.actions(actor, order, related, discount), order.version(),
+                order.settlementMode().name(), order.termCode(), order.creditDays(),
+                operations.actions(actor, order, related, discount), order.version(),
                 order.displayStatus(),
                 utc(order.closedAt()),
                 paymentStatus, enumName(order.paymentStage()));
@@ -613,7 +614,8 @@ public class ManageOrderQueries {
         // 申请条件只解释为什么不能申请，不产生额外的发票状态。
         String reason = pendingAfterSale ? "该订单有尚未处理完的售后"
                 : order.displayStatus() != OrderFulfillmentStatus.COMPLETED ? "订单尚未完成"
-                : !confirmed ? "财务尚未确认全额收款" : null;
+                : !confirmed ? (order.settlementMode() == OrderSettlementMode.CASH
+                        ? "微信支付尚未全额核销" : "财务尚未确认全额收款") : null;
         return new OrderInvoice(InvoiceStatus.NOT_APPLIED, null, null, null, null, null, null, null, reason, null, false);
     }
 

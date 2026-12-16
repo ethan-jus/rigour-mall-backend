@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.finance.ledger;
 
+import com.rigour.mall.credit.api.CreditRepayments;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerPosting;
@@ -8,6 +9,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.trade.api.OrderHead;
+import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.trade.AdminOrderIdempotency;
@@ -37,9 +39,11 @@ public class LedgerCommands {
     private final AdminOrderIdempotency requests;
     private final StaffPlatform staff;
     private final LedgerEvidence evidence;
+    private final CreditRepayments repayments;
 
     LedgerCommands(FinanceLedgers ledgers, TradeOrderReads orders, TradeOrderAdministration orderWrites,
-                   AdminOrderIdempotency requests, StaffPlatform staff, LedgerEvidence evidence) {
+                   AdminOrderIdempotency requests, StaffPlatform staff, LedgerEvidence evidence, CreditRepayments repayments) {
+        this.repayments = repayments;
         this.ledgers = ledgers;
         this.orders = orders;
         this.orderWrites = orderWrites;
@@ -105,6 +109,9 @@ public class LedgerCommands {
             checkVersion(row, item.version());
             var order = heads.get(row.orderNo());
             var matches = payments.getOrDefault(row.orderNo(), List.of());
+            if (order != null && order.settlementMode() == OrderSettlementMode.CASH) {
+                throw BizException.stateConflict("现金订单按微信实际到账流水自动核销，请勿手动确认");
+            }
             if (!LedgerPolicy.collectible(row, order, matches)) {
                 throw BizException.stateConflict("订单未放行、已结清或渠道流水与实际应收不匹配，请核对后再确认");
             }
@@ -121,7 +128,14 @@ public class LedgerCommands {
                     evidence.resolve(actor, row, item.fileKeys())));
         }
         ledgers.receive(postings);
-        staff.record(actor, "订单账款", "确认收款", "核销 " + items.size() + " 笔，首单 " + items.getFirst().receivableNo(), true);
+        var paid = postings.stream().map(post -> {
+            var bill = post.balance();
+            return new CreditRepayments.Payment(bill.orderNo(), bill.clubCode(), bill.accountNo(),
+                    heads.get(bill.orderNo()).payableAmount(), post.amount());
+        }).toList();
+        int released = repayments.release(paid, actor.access().id());
+        LOG.info("全额收款释放授信，员工={}，核销笔数={}，本次释放笔数={}", actor.access().id(), items.size(), released);
+        staff.record(actor, "订单账款", "确认收款", "核销 " + items.size() + " 笔，释放授信 " + released + " 笔，首单 " + items.getFirst().receivableNo(), true);
         return new LedgerResult(items.size());
     }
 

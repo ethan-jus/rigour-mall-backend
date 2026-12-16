@@ -72,7 +72,7 @@ Excel、CSV 导入兼容原始名称、业务编码与当前字典名。十列�
 | `trade_order_delivery_method` | 订单配送方式 | `EXPRESS` 快递配送、`SELF` 自送 |
 | `trade_order_leg_type` | 订单运输类型 | `WAREHOUSE_TRANSFER` 仓间调拨、`CUSTOMER_DELIVERY` 客户配送 |
 | `trade_order_shipment_status` | 订单配送状态 | `SHIPPED` 已发货、`DELIVERED` 已送达、`ACCEPTED` 已签收、`EXCEPTION` 配送异常 |
-| `trade_order_financial_status` | 订单财务确认状态 | `NOT_CONFIRMED` 待财务确认、`CONFIRMED` 已财务确认 |
+| `trade_order_financial_status` | 订单财务确认状态 | `NOT_CONFIRMED` 待财务确认、`CONFIRMED` 已财务确认。现金订单仅展示映射为 `AUTO_PENDING` 待自动核销、`AUTO_SETTLED` 已自动核销，已取消且未核销显示 — |
 | `trade_order_contract_status` | 订单合同签署状态 | `PENDING` 待签署、`PENDING_SIGN` 待签署、`UNSIGNED` 待签署、`SIGNED` 已签署、`CANCELED` 已取消、`CANCELLED` 已取消 |
 | `trade_order_refund_status` | 订单退款状态 | `NOT_REQUIRED` 无需退款、`PROCESSING` 退款中、`SUCCESS` 已退款、`FAILED` 退款失败 |
 | `trade_order_after_sale_status` | 订单售后状态 | `PENDING_REVIEW` 待审核、`PROCESSING` 处理中、`REJECTED` 已驳回、`RETURNED` 已退货、`EXCHANGED` 已换货、`CANCELED` 已取消 |
@@ -83,9 +83,10 @@ Excel、CSV 导入兼容原始名称、业务编码与当前字典名。十列�
 | `trade_cash_rule_status` | 现金折扣规则状态 | `ENABLED` 已生效、`DISABLED` 未生效 |
 | `trade_cash_region_mode` | 现金折扣地区范围 | `NATIONWIDE` 全国、`PROVINCE` 按省份多选 |
 | `trade_order_price_action` | 订单销售调价类型 | `SALES_ADJUST` 设置订单销售折扣、`SALES_RESTORE` 恢复原订单折扣 |
-| `trade_credit_rule_type` | 账期规则类型 | `A` 台呢 / 鹰眼设备、`B` 快消品（方便面 / 水） |
+| `trade_credit_rule_type` | 订单支付档位类型 | `CASH` 现金即时支付、`COD` 货到付款、`CREDIT` 信用账期 |
+| `trade_credit_risk_basis` | 订单内部风险计算口径 | `OVERDUE` 逾期天数、`AGING` 账龄天数 |
 | `trade_credit_reminder` | 账期提醒时间 | `0` 不提醒、`3` 到期前 3 天提醒、`7` 到期前 7 天提醒，提交天数仍为整数 |
-| `trade_credit_due_status` | 账期到期提示 | `OVERDUE` 已逾期、`NOT_DUE` 未到期、`SETTLED` 已结清。命中预警档位时使用该档位名称 |
+| `trade_credit_due_status` | 账期到期提示 | `OVERDUE` 已逾期、`NOT_DUE` 未到期、`SETTLED` 已结清、`FOLLOW_UP` 一级风险关注、`CONTROL` 二级风险升级、`LEGAL_REVIEW` 人工法务评估 |
 | `trade_contract_template_status` | 合同模板版本状态 | `DRAFT` 已确认 · 待生效、`ACTIVE` 生效中、`RETIRED` 已停用 |
 | `trade_order_event` | 订单详情时间线 | `PLACED` 已下单、`PENDING_AUTHORIZATION` 待账期授权、`CASH_RECEIVED` 现金已到账、`CONTRACT_SIGNED` 合同已签署、`RECEIVED` 客户已签收、`INVOICE_REQUESTED` 已申请开票、`CLOSED` 已关闭 |
 | `finance_invoice_status` | 发票状态 | `NOT_APPLIED` 未申请、`PENDING` 待开票、`ISSUED` 已开票 |

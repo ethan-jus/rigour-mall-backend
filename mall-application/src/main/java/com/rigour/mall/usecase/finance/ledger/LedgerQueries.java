@@ -205,7 +205,8 @@ public class LedgerQueries {
             var mode = order == null ? null : order.settlementMode().name();
             var matches = payments.getOrDefault(row.orderNo(), List.of());
             boolean collectible = LedgerPolicy.collectible(row, order, matches);
-            var payment = collectible && matches.size() == 1 ? matches.getFirst() : null;
+            boolean matched = collectible || LedgerPolicy.cashMatched(row, order, matches);
+            var payment = matched && matches.size() == 1 ? matches.getFirst() : null;
             int days = "CREDIT".equals(mode) && row.dueDate() != null && LedgerPolicy.open(row)
                     ? (int) Math.max(0, ChronoUnit.DAYS.between(row.dueDate(), today)) : 0;
             return new ReceivableRow(row.accountNo(), row.orderNo(), club == null ? null : club.name(),
@@ -243,7 +244,9 @@ public class LedgerQueries {
         LedgerPolicy.require(actor, "receivables", null);
         LOG.info("查看应收详情，员工={}，账款编号长度={}", actor.access().id(), no.length());
         LedgerBalance row = LedgerPolicy.existing(finance.receivable(no, false));
-        return new LedgerDetail<>(receivableRows(actor, List.of(row)).getFirst(), history(finance.receipts(no)));
+        var account = receivableRows(actor, List.of(row)).getFirst();
+        String cashTxn = "CASH".equals(account.payMode()) ? account.transactionNo() : null;
+        return new LedgerDetail<>(account, history(finance.receipts(no), cashTxn));
     }
 
     /** 按应付编号回读采购验收和实际付款记录。 */
@@ -252,19 +255,21 @@ public class LedgerQueries {
         LedgerPolicy.require(actor, "payables", null);
         LOG.info("查看应付详情，员工={}，账款编号长度={}", actor.access().id(), no.length());
         LedgerBalance row = LedgerPolicy.existing(finance.payable(no, false));
-        return new LedgerDetail<>(payableRows(actor, List.of(row)).getFirst(), history(finance.payments(no)));
+        return new LedgerDetail<>(payableRows(actor, List.of(row)).getFirst(), history(finance.payments(no), null));
     }
 
     /** 多张凭证图片只归并一次原流水，补传不产生新的资金变动。 */
-    private List<LedgerEntry> history(List<LedgerHistoryLine> lines) {
+    private List<LedgerEntry> history(List<LedgerHistoryLine> lines, String cashTxn) {
         var ids = lines.stream().flatMap(row -> Stream.of(row.operatorId(), row.supplementedBy()))
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         var names = ids.isEmpty() ? Map.<Long, String>of() : staff.displayNames(ids);
         Map<String, LedgerEntry> entries = new LinkedHashMap<>();
         for (var line : lines) {
             String number = line.voucherNo();
+            String operator = line.operatorId() == null && cashTxn != null && cashTxn.equals(line.transactionNo())
+                    ? "系统自动核销" : name(names, line.operatorId());
             entries.computeIfAbsent(number, ignored -> new LedgerEntry(number, line.transactionNo(), line.amount(),
-                    utc(line.confirmedAt()), name(names, line.operatorId()), false, new ArrayList<>()));
+                    utc(line.confirmedAt()), operator, false, new ArrayList<>()));
             var entry = line.supplementedAt() == null ? entries.get(number)
                     : entries.computeIfAbsent(number + "/" + line.supplementedAt(),
                             ignored -> new LedgerEntry(number, line.transactionNo(), null, utc(line.supplementedAt()),

@@ -3,15 +3,15 @@ package com.rigour.mall.credit.internal.model;
 import java.math.BigDecimal;
 
 /**
- * 预警主档。
- *
- * @param version 乐观锁版本。
- * @param cashDiscount 运营参考折数。
- * @param accountLimit 默认俱乐部额度，元。
- * @param remindDays 提前提醒天数。
+ * @param version 运营配置版本
+ * @param cashDiscount 现金参考折数
+ * @param accountLimit 默认授信额（元）
+ * @param remindDays 到期前提醒天数
+ * @param defaultTermCode 默认档位编码
+ * @param riskBasis 风控依据，逾期或账龄
+ * @param basisConfirmed 已确认口径
+ * @param stageOneDays 跟进阈值
+ * @param stageTwoDays 管控阈值
  */
-public record AccountPolicyRow(
-        int version,
-        BigDecimal cashDiscount,
-        BigDecimal accountLimit,
-        int remindDays) {}
+public record AccountPolicyRow(long version, BigDecimal cashDiscount, BigDecimal accountLimit, int remindDays,
+        String defaultTermCode, String riskBasis, boolean basisConfirmed, int stageOneDays, int stageTwoDays) {}

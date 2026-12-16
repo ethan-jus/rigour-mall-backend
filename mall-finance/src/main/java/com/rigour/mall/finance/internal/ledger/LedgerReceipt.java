@@ -17,8 +17,8 @@ import java.time.LocalDateTime;
  * @param amount 本次实际到账金额。
  * @param unallocatedAmount 本次未核销余额。
  * @param receivedAt 实际到账时间，UTC。
- * @param createdBy 创建人员工主键。
- * @param updatedBy 最后登记人员工主键。
+ * @param createdBy 创建人员工主键，系统自动核销时为空。
+ * @param updatedBy 最后登记人员工主键，系统自动核销时为空。
  */
 @TableName("finance_receipt")
 public record LedgerReceipt(
@@ -30,5 +30,5 @@ public record LedgerReceipt(
         BigDecimal amount,
         BigDecimal unallocatedAmount,
         LocalDateTime receivedAt,
-        long createdBy,
-        long updatedBy) {}
+        Long createdBy,
+        Long updatedBy) {}

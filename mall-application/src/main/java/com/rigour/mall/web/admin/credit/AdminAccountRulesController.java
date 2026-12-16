@@ -1,7 +1,8 @@
 package com.rigour.mall.web.admin.credit;
 
 import com.rigour.mall.config.OrderRequestLogFilter;
-import com.rigour.mall.credit.api.AccountRuleSettings;
+import com.rigour.mall.credit.api.PaymentTerms;
+import com.rigour.mall.usecase.trade.PaymentSettings;
 import com.rigour.mall.credit.api.AccountSettings;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.usecase.trade.ManageOrderSettings;
@@ -26,36 +27,48 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/admin/v1/credit/account-rules")
 public class AdminAccountRulesController {
     private static final Logger LOG = LoggerFactory.getLogger(AdminAccountRulesController.class);
-    private final AccountRuleSettings settings;
+    private final PaymentTerms terms;
+    private final PaymentSettings settings;
 
-    AdminAccountRulesController(AccountRuleSettings settings) {
+    AdminAccountRulesController(PaymentTerms terms, PaymentSettings settings) {
+        this.terms = terms;
         this.settings = settings;
     }
 
     @GetMapping
     @PreAuthorize("hasAuthority('orders')")
-    @Operation(operationId = "orderAdminAccountRules", summary = "读取账期支付规则及预警分档",
-            description = "账期 3 至 365 个自然日，每档名称必填且最多 40 个字符。")
+    @Operation(operationId = "orderAdminAccountRules", summary = "查询支付与账期、默认方式和内部风控参数")
     AccountSettings read(@RequestAttribute Actor actor, HttpServletRequest request) {
         ManageOrderSettings.require(actor, "orders");
-        return summary(request, settings.read());
+        return summary(request, terms.read());
     }
 
     @PutMapping
     @PreAuthorize("hasAuthority('orders.accountRules')")
-    @Operation(operationId = "orderAdminSaveAccountRules", summary = "保存账期支付规则及预警分档",
-            description = "整组提交 A、B 两条规则。账期 3 至 365 个自然日，每档名称必填且最多 40 个字符。三档由高到低连续覆盖 0 至账期天数，颜色不可相同。")
-    AccountSettings save(@RequestAttribute Actor actor, HttpServletRequest request, @RequestBody AccountSettings value) {
-        long actorId = ManageOrderSettings.require(actor, "orders.accountRules");
-        LOG.info("保存账期规则入参 traceId={} 操作人={} 版本={} 折数={} 默认额度={} 提前提醒天数={} 规则数={}",
-                MDC.get("orderTraceId"), actorId, value.version(), value.cashDiscount(), value.accountLimit(),
-                value.remindDays(), value.rules() == null ? 0 : value.rules().size());
-        return summary(request, settings.save(value, actorId));
+    @Operation(operationId = "orderAdminSaveAccountRules", summary = "保存全部支付方式与账期",
+            description = "新信用档位省略termCode，后端分配编号及模板。缺席档位退役。现金0天，货到付款及信用档1至30天。")
+    AccountSettings save(@RequestAttribute Actor actor, HttpServletRequest request, @RequestBody PaymentTerms.Change value) {
+        long id = ManageOrderSettings.require(actor, "orders.accountRules");
+        LOG.info("保存支付账期入参 traceId={} 操作人={} 版本={} 档位={}", MDC.get("orderTraceId"), id, value.version(),
+                value.modes() == null ? null : value.modes().stream().limit(32).filter(java.util.Objects::nonNull)
+                        .map(m -> m.termCode() + "/" + m.days() + "/" + m.enabled() + "/" + m.preferred()).toList());
+        return summary(request, settings.save(value, id));
+    }
+
+    @PutMapping("/risk")
+    @PreAuthorize("hasAuthority('orders.accountRules')")
+    @Operation(operationId = "orderAdminSaveCreditRisk", summary = "独立保存内部风控口径和两阶段阈值",
+            description = "1 ≤ 第一阶段 < 第二阶段 < 90。逾期90天仅人工评估，不改变合同期限。")
+    AccountSettings risk(@RequestAttribute Actor actor, HttpServletRequest request, @RequestBody PaymentTerms.RiskChange value) {
+        long id = ManageOrderSettings.require(actor, "orders.accountRules");
+        LOG.info("保存内部风控入参 traceId={} 操作人={} 参数={}", MDC.get("orderTraceId"), id, value);
+        return summary(request, settings.risk(value, id));
     }
 
     private static AccountSettings summary(HttpServletRequest request, AccountSettings value) {
-        OrderRequestLogFilter.result(request, Map.of("版本", value.version(), "提前提醒天数", value.remindDays(),
-                "规则", value.rules().stream().map(rule -> rule.code() + " " + rule.days() + "天").toList()));
+        OrderRequestLogFilter.result(request, Map.of("版本", value.version(), "默认档位", value.defaultTermCode(),
+                "风控", value.risk(), "支付档位", value.modes().stream()
+                        .map(m -> m.termCode() + "/" + m.days() + "/" + m.enabled()).toList()));
         return value;
     }
 }

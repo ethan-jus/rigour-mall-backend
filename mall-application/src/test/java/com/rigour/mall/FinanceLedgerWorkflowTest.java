@@ -1,21 +1,31 @@
 package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.integration.cos.FinanceObjectStorage;
+import com.rigour.mall.usecase.finance.ledger.CashPaymentSettlement;
 import java.io.ByteArrayInputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +40,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired FinanceLedgers ledgers;
     @Autowired TransactionTemplate transactions;
+    @Autowired CashPaymentSettlement settlement;
     @MockitoBean FinanceObjectStorage storage;
 
     @Test
@@ -37,7 +48,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         seed();
         var signatures = new AtomicInteger();
         when(storage.upload(anyString(), anyString(), anyString(), anyLong(), any()))
-                .thenReturn("local/payable/receipt.png", "local/payable/supplement.png");
+                .thenReturn("local/receivable/credit.png", "local/payable/receipt.png", "local/payable/supplement.png");
         when(storage.sign(anyString())).thenAnswer(call -> "https://test.invalid/" + signatures.incrementAndGet());
         var admin = new Browser();
         assertThat(admin.get(AR).statusCode()).isEqualTo(401);
@@ -77,19 +88,34 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                VALUES (39650,'QA-TXN','DD-QA-CASH','WECHAT','WX-QA-001',180,'SUCCEEDED',UTC_TIMESTAMP(6),1)
+                VALUES (39650,'QA-TXN','DD-QA-CASH','WECHAT','WX-QA-001',180,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 2 MINUTE,1)
                 """);
+        assertThatThrownBy(() -> settlement.settle("DD-QA-CASH", "WX-QA-001")).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE trade_order SET paid_at=UTC_TIMESTAMP(6)+INTERVAL 1 DAY WHERE order_no='DD-QA-CASH'");
+        assertThatThrownBy(() -> settlement.settle("DD-QA-CASH", "WX-QA-001")).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE trade_order SET paid_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE order_no='DD-QA-CASH'");
+        assertThat(admin.read(AR + "/AR-CASH").at("/account/canConfirm").asBoolean()).isFalse();
+        post(token, AR + "/AR-CASH/confirm", "no-manual", confirmation(1, "WX-QA-001", 180), 409);
         assertThat(admin.read(AR + "/AR-CASH").at("/account/transactionNo").asString()).isEqualTo("WX-QA-001");
         post(token, AR + "/AR-CREDIT/confirm", "partial", confirmation(1, "BK-QA-001", 1), 400);
         post(token, AR + "/AR-CREDIT/confirm", "wrong-channel", confirmation(1, "WX-QA-001", 180), 409);
-        var credit = Map.of("receivableNo", "AR-CREDIT", "version", 1, "transactionNo", "BK-QA-001", "amount", 180);
+        upload(token, AR + "/AR-CASH", 409);
+        jdbc.update("UPDATE trade_order SET status='PENDING_SIGN' WHERE order_no='DD-QA-CREDIT'");
+        upload(token, AR + "/AR-CREDIT", 409);
+        verifyNoInteractions(storage);
+        jdbc.update("UPDATE trade_order SET status='COMPLETED' WHERE order_no='DD-QA-CREDIT'");
+        var voucher = upload(token, AR + "/AR-CREDIT");
+        var credit = Map.of("receivableNo", "AR-CREDIT", "version", 1, "transactionNo", "BK-QA-001", "amount", 180,
+                "fileKeys", List.of(voucher));
         var wrong = Map.of("receivableNo", "AR-CASH", "version", 1, "transactionNo", "WRONG", "amount", 180);
         post(token, AR + "/batch-confirm", "wrong", Map.of("items", List.of(credit, wrong)), 409);
         assertThat(ledgers.confirmed("AR-CREDIT")).isFalse();
         var numbers = List.of("DD-QA-CASH", "DD-QA-CREDIT");
         transactions.executeWithoutResult(tx -> assertThat(ledgers.lockByOrders(numbers)).isEmpty());
         var cash = Map.of("receivableNo", "AR-CASH", "version", 1, "transactionNo", "WX-QA-001", "amount", 180);
-        var batch = Map.of("items", List.of(credit, cash));
+        var mixed = Map.of("items", List.of(credit, cash));
+        post(token, AR + "/batch-confirm", "mixed", mixed, 409);
+        var batch = Map.of("items", List.of(credit));
         jdbc.update("""
                 INSERT INTO finance_receivable_part(id,receivable_no,part_amount,due_date)
                 VALUES (39633,'AR-CREDIT',60,UTC_DATE()),(39634,'AR-CREDIT',119,UTC_DATE())
@@ -97,24 +123,70 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         post(token, AR + "/batch-confirm", "mismatch", batch, 409);
         assertThat(count("finance_receipt")).isZero();
         jdbc.update("UPDATE finance_receivable_part SET part_amount=120 WHERE id=39634");
-        assertThat(post(token, AR + "/batch-confirm", "valid", batch, 200).get("confirmedCount").asInt()).isEqualTo(2);
+        verifyCash(admin);
+        assertThat(post(token, AR + "/batch-confirm", "valid", batch, 200).get("confirmedCount").asInt()).isEqualTo(1);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM finance_receivable_part WHERE receivable_no='AR-CREDIT'
                   AND status='PAID' AND part_amount=paid_amount AND updated_by IS NOT NULL
                 """, Long.class)).isEqualTo(2L);
         post(token, AR + "/batch-confirm", "valid", batch, 200);
-        post(token, AR + "/batch-confirm", "valid", Map.of("items", List.of(credit)), 409);
+        post(token, AR + "/batch-confirm", "valid", mixed, 409);
         assertThat(count("finance_payment_txn")).isEqualTo(1);
         assertThat(count("finance_receipt")).isEqualTo(2);
         assertThat(ledgers.confirmed("AR-CREDIT")).isTrue();
         assertThat(ledgers.confirmed("AR-CASH")).isTrue();
         transactions.executeWithoutResult(tx -> assertThat(ledgers.lockByOrders(numbers)).containsOnlyKeys(numbers));
         var received = admin.read(AR + "/AR-CREDIT");
+        assertThat(received.at("/history/0/attachments/0/file_key").asString()).isEqualTo(voucher);
         assertThat(received.at("/history/0/transactionNo").asString()).isEqualTo("BK-QA-001");
         assertThat(admin.read(AR + "?keyword=AR-CREDIT").at("/items/0/confirmedAt"))
                 .isEqualTo(received.at("/history/0/confirmedAt"));
         assertThat(admin.read(AR + "?status=OPEN").at("/summary/paidCount").asInt()).isEqualTo(2);
         export(admin, AR + "/export?payMode=CREDIT&status=PAID");
+    }
+
+    private void verifyCash(Browser admin) throws Exception {
+        var since = LocalDateTime.now(ZoneOffset.UTC).minusHours(1);
+        assertThat(ledgers.pendingCash(since.plusDays(1), null, 1)).isEmpty();
+        var candidates = ledgers.pendingCash(since, null, 1);
+        assertThat(candidates).hasSize(1);
+        var payment = candidates.getFirst();
+        assertThat(payment.transactionNo()).isEqualTo("WX-QA-001");
+        assertThat(ledgers.pendingCash(since, payment, 1)).isEmpty();
+        assertThatThrownBy(() -> settlement.settle(payment.orderNo(), "WRONG")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> settlement.settle("DD-QA-CREDIT", payment.transactionNo())).isInstanceOf(BizException.class);
+        jdbc.update("""
+                INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status)
+                VALUES (39651,'RF-QA-001','QA-TXN','DD-QA-CASH','WECHAT',180,'PENDING')
+                """);
+        assertThat(ledgers.pendingCash(since, null, 1)).isEmpty();
+        assertThatThrownBy(() -> settlement.settle(payment.orderNo(), payment.transactionNo())).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE finance_refund_txn SET status='FAILED' WHERE id=39651");
+        try (var executor = Executors.newFixedThreadPool(4)) {
+            var gate = new CountDownLatch(1);
+            var futures = IntStream.range(0, 4).mapToObj(i -> executor.submit(() -> {
+                gate.await();
+                return settlement.settle(payment.orderNo(), payment.transactionNo());
+            })).toList();
+            gate.countDown();
+            int settled = 0;
+            for (var future : futures) {
+                if (future.get(10, TimeUnit.SECONDS)) settled++;
+            }
+            assertThat(settled).isOne();
+        }
+        assertThat(settlement.settle(payment.orderNo(), payment.transactionNo())).isFalse();
+        assertThatThrownBy(() -> settlement.settle(payment.orderNo(), "WRONG")).isInstanceOf(BizException.class);
+        assertThat(ledgers.pendingCash(since, null, 1)).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finance_receipt c JOIN finance_payment_txn p ON c.bank_serial_no = p.channel_txn_no
+                WHERE c.created_by IS NULL AND c.updated_by IS NULL AND c.received_at = p.paid_at AND c.amount = p.amount
+                """, Long.class)).isEqualTo(1L);
+        var paid = admin.read(AR + "/AR-CASH");
+        assertThat(paid.at("/account/transactionNo").asString()).isEqualTo(payment.transactionNo());
+        assertThat(paid.at("/account/status").asString()).isEqualTo("PAID");
+        assertThat(paid.at("/history/0/transactionNo").asString()).isEqualTo(payment.transactionNo());
+        assertThat(paid.at("/history/0/operatorName").asString()).isEqualTo("系统自动核销");
     }
 
     private void pay(Browser admin, String token) throws Exception {
@@ -189,6 +261,10 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
     }
 
     private String upload(String token, String path) throws Exception {
+        return upload(token, path, 200);
+    }
+
+    private String upload(String token, String path, int expected) throws Exception {
         var png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
         var request = HttpRequest.newBuilder(uri(path + "/attachments")).header("Authorization", "Bearer " + token)
                 .header("Content-Type", "multipart/form-data; boundary=ledger")
@@ -198,19 +274,19 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                         HttpRequest.BodyPublishers.ofByteArray(png), HttpRequest.BodyPublishers.ofString("\r\n--ledger--\r\n")))
                 .build();
         var result = http.send(request, HttpResponse.BodyHandlers.ofString());
-        assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
-        return json.readTree(result.body()).get("file_key").asString();
+        assertThat(result.statusCode()).as(result.body()).isEqualTo(expected);
+        return expected == 200 ? json.readTree(result.body()).get("file_key").asString() : null;
     }
 
     private void seed() {
         jdbc.update("INSERT INTO identity_user(id,user_no,display_name) VALUES (39601,'QA-LEDGER-USER','台球馆店长')");
         jdbc.update("""
                 INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
-                    payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
+                    payable_amount,status,pay_expire_at,current_price_version_no,freight_amount,created_at)
                 VALUES (39611,'DD-QA-CASH','PERSONAL','CASH','QA-LEDGER-USER',NULL,180,0,180,'COMPLETED',
-                        UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,0),
+                        UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,0,UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE),
                        (39612,'DD-QA-CREDIT','CLUB','CREDIT','QA-LEDGER-USER','CLUB-QA',180,0,180,'COMPLETED',
-                        UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,0)
+                        UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,0,UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE)
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_price_version (id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)

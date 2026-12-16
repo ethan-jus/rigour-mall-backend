@@ -8,8 +8,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,6 +41,7 @@ class CatalogPromotionWorkflowTest {
     private static final String PROMOTIONS = "/api/admin/v1/promotions";
     private static final String RULES = PROMOTIONS + "/rules";
     private static final String DEFAULT = PROMOTIONS + "/default";
+    private static final String SALEABLE = "/api/admin/v1/catalog/products/saleable-options";
     private static final Map<String, Object> CONDITION =
             Map.of("skuCode", "PROMO-SKU-CONDITION", "quantity", 2, "unitMode", "CASE");
     private static final Map<String, Object> GIFT =
@@ -69,6 +72,7 @@ class CatalogPromotionWorkflowTest {
         String token = send(200, "POST", "/api/admin/v1/auth/login",
                 Map.of("username", "promotion-tester", "password", PASSWORD), null, null)
                 .get("accessToken").asString();
+        verifyPickerPermissions(token);
 
         var empty = send(200, "GET", RULES, null, token, null);
         assertThat(empty.get("defaultPromotion").isNull()).isTrue();
@@ -153,9 +157,45 @@ class CatalogPromotionWorkflowTest {
         send(200, "PUT", DEFAULT, Map.of("enabled", true, "version", 3), token, "reopen-default");
         assertThat(send(200, "GET", defaultPath, null, token, null).get("status").asString()).isEqualTo("DRAFT");
 
+        // 打开选品弹窗后，规格或品类状态可能变化。保存与生效都必须复核。
+        jdbc.update("UPDATE catalog_sku SET deleted = 1 WHERE sku_code = 'PROMO-SKU-GIFT'");
+        send(409, "POST", RULES, create, token, "deleted-gift");
+        send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 4), token, "deleted-default");
+        jdbc.update("UPDATE catalog_sku SET deleted = 0 WHERE sku_code = 'PROMO-SKU-GIFT'");
+        jdbc.update("UPDATE catalog_category SET status = 'DISABLED' WHERE code = 'PROMO-CAT'");
+        send(409, "POST", RULES, create, token, "inactive-category");
+        jdbc.update("UPDATE catalog_category SET status = 'ENABLED' WHERE code = 'PROMO-CAT'");
         jdbc.update("UPDATE catalog_sku SET status = 'DISABLED' WHERE sku_code = 'PROMO-SKU-GIFT'");
         assertThat(send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 4), token, "invalid-gift")
                 .get("code").asString()).isEqualTo("STATE_CONFLICT");
+    }
+
+    private void verifyPickerPermissions(String admin) throws Exception {
+        String creator = pickerUser(admin, "PICK_CREATE", "onSale.create");
+        String editor = pickerUser(admin, "PICK_EDIT", "onSale.promotions", "onSale.edit");
+        var options = send(200, "GET", SALEABLE, null, creator, null);
+        assertThat(options).hasSize(2);
+        assertThat(send(200, "GET", SALEABLE, null, editor, null)).isEqualTo(options);
+        send(403, "GET", SALEABLE, null, pickerUser(admin, "PICK_VIEW", "onSale.promotions"), null);
+        send(403, "GET", SALEABLE, null, pickerUser(admin, "PICK_LISTING", "onSale.edit"), null);
+        // 促销编辑账号能读取赠品，但没有新增货架或新增买赠规则权限。
+        send(403, "POST", "/api/admin/v1/catalog/listings", Map.of(
+                "productCode", "PROMO-MASTER-GIFT", "skuCode", "PROMO-SKU-GIFT", "saleUnitMode", "SINGLE",
+                "boxQty", 1, "description", "赠品", "imageFileKeys", List.of("catalog/gift.png")), editor, "deny-listing");
+        send(403, "POST", RULES, Map.of("condition", CONDITION, "gift", GIFT, "minOrderAmount", 100),
+                editor, "deny-promotion");
+    }
+
+    private String pickerUser(String admin, String code, String... actions) throws Exception {
+        var grants = Stream.concat(Stream.of("onSale"), Stream.of(actions))
+                .map(permission -> Map.of("code", permission, "scope", "ALL")).toList();
+        send(201, "POST", "/api/admin/v1/system/roles",
+                Map.of("code", code, "name", code, "enabled", true, "grants", grants), admin, null);
+        String password = "T8" + UUID.randomUUID().toString().substring(0, 12);
+        send(201, "POST", "/api/admin/v1/system/accounts", Map.of("username", code, "name", code,
+                "password", password, "roles", List.of(code), "units", List.of(1)), admin, null);
+        return send(200, "POST", "/api/admin/v1/auth/login", Map.of("username", code, "password", password),
+                null, null).get("accessToken").asString();
     }
 
     private void seedCatalog() {

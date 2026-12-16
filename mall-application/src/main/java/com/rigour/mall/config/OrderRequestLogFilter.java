@@ -40,7 +40,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
         String path = request.getServletPath();
         return !(resource(path, "/api/admin/v1/finance") || resource(path, "/api/mini/v1/finance")
                 || resource(path, "/api/mini/v1/trade/cart")
-                || resource(path, MINI) || path.equals("/api/mini/v1/trade/order-credit-options") || path.equals(CREDIT)
+                || resource(path, MINI) || path.equals("/api/mini/v1/trade/order-credit-options") || resource(path, CREDIT)
                 || path.equals(CLUBS) || path.equals(ADDRESSES)
                 || resource(path, BASE) || resource(path, RULES) || resource(path, TEMPLATES));
     }
@@ -78,6 +78,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             case MINI -> "GET".equals(method) ? "查询会员订单" : "提交订单";
             case "/api/mini/v1/trade/order-credit-options" -> "查询账期档位";
             case MINI + "/quote" -> "订单预结算";
+            case CREDIT + "/risk" -> "保存内部风控";
             case CREDIT -> "PUT".equals(method) ? "保存账期预警" : "查询账期预警";
             case BASE -> "订单列表";
             case BASE + "/export" -> "导出订单";
@@ -147,11 +148,14 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
                 if (parts.length > 0 && BUSINESS_NUMBER.matcher(parts[0]).matches()) {
                     fields.put(root.equals(BASE) ? "orderNo" : root.equals(RULES) ? "ruleId" : "templateCode", parts[0]);
                 }
-                if (parts.length > 2 && BUSINESS_NUMBER.matcher(parts[2]).matches()) {
+                if (parts.length > 2 && !"with-seal".equals(parts[2]) && BUSINESS_NUMBER.matcher(parts[2]).matches()) {
                     fields.put("versionId", parts[2]);
                 }
             }
         }
+        // 合同正文及电子章由授权后的控制器接收，过滤器不提前读取多段请求。
+        if (path.startsWith(TEMPLATES + "/") && request.getContentType() != null
+                && request.getContentType().startsWith("multipart/")) return fields;
         if (request.getParameter("keyword") != null) {
             fields.put("keywordPresent", true);
         }

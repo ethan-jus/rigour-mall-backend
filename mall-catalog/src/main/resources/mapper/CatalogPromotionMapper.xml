@@ -60,12 +60,12 @@
         <foreach item="ruleNo" collection="ruleNos" open="(" separator="," close=")">#{ruleNo}</foreach>
     </select>
     <select id="lockActiveSku" resultType="com.rigour.mall.catalog.internal.model.PromotionSkuRow">
-        SELECT s.sku_code, s.pieces_per_box AS pack_qty
+        SELECT s.sku_code, COALESCE(s.pieces_per_box, p.box_ratio, 1) AS pack_qty
         FROM catalog_sku s
         JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
         JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-        WHERE s.sku_code = #{skuCode} AND s.status = 'ENABLED'
-            AND p.master_status = 'ACTIVE' AND p.enabled = 1 AND p.deleted = 0 AND c.enabled = 1 AND c.deleted = 0
+        WHERE s.sku_code = #{skuCode}
+            AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
         FOR SHARE
     </select>
     <insert id="insertRule">

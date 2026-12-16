@@ -43,8 +43,11 @@ public class ManageOrderSettings {
             throw BizException.notFound("订单不存在");
         }
         var row = contracts.agreement(order.orderNo());
+        var content = AgreementContent.render(trade, order, row);
         return new OrderContractDetail(row.orderNo(), row.contractNo(), row.templateCode(), row.versionNo(),
-                row.title(), row.content(), row.status(), row.creditDays(), row.dueDate(), row.amount(), row.signedAt(),
-                files.signedContract(row.status(), row.signedPdfKey()));
+                row.title(), content.text(), content.missing(), row.status(), row.creditDays(), row.dueDate(), row.amount(), row.signedAt(),
+                files.signedContract(row.status(), row.signedPdfKey()),
+                actor.access().permissions().get("orders.contractTemplates") == Scope.ALL
+                        ? files.sealUrl(row.sealFileKey()) : null);
     }
 }

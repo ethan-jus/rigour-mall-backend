@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.internal.ledger;
 
+import com.rigour.mall.finance.api.ledger.CashPaymentCandidate;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerGroup;
@@ -105,6 +106,11 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     }
 
     @Override
+    public List<CashPaymentCandidate> pendingCash(LocalDateTime since, CashPaymentCandidate after, int limit) {
+        return ledger.pendingCash(since, after, limit);
+    }
+
+    @Override
     public List<LedgerTransaction> transactions(List<String> numbers, boolean lock) {
         return numbers.isEmpty() ? List.of() : ledger.transactions(numbers, lock);
     }
@@ -156,7 +162,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     private void postReceipt(LedgerPosting post) {
         long id = ids.nextId();
-        long actor = post.actorId();
+        Long actor = post.actorId();
         String no = "RCPT" + id;
         expect(ledger.receive(post), 1);
         expect(receipts.insert(new LedgerReceipt(id, no, post.balance().clubCode(), post.channel(),

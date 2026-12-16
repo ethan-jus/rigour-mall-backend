@@ -42,8 +42,17 @@ public class ManageListings {
                 permissions.get(DELETE) == Scope.ALL);
     }
 
-    /** 选品和实际新增使用相同的数据范围，避免只读账号获取新增专用资料。 */
-    public void requireCreate(Actor actor) {
+    /** 新增在售与促销编辑共用选品数据。只读、单独编辑货架或单独查看促销均不可取数。 */
+    public void requireSaleableOptions(Actor actor) {
+        requireAll(actor, PAGE);
+        if (actor.access().permissions().get(CREATE) != Scope.ALL) {
+            requireAll(actor, "onSale.promotions");
+            requireAll(actor, EDIT);
+        }
+    }
+
+    /** 促销编辑的只读选品权限不能用于新增货架。 */
+    private void requireCreate(Actor actor) {
         requireAll(actor, PAGE);
         requireAll(actor, CREATE);
     }

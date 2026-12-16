@@ -12,6 +12,7 @@ import com.rigour.mall.foundation.IdGenerator;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -30,6 +31,25 @@ class DatabaseTemplateManagement implements TemplateManagement {
     DatabaseTemplateManagement(TemplateManagementMapper mapper, IdGenerator ids) {
         this.mapper = mapper;
         this.ids = ids;
+    }
+
+    @Override
+    @Transactional
+    public void ensureProfiles(Map<String, String> titles, long actorId) {
+        if (titles.isEmpty()) return;
+        var existing = mapper.existingCodes(titles.keySet());
+        var rows = titles.entrySet().stream().filter(e -> !existing.contains(e.getKey()))
+                .map(e -> new TemplateManagementMapper.NewProfile(ids.nextId(), e.getKey(), e.getValue())).toList();
+        if (!rows.isEmpty() && mapper.insertProfiles(rows, actorId) != rows.size()) {
+            throw BizException.stateConflict("合同模板主档创建失败");
+        }
+    }
+
+    @Override
+    public long profileId(String templateCode) {
+        var id = mapper.profileId(templateCode);
+        if (id == null) throw BizException.notFound("合同模板不存在");
+        return id;
     }
 
     @Override
@@ -54,21 +74,25 @@ class DatabaseTemplateManagement implements TemplateManagement {
 
     @Override
     @Transactional
-    public TemplateProfile confirm(String code, int version, String content, long actor) {
+    public TemplateProfile confirm(String code, int version, String content, String sealImage,
+                                   boolean removeSeal, long actor) {
         String body = normalize(content);
         advance(code, version, actor);
         var versions = mapper.profiles(code);
         var current = view(versions);
         var prior = current.candidate() == null ? current.active() : current.candidate();
-        if (prior != null && prior.content().equals(body)) {
-            throw BizException.stateConflict("当前正文没有变化，请核对已有版本");
+        if (prior != null && prior.content().equals(body) && sealImage == null
+                && !(removeSeal && prior.sealFileKey() != null)) {
+            throw BizException.stateConflict("合同正文和电子章均无变化，请核对已有版本");
         }
-        // 电子章沿用已保存的私有对象键，正文保存接口不接受客户端提供任意文件路径。
+        // 对象键只来自后端受控上传。移除只影响新版本，既有版本保留签章。
+        if (sealImage == null && !removeSeal && prior != null) {
+            sealImage = versions.stream().filter(row -> row.id().toString().equals(prior.versionId()))
+                    .findFirst().map(TemplateRow::sealImage).orElse(null);
+        }
         mapper.withdraw(code, TemplateState.DRAFT.name(), actor);
         var draft = new TemplateDraft(ids.nextId(), code, mapper.nextVersion(code), current.title(), body,
-                prior == null ? null : versions.stream().filter(row -> row.id().toString().equals(prior.versionId()))
-                        .findFirst().map(TemplateRow::sealImage).orElse(null),
-                TemplateState.DRAFT.name(), actor);
+                sealImage, TemplateState.DRAFT.name(), actor);
         if (mapper.insert(draft) != 1) {
             throw BizException.stateConflict("合同待生效版本保存失败");
         }
@@ -125,7 +149,7 @@ class DatabaseTemplateManagement implements TemplateManagement {
         }
         var profile = rows.getFirst();
         return new TemplateProfile(profile.templateCode(), profile.title(), profile.version(),
-                byState(rows, TemplateState.ACTIVE), byState(rows, TemplateState.DRAFT), VARIABLES);
+                byState(rows, TemplateState.ACTIVE), byState(rows, TemplateState.DRAFT), VARIABLES, false);
     }
 
     private static TemplateEdition byState(List<TemplateRow> rows, TemplateState state) {
@@ -135,6 +159,6 @@ class DatabaseTemplateManagement implements TemplateManagement {
 
     private static TemplateEdition edition(TemplateRow row) {
         return new TemplateEdition(row.id().toString(), row.versionNo(), row.status(), row.contentHtml(),
-                row.sealImageKey(), row.activatedAt() == null ? null : row.activatedAt().toInstant(ZoneOffset.UTC));
+                row.sealImageKey(), row.activatedAt() == null ? null : row.activatedAt().toInstant(ZoneOffset.UTC), null);
     }
 }
