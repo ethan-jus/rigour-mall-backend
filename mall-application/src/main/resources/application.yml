@@ -20,6 +20,10 @@ spring:
   flyway:
     enabled: ${MALL_RUN_MIGRATIONS:false}
 mall:
+  hawk:
+    base-url: ${MALL_HAWK_BASE_URL:}
+    service-secret: ${MALL_HAWK_SERVICE_SECRET:}
+    personal-secret: ${MALL_HAWK_PERSONAL_SECRET:}
   cos:
     mini-display-domains: ${MALL_COS_PUBLIC_FILE_DOMAINS:}
     public-file-prefix: ${MALL_COS_PUBLIC_FILE_PREFIX:}

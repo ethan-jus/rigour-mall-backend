@@ -54,6 +54,10 @@ final class NavigationTree {
                             (a, b) -> a.ordinal() >= b.ordinal() ? a : b);
             }
         }
+        // 全员只读仅限台球俱乐部与设备。仍受菜单开关约束，不继承个人记录或导出能力。
+        if (live.contains("hawkClubs")) {
+            result.put("hawkClubs", Scope.ALL);
+        }
         return result;
     }
 

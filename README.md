@@ -36,6 +36,10 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 默认仅监听本机，后端 8080、MySQL 33306、Redis 36379。数据库迁移位于 [db/migration](mall-application/src/main/resources/db/migration)，本地仅在显式设置 `MALL_RUN_MIGRATIONS=true` 时自动执行。空库须先迁移再启动，测试使用独立临时容器。Docker 运行时启动后，执行 `./mvnw verify` 即可编译、验证架构约束并跑完整 HTTP 集成测试。在使用 OrbStack 且 Testcontainers 未自动找到套接字的 Mac 上，可为此命令设置 `DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"` 与 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`。
 
+## 鹰眼设备
+
+[只读查询、权限与联调说明](docs/architecture/鹰眼设备只读查询.md) 覆盖后台的台球俱乐部、设备和用户活动。发布时执行 V202612161530 并配置台球服务地址和独立密钥。未配置时仅鹰眼接口返回服务不可用。
+
 ## 首页 Banner
 
 [运营接口、客户端接入与发布验收](docs/architecture/首页Banner.md) 覆盖小程序首页轮播和独立图文详情。管理端通过全局 `banners` 页面和六项操作权限维护，使用独立的 `banner` 公桶素材域。上线前核对首页设置、IAM 权限及[三组固定字典](docs/development/master-data-dictionaries.md#首页-banner)，按[分阶段发布说明](docs/architecture/首页Banner.md#上线前检查与回退)先执行 V202612161101，后端全部升级后再执行 V202612161102。本次混合版本发布不能直接套用默认全量迁移流程。接口定义见运行时 `/v3/api-docs`。
