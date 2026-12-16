@@ -15,7 +15,6 @@ import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.OrderCollectionsRead;
 import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.finance.api.OrderInvoiceRead;
-import com.rigour.mall.finance.api.OrderReceivableFact;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.OrderBuyerIdentity;
@@ -32,11 +31,8 @@ import com.rigour.mall.supply.api.DispatchWarehouse;
 import com.rigour.mall.supply.api.OrderWarehouseTask;
 import com.rigour.mall.trade.api.OrderDefaultWarehouse;
 import com.rigour.mall.trade.api.OrderAcceptance;
-import com.rigour.mall.trade.api.OrderCollectionGroup;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderPaymentCandidate;
-import com.rigour.mall.trade.api.OrderPaymentStage;
-import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderGoodsSummary;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderItemStatus;
@@ -152,7 +148,7 @@ public class ManageOrderQueries {
         while (true) {
             var batch = trade.paymentCandidates(filters, cursor == null ? null : cursor.createdAt(),
                     cursor == null ? 0 : cursor.id(), PAYMENT_BATCH_SIZE);
-            for (var match : matches(filters, batch)) {
+            for (var match : OrderPaymentMatch.matches(finance, filters, batch)) {
                 if (total >= offset && selected.size() < request.size()) {
                     selected.add(match);
                 }
@@ -213,51 +209,8 @@ public class ManageOrderQueries {
         if (batch.isEmpty()) {
             return new OrderExportBatch(List.of(), before, beforeId, false);
         }
-        return new OrderExportBatch(rows(actor, matches(filters, batch)),
+        return new OrderExportBatch(rows(actor, OrderPaymentMatch.matches(finance, filters, batch)),
                 batch.getLast().createdAt(), batch.getLast().id(), batch.size() == 100);
-    }
-
-    private List<OrderPaymentMatch> matches(OrderReadFilters filters, List<OrderPaymentCandidate> batch) {
-        var credits = batch.stream().filter(row -> row.settlementMode() == OrderSettlementMode.CREDIT)
-                .collect(Collectors.toMap(OrderPaymentCandidate::id, OrderPaymentCandidate::orderNo));
-        // 未放行和已关闭的现金单还可能存在已成功的支付流水。
-        var cash = batch.stream().filter(row -> row.settlementMode() == OrderSettlementMode.CASH
-                        && row.paidAt() == null && row.paymentStage() != OrderPaymentStage.RELEASED)
-                .collect(Collectors.toMap(OrderPaymentCandidate::id, OrderPaymentCandidate::orderNo));
-        var receipts = credits.isEmpty() ? Map.<Long, OrderReceivableFact>of()
-                : index(finance.receivablesOnPage(credits), OrderReceivableFact::orderId);
-        var paid = cash.isEmpty() ? Set.<Long>of() : Set.copyOf(finance.cashPaidOrdersOnPage(cash));
-        var result = new ArrayList<OrderPaymentMatch>();
-        for (var row : batch) {
-            var receipt = receipts.get(row.id());
-            var status = paymentStatus(row.settlementMode(), row.paymentStage(), row.paidAt(),
-                    paid.contains(row.id()), receipt);
-            if (filters.paymentStatus() != null && filters.paymentStatus() != status) {
-                continue;
-            }
-            if (filters.collectionGroup() == OrderCollectionGroup.OUTSTANDING
-                    && (receipt == null || !("OPEN".equals(receipt.status()) || "PARTIAL_PAID".equals(receipt.status())))) {
-                continue;
-            }
-            if (filters.collectionGroup() == OrderCollectionGroup.SETTLED && status != OrderPaymentStatus.PAID) {
-                continue;
-            }
-            result.add(new OrderPaymentMatch(row, status, receipt));
-        }
-        return result;
-    }
-
-    /** 列表、导出和详情共用。收款事实优先，签约放行时间不能证明账期结清。 */
-    private static OrderPaymentStatus paymentStatus(OrderSettlementMode mode, OrderPaymentStage stage,
-                                                    LocalDateTime paidAt, boolean cashPaid, OrderReceivableFact receipt) {
-        boolean paid = mode == OrderSettlementMode.CASH
-                ? cashPaid || stage == OrderPaymentStage.RELEASED || paidAt != null
-                : receipt != null && "PAID".equals(receipt.status())
-                        && receipt.receivedAmount().compareTo(receipt.receivableAmount().subtract(receipt.adjustedAmount())) >= 0;
-        if (paid) {
-            return OrderPaymentStatus.PAID;
-        }
-        return stage == null ? OrderPaymentStatus.CANCELED : OrderPaymentStatus.UNPAID;
     }
 
     private List<OrderListRow> rows(Actor actor, List<OrderPaymentMatch> matches) {
@@ -359,7 +312,7 @@ public class ManageOrderQueries {
         var invoice = finance.invoices(orderKey).stream().findFirst().orElse(null);
         var agreement = order.settlementMode() == OrderSettlementMode.CREDIT ? contract.agreement(order.orderNo()) : null;
         var receivable = finance.receivablesOnPage(orderKey).stream().findFirst().orElse(null);
-        String paymentStatus = paymentStatus(order.settlementMode(), order.paymentStage(), order.paidAt(),
+        String paymentStatus = OrderPaymentMatch.paymentStatus(order.settlementMode(), order.paymentStage(), order.paidAt(),
                 cash != null, receivable).name();
 
         BigDecimal received = receipts == null ? (cash == null ? null : cash.paidAmount()) : receipts.receivedAmount();
@@ -476,7 +429,7 @@ public class ManageOrderQueries {
         return matches.stream().map(OrderAfterSaleRead::afterSaleNo).distinct().limit(2).count() == 1 ? matches.getFirst() : null;
     }
 
-    private static OrderItemStatus lineStatus(OrderReadLine item, List<OrderAfterSaleRead> requests) {
+    static OrderItemStatus lineStatus(OrderReadLine item, List<OrderAfterSaleRead> requests) {
         if (requests.stream().anyMatch(row -> AFTER_SALE_PENDING.contains(row.status()))) {
             return OrderItemStatus.PENDING_AFTER_SALE;
         }

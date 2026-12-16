@@ -90,6 +90,28 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         verifySupplierReplacements(admin, token, date, salesKey);
         verifySalesReplacements(admin, token, path, date, salesKey);
         verifySupplierInvoiceViews(admin, token, date);
+        verifyRedExclusion(admin, no, salesKey);
+    }
+
+    /** 无蓝票的待补充申请保留，删除的红票不算冲销，生效红票同时排除列表与统计。 */
+    private void verifyRedExclusion(Browser admin, String requestNo, String salesKey) throws Exception {
+        jdbc.update("""
+                INSERT INTO finance_invoice_request(id,request_no,user_no,invoice_type,title,total_amount,status)
+                VALUES(3798,'KP-SUPPLEMENT','INV-USER','VAT_NORMAL','待补充申请',180,'NEED_SUPPLEMENT')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_invoice_document(id,request_no,doc_type,invoice_no,amount,status,red_for_invoice_no,deleted)
+                VALUES(3799,?,'RED','FP-RED-TEST',180,'ISSUED',?,1)
+                """, requestNo, salesKey);
+        String issued = BASE + "?status=ISSUED&keyword=" + requestNo;
+        assertThat(admin.read(issued).at("/items/0/requestNo").asString()).isEqualTo(requestNo);
+        jdbc.update("UPDATE finance_invoice_document SET deleted=0 WHERE invoice_no='FP-RED-TEST'");
+        var reversed = admin.read(issued);
+        assertThat(reversed.path("items").isEmpty()).isTrue();
+        assertThat(reversed.at("/stats/orderCount").asInt()).isZero();
+        var pending = admin.read(BASE + "?status=PENDING");
+        assertThat(pending.path("total").asInt()).isOne();
+        assertThat(pending.at("/items/0/requestNo").asString()).isEqualTo("KP-SUPPLEMENT");
     }
 
     /** 首次登记不填票号仍算已开。换件省略参数沿用，显式空值清空。历史原件保留当时票面。 */

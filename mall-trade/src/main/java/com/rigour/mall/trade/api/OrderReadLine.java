@@ -19,6 +19,10 @@ import java.math.BigDecimal;
  * @param coverFileKey 成交首图对象键。
  * @param lineDiscountAmount 本行成交优惠金额（元）。
  * @param itemKind SALE 销售品或 GIFT 赠品。
+ * @param saleProductNo 下单时的在售编号，赠品或缺失历史快照为空。
+ * @param saleUnit 下单时选择的销售单位。
+ * @param saleQuantity 按销售单位选择的数量。
+ * @param saleUnitPrice 成交销售单位单价，人民币元。
  * @param defaultWarehouseCode 按成交时品类与收货城市确定的默认发货仓编码，历史未分仓为空。
  */
 public record OrderReadLine(
@@ -35,4 +39,5 @@ public record OrderReadLine(
         String productCode,
         String skuCode,
         String coverFileKey,
-        BigDecimal lineDiscountAmount, String defaultWarehouseCode) {}
+        BigDecimal lineDiscountAmount, String defaultWarehouseCode,
+        String saleProductNo, String saleUnit, Integer saleQuantity, BigDecimal saleUnitPrice) {}

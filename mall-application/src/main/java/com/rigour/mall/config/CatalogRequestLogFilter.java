@@ -139,7 +139,7 @@ public class CatalogRequestLogFilter extends OncePerRequestFilter {
         } else {
             putAllowed(request, details, "status", Set.of("PENDING", "ON_SALE", "OFF_SHELF"));
         }
-        putAllowed(request, details, "sort", Set.of("DEFAULT", "PRICE_ASC"));
+        putAllowed(request, details, "sort", Set.of("DEFAULT", "PRICE_ASC", "HOT"));
         putAllowed(request, details, "scene", Set.of("LISTING", "PROMOTION"));
         putAllowed(request, details, "enabledOnly", Set.of("true", "false"));
         return details;

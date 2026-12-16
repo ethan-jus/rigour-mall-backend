@@ -99,8 +99,11 @@ public interface ListingCatalog {
     /** 在指定公开品类内按名称或在售编号选品，页码或大小非法时返回参数错误。 */
     PageResponse<PublishedListing> buyableOptions(String categoryCode, String keyword, int page, int size);
 
-    /** 只对外提供当前有效且在售的 SKU。 */
-    PageResponse<Product> publishedProducts(ProductSearch search);
+    /**
+     * 只读取有效在售的 SKU。热门排序由库存读模型传入已分页的在售编号，仍需重新校验可见性。
+     * 其他排序由目录正常分页，页码或大小越界返回参数错误。
+     */
+    PageResponse<Product> publishedProducts(ProductSearch search, List<String> stockOrder);
 
     /** 只对外提供当前有效且在售的货架详情。 */
     MiniProductDetail publishedProduct(String saleProductNo);

@@ -122,6 +122,7 @@
     <select id="financialActivityOrders" resultType="long">
         <include refid="authorizedOrders"/>
         SELECT o.order_id FROM authorized o JOIN finance_receivable f ON <include refid="matchOrder"/>
+        WHERE NOT (<include refid="com.rigour.mall.finance.internal.ledger.OrderReceivableMapper.untouched"/>)
         UNION
         SELECT o.order_id FROM authorized o JOIN finance_payment_txn f ON <include refid="matchOrder"/>
         WHERE f.biz_type = 'SALES_ORDER'

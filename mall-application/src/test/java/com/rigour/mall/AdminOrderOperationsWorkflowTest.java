@@ -90,6 +90,8 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(adjusted.get("discountSource").asString()).isEqualTo("SALES_OVERRIDE");
         assertThat(adjusted.get("pricingVersion").asInt()).isEqualTo(2);
         assertThat(new BigDecimal(adjusted.get("payableAmount").asString())).isEqualByComparingTo("145.50");
+        assertThat(jdbc.queryForObject("SELECT receivable_amount FROM finance_receivable WHERE order_no='QA-ADMIN-EDIT'",
+                BigDecimal.class)).isEqualByComparingTo("145.50");
         var adjustedDetail = body(200, send("GET", SINGLE, token, null, null));
         var discount = adjustedDetail.get("salesDiscount");
         assertThat(discount.get("currentRateBps").asInt()).isEqualTo(9500);
@@ -119,6 +121,8 @@ class AdminOrderOperationsWorkflowTest {
         var restored = body(200, send("POST", SINGLE + "/price-adjustments", token, "restore", Map.of("version", 2, "action", "RESTORE")));
         assertThat(restored.get("discountSource").asString()).isEqualTo("CASH_DEFAULT");
         assertThat(new BigDecimal(restored.get("payableAmount").asString())).isEqualByComparingTo("123.00");
+        assertThat(jdbc.queryForObject("SELECT receivable_amount FROM finance_receivable WHERE order_no='QA-ADMIN-EDIT'",
+                BigDecimal.class)).isEqualByComparingTo("123.00");
         var history = body(200, send("GET", SINGLE, token, null, null)).get("salesDiscount");
         assertThat(history.get("savedRuleCode").isNull()).isTrue();
         assertThat(history.at("/history/0/action").asString()).isEqualTo("SALES_RESTORE");
@@ -128,6 +132,10 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(send("DELETE", SINGLE + "?version=3", token, "delete", null).statusCode()).isEqualTo(204);
         assertThat(send("DELETE", SINGLE + "?version=3", token, "delete", null).statusCode()).isEqualTo(204);
         assertThat(send("GET", SINGLE, token, null, null).statusCode()).isEqualTo(404);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finance_receivable WHERE order_no='QA-ADMIN-EDIT'
+                AND deleted=1 AND status='CLOSED' AND version=4
+                """, Long.class)).isEqualTo(1L);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_price_version WHERE order_no='QA-ADMIN-EDIT'",
                 Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForObject("""
@@ -306,7 +314,8 @@ class AdminOrderOperationsWorkflowTest {
                 """);
         jdbc.update("""
                 INSERT INTO finance_receivable (id,receivable_no,order_no,club_code,receivable_amount,received_amount,due_date)
-                VALUES (39551,'QA-ADMIN-REC','QA-ADMIN-BLOCKED',NULL,123,0,'2026-12-30')
+                VALUES (39551,'QA-ADMIN-REC','QA-ADMIN-BLOCKED',NULL,123,0,'2026-12-30'),
+                       (39552,'AR39552','QA-ADMIN-EDIT',NULL,123,0,NULL)
                 """);
     }
 }

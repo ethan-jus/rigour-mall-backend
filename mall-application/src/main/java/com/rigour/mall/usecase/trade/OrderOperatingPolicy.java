@@ -151,7 +151,7 @@ class OrderOperatingPolicy {
     private static String priceBlock(OrderHead order, boolean related, Instant now) {
         if (related || order.settlementMode() != OrderSettlementMode.CASH
                 || order.workflowStatus() != OrderWorkflowStatus.PENDING_PAY || order.paidAt() != null) {
-            return "仅无支付、账款、合同、仓配、开票或售后关联的待支付现金单可改价";
+            return "仅未发起支付、无核销、分批、合同、仓配、开票和售后记录的待支付现金单可改价";
         }
         if (order.payExpireAt() != null && !order.payExpireAt().toInstant(ZoneOffset.UTC).isAfter(now)) {
             return "订单支付期限已过，不能修改成交金额";

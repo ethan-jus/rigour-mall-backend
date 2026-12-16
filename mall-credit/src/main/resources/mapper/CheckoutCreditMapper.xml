@@ -1,16 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.credit.internal.CheckoutCreditMapper">
-    <select id="conditions" resultType="com.rigour.mall.credit.api.CreditConditions">
+    <!-- 档位列表与报价使用同一账户、额度及启用条件，仅提交时锁定选中档位。 -->
+    <sql id="creditConditions">
         SELECT a.id AS account_id, t.term_code, t.term_name, t.credit_days AS days, t.version AS term_version,
                t.contract_template_code AS template_code,
                GREATEST(0.00, a.credit_limit - a.used_amount - a.frozen_amount) AS available_amount
         FROM credit_account a
-        JOIN credit_payment_term_option t ON t.term_code = #{termCode}
+        CROSS JOIN credit_payment_term_option t
         WHERE a.club_code = #{clubCode}
           AND a.status = 'ACTIVE'
           AND a.deleted = 0 AND t.deleted = 0 AND t.enabled = 1 AND t.credit_days &gt; 0
           AND t.contract_template_code IS NOT NULL AND TRIM(t.contract_template_code) &lt;&gt; ''
+    </sql>
+    <select id="options" resultType="com.rigour.mall.credit.api.CreditConditions">
+        <include refid="creditConditions"/>
+        ORDER BY t.credit_days, t.id
+    </select>
+    <select id="conditions" resultType="com.rigour.mall.credit.api.CreditConditions">
+        <include refid="creditConditions"/>
+          AND t.term_code = #{termCode}
         <if test="lock">
             FOR SHARE OF t
             FOR UPDATE OF a

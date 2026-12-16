@@ -1,0 +1,193 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+
+import com.rigour.mall.finance.api.invoice.FinanceInvoices;
+import com.rigour.mall.finance.api.invoice.InvoiceSource;
+import com.rigour.mall.integration.cos.FinanceObjectStorage;
+import java.io.OutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+
+/** 真实 HTTP、MySQL 和 Redis 会话；仅替换外部私桶，核验最终取出的对象键。 */
+class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
+    private static final String BASE = "/api/mini/v1/finance/invoices";
+    private final HttpClient http = HttpClient.newHttpClient();
+    @Autowired StringRedisTemplate tokens;
+    @Autowired FinanceInvoices invoices;
+    @Autowired TransactionTemplate transactions;
+    @MockitoBean FinanceObjectStorage storage;
+
+    @Test
+    void onlyApplicantSeesOwnMergedRequestsAndCurrentUnreversedOriginal() throws Exception {
+        jdbc.update("""
+                INSERT INTO identity_user(id,user_no,display_name,status)
+                VALUES (3920,'MINI-INV-A','门店负责人','ACTIVE'), (3921,'MINI-INV-B','同店店长','ACTIVE')
+                """);
+        String member = token(3920);
+        String other = token(3921);
+        seedOrder(3922, "MINI-INV-A");
+        seedOrder(3923, "MINI-INV-A");
+        seedOrder(3924, "MINI-INV-A");
+        seedOrder(3925, "MINI-INV-B");
+        get(null, "", 401);
+        get(member, "?status=NOT_APPLIED", 400);
+        get(member, "?size=101", 400);
+        get(member, "?page=0", 400);
+        assertThat(get(member, "", 200).path("total").asInt()).isZero();
+
+        String no = apply(member, List.of("DD-MI3922", "DD-MI3923"));
+        String path = "/" + no;
+        var item = get(member, "?status=PENDING", 200).at("/items/0");
+        assertThat(item.path("requestNo").asString()).isEqualTo(no);
+        assertThat(item.path("orderNos").size()).isEqualTo(2);
+        assertThat(item.path("totalAmount").asInt()).isEqualTo(360);
+        assertThat(item.toString()).doesNotContain("taxNo", "receiveEmail", "fileRef");
+        var detail = get(member, path, 200);
+        assertThat(detail.at("/invoice/status").asString()).isEqualTo("PENDING");
+        assertThat(detail.at("/orders/1/amount").asInt()).isEqualTo(180);
+        assertThat(detail.at("/history/0/eventType").asString()).isEqualTo("SUBMIT");
+        assertThat(detail.path("receiveEmail").asString()).isEqualTo("finance@example.test");
+        get(member, path + "/original", 404);
+        get(other, path, 404);
+        assertThat(get(other, "?userNo=MINI-INV-A", 200).path("total").asInt()).isZero();
+
+        transactions.executeWithoutResult(tx -> invoices.issue(invoices.find(no), invoices.allocations(List.of(no)),
+                source("old"), 3901));
+        transactions.executeWithoutResult(tx -> invoices.replace(invoices.find(no), source("new"), 3901));
+        String pending = apply(member, List.of("DD-MI3924"));
+        String foreign = apply(other, List.of("DD-MI3925"));
+        var second = get(member, "?size=1&page=2", 200);
+        assertThat(second.path("total").asInt()).isEqualTo(2);
+        assertThat(second.at("/items/0/requestNo").asString()).isEqualTo(no);
+        assertThat(get(member, "?status=PENDING", 200).at("/items/0/requestNo").asString()).isEqualTo(pending);
+        var issued = get(member, "?status=ISSUED", 200);
+        assertThat(issued.path("total").asInt()).isOne();
+        assertThat(issued.toString()).doesNotContain(foreign, "old", "file_key", "FP-MINI-INTERNAL");
+        var current = get(member, path, 200);
+        assertThat(current.at("/invoice/hasFile").asBoolean()).isTrue();
+        assertThat(current.at("/invoice/invoiceNo").asString()).isEqualTo("new-number");
+        assertThat(current.at("/invoice/issuedAt").isNull()).isTrue();
+        assertThat(current.path("fileName").asString()).isEqualTo("new.pdf");
+        assertThat(current.path("history").size()).isEqualTo(3);
+        assertThat(current.toString()).doesNotContain("old", "file_key", "operator", "remark", "FP-MINI-INTERNAL");
+        get(other, path + "/original", 404);
+        get(member, "/" + foreign, 404);
+        verifyNoInteractions(storage);
+        doAnswer(call -> {
+            call.getArgument(1, OutputStream.class).write(new byte[]{1, 2, 3});
+            return null;
+        }).when(storage).download(eq("invoice/new.pdf"), any());
+        var downloaded = read(member, path + "/original?versionNo=1");
+        assertThat(downloaded.statusCode()).isEqualTo(200);
+        assertThat(downloaded.headers().firstValue("Content-Type")).contains("application/pdf");
+        assertThat(downloaded.headers().firstValue("Cache-Control")).contains("private, no-store");
+        assertThat(downloaded.body()).containsExactly(1, 2, 3);
+        verify(storage).download(eq("invoice/new.pdf"), any());
+
+        jdbc.update("UPDATE finance_invoice_file_version SET deleted=1 WHERE invoice_no='FP-MINI-INTERNAL' AND is_current=1");
+        var missing = get(member, path, 200);
+        assertThat(missing.at("/invoice/status").asString()).isEqualTo("ISSUED");
+        assertThat(missing.at("/invoice/hasFile").asBoolean()).isFalse();
+        get(member, path + "/original", 404);
+        jdbc.update("UPDATE finance_invoice_file_version SET deleted=0 WHERE invoice_no='FP-MINI-INTERNAL' AND is_current=1");
+        jdbc.update("""
+                INSERT INTO finance_invoice_document(id,request_no,doc_type,invoice_no,amount,red_for_invoice_no)
+                VALUES (3980,?,'RED','FP-RED-MINI',360,'FP-MINI-INTERNAL')
+                """, no);
+        get(member, path, 404);
+        get(member, path + "/original", 404);
+        assertThat(get(member, "?status=ISSUED", 200).path("total").asInt()).isZero();
+        transactions.executeWithoutResult(tx -> invoices.cancel(invoices.find(pending), 3901));
+        get(member, "/" + pending, 404);
+        assertThat(get(member, "", 200).path("items").isEmpty()).isTrue();
+        verifyNoMoreInteractions(storage);
+    }
+
+    private InvoiceSource source(String name) {
+        return new InvoiceSource("FP-MINI-INTERNAL", name + "-number", null, name + ".pdf",
+                json.writeValueAsString(Map.of("file_key", "invoice/" + name + ".pdf", "url", "")));
+    }
+
+    private String apply(String token, List<String> orders) throws Exception {
+        var body = Map.of("orderNos", orders, "title", "台球俱乐部", "invoiceType", "VAT_NORMAL",
+                "receiveEmail", "finance@example.test");
+        var request = HttpRequest.newBuilder(endpoint("")).header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json").header("Idempotency-Key", UUID.randomUUID().toString())
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+        var result = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
+        return json.readTree(result.body()).get("requestNo").asString();
+    }
+
+    private URI endpoint(String suffix) {
+        return URI.create("http://127.0.0.1:" + port + BASE + suffix);
+    }
+
+    private HttpResponse<byte[]> read(String token, String suffix) throws Exception {
+        var req = HttpRequest.newBuilder(endpoint(suffix)).timeout(Duration.ofSeconds(20));
+        if (token != null) {
+            req.header("Authorization", "Bearer " + token);
+        }
+        return http.send(req.GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private JsonNode get(String token, String suffix, int status) throws Exception {
+        var response = read(token, suffix);
+        assertThat(response.statusCode()).as(suffix).isEqualTo(status);
+        return json.readTree(response.body());
+    }
+
+    private String token(long userId) {
+        byte[] opaque = new byte[32];
+        new SecureRandom().nextBytes(opaque);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(opaque);
+        tokens.opsForValue().set("rigour:mall:auth:mini:token:" + token, userId + "|1", Duration.ofMinutes(10));
+        return token;
+    }
+
+    private void seedOrder(int id, String userNo) {
+        String order = "DD-MI" + id;
+        jdbc.update("""
+                INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
+                    payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
+                VALUES (?,?,'CLUB','CASH',?,'CL-INV',180,0,180,'COMPLETED',UTC_TIMESTAMP(6),1,0)
+                """, id, order, userNo);
+        jdbc.update("""
+                INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
+                VALUES (?,?,1,'SYSTEM_QUOTE',180,1,180)
+                """, id, order);
+        jdbc.update("""
+                INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,received_amount,status)
+                VALUES (?,?,?,'CL-INV',180,180,'PAID')
+                """, id, "AR-MI" + id, order);
+        jdbc.update("""
+                INSERT INTO finance_receipt(id,receipt_no,pay_channel,bank_serial_no,amount,unallocated_amount,status,received_at)
+                VALUES (?,?,'WECHAT',?,180,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                """, id, "SK-MI" + id, "WX-MI" + id);
+        jdbc.update("""
+                INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
+                VALUES (?,?,?,180,'ALLOCATE')
+                """, id, "SK-MI" + id, "AR-MI" + id);
+    }
+}

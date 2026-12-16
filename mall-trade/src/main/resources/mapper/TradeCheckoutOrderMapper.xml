@@ -123,7 +123,7 @@
     <update id="deductCart">
         UPDATE trade_cart_item AS cart
         <include refid="cartJoin"/>
-        SET cart.quantity = cart.quantity - ordered.ordered_qty
+        SET cart.quantity = cart.quantity - ordered.ordered_qty, cart.version = cart.version + 1
         WHERE <include refid="eligibleCartRows"/>
     </update>
 

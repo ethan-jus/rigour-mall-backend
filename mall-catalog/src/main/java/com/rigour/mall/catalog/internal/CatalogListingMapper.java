@@ -81,7 +81,8 @@ interface CatalogListingMapper extends BaseMapper<ListingInsert> {
 
     long countBuyableOptions(@Param("category") String category, @Param("term") String term);
 
-    List<ListingRow> publishedProducts(@Param("search") ProductSearch search, @Param("offset") long offset);
+    List<ListingRow> publishedProducts(@Param("search") ProductSearch search, @Param("offset") long offset,
+                                       @Param("stockOrder") List<String> stockOrder);
 
     long countPublishedProducts(@Param("search") ProductSearch search);
 

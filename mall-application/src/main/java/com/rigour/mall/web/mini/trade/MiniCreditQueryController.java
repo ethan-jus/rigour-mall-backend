@@ -1,0 +1,91 @@
+package com.rigour.mall.web.mini.trade;
+
+import com.rigour.mall.config.MiniBuyerPrincipal;
+import com.rigour.mall.config.OrderRequestLogFilter;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.usecase.trade.MiniOrderContractQueries;
+import com.rigour.mall.usecase.trade.checkout.MiniCreditOptionQueries;
+import com.rigour.mall.usecase.trade.checkout.MiniCreditOptions;
+import com.rigour.mall.usecase.trade.view.MiniOrderContract;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 只读小程序账期接口。查询不生成签名凭证、不修改订单、不操作授信。 */
+@RestController
+@RequestMapping("/api/mini/v1/trade")
+@SecurityRequirement(name = "miniBearer")
+@Tag(name = "小程序订单")
+@ApiResponse(responseCode = "400", description = "俱乐部或订单编号无效，或未选择采购主体")
+@ApiResponse(responseCode = "401", description = "小程序登录会话失效")
+@ApiResponse(responseCode = "403", description = "当前会员无效或尚未核验下单手机号")
+@ApiResponse(responseCode = "404", description = "俱乐部或本人合同不可见")
+class MiniCreditQueryController {
+    private static final Logger LOG = LoggerFactory.getLogger(MiniCreditQueryController.class);
+    private final MiniCreditOptionQueries terms;
+    private final MiniOrderContractQueries contracts;
+
+    MiniCreditQueryController(MiniCreditOptionQueries terms, MiniOrderContractQueries contracts) {
+        this.terms = terms;
+        this.contracts = contracts;
+    }
+
+    @GetMapping("/order-credit-options")
+    @Operation(operationId = "orderShopCreditOptions", summary = "查询当前采购主体可选的账期档位",
+            description = "仅返回可用额度大于零且已绑定生效合同的档位。报价与下单重新核对金额及实际额度。")
+    MiniCreditOptions options(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
+                              @Parameter(description = "唯一俱乐部时可省略，多俱乐部必须指定。")
+                              @RequestParam(required = false) String clubId,
+                              HttpServletRequest request, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "private, no-store");
+        var selected = parseClubId(clubId);
+        LOG.info("小程序查询账期档位 会员={} 指定俱乐部={}", buyer.userId(), selected);
+        var view = terms.options(buyer.userId(), selected);
+        OrderRequestLogFilter.result(request, Map.of("档位数", view.items().size(), "俱乐部采购", view.clubId() != null));
+        return view;
+    }
+
+    @GetMapping("/orders/{orderNo}/contract")
+    @Operation(operationId = "orderShopContract", summary = "查询本人账期订单的待签预览或已签合同",
+            description = "按下单冻结的版本和日期读取。仅返回本人签署的原件，每次重新签发临时地址。")
+    @ApiResponse(responseCode = "409", description = "订单和合同的成交金额或天数不一致")
+    MiniOrderContract contract(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
+                               @PathVariable String orderNo, HttpServletRequest request, HttpServletResponse response) {
+        if (!orderNo.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
+            throw BizException.badRequest("订单编号无效");
+        }
+        response.setHeader("Cache-Control", "private, no-store");
+        LOG.info("小程序查询订单合同 会员={} 订单={}", buyer.userId(), orderNo);
+        var view = contracts.contract(buyer.userId(), orderNo);
+        OrderRequestLogFilter.result(request, Map.of("合同状态", view.status(), "模板版本", view.versionNo(),
+                "有签后原件", view.contractFile() != null, "缺失变量数", view.unresolvedVariables().size()));
+        return view;
+    }
+
+    private static Long parseClubId(String id) {
+        if (id == null) {
+            return null;
+        }
+        if (id.matches("[1-9][0-9]{0,18}")) {
+            try {
+                return Long.valueOf(id);
+            } catch (NumberFormatException ex) {
+                throw BizException.badRequest("俱乐部编号超出范围");
+            }
+        }
+        throw BizException.badRequest("俱乐部编号无效");
+    }
+}

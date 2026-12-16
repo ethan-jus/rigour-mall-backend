@@ -6,10 +6,9 @@ import com.rigour.mall.catalog.api.dto.ListingPage;
 import com.rigour.mall.catalog.api.dto.Product;
 import com.rigour.mall.catalog.api.dto.Offer;
 import com.rigour.mall.catalog.api.dto.MiniProductDetail;
-import com.rigour.mall.foundation.PageResponse;
+import com.rigour.mall.catalog.api.dto.MiniPurchase;
 import com.rigour.mall.integration.cos.CosObjectStorage;
 import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
-import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
 
@@ -18,10 +17,7 @@ import org.springframework.stereotype.Service;
 public final class ListingImageLinks {
     private final CosObjectStorage storage;
 
-    private final SystemDictionaries dictionaries;
-
-    public ListingImageLinks(CosObjectStorage storage, SystemDictionaries dictionaries) {
-        this.dictionaries = dictionaries;
+    public ListingImageLinks(CosObjectStorage storage) {
         this.storage = storage;
     }
 
@@ -46,20 +42,12 @@ public final class ListingImageLinks {
                 listing.firstPublishedAt(), listing.publishedAt(), listing.offShelfAt(), listing.allowedActions());
     }
 
-    public PageResponse<Product> attach(PageResponse<Product> result) {
-        if (result.items().isEmpty()) return result;
-        var units = dictionaries.productUnits();
-        return PageResponse.of(result.items().stream().map(product -> attach(product, units)).toList(), result.total(),
-                result.page(), result.size());
-    }
-
-    public MiniProductDetail attach(MiniProductDetail product) {
-        var units = dictionaries.productUnits();
+    MiniProductDetail attach(MiniProductDetail product, ProductUnitLabels units, MiniPurchase purchase) {
         return new MiniProductDetail(
                 product.saleProductNo(), product.productCode(), product.name(), product.categoryCode(),
                 product.categoryName(), product.priceFrom(), product.description(),
                 product.images().stream().map(this::publicImage).filter(Objects::nonNull).toList(),
-                product.offers().stream().map(offer -> display(offer, units)).toList(), product.buyable());
+                product.offers().stream().map(offer -> display(offer, units)).toList(), product.buyable(), purchase);
     }
 
     private static Offer display(Offer offer, ProductUnitLabels units) {
@@ -67,10 +55,10 @@ public final class ListingImageLinks {
                 offer.saleUnitMode(), offer.packQty(), offer.minSaleQty(), offer.listPrice(), offer.catalogVersion(), offer.buyable());
     }
 
-    private Product attach(Product product, ProductUnitLabels units) {
+    Product attach(Product product, ProductUnitLabels units, MiniPurchase purchase) {
         return new Product(product.saleProductNo(), product.productCode(), product.name(),
                 product.categoryCode(), product.categoryName(), product.priceFrom(), publicImage(product.coverImage()),
-                product.buyable(), display(product.defaultOffer(), units));
+                product.buyable(), display(product.defaultOffer(), units), purchase);
     }
 
     // 历史图片不符合当前公桶目录时，商城端连同对象键一起隐藏，后台仍可定位并替换旧图。

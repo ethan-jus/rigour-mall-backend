@@ -28,7 +28,9 @@
         SELECT r.id, r.receivable_no AS account_no, r.order_no, r.club_code, NULL AS supplier_code,
                NULL AS purchase_no, r.receivable_amount - r.adjusted_amount AS amount,
                r.received_amount AS paid_amount, r.due_date, r.status, r.version,
+               <!-- 逐单取最后核销时间，固定走应收单号索引，避免统计信息滞后时每条应收都扫描全部分摊。 -->
                (SELECT MAX(a.allocated_at) FROM finance_receipt_allocation a
+                FORCE INDEX (idx_finance_receipt_allocation_receivable_no)
                 JOIN finance_receipt c ON c.receipt_no = a.receipt_no
                 WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>) AS confirmed_at,
                NULL AS last_payment_no, NULL AS invoice_no, NULL AS printed_no, NULL AS invoice_issued_at
@@ -99,7 +101,8 @@
         LEFT JOIN finance_invoice_file_version v
             ON v.invoice_no = inv.invoice_no AND v.deleted = 0 AND v.is_current = 1
         LEFT JOIN finance_supplier_payment t ON t.id = (
-            SELECT s.id FROM finance_supplier_payment s
+            <!-- 每张应付只在该单的付款记录中取最新一笔，避免相关子查询反复全表扫描。 -->
+            SELECT s.id FROM finance_supplier_payment s FORCE INDEX (idx_finance_supplier_payment_payable_no)
             WHERE s.payable_no = p.payable_no AND s.supplier_code = p.supplier_code AND s.deleted = 0
             ORDER BY s.paid_at DESC, s.id DESC LIMIT 1
         )

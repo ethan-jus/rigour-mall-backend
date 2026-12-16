@@ -26,7 +26,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** 询价和成交复核使用同一份服务端计价逻辑。 */
 @Component
-final class CheckoutCalculator {
+public final class CheckoutCalculator {
     private static final BigDecimal FREE_SHIPPING = new BigDecimal("0.00");
     private final CheckoutCatalog catalog;
 
@@ -70,7 +70,8 @@ final class CheckoutCalculator {
                 payable, rate, options, picked, lines.stream().map(OfferAmount::offer).toList());
     }
 
-    private static OfferAmount price(PurchaseLine line, CheckoutOffer offer, boolean lock) {
+    // 采购单与预结算共用销售单位换算、起订量和价格校验，避免加购后出现不同口径。
+    static OfferAmount price(PurchaseLine line, CheckoutOffer offer, boolean lock) {
         if (offer == null || !line.skuCode().equals(offer.skuCode()) || offer.packQty() < 1
                 || offer.baseUnitPrice().signum() <= 0) {
             throw unavailable(lock, "商品已停售、规格不匹配或价格无效");
@@ -84,7 +85,8 @@ final class CheckoutCalculator {
         return new OfferAmount(offer, line.quantity(), (int) units, price, price.multiply(BigDecimal.valueOf(line.quantity())));
     }
 
-    static BigDecimal bestRate(BigDecimal goods, BigDecimal levelRate, List<CheckoutCashDiscountRule> rules) {
+    /** 公共估价和成交沿用相同的优惠择优规则。 */
+    public static BigDecimal bestRate(BigDecimal goods, BigDecimal levelRate, List<CheckoutCashDiscountRule> rules) {
         BigDecimal best = levelRate == null ? BigDecimal.ONE : levelRate;
         for (var rule : rules) {
             if (goods.compareTo(rule.minOrderAmount()) >= 0) {
@@ -133,7 +135,8 @@ final class CheckoutCalculator {
         return Math.max(condition.quantity() - bought, 0);
     }
 
-    private static PromotionChoice option(CheckoutGiftRule rule, BigDecimal goods, Map<String, Integer> quantities,
+    /** 目录与预结算共用买赠门槛和差额算法。 */
+    public static PromotionChoice option(CheckoutGiftRule rule, BigDecimal goods, Map<String, Integer> quantities,
             CheckoutGiftRule picked, ProductUnitLabels units) {
         var gift = rule.gift();
         var condition = rule.condition();

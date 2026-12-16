@@ -2,9 +2,16 @@ package com.rigour.mall.contract.api;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 /** 供下单用例核验当前合同模板并创建待签合同。 */
 public interface CheckoutContracts {
+    /** 按已启用档位绑定的模板编码批量返回各自当前生效的最新版本，未生效编码不返回。 */
+    List<ContractTemplate> activeTemplates(List<String> codes);
+
+    /** 仅用于本人订单。按订单与俱乐部核对冻结合同，已签时须签署人也是该会员，不可见时返回空。 */
+    OrderContractView forBuyer(String orderNo, String clubCode, String userNo);
+
     /**
      * 读取模板编码下当前生效的最新版本。
      *

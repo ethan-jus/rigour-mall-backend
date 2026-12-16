@@ -72,7 +72,7 @@ class MiniCreditCheckoutWorkflowTest {
     @Test
     void bindsOnlyValidApprovalAndRollsBackCreditAndCartUntilOrderIsCreated() throws Exception {
         seed();
-        String token = issueMiniToken();
+        String token = issueMiniToken(BUYER);
         var checkout = Map.of("addressId", "39713", "settlementMode", "CREDIT", "termCode", "QA-NET30",
                 "source", "CART", "items", List.of(Map.of("offerId", OFFER, "skuCode", "QA-CREDIT-SKU", "quantity", 2)));
         var explicit = new LinkedHashMap<>(checkout);
@@ -191,6 +191,9 @@ class MiniCreditCheckoutWorkflowTest {
                 JOIN customer_club c ON c.club_code=o.club_code AND c.id=39710
                 JOIN trade_club_order_verification v ON v.order_no=o.order_no AND v.buyer_no=u.user_no AND v.club_code=c.club_code
                 JOIN contract_order_agreement a ON a.order_no=o.order_no AND a.club_code=c.club_code
+                JOIN finance_receivable f ON f.order_no=o.order_no AND f.club_code=o.club_code
+                    AND f.receivable_amount=o.payable_amount AND f.due_date=a.due_date
+                    AND f.received_amount=0 AND f.status='OPEN' AND f.deleted=0
                 JOIN contract_template_version t ON t.template_code=a.template_code AND t.version_no=a.template_version_no
                 JOIN credit_reservation r ON r.order_no=o.order_no
                 JOIN credit_movement m ON m.order_no=o.order_no
@@ -213,13 +216,25 @@ class MiniCreditCheckoutWorkflowTest {
         var dueDate = jdbc.queryForObject("SELECT due_date FROM contract_order_agreement WHERE order_no=?", LocalDate.class, orderNo);
         assertThat(dueDate).isEqualTo(createdAt.atOffset(ZoneOffset.UTC)
                 .atZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate().plusDays(30));
+        String owner = issueMiniToken(39702L);
+        assertThat(get(200, ORDERS, owner).get("total").asLong()).isZero();
+        String managed = ORDERS + "?managed=true&clubCode=QA-CREDIT-CLUB";
+        assertThat(get(200, managed, owner).at("/items/0/orderNo").asString()).isEqualTo(orderNo);
+        get(403, managed, token);
+        var managedDetail = get(200, ORDERS + "/" + orderNo, owner);
+        assertThat(managedDetail.at("/order/mine").asBoolean()).isFalse();
+        assertThat(managedDetail.path("address").isNull() || !managedDetail.has("address")).isTrue();
+        assertThat(managedDetail.get("canCancel").asBoolean()).isFalse();
+        jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE id=39712");
+        get(403, managed, owner);
+        get(404, ORDERS + "/" + orderNo, owner);
     }
 
-    private String issueMiniToken() {
+    private String issueMiniToken(long userId) {
         byte[] opaque = new byte[32];
         new SecureRandom().nextBytes(opaque);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(opaque);
-        tokens.opsForValue().set("rigour:mall:auth:mini:token:" + token, BUYER + "|1", Duration.ofMinutes(20));
+        tokens.opsForValue().set("rigour:mall:auth:mini:token:" + token, userId + "|1", Duration.ofMinutes(20));
         return token;
     }
 
@@ -246,6 +261,7 @@ class MiniCreditCheckoutWorkflowTest {
     }
 
     private void assertNoCommittedOrder() {
+        assertThat(count("SELECT COUNT(*) FROM finance_receivable")).isZero();
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
         assertThat(count("SELECT COUNT(*) FROM trade_order_submission")).isZero();
         assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isZero();

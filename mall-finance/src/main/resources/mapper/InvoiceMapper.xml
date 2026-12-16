@@ -5,10 +5,12 @@
     <sql id="active">
         r.deleted = 0 AND r.status IN ('PENDING', 'NEED_SUPPLEMENT', 'ISSUED')
         AND ((d.id IS NULL AND r.status IN ('PENDING', 'NEED_SUPPLEMENT'))
-            OR (d.status = 'ISSUED' AND NOT EXISTS (
-                SELECT 1 FROM finance_invoice_document red
-                WHERE red.red_for_invoice_no = d.invoice_no AND red.doc_type = 'RED'
-                  AND red.status = 'ISSUED' AND red.deleted = 0)))
+            OR d.status = 'ISSUED')
+        <!-- 蓝票为空时不会匹配红票。将排除条件独立为 AND，使 MySQL 可用反连接，避免每条蓝票重复扫表。 -->
+        AND NOT EXISTS (
+            SELECT 1 FROM finance_invoice_document red
+            WHERE red.red_for_invoice_no = d.invoice_no AND red.doc_type = 'RED'
+              AND red.status = 'ISSUED' AND red.deleted = 0)
     </sql>
     <sql id="scope">
         WITH source AS (

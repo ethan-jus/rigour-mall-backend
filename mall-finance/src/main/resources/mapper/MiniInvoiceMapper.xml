@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.finance.internal.invoice.MiniInvoiceMapper">
+    <!-- 申请主单决定可见范围。与财务共用待开、有效蓝票及红冲判定，严禁按俱乐部放宽到其他申请人。 -->
+    <sql id="visible">
+        FROM finance_invoice_request r
+        LEFT JOIN finance_invoice_document d ON d.request_no = r.request_no
+            AND d.doc_type = 'BLUE' AND d.deleted = 0
+        WHERE r.user_no = #{userNo}
+          AND <include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.active"/>
+        <if test="status != null">AND IF(d.id IS NULL, 'PENDING', 'ISSUED') = #{status}</if>
+    </sql>
+    <select id="count" resultType="long">
+        SELECT COUNT(DISTINCT r.id) <include refid="visible"/>
+    </select>
+    <select id="rows" resultType="com.rigour.mall.finance.api.invoice.MiniInvoiceRecord">
+        <!-- 按申请主单分页。旧单有多张蓝票时只选最近登记的有效票，避免票面日期为空或被更正影响排序。 -->
+        WITH ranked AS (
+            SELECT r.id, r.request_no, r.club_code, r.created_at, r.title, r.invoice_type,
+                   <choose>
+                       <when test="requestNo != null">r.tax_no, r.receive_email,</when>
+                       <otherwise>NULL AS tax_no, NULL AS receive_email,</otherwise>
+                   </choose>
+                   r.total_amount, IF(d.id IS NULL, 'PENDING', 'ISSUED') AS status,
+                   d.invoice_no, d.issued_at, d.created_at AS registered_at,
+                   ROW_NUMBER() OVER (PARTITION BY r.id ORDER BY d.created_at DESC, d.id DESC) AS position_no
+            <include refid="visible"/>
+            <if test="requestNo != null">AND r.request_no = #{requestNo}</if>
+        )
+        SELECT r.request_no, r.club_code, r.created_at, r.title, r.invoice_type, r.tax_no, r.receive_email,
+               r.total_amount, r.status, v.printed_no, r.issued_at, r.registered_at, v.file_name, v.uploaded_at,
+               <choose>
+                   <when test="requestNo != null">v.file_ref</when>
+                   <otherwise>NULL AS file_ref</otherwise>
+               </choose>
+        FROM ranked r
+        LEFT JOIN finance_invoice_file_version v ON v.invoice_no = r.invoice_no AND v.deleted = 0 AND v.is_current = 1
+        WHERE r.position_no = 1
+        ORDER BY r.created_at DESC, r.id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+    <select id="history" resultType="com.rigour.mall.finance.api.invoice.MiniInvoiceEvent">
+        SELECT e.event_type, e.occurred_at
+        FROM finance_invoice_request_event e
+        JOIN finance_invoice_request r ON r.request_no = e.request_no AND r.deleted = 0
+        WHERE r.user_no = #{userNo} AND r.request_no = #{requestNo} AND e.deleted = 0
+          AND e.event_type IN ('SUBMIT', 'RETURN_FOR_INFO', 'RESUBMIT', 'ISSUE')
+        ORDER BY e.occurred_at, e.id
+    </select>
+</mapper>

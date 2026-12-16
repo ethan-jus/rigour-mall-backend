@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.trade;
 
+import com.rigour.mall.finance.api.ledger.OrderReceivables;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.trade.api.OrderHead;
@@ -26,11 +27,13 @@ public class ManageOrderOperations {
 
     private final TradeOrderReads reads;
     private final TradeOrderAdministration trade;
+    private final OrderReceivables receivables;
     private final OrderOperatingPolicy policy;
     private final AdminOrderIdempotency idempotency;
 
     ManageOrderOperations(TradeOrderReads reads, TradeOrderAdministration trade, OrderOperatingPolicy policy,
-                          AdminOrderIdempotency idempotency) {
+                          AdminOrderIdempotency idempotency, OrderReceivables receivables) {
+        this.receivables = receivables;
         this.reads = reads;
         this.trade = trade;
         this.policy = policy;
@@ -61,6 +64,7 @@ public class ManageOrderOperations {
                     if (!policy.mayDelete(actor, order, related)) {
                         throw BizException.stateConflict("该订单已有成交或关联业务记录，不能删除");
                     }
+                    receivables.close(orderNo, order.clubCode(), order.payableAmount(), actor.access().id());
                     trade.delete(order.id(), version, actor.access().id());
                     return true;
                 });
@@ -112,6 +116,7 @@ public class ManageOrderOperations {
                 restore, order.goodsAmount(), rate, amount, discount, ruleId, ruleCode, ruleName, command.reason(),
                 allocate(order, netGoods));
         long adjustmentId = trade.adjustPrice(adjustment);
+        receivables.reprice(orderNo, order.clubCode(), order.payableAmount(), amount, actor.access().id());
         String source = discount.signum() == 0 ? "NONE" : restore ? "CASH_DEFAULT" : "SALES_OVERRIDE";
         return new OrderAdjustmentResult(Long.toString(adjustmentId), nextPriceVersion, amount, discount,
                 order.version() + 1, rate == null ? null : rate.movePointRight(4).intValueExact(), source);

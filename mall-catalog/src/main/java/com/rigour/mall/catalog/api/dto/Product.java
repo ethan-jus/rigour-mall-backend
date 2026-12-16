@@ -14,7 +14,8 @@ import java.math.BigDecimal;
  * @param coverImage 用于商品卡片的封面图。无有效图集时为空。
  * @param buyable 当前货架及主档是否通过公开可购检查。现行目录只返回通过检查的商品。
  * @param defaultOffer 商品卡片使用的默认售卖规格及基础件数换算。
+ * @param purchase 由小程序查询用例补充的库存、起订量、总部直发标志与公开现金参考价。
  */
 public record Product(
         String saleProductNo, String productCode, String name, String categoryCode, String categoryName,
-        BigDecimal priceFrom, Image coverImage, boolean buyable, Offer defaultOffer) {}
+        BigDecimal priceFrom, Image coverImage, boolean buyable, Offer defaultOffer, MiniPurchase purchase) {}
