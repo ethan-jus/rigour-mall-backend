@@ -53,6 +53,7 @@ import com.rigour.mall.usecase.trade.view.OrderFileReference;
 import com.rigour.mall.usecase.trade.view.OrderGoods;
 import com.rigour.mall.usecase.trade.view.OrderInvoice;
 import com.rigour.mall.usecase.trade.view.OrderItemView;
+import com.rigour.mall.usecase.trade.view.OrderItemView.OrderSaleSnapshot;
 import com.rigour.mall.usecase.trade.view.OrderListPage;
 import com.rigour.mall.usecase.trade.view.OrderListRow;
 import com.rigour.mall.usecase.trade.view.OrderListStats;
@@ -430,15 +431,27 @@ public class ManageOrderQueries {
             }
             var cover = line.coverFileKey() == null ? null : new OrderFileReference(
                     line.coverFileKey(), storage.publicImageUrl(line.coverFileKey()).orElse(null));
+            String baseUnit = ref == null ? null : display.label("product_unit", ref.baseUnit());
             return new OrderItemView(cover, line.productName(), ref == null ? null : ref.categoryName(),
                     line.productCode() != null || ref == null ? line.productCode() : ref.productCode(),
                     line.skuCode() != null || ref == null ? line.skuCode() : ref.skuCode(),
                     line.skuSpec() != null || ref == null ? line.skuSpec() : ref.spec(), line.unitPrice(),
-                    line.quantity(), ref == null ? null : display.label("product_unit", ref.baseUnit()), gift ? null : discountBps(order),
+                    line.quantity(), baseUnit, gift ? null : discountBps(order),
                     line.lineDiscountAmount(), line.subtotal(), supplier == null ? List.of() : List.of(supplier.name()), warehouseNames,
                     line.itemKind(), chosen == null ? null : afterSaleStatus(chosen), Long.toUnsignedString(line.id()),
-                    lineStatus(order, line, related), chosen == null ? null : chosen.afterSaleNo());
+                    lineStatus(order, line, related), chosen == null ? null : chosen.afterSaleNo(),
+                    saleSnapshot(line, baseUnit, display));
         }).toList();
+    }
+
+    // 成交单位、数量及单价必须来自同一份快照。不能用当前 SKU 箱规倒推历史成交。
+    private static OrderSaleSnapshot saleSnapshot(OrderReadLine line, String baseUnit, OrderDetailLabels display) {
+        if (!"SALE".equals(line.itemKind()) || line.saleQuantity() == null || line.saleQuantity() <= 0
+                || line.saleUnitPrice() == null || !("SINGLE".equals(line.saleUnit()) || "CASE".equals(line.saleUnit()))) {
+            return null;
+        }
+        String name = "CASE".equals(line.saleUnit()) ? display.label("product_aux_unit", "箱") : baseUnit;
+        return new OrderSaleSnapshot(line.saleUnit(), name, line.saleQuantity(), line.saleUnitPrice());
     }
 
     private static OrderAfterSaleRead selectAfterSale(List<OrderAfterSaleRead> matches, String focus) {

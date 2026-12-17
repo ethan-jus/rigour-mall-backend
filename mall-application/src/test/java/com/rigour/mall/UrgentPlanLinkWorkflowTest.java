@@ -31,6 +31,28 @@ class UrgentPlanLinkWorkflowTest extends AdminHttpTestSupport {
     @MockitoSpyBean StockPlans plans;
 
     @Test
+    void casePurchaseKeepsItsOwnUnitAndPriceAlongsideBasePieces() throws Exception {
+        admin.login("developer", BOOTSTRAP, 200);
+        jdbc.update("""
+                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
+                    payable_amount,status,created_at)
+                VALUES (87102,'DD-CASE-24','PERSONAL','CASH','QA-CASE',240,0,240,'PENDING_PAY',UTC_TIMESTAMP())
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,
+                    sku_spec_snapshot,ordered_qty,unit_price,line_payable_amount,sale_unit,sale_quantity,sale_unit_price,pieces_per_box)
+                VALUES (87103,'DD-CASE-24','SAL87102','CHECK-GOODS','CHECK-A','巧粉','蓝色',24,10,240,'CASE',2,120,12)
+                """);
+        var item = admin.read("trade/orders/DD-CASE-24").at("/items/0");
+        assertThat(item.get("quantity").asInt()).isEqualTo(24);
+        assertThat(item.get("unitPrice").decimalValue()).isEqualByComparingTo("10");
+        assertThat(item.at("/sale/unit").asString()).isEqualTo("CASE");
+        assertThat(item.at("/sale/unitName").asString()).isEqualTo("箱");
+        assertThat(item.at("/sale/quantity").asInt()).isEqualTo(2);
+        assertThat(item.at("/sale/unitPrice").decimalValue()).isEqualByComparingTo("120");
+    }
+
+    @Test
     void linksOnlyAuthorizedTargetsInOneLookupAndTracksActualPurchaseProgress() throws Exception {
         admin.login("developer", BOOTSTRAP, 200);
         var sale = warehouse(admin, "实购收货仓");
@@ -40,6 +62,7 @@ class UrgentPlanLinkWorkflowTest extends AdminHttpTestSupport {
         admin.read("trade/orders?keyword=" + ORDER);
         verifyNoInteractions(plans);
         var detail = admin.read(DETAIL);
+        assertThat(detail.get("items").valueStream().allMatch(item -> item.path("sale").isNull())).isTrue();
         verify(plans).urgentPlanLinks(any(), eq(ORDER));
         var saleLine = line(detail, "SALE");
         var giftLine = line(detail, "GIFT");
