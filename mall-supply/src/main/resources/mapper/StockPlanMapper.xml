@@ -121,7 +121,15 @@
     <sql id="summaries">
         <include refid="visible"/>,
         totals AS (
-            SELECT v.plan_id, MIN(v.id) AS first_id, COUNT(*) AS item_count,
+            SELECT v.plan_id,
+                   <!-- 仅按命中行定位展示字段。未命中时 first_id 为空，由下游内连接排除该计划。 -->
+                   <choose>
+                       <when test="_parameter.containsKey('query') and query.warehouseId != null">
+                           MIN(CASE WHEN v.receiving_warehouse_id = #{query.warehouseId} THEN v.id END)
+                       </when>
+                       <otherwise>MIN(v.id)</otherwise>
+                   </choose> AS first_id,
+                   COUNT(*) AS item_count,
                    COUNT(DISTINCT v.category_name) AS category_count,
                    COUNT(DISTINCT v.receiving_warehouse_id) AS warehouse_count,
                    MAX(v.last_delivery) AS last_delivery, MAX(v.inspected_at) AS inspected_at,
@@ -179,10 +187,6 @@
     <sql id="filtered">
         <include refid="summarySource"/>
         <where>
-            <if test="query.warehouseId != null">
-                AND EXISTS (SELECT 1 FROM visible x WHERE x.plan_id = p.id
-                            AND x.receiving_warehouse_id = #{query.warehouseId})
-            </if>
             <if test="query.keyword != null and query.keyword != ''">
                 AND (LOCATE(#{query.keyword}, p.plan_no) > 0
                      OR LOCATE(#{query.keyword}, ft.order_no) > 0

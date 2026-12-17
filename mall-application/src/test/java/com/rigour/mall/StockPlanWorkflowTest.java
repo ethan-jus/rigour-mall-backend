@@ -281,6 +281,17 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
                 .contains("CHECK-A", "CHECK-B", "本单地址");
         admin.write("POST", path + "/deliveries", shipment(2, second.get("id").asString(), 7), 201);
         String number = pending.get("plan").get("planNo").asString();
+        String filter = "?keyword=" + number + "&warehouseId=" + branch.get("id").asString();
+        for (String endpoint : List.of("stock-plans", "arrivals")) {
+            var row = admin.read(endpoint + filter).at("/items/0");
+            assertThat(row.get("receivingWarehouseName").asString()).isEqualTo("导出分仓");
+            assertThat(row.get("receivingAddress").asString()).isEqualTo(second.get("receivingAddress").asString());
+            assertThat(row.get("productName").asString()).isEqualTo(second.get("productName").asString());
+            assertThat(row.get("warehouseCount").asInt()).isEqualTo(2);
+            assertThat(row.get("approvedQty").asInt()).isEqualTo(41);
+            assertThat(admin.read(endpoint + "/summary" + filter).get("approvedQty").asInt()).isEqualTo(41);
+            assertThat(excel(admin, endpoint + "/export" + filter)).contains("导出分仓").doesNotContain("导出主仓");
+        }
         for (String endpoint : List.of("stock-plans/export", "arrivals/export")) {
             assertThat(excel(reviewer, endpoint + "?keyword=" + number + "&planMonth=2027-03"))
                     .contains(number, "导出分仓", "待验收").doesNotContain("导出主仓", "本单地址");
