@@ -111,7 +111,7 @@ public class AdminPromotionController {
                 @Parameter(description = "最近查询的规则版本") @RequestParam long version,
                 HttpServletRequest request) {
         if (version < 1) {
-            throw BizException.badRequest("促销规则版本须大于 0");
+            throw BizException.badRequest("version", "促销规则版本无效，请刷新后重试");
         }
         CatalogRequestLogFilter.recordWriteDetails(request, Map.of("version", version), null, null);
         manage.delete(actor, requireNumber(ruleNo), version, requestKey);
@@ -141,7 +141,7 @@ public class AdminPromotionController {
 
     private static String requireNumber(String ruleNo) {
         if (ruleNo.isBlank() || ruleNo.length() > 64) {
-            throw BizException.badRequest("促销规则编号格式无效");
+            throw BizException.badRequest("ruleNo", "促销规则编号无效，请从列表重新选择");
         }
         return ruleNo;
     }

@@ -55,11 +55,19 @@ public final class ListingImageUploads {
     public List<UploadedListingImage> upload(Actor actor, List<MultipartFile> files) {
         listingPermissions.requireImageUpload(actor);
         if (files.isEmpty() || files.size() > MAX_FILES) {
-            throw BizException.badRequest("每次请上传 1 至 10 张商品效果图");
+            throw BizException.badRequest("files", "每次请上传 1 至 10 张商品效果图");
         }
 
         // 全批通过本地验证后才写入 COS，避免格式错误造成部分上传。
-        List<UploadType> types = files.stream().map(file -> UploadType.validate(file, false)).toList();
+        List<UploadType> types = new ArrayList<>(files.size());
+        for (int i = 0; i < files.size(); i++) {
+            try {
+                types.add(UploadType.validate(files.get(i), false));
+            } catch (BizException invalid) {
+                throw new BizException.InvalidField(invalid.errorCode(), "files[" + i + "]",
+                        "第 " + (i + 1) + " 张商品效果图上传失败，" + invalid.getMessage());
+            }
+        }
         var written = new ArrayList<UploadedListingImage>(files.size());
         Queue<String> attemptedKeys = new ConcurrentLinkedQueue<>();
         try {
@@ -85,6 +93,10 @@ public final class ListingImageUploads {
             if (failure instanceof RejectedExecutionException) {
                 throw new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "商品效果图上传暂不可用，请稍后重试");
             }
+            if (failure instanceof BizException biz && (biz.errorCode() == ErrorCode.OBJECT_STORAGE_UNAVAILABLE
+                    || biz.errorCode() == ErrorCode.OBJECT_STORAGE_UPSTREAM_FAILURE)) {
+                throw new BizException(biz.errorCode(), "商品效果图上传失败，请稍后重试", biz);
+            }
             throw failure;
         }
     }
@@ -101,7 +113,7 @@ public final class ListingImageUploads {
         try {
             String key = storage.newPublicImageKey(type.extension());
             String url = storage.publicImageUrl(key).orElseThrow(() ->
-                    new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "公开图片交付地址不可用"));
+                    new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "商品图片预览地址暂不可用，请稍后重新上传"));
             // 上游可能在超时后提交成功，补偿也覆盖已发起但结果未知的对象。
             attemptedKeys.add(key);
             storage.putPublicImage(key, type.contentType(), file.getSize(), () -> open(file));

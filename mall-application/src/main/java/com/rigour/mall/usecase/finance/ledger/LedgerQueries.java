@@ -92,11 +92,17 @@ public class LedgerQueries {
             BiFunction<Long, Integer, List<LedgerBalance>> source, Function<List<LedgerBalance>, List<T>> project,
             Consumer<T> sink) {
         LedgerPolicy.require(actor, menu, sink == null ? null : "export");
-        String keyword = filter.keyword() == null ? "" : filter.keyword().strip().toLowerCase(Locale.ROOT);
-        if (keyword.length() > 100 || filter.page() < 1 || filter.size() < 1 || filter.size() > 100
-                || (filter.payMode() != null && !List.of("", "CASH", "CREDIT").contains(filter.payMode()))
-                || (filter.settlementMode() != null && filter.settlementMode().length() > 100)) {
-            throw BizException.badRequest("账款查询条件或分页范围不正确");
+        String input = filter.keyword() == null ? "" : filter.keyword().strip();
+        if (input.length() > 100) throw BizException.badRequest("keyword", "搜索关键词不能超过 100 个字符");
+        // 先核对用户输入长度，避免大小写转换展开字符后误报超长。
+        String keyword = input.toLowerCase(Locale.ROOT);
+        if (filter.page() < 1) throw BizException.badRequest("page", "页码从 1 开始");
+        if (filter.size() < 1 || filter.size() > 100) throw BizException.badRequest("size", "每页条数应为 1 至 100 条");
+        if (filter.payMode() != null && !List.of("", "CASH", "CREDIT").contains(filter.payMode())) {
+            throw BizException.badRequest("payMode", "请选择现金支付或账期支付");
+        }
+        if (filter.settlementMode() != null && filter.settlementMode().length() > 100) {
+            throw BizException.badRequest("settlementMode", "供应商结算方式不能超过 100 个字符");
         }
         LOG.info("查询账款，员工={}，菜单={}，状态={}，关键字长度={}，页码={}，每页={}，导出={}",
                 actor.access().id(), menu, filter.status(), keyword.length(), filter.page(), filter.size(), sink != null);

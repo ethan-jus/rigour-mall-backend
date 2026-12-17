@@ -13,6 +13,8 @@ import com.rigour.mall.usecase.finance.InvoiceQueries;
 import com.rigour.mall.usecase.finance.InvoiceView;
 import com.rigour.mall.web.admin.ExcelExport;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -64,6 +66,7 @@ public class AdminInvoiceController {
     }
 
     @GetMapping
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeInvoices", summary = "查询待开票或已开票列表与汇总")
     public InvoicePage list(@Parameter(hidden = true) @RequestAttribute Actor actor, @RequestParam InvoiceStatus status,
                             @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
@@ -73,6 +76,7 @@ public class AdminInvoiceController {
     }
 
     @GetMapping("/{requestNo}")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeInvoiceDetail", summary = "查看关联单据与已授权的原件历史")
     public InvoiceView detail(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo, HttpServletResponse response) {
         response.setHeader("Cache-Control", "private, no-store");
@@ -80,6 +84,8 @@ public class AdminInvoiceController {
     }
 
     @GetMapping("/{requestNo}/files/{versionNo}")
+    @ApiResponse(responseCode = "200", description = "下载成功",
+            content = @Content(mediaType = "application/octet-stream", schema = @Schema(type = "string", format = "binary")))
     @Operation(operationId = "financeInvoiceOriginal", summary = "下载指定版本发票原件")
     public void file(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo, @PathVariable int versionNo,
                      HttpServletResponse response) throws IOException {
@@ -94,6 +100,8 @@ public class AdminInvoiceController {
     }
 
     @GetMapping("/export")
+    @ApiResponse(responseCode = "200", description = "下载成功",
+            content = @Content(mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", schema = @Schema(type = "string", format = "binary")))
     @Operation(operationId = "financeInvoiceExport", summary = "按当前筛选范围导出开票台账")
     public void export(@Parameter(hidden = true) @RequestAttribute Actor actor, @RequestParam InvoiceStatus status,
                        @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
@@ -129,6 +137,7 @@ public class AdminInvoiceController {
     }
 
     @PutMapping("/{requestNo}")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeInvoiceEdit", summary = "修改待开票资料")
     public InvoiceMutation edit(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
                                 @RequestHeader("Idempotency-Key") String key, @RequestBody InvoiceEditInput body) {
@@ -137,6 +146,7 @@ public class AdminInvoiceController {
     }
 
     @DeleteMapping("/{requestNo}")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeInvoiceCancel", summary = "撤销待开票申请并释放额度")
     public InvoiceMutation cancel(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
                                   @RequestHeader("Idempotency-Key") String key, @RequestParam long version) {
@@ -144,6 +154,7 @@ public class AdminInvoiceController {
     }
 
     @PostMapping(value = "/{requestNo}/issue", consumes = "multipart/form-data")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeInvoiceIssue", summary = "登记财务线下已开票原件")
     public InvoiceMutation issue(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
                                  @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
@@ -153,6 +164,7 @@ public class AdminInvoiceController {
     }
 
     @PostMapping(value = "/{requestNo}/file", consumes = "multipart/form-data")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeInvoiceReplace", summary = "换发票原件并保留历史版本")
     public InvoiceMutation replace(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
                                    @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
@@ -163,6 +175,7 @@ public class AdminInvoiceController {
 
     @PreAuthorize("hasAuthority('payables.invoice') and hasAuthority('payables')")
     @PostMapping(value = "/supplier/{payableNo}", consumes = "multipart/form-data")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeSupplierInvoice", summary = "从供应商账款登记或更换进项发票图片")
     public InvoiceMutation supplier(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String payableNo,
                                     @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,

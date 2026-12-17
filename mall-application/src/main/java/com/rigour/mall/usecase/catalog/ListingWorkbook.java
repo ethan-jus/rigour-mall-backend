@@ -235,7 +235,7 @@ final class ListingWorkbook {
     static ListingImportPatch patch(String reference, String unit, String status, String published,
                                     Map<String, Map<String, String>> labels) {
         if (reference.isEmpty() || reference.length() > 160) {
-            throw BizException.badRequest("商品名称须填写商品主档准确名称或 SKU 编码");
+            throw BizException.badRequest("商品名称列请填写准确名称或 SKU 编码，最多 160 个字符");
         }
         SaleUnitMode mode = saleMode(unit, labels, false);
         ListingStatus target = listingStatus(status, labels);
@@ -244,7 +244,7 @@ final class ListingWorkbook {
             case "" -> null;
             case "UNPUBLISHED" -> false;
             case "PUBLISHED" -> true;
-            case null, default -> throw BizException.badRequest("发布状态无法识别，请填写有效状态、TRUE、FALSE 或留空");
+            case null, default -> throw BizException.badRequest("发布状态无法识别，请填写已发布、未发布或留空");
         };
         if (target != null && publish != null && publish != (target == ListingStatus.ON_SALE)) {
             throw BizException.badRequest("商品状态与发布状态不一致，仅在售商品为已发布");
@@ -258,7 +258,7 @@ final class ListingWorkbook {
             case "PENDING" -> ListingStatus.PENDING;
             case "ON_SALE" -> ListingStatus.ON_SALE;
             case "OFF_SHELF" -> ListingStatus.OFF_SHELF;
-            case null, default -> throw BizException.badRequest("商品状态无法识别，请填写有效状态或留空");
+            case null, default -> throw BizException.badRequest("商品状态无法识别，请填写在售、待发布、停售或留空");
         };
     }
 
@@ -270,7 +270,7 @@ final class ListingWorkbook {
             case null, default -> null;
         };
         if (legacy && mode == null) {
-            throw BizException.badRequest("售卖单位须填写 SINGLE、CASE 或对应字典名称");
+            throw BizException.badRequest("售卖单位无法识别，请填写按件或按箱");
         }
         // 十列模板的单位列同时承担主档单位回显和显式改售卖方式。重名时拒绝该行，避免回导改变原箱规。
         if (!legacy && mode != null) {

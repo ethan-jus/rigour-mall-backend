@@ -88,7 +88,7 @@ class MiniTradeOrderController {
             @RequestHeader("Idempotency-Key") String key, @Valid @RequestBody SubmitOrderRequest body,
             HttpServletRequest request) {
         if (key.indexOf(',') >= 0 || !key.matches("[!-~]{1,128}")) {
-            throw BizException.badRequest("下单请求号格式错误");
+            throw BizException.badRequest("Idempotency-Key", "下单请求号无效，请刷新后重新提交");
         }
         var scope = intent(buyer, body.clubId(), body.addressId(), body.settlementMode(), body.termCode(),
                 body.source(), body.items());
@@ -101,8 +101,9 @@ class MiniTradeOrderController {
 
     private OrderIntention intent(MiniBuyerPrincipal buyer, String clubId, String addressId,
             OrderSettlementMode mode, String term, CheckoutSource source, List<CheckoutItemRequest> items) {
-        var intent = new OrderIntention(buyer.userId(), clubId == null ? null : Long.valueOf(clubId),
-                Long.parseLong(addressId), mode, term, source,
+        var intent = new OrderIntention(buyer.userId(), TradeRequestIds.club(clubId),
+                TradeRequestIds.positive(addressId, "addressId", "收货地址编号无效，请重新选择地址"),
+                mode, term, source,
                 items.stream().map(item -> new PurchaseLine(item.offerId(), item.skuCode(), item.quantity())).toList());
         LOG.info("结算入参 traceId={} 会员ID={} 俱乐部ID={} 来源={} 支付方式={} 档位={} 货架数量={}",
                 MDC.get("orderTraceId"), buyer.userId(), clubId, intent.source(), mode, term,

@@ -101,9 +101,9 @@ public class AdminCatalogController {
             @RequestParam(required = false) String supplierCode,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
-        limit(productName, 100, "商品名称");
-        limit(categoryCode, 64, "品类编码");
-        limit(supplierCode, 64, "供应商编码");
+        limit(productName, 100, "productName", "商品名称");
+        limit(categoryCode, 64, "categoryCode", "品类编码");
+        limit(supplierCode, 64, "supplierCode", "供应商编码");
         var action = manage.actions(actor);
         var filters = new Filters(productName, categoryCode, status, supplierCode,
                 operations.supplierMissing(supplierCode), page, size);
@@ -125,7 +125,7 @@ public class AdminCatalogController {
             description = "按在售商品编号查询货架、当前版本和可执行操作。")
     @GetMapping("/listings/{saleProductNo}")
     CatalogListingResponse detail(@RequestAttribute Actor actor, @PathVariable String saleProductNo) {
-        limit(saleProductNo, 40, "在售商品编号");
+        limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         var row = imageLinks.attach(catalog.detail(saleProductNo, manage.actions(actor)));
         return CatalogListingResponse.from(row, operations.metrics(List.of(row)).get(row.skuCode()));
     }
@@ -159,7 +159,7 @@ public class AdminCatalogController {
                 "version", input.version(), "saleUnitMode", input.saleUnitMode(), "boxQty", input.boxQty(),
                 "casePackQty", input.casePackQty() == null ? "UNCHANGED" : input.casePackQty(), "imageCount", input.imageFileKeys().size(), "status", input.status() == null ? "UNCHANGED" : input.status()),
                 input.productCode(), input.skuCode());
-        limit(saleProductNo, 40, "在售商品编号");
+        limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         return manage.update(actor, saleProductNo, input.version(), input.edit(), requestKey);
     }
 
@@ -174,7 +174,7 @@ public class AdminCatalogController {
             HttpServletRequest request) {
         CatalogRequestLogFilter.recordWriteDetails(request, Map.of(
                 "status", input.status(), "version", input.version()), null, null);
-        limit(saleProductNo, 40, "在售商品编号");
+        limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         return manage.changeStatus(actor, saleProductNo, input.version(), input.status(), requestKey);
     }
 
@@ -184,7 +184,7 @@ public class AdminCatalogController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@RequestAttribute Actor actor, @PathVariable String saleProductNo, @RequestParam long version,
                 @RequestHeader(IDEMPOTENCY_KEY) String requestKey, HttpServletRequest request) {
-        limit(saleProductNo, 40, "在售商品编号");
+        limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         CatalogRequestLogFilter.recordWriteDetails(request, Map.of("version", version), null, null);
         manage.delete(actor, saleProductNo, version, requestKey);
     }
@@ -222,9 +222,13 @@ public class AdminCatalogController {
         ListingDuplicateStrategy strategy;
         try {
             mode = ListingImportMode.valueOf(importMode.strip());
+        } catch (IllegalArgumentException invalid) {
+            throw BizException.badRequest("importMode", "请选择导入方式，仅新增或新增并更新已有数据");
+        }
+        try {
             strategy = ListingDuplicateStrategy.valueOf(duplicateStrategy.strip());
         } catch (IllegalArgumentException invalid) {
-            throw BizException.badRequest("导入方式或重复处理策略无效");
+            throw BizException.badRequest("duplicateStrategy", "请选择重复数据处理方式，跳过或覆盖");
         }
         // 只记录允许的扩展名，不把可能包含个人信息的原文件名或文件内容写入日志。
         String name = file.getOriginalFilename();
@@ -267,15 +271,15 @@ public class AdminCatalogController {
             @RequestParam(defaultValue = "20") int size) {
         manage.actions(actor);
         if (!"LISTING".equals(scene) && !"PROMOTION".equals(scene)) {
-            throw BizException.badRequest("选品场景须为 LISTING 或 PROMOTION");
+            throw BizException.badRequest("scene", "请选择在售商品或促销规则选品场景");
         }
-        limit(keyword, 100, "选品关键词");
+        limit(keyword, 100, "keyword", "选品关键词");
         boolean promotion = "PROMOTION".equals(scene);
         if (promotion && actor.access().permissions().get("onSale.promotions") != Scope.ALL) {
-            throw BizException.forbidden("没有促销选品权限");
+            throw BizException.forbidden("没有促销选品权限，请联系管理员授权");
         }
         if (!promotion) {
-            limit(saleProductNo, 40, "在售商品编号");
+            limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         }
         var candidates = catalog.skuOptions(keyword, promotion ? null : saleProductNo, promotion, page, size);
         Map<String, String> supplierNames = promotion ? Map.of() : operations.supplierNames(
@@ -296,9 +300,9 @@ public class AdminCatalogController {
                 .toList());
     }
 
-    private static void limit(String value, int maxLength, String label) {
+    private static void limit(String value, int maxLength, String field, String label) {
         if (value != null && value.length() > maxLength) {
-            throw BizException.badRequest(label + "不能超过 " + maxLength + " 个字符");
+            throw BizException.badRequest(field, label + "不能超过 " + maxLength + " 个字符");
         }
     }
 }

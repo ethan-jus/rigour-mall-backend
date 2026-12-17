@@ -30,6 +30,25 @@ public class BizException extends RuntimeException {
         return new BizException(ErrorCode.INVALID_PARAMETER, detail);
     }
 
+    /** 标出调用方可修改的请求字段，沿用原参数错误码。 */
+    public static BizException badRequest(String field, String detail) {
+        return new InvalidField(ErrorCode.INVALID_PARAMETER, field, detail);
+    }
+
+    /** 参数校验失败时的字段路径，禁止包含实际入参或用户隐私。 */
+    public static final class InvalidField extends BizException {
+        private final String field;
+
+        public InvalidField(ErrorCode code, String field, String detail) {
+            super(code, detail);
+            this.field = Objects.requireNonNull(field);
+        }
+
+        public String field() {
+            return field;
+        }
+    }
+
     public static BizException unauthorized(String detail) {
         return new BizException(ErrorCode.UNAUTHENTICATED, detail);
     }

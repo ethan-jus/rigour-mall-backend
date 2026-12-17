@@ -34,7 +34,9 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
                 List.of(cash,cod,mode("NET15","15天账期",14,true,false)),
                 List.of(cash,mode("COD","货到付款",31,true,false)),
                 List.of(cash,mode("COD","货到付款",1,true,true)))) {
-            client.write("PUT", SETTINGS, Map.of("version", version, "modes", invalid), 400);
+            var issue = client.write("PUT", SETTINGS, Map.of("version", version, "modes", invalid), 400);
+            assertThat(issue.at("/errors/0/field").asString()).startsWith("modes");
+            assertThat(issue.get("detail").asString()).isNotBlank().isEqualTo(issue.at("/errors/0/message").asString());
         }
         assertThat(client.read(SETTINGS)).isEqualTo(settings);
         var body = Map.of("version", version,"modes",List.of(cash,cod,net15,net30,seven));
@@ -44,8 +46,10 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         assertThat(client.read(TEMPLATES + "/" + template).get("readOnly").asBoolean()).isFalse();
         client.write("PUT", SETTINGS, body, 409);
         String risk = SETTINGS + "/risk";
-        client.write("PUT", risk, Map.of("version",version+1,"basis","AGING","basisConfirmed",true,
+        var issue = client.write("PUT", risk, Map.of("version",version+1,"basis","AGING","basisConfirmed",true,
                 "stageOneDays",60,"stageTwoDays",60),400);
+        assertThat(issue.at("/errors/0/field").asString()).isEqualTo("stageTwoDays");
+        assertThat(issue.get("detail").asString()).contains("大于第一阶段");
         var revised = client.write("PUT", risk, Map.of("version",version+1,"basis","AGING","basisConfirmed",true,
                 "stageOneDays",35,"stageTwoDays",61),200);
         assertThat(revised.get("modes")).isEqualTo(saved.get("modes"));
@@ -63,7 +67,9 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         String versions = template + "/versions";
         String original = "合同编号 {{合同编号}}，订单 {{订单编号}}，金额 {{应付金额}} 元。";
         var first = Map.of("version", 1, "content", original);
-        client.write("POST", versions, Map.of("version", 1, "content", "{{未知变量}}"), 400);
+        var variable = client.write("POST", versions, Map.of("version", 1, "content", "{{未知变量}}"), 400);
+        assertThat(variable.at("/errors/0/field").asString()).isEqualTo("content");
+        assertThat(variable.get("detail").asString()).contains("变量").doesNotContain("未知变量");
         var draft = client.write("POST", versions, first, 200);
         assertThat(draft.get("active").isNull()).isTrue();
         var versionId = draft.at("/candidate/versionId").asString();

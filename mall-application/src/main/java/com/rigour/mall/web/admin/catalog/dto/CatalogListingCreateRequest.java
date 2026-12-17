@@ -23,15 +23,23 @@ import java.util.List;
  * @param imageFileKeys 按展示顺序提交的 1 至 10 个现有图片对象键，每个最多 512 字符。
  */
 public record CatalogListingCreateRequest(
-        @NotBlank @Size(max = 64) @Schema(description = "商品主档编码") String productCode,
-        @NotBlank @Size(max = 64) @Schema(description = "销售 SKU 编码") String skuCode,
-        @NotNull @Schema(description = "售卖方式，SINGLE 按件、CASE 按箱") SaleUnitMode saleUnitMode,
-        @NotNull @Min(1) @Schema(description = "每售卖单位所含基本件数，按件时为 1") Integer boxQty,
-        @Min(1) @Schema(description = "整箱实际包含的基础件数，按件销售时也保存；按箱时与 boxQty 一致") Integer casePackQty,
+        @NotBlank(message = "请选择商品") @Size(max = 64, message = "商品编码不能超过 64 个字符")
+        @Schema(description = "商品主档编码") String productCode,
+        @NotBlank(message = "请选择商品规格") @Size(max = 64, message = "规格编码不能超过 64 个字符")
+        @Schema(description = "销售 SKU 编码") String skuCode,
+        @NotNull(message = "请选择售卖方式")
+        @Schema(description = "售卖方式，SINGLE 按件、CASE 按箱") SaleUnitMode saleUnitMode,
+        @NotNull(message = "请填写每个售卖单位的基础件数") @Min(value = 1, message = "每个售卖单位至少包含 1 件商品")
+        @Schema(description = "每售卖单位所含基本件数，按件时为 1") Integer boxQty,
+        @Min(value = 1, message = "整箱数量须为正整数")
+        @Schema(description = "整箱实际包含的基础件数，按件销售时也保存；按箱时与 boxQty 一致") Integer casePackQty,
         @Schema(description = "初始货架状态，缺省为待发布") ListingStatus status,
-        @NotBlank @Size(max = 6000) @Schema(description = "商品描述") String description,
-        @NotNull @Size(min = 1, max = 10) @Schema(description = "按展示顺序指定现有图片对象键")
-        List<@NotBlank @Size(max = 512) String> imageFileKeys) {
+        @NotBlank(message = "请填写商品描述") @Size(max = 6000, message = "商品描述不能超过 6000 个字符")
+        @Schema(description = "商品描述") String description,
+        @NotNull(message = "请提供商品图片列表") @Size(min = 1, max = 10, message = "请上传 1 至 10 张商品效果图")
+        @Schema(description = "按展示顺序指定现有图片对象键")
+        List<@NotBlank(message = "商品图片缺失，请重新上传")
+                @Size(max = 512, message = "商品图片标识过长，请重新上传") String> imageFileKeys) {
 
     /** @return 供商品域保存的货架资料。 */
     public Edit edit() {

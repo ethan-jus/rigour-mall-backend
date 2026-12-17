@@ -81,8 +81,11 @@ public class MiniMemberOrders {
     public PageResponse<MiniOrderSummary> page(long buyerId, boolean managed, String clubCode, String keyword,
             OrderSettlementMode mode, OrderPaymentStatus payment, OrderFulfillmentStatus status, int page, int size) {
         PageResponse.validate(page, size);
-        if (keyword != null && keyword.length() > 100 || clubCode != null && (clubCode.isBlank() || clubCode.length() > 64)) {
-            throw BizException.badRequest("订单号关键字或俱乐部编码无效");
+        if (keyword != null && keyword.length() > 100) {
+            throw BizException.badRequest("keyword", "订单号关键字不能超过 100 个字符");
+        }
+        if (clubCode != null && (clubCode.isBlank() || clubCode.length() > 64)) {
+            throw BizException.badRequest("clubCode", "俱乐部编码不能为空且不能超过 64 个字符");
         }
         var buyer = buyer(buyerId);
         var codes = managed ? managedClubs(buyer) : List.<String>of();
@@ -182,19 +185,19 @@ public class MiniMemberOrders {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void act(long buyerId, String no, long version, String key, boolean cancel) {
         ManageOrderOperations.requireOrderNumber(no);
-        if (version < 1) throw BizException.badRequest("请提供有效的订单版本");
+        if (version < 1) throw BizException.badRequest("version", "订单版本号无效，请刷新订单后重试");
         var buyer = buyer(buyerId);
         retries.run(buyerId, cancel ? "MINI_CANCEL" : "MINI_REMIND", key,
                 List.of(no, version, buyer.userNo()), Boolean.class, () -> {
                     if (writes.lockOrder(no) == null) throw unavailable();
                     var head = orders.find(no);
                     if (head == null || !buyer.userNo().equals(head.userNo())) throw unavailable();
-                    if (head.version() != version) throw BizException.stateConflict("订单已变更，请刷新");
+                    if (head.version() != version) throw BizException.stateConflict("订单已变更，请刷新后重试");
                     if (cancel) {
-                        if (!cancellable(head)) throw BizException.stateConflict("仅未发起支付和履约的待付款现金单可取消");
+                        if (!cancellable(head)) throw BizException.stateConflict("仅未发起支付、履约或售后的待支付现金订单可取消");
                         receivables.close(no, head.clubCode(), head.payableAmount(), null);
                     } else if (!canRemind(head)) {
-                        throw BizException.stateConflict("当前订单无需提醒发货");
+                        throw BizException.stateConflict("仅待出库或部分出库的订单可以提醒发货");
                     }
                     members.record(no, version, buyer.userNo(), buyerId, head.workflowStatus(), cancel);
                     return true;
@@ -227,7 +230,7 @@ public class MiniMemberOrders {
 
     private CheckoutBuyer buyer(long id) {
         var buyer = buyers.findActiveBuyer(id);
-        if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()) throw BizException.forbidden("会员不可用");
+        if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()) throw BizException.forbidden("会员信息不可用，请重新登录或联系客服");
         return buyer;
     }
 

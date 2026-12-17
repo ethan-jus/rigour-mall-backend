@@ -111,7 +111,11 @@ class CatalogListingWorkflowTest {
         for (String required : List.of("productCode", "skuCode")) {
             var incomplete = new HashMap<>(draft);
             incomplete.remove(required);
-            response(400, send("POST", LISTINGS, incomplete, token, "missing-" + required));
+            var problem = response(400, send("POST", LISTINGS, incomplete, token, "missing-" + required));
+            assertThat(problem.get("code").asString()).isEqualTo("VALIDATION_FAILED");
+            assertThat(problem.get("detail").asString()).contains("请选择商品");
+            assertThat(problem.at("/errors/0/field").asString()).isEqualTo(required);
+            assertThat(problem.at("/errors/0/message").asString()).contains("请选择商品");
         }
         var mismatched = new HashMap<>(draft);
         mismatched.put("productCode", "QA-PRODUCT-HIDDEN");
@@ -141,13 +145,16 @@ class CatalogListingWorkflowTest {
                 .get("code").asString()).isEqualTo("DUPLICATE_RESOURCE");
         var invalidCasePack = new HashMap<>(draft);
         invalidCasePack.put("casePackQty", 7);
-        response(400, send("POST", LISTINGS, invalidCasePack, token, "invalid-case-pack"));
-
+        var packProblem = response(400, send("POST", LISTINGS, invalidCasePack, token, "invalid-case-pack"));
+        assertThat(packProblem.get("detail").asString()).contains("整箱数量", "每售卖单位件数");
+        assertThat(packProblem.at("/errors/0/field").asString()).isEqualTo("casePackQty");
 
         var changedDraft = new HashMap<>(draft);
         changedDraft.put("description", "不同内容");
         var mismatch = send("POST", LISTINGS, changedDraft, token, "create-draft");
-        assertThat(response(409, mismatch).get("traceId").asString())
+        var replayConflict = response(409, mismatch);
+        assertThat(replayConflict.get("detail").asString()).contains("提交内容", "核对").doesNotContain("Idempotency-Key");
+        assertThat(replayConflict.get("traceId").asString())
                 .isEqualTo(mismatch.headers().firstValue("X-Trace-Id").orElseThrow());
 
         JsonNode detail = response(200, send("GET", detailPath, null, token, null));
@@ -208,11 +215,14 @@ class CatalogListingWorkflowTest {
         // 模拟历史副图不属于当前公桶。两种发布路径均拒绝，不能只核验封面。
         doThrow(BizException.badRequest("历史效果图不属于商城公桶"))
                 .when(storage).requirePublicImageReference("catalog/qa-side.png");
-        response(400, send("PATCH", statusPath, publish, token, "invalid-old-image"));
+        var invalidPublish = response(400, send("PATCH", statusPath, publish, token, "invalid-old-image"));
+        assertThat(invalidPublish.get("detail").asString()).contains("重新上传").doesNotContain("公桶", "qa-side.png");
         var withOldImage = new HashMap<String, Object>(draft);
         withOldImage.put("status", "ON_SALE");
         withOldImage.put("version", 1);
-        response(400, send("PUT", detailPath, withOldImage, token, "invalid-edit-image"));
+        var invalidEdit = response(400, send("PUT", detailPath, withOldImage, token, "invalid-edit-image"));
+        assertThat(invalidEdit.at("/errors/0/field").asString()).isEqualTo("imageFileKeys");
+        assertThat(invalidEdit.get("detail").asString()).contains("重新上传").doesNotContain("公桶", "qa-side.png");
         assertThat(send("GET", miniDetailPath, null, null, null).statusCode()).isEqualTo(404);
         doNothing().when(storage).requirePublicImageReference("catalog/qa-side.png");
         JsonNode published = response(200, send("PATCH", previousDetailPath + "/status", publish, token, "publish"));
@@ -234,6 +244,16 @@ class CatalogListingWorkflowTest {
         assertThat(new BigDecimal(publicOffer.get("listPrice").asString())).isEqualByComparingTo("61.50");
         assertThat(publicOffer.get("packQty").asInt()).isEqualTo(6);
         assertThat(publicOffer.get("minSaleQty").asInt()).isEqualTo(2);
+        var noQuantity = send("GET", miniDetailPath + "?quantity=0", null, null, null);
+        assertThat(noQuantity.headers().firstValue("Content-Type").orElseThrow()).startsWith("application/problem+json");
+        var invalidQuantity = response(400, noQuantity);
+        assertThat(invalidQuantity.get("traceId").asString()).isEqualTo(noQuantity.headers().firstValue("X-Trace-Id").orElseThrow());
+        assertThat(invalidQuantity.get("code").asString()).isEqualTo("INVALID_PARAMETER");
+        assertThat(invalidQuantity.get("detail").asString()).contains("购买数量", "1000000");
+        assertThat(invalidQuantity.at("/errors/0/field").asString()).isEqualTo("quantity");
+        var invalidProvince = response(400, send("GET", MINI + "/products?cityCode=410300", null, null, null));
+        assertThat(invalidProvince.get("detail").asString()).contains("请选择收货省份");
+        assertThat(invalidProvince.at("/errors/0/field").asString()).isEqualTo("provinceCode");
         var publicDetail = response(200, send("GET", miniDetailPath, null, null, null));
         assertThat(publicDetail.get("buyable").asBoolean()).isTrue();
         // 副图无法解析公开地址时，商城详情不回显历史对象键。
@@ -285,7 +305,8 @@ class CatalogListingWorkflowTest {
         var withdrawn = response(200, send("GET", LISTINGS, null, token, null));
         assertThat(withdrawn.at("/stats/offShelfCount").asInt()).isOne();
         assertThat(withdrawn.at("/stats/pendingCount").asInt()).isZero();
-        assertThat(send("GET", miniDetailPath, null, null, null).statusCode()).isEqualTo(404);
+        var hidden = response(404, send("GET", miniDetailPath, null, null, null));
+        assertThat(hidden.get("detail").asString()).contains("已下架", "重新选择");
         assertThat(response(200, send("GET", MINI + "/products", null, null, null)).get("items")).isEmpty();
         assertThat(response(200, send("PATCH", statusPath, publish, token, "publish"))).isEqualTo(published);
 
@@ -360,8 +381,9 @@ class CatalogListingWorkflowTest {
         addImage.put("imageFileKeys", List.of("catalog/qa-side.png", "catalog/qa-blue.png"));
         addImage.put("description", "配置缺失时不要写入");
         addImage.put("version", 5);
-        assertThat(response(503, send("PUT", redPath, addImage, token, "reject-new-image"))
-                .get("code").asString()).isEqualTo("OBJECT_STORAGE_UNAVAILABLE");
+        var uploadUnavailable = response(503, send("PUT", redPath, addImage, token, "reject-new-image"));
+        assertThat(uploadUnavailable.get("code").asString()).isEqualTo("OBJECT_STORAGE_UNAVAILABLE");
+        assertThat(uploadUnavailable.get("detail").asString()).contains("稍后重试").doesNotContain("对象存储");
         JsonNode retained = response(200, send("GET", redPath, null, token, null));
         assertThat(retained.get("description").asString()).isEqualTo("保留既有图片");
         assertThat(retained.get("images")).hasSize(1);
@@ -422,8 +444,11 @@ class CatalogListingWorkflowTest {
         byte[] webp = Base64.getDecoder().decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vuU");
         byte[] hiddenText = "not-an-image".getBytes(StandardCharsets.UTF_8);
 
-        assertThat(response(400, multipart(token, List.of("wrong.png"), List.of("image/png"),
-                List.of(hiddenText))).get("code").asString()).isEqualTo("INVALID_IMAGE");
+        var wrongImage = response(400, multipart(token, List.of("first.png", "wrong.png"),
+                List.of("image/png", "image/png"), List.of(png, hiddenText)));
+        assertThat(wrongImage.get("code").asString()).isEqualTo("INVALID_IMAGE");
+        assertThat(wrongImage.at("/errors/0/field").asString()).isEqualTo("files[1]");
+        assertThat(wrongImage.get("detail").asString()).contains("第 2 张", "PNG").doesNotContain("wrong.png", "not-an-image");
         assertThat(response(400, multipart(token, List.of("wrong.webp"), List.of("image/webp"),
                 List.of(png))).get("code").asString()).isEqualTo("INVALID_IMAGE");
         assertThat(response(413, multipart(token, List.of("large.png"), List.of("image/png"),

@@ -26,10 +26,11 @@ public record OrderIntention(
         source = source == null ? CheckoutSource.DIRECT : source;
         items = items.stream().sorted(Comparator.comparing(PurchaseLine::offerId)).toList();
         if (items.stream().map(PurchaseLine::offerId).distinct().count() != items.size()) {
-            throw BizException.badRequest("同一售卖规格请合并数量后提交");
+            throw BizException.badRequest("items", "同一售卖规格请合并数量后提交");
         }
         if ((settlementMode == OrderSettlementMode.CREDIT) != (termCode != null)) {
-            throw BizException.badRequest("仅账期订单需要选择支付档位");
+            throw BizException.badRequest("termCode", settlementMode == OrderSettlementMode.CREDIT
+                    ? "账期支付请选择账期档位" : "现金支付请勿填写账期档位");
         }
     }
 

@@ -135,7 +135,7 @@ class AdminOrderReadWorkflowTest {
         assertThat(waiting.at("/invoice/status").asString()).isEqualTo("NOT_APPLIED");
         assertThat(waiting.at("/invoice/appliedAt").isNull()).isTrue();
         assertThat(waiting.at("/invoice/issuedAt").isNull()).isTrue();
-        assertThat(waiting.at("/invoice/blockedReason").asString()).isEqualTo("订单尚未完成");
+        assertThat(waiting.at("/invoice/blockedReason").asString()).isEqualTo("订单尚未确认付款，请在支付成功并全部签收后申请开票");
         assertThat(waiting.at("/payment/refundStatus").asString()).isEqualTo("NOT_REQUIRED");
         assertThat(waiting.at("/order/displayStatus").isNull()).isTrue();
         assertThat(waiting.at("/order/paymentStatus").asString()).isEqualTo("UNPAID");

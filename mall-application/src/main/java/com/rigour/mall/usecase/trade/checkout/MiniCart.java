@@ -74,7 +74,7 @@ public class MiniCart {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CartView add(long buyerId, Long clubId, PurchaseLine request, String key) {
         if (!key.matches("[!-~]{1,128}") || key.contains(",")) {
-            throw BizException.badRequest("请提供有效的加购防重键");
+            throw BizException.badRequest("Idempotency-Key", "加购请求号无效，请刷新后重试");
         }
         var scope = scope(buyerId, clubId, true);
         var current = cart.items(scope.userNo(), scope.clubCode(), true).stream()
@@ -84,7 +84,7 @@ public class MiniCart {
             throw BizException.stateConflict("该规格在售编号已变化，请移除旧商品后重新加购");
         }
         int count = current == null ? 0 : quantity(current, offer);
-        int units = baseQuantity(request.offerId(), request.skuCode(), (long) count + request.quantity(), offer);
+        int units = baseQuantity(request.offerId(), request.skuCode(), (long) count + request.quantity(), offer, "quantity");
         // 只保存短期请求摘要，不将采购单或价格缓存。先做业务校验，避免无效输入占用重试键。
         var dedup = "rigour:mall:trade:cart:add:" + buyerId + ":" + QuoteTickets.hash(key);
         if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(dedup, "1", Duration.ofMinutes(10)))) {
@@ -104,7 +104,7 @@ public class MiniCart {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CartView change(long buyerId, Long clubId, List<Edit> edits) {
         if (edits.stream().map(Edit::itemId).distinct().count() != edits.size()) {
-            throw BizException.badRequest("同一采购单明细不可重复提交");
+            throw BizException.badRequest("items", "同一采购单明细不可重复提交");
         }
         var scope = scope(buyerId, clubId, true);
         var rows = cart.items(scope.userNo(), scope.clubCode(), true).stream()
@@ -116,14 +116,14 @@ public class MiniCart {
             var edit = edits.get(i);
             var row = requested.get(i);
             if (edit.quantity() == null && edit.selected() == null) {
-                throw BizException.badRequest("请指定购买数量或勾选状态");
+                throw BizException.badRequest("items[" + i + "]", "第 " + (i + 1) + " 条采购单明细请指定购买数量或勾选状态");
             }
             int units = row.baseQuantity();
             // 失效行仍允许取消勾选及移除，不能在停售后继续追加购买。
             if (edit.quantity() != null || Boolean.TRUE.equals(edit.selected())) {
                 var offer = offers.get(row.offerId());
                 int count = edit.quantity() != null ? edit.quantity() : quantity(row, offer);
-                units = baseQuantity(row.offerId(), row.skuCode(), count, offer);
+                units = baseQuantity(row.offerId(), row.skuCode(), count, offer, "items[" + i + "].quantity");
             }
             boolean selected = edit.selected() == null ? row.selected() : edit.selected();
             updates.add(new CartLine(row.id(), row.offerId(), row.skuCode(), units, selected, row.version()));
@@ -152,7 +152,7 @@ public class MiniCart {
         var club = subjects.select(buyer, clubId, lock);
         if (buyer.userNo() == null || buyer.userNo().isBlank()
                 || club != null && (club.clubCode() == null || club.clubCode().isBlank())) {
-            throw BizException.stateConflict("采购用户或俱乐部缺少业务编号");
+            throw BizException.stateConflict("会员或俱乐部资料不完整，请联系管理员补全编号");
         }
         return club == null ? new Scope(buyer.userNo(), "", null, null)
                 : new Scope(buyer.userNo(), club.clubCode(), Long.toString(club.clubId()), club.levelDiscountRate());
@@ -164,7 +164,7 @@ public class MiniCart {
 
     private static CartLine checked(CartLine row, long version) {
         if (row == null) {
-            throw BizException.notFound("未找到当前采购单明细");
+            throw BizException.notFound("未找到当前采购单明细，请刷新采购单后重试");
         }
         checkCount(row.version(), version);
         return row;
@@ -178,7 +178,7 @@ public class MiniCart {
 
     private static int quantity(CartLine row, CheckoutOffer offer) {
         if (offer == null || !row.skuCode().equals(offer.skuCode())) {
-            throw BizException.stateConflict("商品已停售或规格已变化");
+            throw BizException.stateConflict("商品已停售或规格已变化，请重新选择商品");
         }
         if (offer.packQty() <= 0 || row.baseQuantity() % offer.packQty() != 0) {
             throw BizException.stateConflict("箱规已变化，请重新选择购买数量");
@@ -186,9 +186,9 @@ public class MiniCart {
         return row.baseQuantity() / offer.packQty();
     }
 
-    private static int baseQuantity(String offerId, String skuCode, long quantity, CheckoutOffer offer) {
+    private static int baseQuantity(String offerId, String skuCode, long quantity, CheckoutOffer offer, String field) {
         if (quantity < 1 || quantity > 1_000_000) {
-            throw BizException.badRequest("销售单位数须在 1 到 1000000 之间");
+            throw BizException.badRequest(field, "同一规格的购买总数须在 1 至 1000000 之间，请调整购买数量");
         }
         return CheckoutCalculator.price(new PurchaseLine(offerId, skuCode, (int) quantity), offer, false).baseQty();
     }
@@ -235,7 +235,7 @@ public class MiniCart {
         try {
             count = quantity(row, offer);
             if (count < 1 || count > 1_000_000) {
-                throw BizException.stateConflict("购买数量超出可结算范围");
+                throw BizException.stateConflict("购买数量超出可结算范围，请调整数量后重试");
             }
             amount = CheckoutCalculator.price(new PurchaseLine(row.offerId(), row.skuCode(), count), offer, false);
         } catch (BizException invalid) {

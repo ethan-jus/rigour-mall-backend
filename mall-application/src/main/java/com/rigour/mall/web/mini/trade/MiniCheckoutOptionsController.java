@@ -2,7 +2,6 @@ package com.rigour.mall.web.mini.trade;
 
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.config.OrderRequestLogFilter;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.usecase.trade.checkout.MiniCheckoutSubjects;
 import com.rigour.mall.usecase.trade.checkout.MiniOrderAddressOptions;
 import com.rigour.mall.usecase.trade.checkout.MiniOrderClubOptions;
@@ -65,24 +64,10 @@ class MiniCheckoutOptionsController {
     MiniOrderAddressOptions addresses(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
             @Parameter(description = "可采购俱乐部ID，以十进制字符串传输。") @RequestParam(required = false) String clubId,
             HttpServletRequest request) {
-        Long requested = parseClubId(clubId);
+        Long requested = TradeRequestIds.club(clubId);
         LOG.info("地址选项入参 traceId={} 会员ID={} 请求俱乐部ID={}", MDC.get("orderTraceId"), buyer.userId(), requested);
         var result = subjects.addresses(buyer.userId(), requested);
         OrderRequestLogFilter.result(request, Map.of("选项数", result.items().size(), "俱乐部采购", result.clubId() != null));
         return result;
-    }
-
-    private static Long parseClubId(String clubId) {
-        if (clubId == null) {
-            return null;
-        }
-        try {
-            if (!clubId.matches("[1-9][0-9]{0,18}")) {
-                throw new NumberFormatException();
-            }
-            return Long.valueOf(clubId);
-        } catch (NumberFormatException failure) {
-            throw BizException.badRequest("俱乐部编号无效");
-        }
     }
 }

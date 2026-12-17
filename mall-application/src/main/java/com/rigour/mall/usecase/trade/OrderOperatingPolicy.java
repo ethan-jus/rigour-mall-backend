@@ -149,9 +149,14 @@ class OrderOperatingPolicy {
     }
 
     private static String priceBlock(OrderHead order, boolean related, Instant now) {
-        if (related || order.settlementMode() != OrderSettlementMode.CASH
-                || order.workflowStatus() != OrderWorkflowStatus.PENDING_PAY || order.paidAt() != null) {
-            return "仅未发起支付、无核销、分批、合同、仓配、开票和售后记录的待支付现金单可改价";
+        if (order.settlementMode() != OrderSettlementMode.CASH) {
+            return "账期订单不支持销售折扣";
+        }
+        if (order.workflowStatus() != OrderWorkflowStatus.PENDING_PAY || order.paidAt() != null) {
+            return "仅待支付的现金订单可以调价，请刷新订单核对支付状态";
+        }
+        if (related) {
+            return "订单已有付款、履约等关联业务记录，不能调价";
         }
         if (order.payExpireAt() != null && !order.payExpireAt().toInstant(ZoneOffset.UTC).isAfter(now)) {
             return "订单支付期限已过，不能修改成交金额";

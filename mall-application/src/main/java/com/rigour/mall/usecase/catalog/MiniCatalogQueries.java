@@ -92,7 +92,7 @@ public class MiniCatalogQueries {
     @Transactional(readOnly = true)
     public MiniProductDetail product(String saleProductNo, Integer quantity, String provinceCode, String cityCode) {
         if (quantity != null && (quantity <= 0 || quantity > 1_000_000)) {
-            throw BizException.badRequest("购买数量应在 1 至 1000000 之间");
+            throw BizException.badRequest("quantity", "购买数量须为 1 至 1000000 之间的整数");
         }
         validateRegion(provinceCode, cityCode);
         var product = listings.publishedProduct(saleProductNo);
@@ -113,9 +113,15 @@ public class MiniCatalogQueries {
         if (province == null && city == null) {
             return;
         }
-        if (province == null || !province.matches("[0-9]{6}") || (city != null && !city.matches("[0-9]{6}"))
-                || !mapper.validRegion(province, city)) {
-            throw BizException.badRequest("请使用有效的省级编码和对应的城市编码");
+        if (province == null || !province.matches("[0-9]{6}")) {
+            throw BizException.badRequest("provinceCode", "请选择收货省份，省份编码须为 6 位数字");
+        }
+        if (city != null && !city.matches("[0-9]{6}")) {
+            throw BizException.badRequest("cityCode", "请重新选择收货城市，城市编码须为 6 位数字");
+        }
+        if (!mapper.validRegion(province, city)) {
+            throw BizException.badRequest(city == null ? "provinceCode" : "cityCode",
+                    city == null ? "收货省份无效，请重新选择" : "收货地区无效，请重新选择省份及对应的城市");
         }
     }
 
@@ -146,17 +152,22 @@ public class MiniCatalogQueries {
     static MiniPurchase estimate(Offer offer, MiniListingStock stock, Integer requested, ProductUnitLabels units,
                                  List<CheckoutCashDiscountRule> rates, Set<String> direct, List<CheckoutGiftRule> gifts) {
         if (stock == null) {
-            throw BizException.notFound("在售商品不存在或当前不可见");
+            throw BizException.notFound("商品不存在或已下架，请返回商品列表重新选择");
         }
         long minimum = Math.ceilDiv(stock.minimumPieces(), (long) offer.packQty());
         long quantity = requested == null ? minimum : requested;
-        if (quantity < minimum || quantity > 1_000_000 || quantity * offer.packQty() > Integer.MAX_VALUE) {
-            throw BizException.badRequest("未满足商品起订量或购买数量过大");
+        String unit = offer.saleUnitMode() == SaleUnitMode.CASE ? units.box() : units.base(offer.baseUnit());
+        if (quantity < minimum) {
+            throw BizException.badRequest("quantity", "该规格的起订量为 " + minimum
+                    + (unit == null ? "" : unit) + "，请增加购买数量");
+        }
+        if (quantity > 1_000_000 || quantity * offer.packQty() > Integer.MAX_VALUE) {
+            throw BizException.badRequest("quantity", "购买数量过大，请减少数量后重试");
         }
         var price = money(offer.listPrice());
         var original = price.multiply(BigDecimal.valueOf(quantity));
         if (original.precision() > 18) {
-            throw BizException.badRequest("商品总金额超出允许范围");
+            throw BizException.badRequest("quantity", "商品总金额超出允许范围，请减少购买数量后重试");
         }
         // 匿名目录不包含个人或俱乐部优惠，买赠资格和现金门槛均按折前金额计算。
         var rate = CheckoutCalculator.bestRate(original, null, rates);
@@ -172,7 +183,6 @@ public class MiniCatalogQueries {
         boolean hq = direct != null && (direct.contains(stock.categoryCode())
                 || (stock.parentCategoryCode() != null && direct.contains(stock.parentCategoryCode()))
                 || (stock.rootCategoryCode() != null && direct.contains(stock.rootCategoryCode())));
-        String unit = offer.saleUnitMode() == SaleUnitMode.CASE ? units.box() : units.base(offer.baseUnit());
         return new MiniPurchase(stock.stockQuantity(), stock.stockWarning(), direct == null ? null : hq,
                 unit, stock.casePackQty(), (int) minimum, (int) quantity, rate, money(price.multiply(rate)),
                 original, cash, original.subtract(cash), progress);

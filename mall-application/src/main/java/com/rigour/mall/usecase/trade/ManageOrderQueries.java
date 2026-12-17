@@ -32,6 +32,7 @@ import com.rigour.mall.supply.api.OrderWarehouseTask;
 import com.rigour.mall.trade.api.OrderDefaultWarehouse;
 import com.rigour.mall.trade.api.OrderAcceptance;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
+import com.rigour.mall.usecase.finance.InvoiceBlockReason;
 import com.rigour.mall.trade.api.OrderPaymentCandidate;
 import com.rigour.mall.trade.api.OrderGoodsSummary;
 import com.rigour.mall.trade.api.OrderHead;
@@ -189,7 +190,7 @@ public class ManageOrderQueries {
 
     OrderReadFilters filters(OrderListCriteria request) {
         if (request.keyword() != null && request.keyword().length() > 100) {
-            throw BizException.badRequest("订单查询关键字不可超过 100 个字符");
+            throw BizException.badRequest("keyword", "订单查询关键词不能超过 100 个字符");
         }
         String keyword = request.keyword() == null || request.keyword().isBlank() ? null : request.keyword().strip();
         List<String> buyers = keyword == null ? List.of() : identity.matchBuyerKeys(keyword);
@@ -284,9 +285,11 @@ public class ManageOrderQueries {
     @Transactional(readOnly = true)
     public OrderDetail detail(Actor actor, String orderNo, String focusAfterSaleNo) {
         authorize(actor);
-        if (orderNo == null || !ORDER_NUMBER.matcher(orderNo).matches()
-                || (focusAfterSaleNo != null && !ORDER_NUMBER.matcher(focusAfterSaleNo).matches())) {
-            throw BizException.badRequest("订单号或售后单号格式无效");
+        if (orderNo == null || !ORDER_NUMBER.matcher(orderNo).matches()) {
+            throw BizException.badRequest("orderNo", "订单编号格式不正确，请核对后重试");
+        }
+        if (focusAfterSaleNo != null && !ORDER_NUMBER.matcher(focusAfterSaleNo).matches()) {
+            throw BizException.badRequest("focusAfterSaleNo", "售后单号格式不正确，请核对后重试");
         }
         var order = trade.find(orderNo);
         if (order == null) {
@@ -671,10 +674,9 @@ public class ManageOrderQueries {
                     utc(facts.issuedAt()), null, null, null, facts.requestNo(), facts.hasFile());
         }
         // 申请条件只解释为什么不能申请，不产生额外的发票状态。
-        String reason = pendingAfterSale ? "该订单有尚未处理完的售后"
-                : order.displayStatus() != OrderFulfillmentStatus.COMPLETED ? "订单尚未完成"
-                : !confirmed ? (order.settlementMode() == OrderSettlementMode.CASH
-                        ? "微信支付尚未全额核销" : "财务尚未确认全额收款") : null;
+        String reason = order.displayStatus() != OrderFulfillmentStatus.COMPLETED ? InvoiceBlockReason.unfinished(order)
+                : pendingAfterSale ? InvoiceBlockReason.AFTER_SALE
+                : !confirmed ? InvoiceBlockReason.unconfirmed(order) : null;
         return new OrderInvoice(InvoiceStatus.NOT_APPLIED, null, null, null, null, null, null, null, reason, null, false);
     }
 

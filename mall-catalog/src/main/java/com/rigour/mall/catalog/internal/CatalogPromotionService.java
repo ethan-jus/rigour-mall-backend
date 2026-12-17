@@ -58,10 +58,14 @@ class CatalogPromotionService implements PromotionCatalog {
     @Override
     @Transactional(readOnly = true)
     public PromotionPage list(PromotionFilters filters) {
-        if (filters.page() < 1 || filters.size() < 1 || filters.size() > 100) {
-            throw BizException.badRequest("页码至少为 1，每页数量须在 1 至 100 之间");
+        if (filters.page() < 1) {
+            throw BizException.badRequest("page", "页码须大于等于 1");
         }
-        var search = new PromotionFilters(clean(filters.keyword(), 100), filters.status(), filters.page(), filters.size());
+        if (filters.size() < 1 || filters.size() > 100) {
+            throw BizException.badRequest("size", "每页条数须在 1 至 100 之间");
+        }
+        var search = new PromotionFilters(clean(filters.keyword(), 100, "keyword", "促销搜索关键词"),
+                filters.status(), filters.page(), filters.size());
         var ordinary = mapper.list(search, (long) (search.page() - 1) * search.size());
         var defaultRule = mapper.defaultRule();
         var ruleNos = new ArrayList<>(ordinary.stream().map(PromotionRuleRow::ruleNo).toList());
@@ -126,7 +130,7 @@ class CatalogPromotionService implements PromotionCatalog {
             var row = locked(ruleNo, version);
             requireOrdinary(row);
             if (row.activatedTime() != null) {
-                throw BizException.stateConflict("规则曾生效，只能取消生效");
+                throw BizException.stateConflict("该促销规则曾生效，不能删除。若仍在生效，请先取消生效");
             }
             requireUpdated(mapper.deleteRule(row.ruleNo(), row.version(), staffId));
             mapper.retireLines(row.ruleNo(), staffId);
@@ -167,9 +171,9 @@ class CatalogPromotionService implements PromotionCatalog {
         if (gift == null) {
             var currentGift = item(mapper.lines(List.of(row.ruleNo())), GIFT);
             if (currentGift == null) {
-                throw BizException.badRequest("请选择默认赠品");
+                throw BizException.badRequest("gift", "请选择默认满额赠的赠送商品");
             }
-            requireSku(currentGift.skuCode());
+            requireSku(currentGift.skuCode(), GIFT);
         }
         var saved = save(row, row.name(), minimum, PromotionRuleStatus.DRAFT, row.activatedTime(), staffId);
         if (gift != null) {
@@ -182,7 +186,7 @@ class CatalogPromotionService implements PromotionCatalog {
     private PromotionSaved createDefault(long staffId, PromotionDefaultEdit edit) {
         BigDecimal minimum = positiveDefault(edit.minOrderAmount());
         if (edit.gift() == null) {
-            throw BizException.badRequest("请选择默认赠品");
+            throw BizException.badRequest("gift", "请选择默认满额赠的赠送商品");
         }
         long id = ids.nextId();
         String ruleNo = CatalogBusinessCode.DEFAULT_PROMOTION;
@@ -222,34 +226,37 @@ class CatalogPromotionService implements PromotionCatalog {
     private void requireActivatable(PromotionRuleRow row, List<PromotionLineRow> lines) {
         var gift = item(lines, GIFT);
         if (gift == null) {
-            throw BizException.stateConflict("未配置有效赠品，无法生效");
+            throw BizException.stateConflict("请先选择赠送商品并保存规则，再点击生效");
         }
-        requireSku(gift.skuCode());
+        requireSku(gift.skuCode(), GIFT);
         if (row.ruleType() == PromotionRuleType.PRODUCT_GIFT) {
             var condition = item(lines, CONDITION);
             if (condition == null) {
-                throw BizException.stateConflict("未配置有效条件商品，无法生效");
+                throw BizException.stateConflict("请先选择条件商品并保存规则，再点击生效");
             }
-            requireSku(condition.skuCode());
+            requireSku(condition.skuCode(), CONDITION);
         } else {
             positiveDefault(row.minOrderAmount());
         }
     }
 
     private PromotionLineInsert newLine(String ruleNo, String role, PromotionItemInput item, long staffId) {
-        var sku = requireSku(item.skuCode());
+        var sku = requireSku(item.skuCode(), role);
         int packQty = item.unitMode() == SaleUnitMode.SINGLE ? 1 : sku.packQty();
         if (packQty < 1 || (long) item.quantity() * packQty > Integer.MAX_VALUE) {
-            throw BizException.badRequest("买赠规格的基础数量超过允许范围");
+            throw GIFT.equals(role)
+                    ? BizException.badRequest("gift.quantity", "赠送商品数量无效，请核对箱规和赠送数量")
+                    : BizException.badRequest("condition.quantity", "条件商品数量无效，请核对箱规和购买数量");
         }
         return new PromotionLineInsert(ids.nextId(), ruleNo, role, sku.skuCode(), item.quantity(),
                 item.unitMode(), packQty, staffId);
     }
 
-    private PromotionSkuRow requireSku(String skuCode) {
+    private PromotionSkuRow requireSku(String skuCode, String role) {
         var sku = mapper.lockActiveSku(skuCode);
         if (sku == null) {
-            throw BizException.stateConflict("买赠商品规格已失效，请重新选择");
+            throw BizException.stateConflict(GIFT.equals(role)
+                    ? "赠送商品规格已失效，请重新选择赠品" : "条件商品规格已失效，请重新选择条件商品");
         }
         return sku;
     }
@@ -270,7 +277,7 @@ class CatalogPromotionService implements PromotionCatalog {
 
     private static PromotionRuleRow requireRule(PromotionRuleRow row) {
         if (row == null) {
-            throw BizException.notFound("促销规则不存在");
+            throw BizException.notFound("促销规则不存在或已删除，请刷新列表重新选择");
         }
         return row;
     }
@@ -307,13 +314,13 @@ class CatalogPromotionService implements PromotionCatalog {
     private <T> Mutation<T> write(long actorId, String action, String key, Class<T> type, Supplier<T> operation,
                                   Object... arguments) {
         if (key == null || !REQUEST_KEY.matcher(key).matches()) {
-            throw BizException.badRequest("请提供有效的 Idempotency-Key");
+            throw BizException.badRequest("Idempotency-Key", "提交凭证无效，请刷新页面后重新提交");
         }
         String hash = writeDigest(arguments);
         mapper.claimRequest(ids.nextId(), actorId, action, key, hash);
         var saved = mapper.readRequest(actorId, action, key);
         if (saved == null || (!hash.equals(saved.requestHash()) && !matchesAlternateNumber(saved.requestHash(), arguments))) {
-            throw BizException.stateConflict("幂等请求键已被用于不同操作内容");
+            throw BizException.stateConflict("本次提交内容与上次不一致，请先刷新促销规则列表核对结果再提交");
         }
         if (saved.resultJson() != null) {
             return new Mutation<>(resultMapper.readValue(saved.resultJson(), type), true);
@@ -354,19 +361,20 @@ class CatalogPromotionService implements PromotionCatalog {
     private static PromotionEdit normalize(PromotionEdit edit) {
         BigDecimal amount = normalizeOptionalAmount(edit.minOrderAmount());
         if (amount == null) {
-            throw BizException.badRequest("请填写订单金额门槛");
+            throw BizException.badRequest("minOrderAmount", "请填写订单金额门槛，不限金额请填 0");
         }
-        return new PromotionEdit(clean(edit.name(), 120), normalizeItem(edit.condition()), amount, normalizeItem(edit.gift()));
+        return new PromotionEdit(clean(edit.name(), 120, "name", "规则名称"),
+                normalizeItem(edit.condition(), "condition"), amount, normalizeItem(edit.gift(), "gift"));
     }
 
     private static PromotionItemInput normalizeOptionalItem(PromotionItemInput item) {
-        return item == null ? null : normalizeItem(item);
+        return item == null ? null : normalizeItem(item, "gift");
     }
 
-    private static PromotionItemInput normalizeItem(PromotionItemInput item) {
-        String code = item == null ? null : clean(item.skuCode(), 64);
+    private static PromotionItemInput normalizeItem(PromotionItemInput item, String field) {
+        String code = item == null ? null : clean(item.skuCode(), 64, field + ".skuCode", "规格编码");
         if (code == null || item.quantity() < 1 || item.unitMode() == null) {
-            throw BizException.badRequest("请填写买赠商品规格、单位与正整数数量");
+            throw BizException.badRequest(field, "请填写买赠商品规格、单位与正整数数量");
         }
         return new PromotionItemInput(code, item.quantity(), item.unitMode());
     }
@@ -377,25 +385,25 @@ class CatalogPromotionService implements PromotionCatalog {
         }
         var normalized = value.stripTrailingZeros();
         if (normalized.signum() < 0 || normalized.scale() > 4 || (long) normalized.precision() - normalized.scale() > 17) {
-            throw BizException.badRequest("金额门槛应为非负数，且最多包含 17 位整数、4 位小数");
+            throw BizException.badRequest("minOrderAmount", "金额门槛应为非负数，且最多包含 17 位整数、4 位小数");
         }
         return normalized;
     }
 
     private static BigDecimal positiveDefault(BigDecimal minimum) {
         if (minimum == null || minimum.signum() <= 0) {
-            throw BizException.badRequest("默认满额赠的金额门槛须大于 0");
+            throw BizException.badRequest("minOrderAmount", "默认满额赠的金额门槛须大于 0");
         }
         return minimum;
     }
 
-    private static String clean(String value, int maxLength) {
+    private static String clean(String value, int maxLength, String field, String label) {
         if (value == null || value.isBlank()) {
             return null;
         }
         String cleaned = value.strip();
         if (cleaned.length() > maxLength) {
-            throw BizException.badRequest("查询或规则字段超出允许长度");
+            throw BizException.badRequest(field, label + "不能超过 " + maxLength + " 个字符");
         }
         return cleaned;
     }

@@ -112,7 +112,20 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(addresses.at("/items/0/addressId").asString()).isEqualTo(Long.toString(ADDRESS));
         assertThat(addresses.at("/items/0/receiverPhone").asString()).isEqualTo("138****0053");
         body(401, send("POST", ORDERS + "/quote", purchase, null, null));
-        body(404, send("POST", ORDERS + "/quote", purchase, otherToken, null));
+        var address = body(404, send("POST", ORDERS + "/quote", purchase, otherToken, null));
+        assertThat(address.get("code").asString()).isEqualTo("NOT_FOUND");
+        assertThat(address.get("detail").asString()).isEqualTo("收货地址不存在或不可用，请重新选择收货地址");
+        var invalidAddress = new LinkedHashMap<>(purchase);
+        invalidAddress.put("addressId", "9999999999999999999");
+        var invalidId = body(400, send("POST", ORDERS + "/quote", invalidAddress, buyerToken, null));
+        assertThat(invalidId.at("/errors/0/field").asString()).isEqualTo("addressId");
+        assertThat(invalidId.get("detail").asString()).contains("重新选择地址").doesNotContain("9999999999999999999");
+        var missingTerm = new LinkedHashMap<>(purchase);
+        missingTerm.put("settlementMode", "CREDIT");
+        var invalidTerm = body(400, send("POST", ORDERS + "/quote", missingTerm, buyerToken, null));
+        assertThat(invalidTerm.get("code").asString()).isEqualTo("INVALID_PARAMETER");
+        assertThat(invalidTerm.at("/errors/0/field").asString()).isEqualTo("termCode");
+        assertThat(invalidTerm.get("detail").asString()).isEqualTo("账期支付请选择账期档位");
         var fractional = new LinkedHashMap<>(purchase);
         fractional.put("items", List.of(
                 Map.of("offerId", CASE_OFFER, "skuCode", "QA-SKU-CASE", "quantity", new BigDecimal("2.5"))));
@@ -120,7 +133,10 @@ class MiniOrderCheckoutWorkflowTest {
 
         String removedQuote = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
         assertThat(tokens.delete("rigour:mall:trade:quote:" + removedQuote.substring(0, 43))).isTrue();
-        body(409, send("POST", ORDERS, submission(purchase, removedQuote, null), buyerToken, "qa-expired"));
+        var expired = body(409, send("POST", ORDERS, submission(purchase, removedQuote, null), buyerToken, "qa-expired"));
+        assertThat(expired.get("code").asString()).isEqualTo("QUOTE_CHANGED");
+        assertThat(expired.get("detail").asString()).contains("请重新预结算").doesNotContain(removedQuote);
+        assertThat(expired.get("traceId").asString()).isNotBlank();
 
         String beforeWithdrawal = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
         jdbc.update("UPDATE catalog_category SET published=0, version=version+1 WHERE code='QA-CHECKOUT-PARENT'");

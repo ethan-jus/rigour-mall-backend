@@ -14,13 +14,15 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 /** 局部变更采购单，一次可批量勾选或取消。 */
 public record CartChanges(
         @Schema(description = "同一主体的变更项，每行只允许出现一次。")
-        @NotEmpty @Size(max = 100) List<@NotNull @Valid CartEdit> items) {
+        @NotEmpty(message = "请选择要修改的采购单明细") @Size(max = 100, message = "一次最多修改 100 条采购单明细")
+        List<@NotNull(message = "采购单明细不能为空") @Valid CartEdit> items) {
 
     /** 选购数量、勾选状态至少指定一个，未传的字段保留原值。 */
     public record CartEdit(
-            @Schema(description = "采购单明细 ID。") @NotBlank String itemId,
-            @Schema(description = "最近读取的明细版本号。") @NotBlank String version,
+            @Schema(description = "采购单明细 ID。") @NotBlank(message = "请选择采购单明细") String itemId,
+            @Schema(description = "最近读取的明细版本号。") @NotBlank(message = "缺少明细版本号，请刷新采购单后重试") String version,
             @Schema(description = "调整后的销售单位数，按箱售卖时为箱数。")
-            @JsonDeserialize(using = OrderQuantityDeserializer.class) @Min(1) @Max(1000000) Integer quantity,
+            @JsonDeserialize(using = OrderQuantityDeserializer.class)
+            @Min(value = 1, message = "购买数量至少为 1") @Max(value = 1000000, message = "购买数量不能超过 1000000") Integer quantity,
             @Schema(description = "是否参与结算。") Boolean selected) {}
 }

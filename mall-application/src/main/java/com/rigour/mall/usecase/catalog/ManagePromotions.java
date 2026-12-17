@@ -98,7 +98,7 @@ public class ManagePromotions {
 
     private static void requireAll(Actor actor, String permission) {
         if (actor.access().permissions().get(permission) != Scope.ALL) {
-            throw BizException.forbidden("缺少买赠规则对应的全局操作权限");
+            throw BizException.forbidden("没有对全部买赠规则执行此操作的权限，请联系管理员授权");
         }
     }
 }

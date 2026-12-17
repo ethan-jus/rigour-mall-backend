@@ -110,7 +110,7 @@ public class MiniCheckout {
             var replayScope = requested.clubId() == null ? requested.withClub(
                     saved.clubCode() == null ? null : customers.originalClubId(saved.clubCode())) : requested;
             if (!tickets.digest(replayScope, tokenHash, note, approvalHash).equals(saved.requestHash())) {
-                throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于其他下单内容");
+                throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于其他下单内容，请先核对我的订单，避免重复下单");
             }
             return result(saved.receipt(), true);
         }
@@ -169,20 +169,20 @@ public class MiniCheckout {
                                   LocalDateTime now, boolean lock, ProductUnitLabels units) {
         requireSettlement(intent, club);
         if (intent.settlementMode() == OrderSettlementMode.CASH && !subjects.cashEnabled(lock)) {
-            throw BizException.stateConflict("现金即时支付已停用，请重新选择付款方式");
+            throw BizException.stateConflict("现金即时支付已停用，请查看可用支付方式或联系客服");
         }
         // 编号只取服务端已复核的主档，避免新订单再落成只能通过 ID 查询的历史单。
         if (buyer.userNo() == null || buyer.userNo().isBlank()
                 || club != null && (club.clubCode() == null || club.clubCode().isBlank())) {
-            throw BizException.stateConflict("下单用户或俱乐部缺少业务编号，请先完善档案");
+            throw BizException.stateConflict("会员或俱乐部资料不完整，请联系管理员补全编号");
         }
         if (club != null && (club.ownerPhone() == null || club.ownerPhone().isBlank())) {
-            throw BizException.stateConflict("俱乐部未配置有效的验证负责人");
+            throw BizException.stateConflict("俱乐部未配置有效的验证负责人，请联系管理员");
         }
         var address = club == null ? customers.personalAddress(buyer.userId(), intent.addressId(), lock)
                 : customers.clubAddress(buyer.userId(), buyer.verifiedPhone(), club.clubId(), intent.addressId(), lock);
         if (address == null) {
-            throw BizException.notFound("收货地址不存在或不属于本次采购主体");
+            throw BizException.notFound("收货地址不存在或不可用，请重新选择收货地址");
         }
         var prices = calculator.calculate(intent, address.provinceCode(), address.cityCode(), club == null ? null : club.levelDiscountRate(),
                 choice, now, lock, units);
@@ -190,13 +190,15 @@ public class MiniCheckout {
         ContractTemplate template = null;
         if (intent.settlementMode() == OrderSettlementMode.CREDIT) {
             term = credit.conditions(club.clubCode(), intent.termCode(), lock);
-            if (term == null || !term.termCode().equals(intent.termCode())
-                    || term.availableAmount().compareTo(prices.payable()) < 0) {
-                throw BizException.stateConflict("账期档位不可用或俱乐部额度不足");
+            if (term == null || !term.termCode().equals(intent.termCode())) {
+                throw BizException.stateConflict("所选账期档位不可用，请重新选择支付方式");
+            }
+            if (term.availableAmount().compareTo(prices.payable()) < 0) {
+                throw BizException.stateConflict("俱乐部可用账期额度不足，请调整购买数量或更换支付方式");
             }
             template = contracts.active(term.templateCode(), lock);
             if (template == null) {
-                throw BizException.stateConflict("账期档位尚无生效合同模板");
+                throw BizException.stateConflict("所选账期档位的合同尚未生效，请更换档位或联系管理员");
             }
         }
         return new CheckoutFacts(buyer, club, address, prices, term, template, orders.paymentPolicy(now));
@@ -204,7 +206,8 @@ public class MiniCheckout {
 
     private static void requireSettlement(OrderIntention intent, CheckoutClub club) {
         if (intent.settlementMode() == OrderSettlementMode.CREDIT && (club == null || !club.creditAllowed() || !MiniCheckoutSubjects.creditRole(club.purchaseRole()))) {
-            throw BizException.forbidden("个人采购仅支持微信现金支付，账期需俱乐部采购权限");
+            throw BizException.forbidden(club == null ? "个人采购仅支持微信支付，请切换支付方式"
+                    : "仅已开通账期权限的店长或负责人可使用账期支付，请改用微信支付或联系管理员");
         }
     }
 

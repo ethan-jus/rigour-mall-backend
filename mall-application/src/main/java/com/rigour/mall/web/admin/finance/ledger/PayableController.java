@@ -15,6 +15,8 @@ import com.rigour.mall.usecase.finance.ledger.PayableRow;
 import com.rigour.mall.usecase.finance.ledger.PaymentSupplement;
 import com.rigour.mall.web.admin.ExcelExport;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -57,6 +59,7 @@ class PayableController {
         this.exports = exports;
     }
 
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financePayableList", summary = "筛选供应商账款及统计",
             description = "统计保留业务筛选，忽略状态页签。每页 1 至 100 条。")
     @GetMapping
@@ -68,6 +71,7 @@ class PayableController {
         return queries.payables(actor, new LedgerFilter(keyword, status, null, settlementMode, page, size));
     }
 
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financePayableDetail", summary = "查看供应商账款及凭证历史")
     @GetMapping("/{payableNo}")
     LedgerDetail<PayableRow> detail(@Parameter(hidden = true) @RequestAttribute Actor actor,
@@ -75,6 +79,8 @@ class PayableController {
         return queries.payable(actor, payableNo);
     }
 
+    @ApiResponse(responseCode = "200", description = "下载成功",
+            content = @Content(mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", schema = @Schema(type = "string", format = "binary")))
     @Operation(operationId = "financePayableExport", summary = "按筛选条件导出供应商账款")
     @GetMapping(value = "/export", produces = ExcelExport.MIME)
     @PreAuthorize("hasAuthority('payables') and hasAuthority('payables.export')")
@@ -85,6 +91,7 @@ class PayableController {
         exports.payables(actor, new LedgerFilter(keyword, status, null, settlementMode, 1, 100), response);
     }
 
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financePayableAttachment", summary = "上传付款凭证图片",
             description = "单张不超过 8 MiB，凭证限当前经办人和当前账款版本，30 分钟内提交。")
     @PostMapping(value = "/{payableNo}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -93,6 +100,7 @@ class PayableController {
         return evidence.upload(actor, payableNo, true, file);
     }
 
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financePayableConfirm", summary = "确认付款",
             description = "按银行流水登记实际付款，支持部分支付，禁止超过余额。")
     @PostMapping("/{payableNo}/confirm")
@@ -102,6 +110,7 @@ class PayableController {
         return commands.pay(actor, key, payableNo, input);
     }
 
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financePayableSupplement", summary = "已结清供应商账款补传付款凭证",
             description = "本次只追加图片，不重复登记付款。")
     @PostMapping("/{payableNo}/vouchers")

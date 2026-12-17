@@ -57,7 +57,7 @@ public class LedgerCommands {
     public LedgerResult receive(Actor actor, String key, String no, LedgerConfirmation input) {
         LedgerPolicy.require(actor, "receivables", "confirm");
         var item = new ReceivableItem(no, input.version(), input.transactionNo(), input.amount(), input.fileKeys());
-        return run(actor, key, "LEDGER_RECEIVE", List.of(item), () -> allocate(actor, List.of(item)));
+        return run(actor, key, "LEDGER_RECEIVE", List.of(item), () -> allocate(actor, List.of(item), false));
     }
 
     /** 批量确认整批成功或整批回滚。先锁同批订单再锁应收，避免逐行读用户和商品。 */
@@ -65,22 +65,24 @@ public class LedgerCommands {
     public LedgerResult batch(Actor actor, String key, ReceivableBatch input) {
         LedgerPolicy.require(actor, "receivables", "batchConfirm");
         if (input.items() == null || input.items().isEmpty() || input.items().size() > 100) {
-            throw BizException.badRequest("每次批量确认 1 至 100 笔账款");
+            throw BizException.badRequest("items", "每次批量确认 1 至 100 笔账款");
         }
-        return run(actor, key, "LEDGER_RECEIVE_BATCH", input, () -> allocate(actor, input.items()));
+        return run(actor, key, "LEDGER_RECEIVE_BATCH", input, () -> allocate(actor, input.items(), true));
     }
 
-    private LedgerResult allocate(Actor actor, List<ReceivableItem> items) {
+    private LedgerResult allocate(Actor actor, List<ReceivableItem> items, boolean batch) {
         var numbers = new HashSet<String>();
         var serials = new HashSet<String>();
+        int index = 0;
         for (var item : items) {
+            String path = batch ? "items[" + index++ + "]." : "";
             if (item == null || item.receivableNo() == null || item.receivableNo().isBlank()
                     || item.receivableNo().length() > 32 || !numbers.add(item.receivableNo())) {
-                throw BizException.badRequest("批量确认时账款编号须有效且不能重复");
+                throw BizException.badRequest(path + "receivableNo", "账款编号须有效且不能重复");
             }
-            validate(item.confirmation());
+            validate(item.confirmation(), path);
             if (!serials.add(item.transactionNo())) {
-                throw BizException.badRequest("本批次有重复交易流水号");
+                throw BizException.badRequest(path + "transactionNo", "本批次有重复交易流水号，请核对收款明细");
             }
         }
         LOG.info("核验收款，员工={}，应收笔数={}，确认合计={}", actor.access().id(), items.size(),
@@ -116,7 +118,8 @@ public class LedgerCommands {
                 throw BizException.stateConflict("订单未放行、已结清或渠道流水与实际应收不匹配，请核对后再确认");
             }
             if (LedgerPolicy.unpaid(row).compareTo(item.amount()) != 0) {
-                throw BizException.badRequest("订单收款必须一次核销全部未收金额");
+                throw BizException.badRequest(batch ? "items[" + postings.size() + "].amount" : "amount",
+                        "账期收款需一次付清，请填写全部未收金额");
             }
             LedgerTransaction txn = matches.isEmpty() ? null : matches.getFirst();
             if (txn != null && !txn.transactionNo().equals(item.transactionNo())) {
@@ -143,7 +146,7 @@ public class LedgerCommands {
     @Transactional
     public LedgerResult pay(Actor actor, String key, String no, LedgerConfirmation input) {
         LedgerPolicy.require(actor, "payables", "confirm");
-        validate(input);
+        validate(input, "");
         return run(actor, key, "LEDGER_PAY", List.of(no, input), () -> {
             LOG.info("确认付款，员工={}，账款版本={}，登记金额={}", actor.access().id(), input.version(), input.amount());
             var balance = LedgerPolicy.existing(ledgers.payable(no, true));
@@ -152,7 +155,7 @@ public class LedgerCommands {
                 throw BizException.stateConflict("该应付单已关闭或已结清");
             }
             if (input.amount().compareTo(LedgerPolicy.unpaid(balance)) > 0) {
-                throw BizException.badRequest("本次付款不能超过未付余额");
+                throw BizException.badRequest("amount", "本次付款金额不能超过未付余额");
             }
             ledgers.pay(new LedgerPosting(balance, actor.access().id(), input.transactionNo(), null, false, input.amount(),
                     LocalDateTime.now(ZoneOffset.UTC), evidence.resolve(actor, balance, input.fileKeys())));
@@ -166,7 +169,7 @@ public class LedgerCommands {
     public LedgerResult supplement(Actor actor, String key, String no, PaymentSupplement input) {
         LedgerPolicy.require(actor, "payables", "supplement");
         if (input.fileKeys() == null || input.fileKeys().isEmpty()) {
-            throw BizException.badRequest("补传请至少选择一张凭证图片");
+            throw BizException.badRequest("fileKeys", "补传请至少选择一张凭证图片");
         }
         return run(actor, key, "LEDGER_SUPPLEMENT", List.of(no, input), () -> {
             LOG.info("补传付款凭证，员工={}，版本={}，照片数={}", actor.access().id(), input.version(), input.fileKeys().size());
@@ -198,16 +201,16 @@ public class LedgerCommands {
         }
     }
 
-    private static void validate(LedgerConfirmation input) {
-        if (input.version() < 1) throw BizException.badRequest("请指定有效账款版本");
+    private static void validate(LedgerConfirmation input, String path) {
+        if (input.version() < 1) throw BizException.badRequest(path + "version", "账款版本无效，请刷新后重新提交");
         String no = input.transactionNo();
         if (no == null || no.isBlank() || no.length() > 128 || no.codePoints().anyMatch(
                 c -> Character.isWhitespace(c) || Character.isSpaceChar(c) || Character.isISOControl(c))) {
-            throw BizException.badRequest("请填写 1 至 128 位有效交易流水号，不得包含空白或控制字符");
+            throw BizException.badRequest(path + "transactionNo", "请填写 1 至 128 位有效交易流水号，不得包含空白或控制字符");
         }
         BigDecimal amount = input.amount();
         if (amount == null || amount.signum() <= 0 || amount.scale() > 2 || amount.precision() - (long) amount.scale() > 16) {
-            throw BizException.badRequest("请填写大于 0 且至多两位小数的有效金额");
+            throw BizException.badRequest(path + "amount", "金额需大于 0，整数最多 16 位，小数最多 2 位");
         }
     }
 }

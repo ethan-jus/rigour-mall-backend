@@ -56,9 +56,16 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         seedOrder(3925, "MINI-INV-B");
         recovery.retry();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE created_by IS NULL", Long.class)).isEqualTo(4);
-        apply(member, List.of("DD-MI3922", "DD-MI3923"), 409);
+        assertThat(apply(member, List.of("DD-MI3922", "DD-MI3923"), 409))
+                .isEqualTo("订单尚未全部签收，请在全部商品签收后申请开票");
+        seedOrder(3926, "MINI-INV-A");
+        jdbc.update("UPDATE trade_order SET pay_mode='CREDIT' WHERE order_no='DD-MI3926'");
+        assertThat(apply(member, List.of("DD-MI3926"), 409))
+                .isEqualTo("财务尚未确认全额收款，请在收款确认后申请开票");
         jdbc.update("UPDATE trade_order SET status='COMPLETED', completed_at=UTC_TIMESTAMP(6) WHERE order_no='DD-MI3922'");
-        get(null, "", 401);
+        assertThat(get(null, "", 401).path("detail").asString()).isEqualTo("请先登录小程序");
+        assertThat(get(member, "?size=abc", 400).at("/errors/0/field").asString()).isEqualTo("size");
+        assertThat(get(member, "?status=INVALID", 400).path("detail").asString()).isEqualTo("状态格式不正确，请核对后重试");
         get(member, "?status=NOT_APPLIED", 400);
         get(member, "?size=101", 400);
         get(member, "?page=0", 400);
@@ -99,7 +106,7 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(current.path("fileName").asString()).isEqualTo("new.pdf");
         assertThat(current.path("history").size()).isEqualTo(3);
         assertThat(current.toString()).doesNotContain("old", "file_key", "operator", "remark", "FP-MINI-INTERNAL");
-        get(other, path + "/original", 404);
+        assertThat(get(other, path + "/original", 404).path("detail").asString()).isEqualTo("开票申请不存在或无权查看");
         get(member, "/" + foreign, 404);
         verifyNoInteractions(storage);
         doAnswer(call -> {
@@ -149,7 +156,12 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
         var result = http.send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(result.statusCode()).as(result.body()).isEqualTo(expected);
-        return expected == 200 ? json.readTree(result.body()).get("requestNo").asString() : null;
+        var payload = json.readTree(result.body());
+        if (expected == 200) return payload.get("requestNo").asString();
+        assertThat(payload.path("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(payload.path("status").asInt()).isEqualTo(expected);
+        assertThat(payload.path("traceId").asString()).isNotBlank().isEqualTo(result.headers().firstValue("X-Trace-Id").orElseThrow());
+        return payload.path("detail").asString();
     }
 
     private URI endpoint(String suffix) {
@@ -167,7 +179,14 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
     private JsonNode get(String token, String suffix, int status) throws Exception {
         var response = read(token, suffix);
         assertThat(response.statusCode()).as(suffix).isEqualTo(status);
-        return json.readTree(response.body());
+        var payload = json.readTree(response.body());
+        if (status >= 400) {
+            assertThat(response.headers().firstValue("Content-Type").orElseThrow()).startsWith("application/problem+json");
+            assertThat(payload.path("detail").asString()).isNotBlank();
+            assertThat(payload.path("code").asString()).isNotBlank();
+            assertThat(payload.path("traceId").asString()).isEqualTo(response.headers().firstValue("X-Trace-Id").orElseThrow());
+        }
+        return payload;
     }
 
     private String token(long userId) {

@@ -35,9 +35,7 @@ public class ManageOrderSettings {
     @Transactional(readOnly = true)
     public OrderContractDetail contract(Actor actor, String orderNo) {
         require(actor, "orders");
-        if (!orderNo.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
-            throw BizException.badRequest("订单号格式无效");
-        }
+        ManageOrderOperations.requireOrderNumber(orderNo);
         var order = trade.find(orderNo);
         if (order == null) {
             throw BizException.notFound("订单不存在");
