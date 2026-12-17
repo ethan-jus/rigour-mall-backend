@@ -61,14 +61,17 @@ class PayableController {
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financePayableList", summary = "筛选供应商账款及统计",
-            description = "统计保留业务筛选，忽略状态页签。每页 1 至 100 条。")
+            description = "统计保留关键词和结算方式，不限付款和进项票状态。每页 1 至 100 条。")
     @GetMapping
     LedgerPage<PayableRow> list(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) LedgerStatus status,
+            @Parameter(description = "进项票状态，未收 PENDING 或已收 ISSUED。",
+                    schema = @Schema(allowableValues = {"PENDING", "ISSUED"}))
+            @RequestParam(required = false) String invoiceStatus,
             @RequestParam(required = false) String settlementMode,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
-        return queries.payables(actor, new LedgerFilter(keyword, status, null, settlementMode, page, size));
+        return queries.payables(actor, new LedgerFilter(keyword, status, null, settlementMode, invoiceStatus, page, size));
     }
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
@@ -87,8 +90,11 @@ class PayableController {
     void export(@Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) LedgerStatus status,
+            @Parameter(description = "进项票状态，未收 PENDING 或已收 ISSUED。",
+                    schema = @Schema(allowableValues = {"PENDING", "ISSUED"}))
+            @RequestParam(required = false) String invoiceStatus,
             @RequestParam(required = false) String settlementMode) throws IOException {
-        exports.payables(actor, new LedgerFilter(keyword, status, null, settlementMode, 1, 100), response);
+        exports.payables(actor, new LedgerFilter(keyword, status, null, settlementMode, invoiceStatus, 1, 100), response);
     }
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)

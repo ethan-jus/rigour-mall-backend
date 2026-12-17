@@ -25,7 +25,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 财务页面按同一过滤条件做聚合和分页。列表不签发原件地址。 */
+/** 财务页签按业务分类计数，明细、金额和税率按所选业务过滤。列表不签发原件地址。 */
 @Service
 public class InvoiceQueries {
     private static final Logger LOG = LoggerFactory.getLogger(InvoiceQueries.class);
@@ -51,8 +51,11 @@ public class InvoiceQueries {
         var query = InvoicePolicy.filter(status, keyword, business, invoiceType);
         if (page < 1) throw BizException.badRequest("page", "页码从 1 开始");
         if (size < 1 || size > 100) throw BizException.badRequest("size", "每页条数应为 1 至 100 条");
-        var stats = summarize(invoices.groups(query));
-        long count = stats.orderCount() + stats.supplierCount();
+        // 在同一读快照一次按业务和税率分组，保留其他页签笔数，列表总数仍匹配全部筛选条件。
+        var base = new InvoiceQuery(query.status(), query.keyword(), null, query.invoiceType());
+        var stats = summarize(invoices.groups(base), query.businessType());
+        long count = query.businessType() == null ? stats.orderCount() + stats.supplierCount()
+                : "MERCHANT_ORDER".equals(query.businessType()) ? stats.orderCount() : stats.supplierCount();
         long offset = (page - 1L) * size;
         var rows = offset >= count ? List.<InvoiceView>of() : views(actor, invoices.page(query, offset, size), false);
         LOG.info("查询开票台账 员工={} 状态={} 业务={} 票种={} 有关键词={} 页码={} 页长={} 总数={} 返回={} 合计={}",
@@ -77,14 +80,20 @@ public class InvoiceQueries {
                 query.businessType(), query.invoiceType(), count);
     }
 
-    static InvoiceStats summarize(List<InvoiceGroup> groups) {
+    static InvoiceStats summarize(List<InvoiceGroup> groups, String business) {
         long orders = 0;
         long suppliers = 0;
         BigDecimal amount = BigDecimal.ZERO;
         Map<String, Long> rates = new TreeMap<>();
         for (var row : groups) {
-            if ("MERCHANT_ORDER".equals(row.businessType())) orders += row.count();
-            else suppliers += row.count();
+            if ("MERCHANT_ORDER".equals(row.businessType())) {
+                orders += row.count();
+            } else if ("SUPPLIER_PAYABLE".equals(row.businessType())) {
+                suppliers += row.count();
+            }
+            if (business != null && !business.equals(row.businessType())) {
+                continue;
+            }
             amount = amount.add(row.amount());
             rates.merge(row.taxRate() == null ? "—" : row.taxRate(), row.count(), Long::sum);
         }

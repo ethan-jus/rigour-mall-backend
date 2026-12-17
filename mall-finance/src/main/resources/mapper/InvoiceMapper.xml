@@ -38,14 +38,20 @@
     </sql>
     <sql id="filter">
         <if test="q != null">
+            <!-- 对订单号只扫描一次并按申请号去重，避免关联多单时放大列表与统计。 -->
+            <if test="q.keyword != null">
+                LEFT JOIN (
+                    SELECT DISTINCT o.request_no AS matched_no FROM finance_invoice_order o
+                    WHERE o.deleted = 0 AND INSTR(o.order_no, #{q.keyword}) > 0
+                ) matched ON matched.matched_no = source.request_no
+            </if>
             WHERE status = #{q.status}
             <if test="q.invoiceType != null">AND invoice_type = #{q.invoiceType}</if>
             <if test="q.businessType != null">AND business_type = #{q.businessType}</if>
             <if test="q.keyword != null">
                 AND (INSTR(title, #{q.keyword}) > 0 OR INSTR(request_no, #{q.keyword}) > 0
                      OR INSTR(printed_no, #{q.keyword}) > 0 OR INSTR(applicant, #{q.keyword}) > 0
-                     OR EXISTS (SELECT 1 FROM finance_invoice_order o WHERE o.deleted = 0
-                                AND o.request_no = source.request_no AND INSTR(o.order_no, #{q.keyword}) > 0))
+                     OR matched.matched_no IS NOT NULL)
             </if>
         </if>
     </sql>

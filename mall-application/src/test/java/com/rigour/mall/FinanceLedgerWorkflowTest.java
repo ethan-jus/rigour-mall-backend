@@ -143,10 +143,26 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         var received = admin.read(AR + "/AR-CREDIT");
         assertThat(received.at("/history/0/attachments/0/file_key").asString()).isEqualTo(voucher);
         assertThat(received.at("/history/0/transactionNo").asString()).isEqualTo("BK-QA-001");
-        assertThat(admin.read(AR + "?keyword=AR-CREDIT").at("/items/0/confirmedAt"))
-                .isEqualTo(received.at("/history/0/confirmedAt"));
+        assertThat(received.at("/account/transactionNo")).isEqualTo(received.at("/history/0/transactionNo"));
+        assertThat(received.at("/account/transactionAmount").asInt()).isEqualTo(180);
+        assertThat(received.at("/account/canConfirm").asBoolean()).isFalse();
+        assertThat(admin.read(AR + "?keyword=AR-CREDIT").at("/items/0")).isEqualTo(received.get("account"));
+        assertThat(received.at("/account/confirmedAt")).isEqualTo(received.at("/history/0/confirmedAt"));
         assertThat(admin.read(AR + "?status=OPEN").at("/summary/paidCount").asInt()).isEqualTo(2);
         export(admin, AR + "/export?payMode=CREDIT&status=PAID");
+        // 旧记录可能只留已收状态，不能由它推定存在唯一有效流水。
+        jdbc.update("UPDATE finance_receipt_allocation SET allocated_amount=179 WHERE receivable_no='AR-CREDIT'");
+        assertThat(admin.read(AR + "/AR-CREDIT").at("/account/transactionNo").isNull()).isTrue();
+        jdbc.update("UPDATE finance_receipt_allocation SET allocated_amount=180 WHERE receivable_no='AR-CREDIT'");
+        jdbc.update("""
+                INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type,reversed_from_id)
+                SELECT 39666,receipt_no,receivable_no,-180,'REVERSE',id FROM finance_receipt_allocation
+                WHERE receivable_no='AR-CREDIT'
+                """);
+        var reversed = admin.read(AR + "/AR-CREDIT");
+        assertThat(reversed.at("/account/transactionNo").isNull()).isTrue();
+        assertThat(reversed.at("/account/transactionAmount").isNull()).isTrue();
+        assertThat(reversed.path("history").isEmpty()).isTrue();
     }
 
     private void verifyCash(Browser admin) throws Exception {
