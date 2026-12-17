@@ -34,6 +34,8 @@ git diff --cached --check
 ./mvnw -B -ntp verify
 ```
 
+CI 与 Docker 构建使用 `scripts/maven-ci.sh`。仅当 Maven Central 下载依赖返回 HTTP 429 时，使用 [Google 托管的 Maven Central 镜像](https://docs.cloud.google.com/docs/buildpacks/java) 重试一次。不会改写开发者的 Maven 配置，编译或测试失败仍阻止发布。
+
 只有原仓库 `develop` 的 push 能进入发布任务。CI 成功后构建 Linux amd64 镜像，按完整提交号推送 GHCR，使用不可变摘要部署。PR、其他分支和 `main` 不接触开发环境凭证。两个仓库各自只更新自己的服务，服务器串行切换，并拒绝过期的提交。
 
 后端先备份商城开发库并校验压缩文件，再运行 Flyway。迁移失败即停止，需排查是否有部分 DDL 已生效。切换后检查 API、首页、静态资源、未登录接口。失败时尝试恢复上一版应用并重新检查，数据库不会自动还原。禁止将不兼容的迁移直接合入 `develop`。Compose 变更需维护者先在服务器核对并安装。
