@@ -58,7 +58,7 @@ class StockPlanController {
 
     @Schema(name = "StockPlanFilters", description = "按可见商品、计划编号、申请人、实际收货仓及状态筛选")
     record Search(String keyword, String planMonth,
-                  @Schema(description = "定位实际收货仓的首条可见行，计划汇总仍计全部授权行") Long warehouseId,
+                  @Schema(description = "按实际收货仓定位明细及发货、验收操作，计划汇总仍计全部授权行") Long warehouseId,
                   @Schema(allowableValues = {"DRAFT", "PENDING_REVIEW", "REJECTED", "APPROVED", "CLOSED"}) String status,
                   @Schema(allowableValues = {"WAITING", "SHIPPED", "PARTIAL", "COMPLETED"}) String progress,
                   @Schema(allowableValues = {"MONTHLY", "URGENT"}) String source, String applicant,

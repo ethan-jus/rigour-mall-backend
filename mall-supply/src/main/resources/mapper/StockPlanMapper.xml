@@ -62,6 +62,12 @@
                    i.category_name, i.unit_mode, i.input_qty, i.pack_qty, i.requested_qty,
                    i.approved_qty, i.received_qty, i.expected_on, i.receiving_warehouse_id,
                    i.receiving_warehouse_name, i.receiving_address, i.image_key,
+                   <choose>
+                       <when test="_parameter.containsKey('query') and query.warehouseId != null">
+                           i.receiving_warehouse_id = #{query.warehouseId}
+                       </when>
+                       <otherwise>TRUE</otherwise>
+                   </choose> AS matches_warehouse,
                    (SELECT MAX(l.delivery_id) FROM supply_purchase_delivery_item l
                     WHERE l.plan_item_id = i.id) AS last_delivery,
                    (SELECT MAX(r.inspected_at) FROM supply_purchase_delivery_item l
@@ -132,7 +138,6 @@
         <bind name="byDate" value="query.shippedFrom != null or query.shippedTo != null
             or query.inspectedFrom != null or query.inspectedBefore != null"/>
         <bind name="byKeyword" value="query.keyword != null and query.keyword != ''"/>
-        <if test="query.warehouseId != null">AND v.receiving_warehouse_id = #{query.warehouseId}</if>
         <if test="query.pendingOnly">AND v.shipped > v.received_qty + v.rejected</if>
         <if test="query.remainingOnly">AND v.unfilled > v.shipped - v.received_qty - v.rejected</if>
         <if test="byDate or byKeyword">
@@ -170,9 +175,13 @@
     <sql id="summaries">
         <include refid="visible"/>,
         matched AS (
-            SELECT v.*, (TRUE
-                <if test="_parameter.containsKey('query')"><include refid="matchingLine"/></if>
-            ) AS matches_filter
+            SELECT v.id, v.plan_id, v.category_name, v.receiving_warehouse_id, v.expected_on,
+                   v.last_delivery, v.inspected_at, v.requested_qty, v.approved_qty, v.shipped,
+                   v.received_qty, v.rejected, v.unfilled, v.owner_scope, v.review_scope, v.show_header,
+                   v.exportable, v.review_exportable, v.can_purchase, v.can_track, v.shippable, v.receivable,
+                   v.matches_warehouse, (v.matches_warehouse
+                       <if test="_parameter.containsKey('query')"><include refid="matchingLine"/></if>
+                   ) AS matches_filter
             FROM visible v
         ),
         totals AS (
@@ -192,8 +201,9 @@
                    MAX(v.review_exportable) AS review_exportable, MAX(v.can_purchase) AS can_purchase,
                    MAX(v.can_track) AS can_track,
                    SUM(GREATEST(0, v.unfilled - (v.shipped - v.rejected - v.received_qty))) AS remaining,
-                   MAX(v.shippable AND v.unfilled > v.shipped - v.rejected - v.received_qty) AS shippable,
-                   MAX(v.receivable AND v.shipped > v.received_qty + v.rejected) AS receivable,
+                   MAX(v.matches_warehouse AND v.shippable
+                       AND v.unfilled > v.shipped - v.rejected - v.received_qty) AS shippable,
+                   MAX(v.matches_warehouse AND v.receivable AND v.shipped > v.received_qty + v.rejected) AS receivable,
                    CASE WHEN SUM(v.approved_qty) > 0 AND SUM(v.received_qty) = SUM(v.approved_qty)
                              THEN 'COMPLETED'
                         WHEN SUM(v.received_qty) > 0 THEN 'PARTIAL'

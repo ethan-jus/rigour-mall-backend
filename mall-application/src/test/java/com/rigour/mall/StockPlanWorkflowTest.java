@@ -270,6 +270,8 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(first.get("actions").toString()).doesNotContain("stockPlans.reviewExport");
         assertThat(second.get("actions").toString()).contains("stockPlans.reviewExport");
         assertThat(pending.get("plan").get("actions").toString()).contains("stockPlans.reviewExport");
+        assertThat(reviewer.read("stock-plans?warehouseId=" + primary.get("id").asString())
+                .at("/items/0/actions").toString()).contains("\"stockPlans.review\"");
         assertThat(excel(reviewer, path + "/review-export"))
                 .contains("申请件数", "CHECK-B", "导出分仓").doesNotContain("CHECK-A", "本单地址");
         assertThat(reviewer.download(path + "/review-export?itemId=" + first.get("id").asString()).statusCode())
@@ -307,6 +309,25 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
                     .contains(number, "导出分仓", "待验收").doesNotContain("导出主仓", "本单地址");
             assertThat(excel(reviewer, endpoint + "?keyword=CHECK-A")).doesNotContain(number);
             assertThat(excel(reviewer, endpoint + "?planMonth=2027-04")).doesNotContain(number);
+        }
+
+        // 主仓 24 件已全部验收，分仓 7 件待验、10 件可发。筛主仓仍展示授权整单汇总。
+        admin.write("POST", path + "/deliveries", shipment(3, first.get("id").asString(), 24), 201);
+        String arrival = path.replace("stock-plans", "arrivals");
+        var line = admin.read(arrival).at("/deliveryItems/1");
+        admin.write("POST", receiptPath(arrival, line), receipt(4, line, 24, 0, ""), 201);
+        for (String endpoint : List.of("stock-plans", "arrivals")) {
+            var done = admin.read(endpoint + other).at("/items/0");
+            assertThat(done.get("approvedQty").asInt()).isEqualTo(41);
+            assertThat(done.get("pendingQty").asInt()).isEqualTo(7);
+            assertThat(done.get("remainingQty").asInt()).isEqualTo(10);
+            assertThat(done.get("progress").asString()).isEqualTo("PARTIAL");
+            assertThat(done.get("actions").toString()).contains("stockPlans.purchase", "\"arrivals\"")
+                    .doesNotContain("arrivals.ship", "arrivals.receive");
+            for (String query : List.of(filter, "?keyword=" + number)) {
+                assertThat(admin.read(endpoint + query).at("/items/0/actions").toString())
+                        .contains("arrivals.ship", "arrivals.receive");
+            }
         }
     }
 
