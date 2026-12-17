@@ -481,11 +481,21 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(rejected.at("/ledger/0/bizType").asString()).isEqualTo("PURCHASE_IN");
         assertThat(rejected.at("/ledger/0/sourcePlanNo").asString()).isEqualTo(number);
 
+        var inspectedAt = admin.read(arrival).at("/plan/inspectedAt").asString();
+        var day = Instant.parse(inspectedAt).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate();
+        String query = "?warehouseId=" + id + "&keyword=" + number;
+        String byDay = query + "&inspectedFrom=" + day + "&inspectedTo=" + day;
+        assertThat(admin.read("arrivals" + byDay).at("/items/0/inspectedAt").asString()).isEqualTo(inspectedAt);
         jdbc.update("UPDATE supply_purchase_receipt SET warehouse_id = ? WHERE delivery_id = ?",
                 other.get("id").asLong(), line.get("deliveryId").asLong());
         var mismatch = admin.read(inventory);
         assertThat(mismatch.at("/ledger/0/sourcePlanNo").isNull()).isTrue();
         assertThat(mismatch.at("/ledger/1/sourcePlanNo").asString()).isEqualTo(number);
+        for (String endpoint : List.of("stock-plans", "arrivals")) {
+            assertThat(admin.read(endpoint + byDay).get("total").asInt()).isZero();
+            assertThat(admin.read(endpoint + query).at("/items/0/inspectedAt").isNull()).isTrue();
+        }
+        assertThat(admin.read(arrival).at("/plan/inspectedAt").isNull()).isTrue();
     }
 
     @Test

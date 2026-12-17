@@ -71,8 +71,10 @@
                    (SELECT MAX(l.delivery_id) FROM supply_purchase_delivery_item l
                     WHERE l.plan_item_id = i.id) AS last_delivery,
                    (SELECT MAX(r.inspected_at) FROM supply_purchase_delivery_item l
+                    JOIN supply_purchase_delivery b ON b.id = l.delivery_id AND b.plan_id = i.plan_id
                     JOIN supply_purchase_receipt_item a ON a.delivery_item_id = l.id
-                    JOIN supply_purchase_receipt r ON r.id = a.receipt_id
+                    JOIN supply_purchase_receipt r ON r.id = a.receipt_id AND r.delivery_id = b.id
+                        AND r.warehouse_id = i.receiving_warehouse_id
                     WHERE l.plan_item_id = i.id) AS inspected_at,
                    COALESCE((SELECT SUM(d.shipped_qty) FROM supply_purchase_delivery_item d
                              WHERE d.plan_item_id = i.id), 0) AS shipped,
