@@ -449,8 +449,14 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
             assertThat(schemas.at("/OrderFulfillmentLine/properties/" + field + "/type").valueStream()
                     .map(JsonNode::asString).toList()).containsExactlyInAnyOrder("string", "null");
         }
-        assertThat(schemas.at("/OrderFulfillmentLine/properties/urgentPlanView/enum").valueStream()
-                .map(JsonNode::asString).toList()).containsExactlyInAnyOrder("stock-plans", "arrivals");
+        var planView = schemas.at("/OrderFulfillmentLine/properties/urgentPlanView");
+        // OpenAPI 3.1 的纯字符串 enum 会排除 null，pattern 仅约束字符串。
+        assertThat(planView.has("enum")).isFalse();
+        var pattern = planView.get("pattern").asString();
+        assertThat("stock-plans").matches(pattern);
+        assertThat("arrivals").matches(pattern);
+        assertThat("unknown").doesNotMatch(pattern);
+        assertThat("stock-plans/1").doesNotMatch(pattern);
         assertThat(schemas.at("/CustomerAcceptance/properties").propertyNames())
                 .contains("shipmentNo", "acceptedAt", "proofKeys", "lines");
         assertThat(schemas.at("/CustomerAcceptanceLine/properties/lineId/type").asString()).isEqualTo("string");
