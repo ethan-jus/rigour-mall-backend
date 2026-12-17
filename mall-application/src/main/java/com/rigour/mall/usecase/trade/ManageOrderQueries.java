@@ -407,9 +407,13 @@ public class ManageOrderQueries {
         var suppliers = resolveBatch(references.values(), OrderCatalogReference::supplierCode,
                 supply::supplierLabels, OrderSupplierLabel::supplierCode);
         var shipmentsById = index(shipments, OrderDeliveryShipment::id);
-        // 仓配的 order_item_id 指向实购明细。赠品无独立签收行，不能与同 ID 的实购明细混用。
-        var deliveredByLine = deliveries.stream().filter(delivery -> !delivery.gift() && delivery.orderItemId() != null)
-                .collect(Collectors.groupingBy(OrderDeliveryLine::orderItemId));
+        var deliveredByLine = new HashMap<OrderLineKey, List<OrderDeliveryLine>>();
+        for (var delivery : deliveries) {
+            var source = OrderLineKey.fromDelivery(delivery);
+            if (source != null && delivery.shippedQty() > 0) {
+                deliveredByLine.computeIfAbsent(source, ignored -> new ArrayList<>()).add(delivery);
+            }
+        }
         var afterSaleByLine = requests.stream().filter(request -> request.orderItemId() != null)
                 .collect(Collectors.groupingBy(OrderAfterSaleRead::orderItemId));
         return lines.stream().map(line -> {
@@ -419,7 +423,7 @@ public class ManageOrderQueries {
             var related = gift ? List.<OrderAfterSaleRead>of()
                     : afterSaleByLine.getOrDefault(line.id(), List.of());
             var chosen = selectAfterSale(related, focusAfterSaleNo);
-            var warehouseNames = gift ? List.<String>of() : deliveredByLine.getOrDefault(line.id(), List.of()).stream()
+            var warehouseNames = deliveredByLine.getOrDefault(new OrderLineKey(line.itemKind(), line.id()), List.of()).stream()
                     .map(delivery -> shipmentsById.get(delivery.shipmentId())).filter(Objects::nonNull)
                     .map(OrderDeliveryShipment::warehouseName).filter(Objects::nonNull).distinct().toList();
             if ((warehouseNames.isEmpty() || line.shippedQty() < line.quantity()) && line.defaultWarehouseCode() != null) {
