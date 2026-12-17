@@ -457,6 +457,15 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         assertThat("arrivals").matches(pattern);
         assertThat("unknown").doesNotMatch(pattern);
         assertThat("stock-plans/1").doesNotMatch(pattern);
+        var sale = schemas.at("/OrderItemView/properties/sale");
+        assertThat(sale.has("$ref")).isFalse();
+        assertThat(sale.has("type")).isFalse();
+        assertThat(sale.path("oneOf").valueStream().map(node -> node.path("$ref").asString()).toList())
+                .containsExactlyInAnyOrder("#/components/schemas/OrderSaleSnapshot", "#/components/schemas/NullValue");
+        assertThat(schemas.at("/NullValue/type").asString()).isEqualTo("null");
+        assertThat(schemas.at("/OrderSaleSnapshot/type").asString()).isEqualTo("object");
+        assertThat(schemas.at("/OrderSaleSnapshot/properties").propertyNames())
+                .contains("unit", "unitName", "quantity", "unitPrice");
         assertThat(schemas.at("/CustomerAcceptance/properties").propertyNames())
                 .contains("shipmentNo", "acceptedAt", "proofKeys", "lines");
         assertThat(schemas.at("/CustomerAcceptanceLine/properties/lineId/type").asString()).isEqualTo("string");

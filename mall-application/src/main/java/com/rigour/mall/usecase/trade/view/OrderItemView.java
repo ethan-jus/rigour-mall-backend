@@ -49,7 +49,12 @@ public record OrderItemView(
         @Schema(description = "订单销售或赠品行内部 ID，以十进制字符串传输。") String orderItemId,
         @Schema(description = "实购及赠品按各自来源行展示履约状态。未放行、取消、关闭或历史已完成订单缺少赠品签收依据时为空。", nullable = true) OrderItemStatus itemStatus,
         @Schema(description = "唯一关联售后单或查询焦点的业务单号。") String afterSaleNo,
-        @Schema(description = "成交销售单位快照，赠品或历史快照不全时为空。", nullable = true) OrderSaleSnapshot sale) {
+        @Schema(description = "成交销售单位快照，赠品或历史快照不全时为空。", implementation = Object.class,
+                oneOf = {OrderSaleSnapshot.class, NullValue.class}) OrderSaleSnapshot sale) {
+
+    // OpenAPI 3.1 的 null 是独立类型，不能和仅允许对象的引用同时约束同一字段。
+    @Schema(types = {"null"})
+    private record NullValue() {}
 
     public record OrderSaleSnapshot(
             @Schema(description = "下单选择的销售单位。", allowableValues = {"SINGLE", "CASE"}) String unit,
