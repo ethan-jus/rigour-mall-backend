@@ -31,6 +31,7 @@ import java.util.List;
  * @param gifts 本次成交冻结的赠品，无赠品使用空列表。
  * @param salesOwnerId 归属员工 ID，缺少可核验归属时为空。
  * @param discountRate 首次报价所用成交折扣率，取值 0–1，无适用折扣率时为空。
+ * @param reservedOrderId 账期预览分配的订单编号数字部分，来源仅限已核验报价。现金为空。
  * @param buyerPhone 本次下单时已核验的商城买家手机号。
  */
 public record OrderSubmissionDraft(long buyerId, String userNo, Long clubId, String clubCode,
@@ -41,4 +42,4 @@ public record OrderSubmissionDraft(long buyerId, String userNo, Long clubId, Str
                                    LocalDateTime paymentDeadlineAt, Long policyVersionId, String policyVersion,
                                    OrderSubmissionAddress address,
                                    List<OrderSubmissionItem> items, List<OrderSubmissionGift> gifts, Long salesOwnerId,
-                                   BigDecimal discountRate, String buyerPhone) {}
+                                   BigDecimal discountRate, String buyerPhone, Long reservedOrderId) {}

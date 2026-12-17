@@ -1,6 +1,7 @@
 package com.rigour.mall.usecase.trade.checkout;
 
-import com.rigour.mall.contract.api.CheckoutContracts;
+import com.rigour.mall.contract.api.CheckoutContracts.SigningAuthority;
+import com.rigour.mall.contract.api.CheckoutContracts.TemplateText;
 import com.rigour.mall.usecase.trade.AgreementContent;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
@@ -10,29 +11,63 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
-/** 结算时仅供阅读的生效条款。跨日提交以实际下单日冻结到期日。 */
+/** 结算时可供阅读的生效条款。预分配业务号，不提前生成订单或合同。 */
 public record CreditContractPreview(
         @Schema(description = "所选账期绑定的生效合同模板编号。") String templateCode,
         @Schema(description = "报价绑定的模板业务版本号。") int templateVersion,
         @Schema(description = "生效合同标题。") String title,
-        @Schema(description = "预览正文，按纯文本显示。订单和合同编号在下单后生成。") String content,
-        @Schema(description = "尚无依据的变量名，不得擅自补填。") List<String> unresolvedVariables,
-        @Schema(description = "若此刻下单的预计到期日。实际按北京时间下单日加账期自然日数。") LocalDate estimatedDueDate) {
+        @Schema(description = "签约信息、原文和成交明细，按纯文本完整展示。编号预分配，尚未建单。") String content,
+        @Schema(description = "缺乏依据的变量名。非空禁止签署。") List<String> unresolvedVariables,
+        @Schema(description = "北京时间下单日加账期自然日数，账期报价不能跨日。") LocalDate estimatedDueDate,
+        @Schema(description = "仅可签时返回。本次合同及附件摘要，手签时原样回传。") String agreementDigest,
+        @Schema(description = "是否允许继续签署。") boolean signable,
+        @Schema(description = "无法签署的原因，可返回切换支付方式。") String signBlockReason) {
 
     static LocalDate dueDate(LocalDateTime utc, int days) {
         return utc.atZone(ZoneOffset.UTC).withZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate().plusDays(days);
     }
 
-    static CreditContractPreview of(CheckoutFacts facts, CheckoutContracts.TemplateText text, LocalDateTime now) {
+    static CreditContractPreview of(CheckoutFacts facts, TemplateText text, LocalDateTime now, long id,
+            SigningAuthority authority, boolean signingReady, QuoteTickets tickets) {
         var template = facts.template();
         var days = facts.credit().days();
         var due = dueDate(now, days);
+        var price = facts.pricing();
         var body = AgreementContent.expand(text.content(), Map.of(
-                "合同编号", "（下单后生成）", "订单编号", "（下单后生成）",
-                "订单金额", "¥" + facts.pricing().goods().toPlainString(),
-                "应付金额", "¥" + facts.pricing().payable().toPlainString(),
-                "账期天数", Integer.toString(days), "账期到期日", due + "（预计）"));
-        return new CreditContractPreview(template.templateCode(), template.versionNo(), text.title(),
-                body.text(), body.missing(), due);
+                "合同编号", "HT" + id, "订单编号", "DD" + id, "账期天数", Integer.toString(days),
+                "订单金额", "¥" + price.goods().toPlainString(), "应付金额", "¥" + price.payable().toPlainString(),
+                "账期到期日", due.toString()));
+        String reason = authority == null ? "该采购主体或签署人授权尚未核实，请联系管理员或更换支付方式"
+                : !body.missing().isEmpty() || body.text().isBlank() || text.title().isBlank()
+                ? "合同信息不完整，请联系管理员或更换支付方式"
+                : !signingReady ? "短信或签署服务暂不可用，请稍后重试或更换支付方式" : null;
+        String content = (authority == null ? "" : parties(authority)) + "合同编号 HT" + id + "  订单编号 DD" + id
+                + "\n" + facts.credit().termName() + "  到期日 " + due + "\n\n" + body.text() + "\n\n" + details(price);
+        String digest = reason == null ? tickets.digest(template, text.title(), content, text.sealFileKey()) : null;
+        return new CreditContractPreview(template.templateCode(), template.versionNo(), text.title(), content,
+                body.missing(), due, digest, reason == null, reason);
+    }
+
+    private static String parties(SigningAuthority a) {
+        return "签约信息\n甲方 " + a.buyerName() + "（" + a.buyerCode() + "）\n乙方 " + a.sellerName()
+                + "（" + a.sellerCode() + "）\n甲方签署人 " + a.signerName() + "  授权编号 " + a.authorizationNo() + "\n";
+    }
+
+    private static String details(CheckoutPricing pricing) {
+        var out = new StringBuilder("本单成交明细\n");
+        for (var row : pricing.items()) {
+            out.append(row.productName()).append("（").append(row.skuCode()).append("）")
+                    .append(row.skuSpec() == null ? "" : row.skuSpec()).append("  ¥").append(row.unitPrice())
+                    .append(" × ").append(row.saleQuantity()).append("CASE".equals(row.saleUnit())
+                            ? " 箱（每箱 " + row.packQuantity() + " 件）" : " 件")
+                    .append("  优惠 ¥").append(row.lineDiscountAmount()).append("  小计 ¥")
+                    .append(row.linePayableAmount()).append('\n');
+        }
+        for (var gift : pricing.gifts()) {
+            out.append("赠品 ").append(gift.productName()).append("（").append(gift.skuCode()).append("） × ")
+                    .append(gift.quantity()).append('\n');
+        }
+        return out.append("商品 ¥").append(pricing.goods()).append("  优惠 ¥").append(pricing.discount())
+                .append("  运费 ¥").append(pricing.freight()).append("  应付 ¥").append(pricing.payable()).toString();
     }
 }

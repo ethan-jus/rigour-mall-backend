@@ -20,6 +20,7 @@ public record AgreementContent(String text, List<String> missing) {
             .withZone(ZoneId.of("Asia/Shanghai"));
 
     static AgreementContent render(TradeOrderReads orders, OrderHead order, OrderContractView agreement) {
+        if (agreement.signedSnapshot()) return new AgreementContent(agreement.content(), List.of());
         // 只能从订单、签约和地址快照取值。历史未保存的姓名、品类、额度等不能拿当前档案代填。
         var values = new HashMap<String, String>();
         values.put("合同编号", agreement.contractNo());

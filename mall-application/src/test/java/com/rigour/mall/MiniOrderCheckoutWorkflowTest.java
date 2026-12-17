@@ -388,6 +388,12 @@ class MiniOrderCheckoutWorkflowTest {
         var quote = api.get("paths").get(ORDERS + "/quote").get("post");
         var create = api.get("paths").get(ORDERS).get("post");
         var schemas = api.at("/components/schemas");
+        var paths = api.get("paths");
+        var success = "/responses/200/content/application~1json/schema/$ref";
+        assertThat(paths.get(ORDERS + "/submission-result").get("get").at(success).asString()).endsWith("/SubmittedOrder");
+        var approvals = "/api/mini/v1/trade/order-approvals/";
+        assertThat(paths.get(approvals + "send").get("post").at(success).asString()).endsWith("/OrderApprovalChallenge");
+        assertThat(paths.get(approvals + "verify").get("post").at(success).asString()).endsWith("/OrderApprovalGrant");
         assertThat(schemas.at("/MiniOrderShipment/properties").propertyNames()).containsExactlyInAnyOrder(
                 "shipmentNo", "warehouseName", "deliveryMode", "carrierName", "trackingNo", "status", "shippedAt", "acceptedAt");
         assertThat(schemas.at("/MiniOrderDetail/properties/logistics/items/$ref").asString())
@@ -396,6 +402,11 @@ class MiniOrderCheckoutWorkflowTest {
                 .contains("#/components/schemas/MiniOrderShipment");
         assertThat(schemas.at("/OrderQuote/properties").has("contractPreview")).isTrue();
         assertThat(schemas.at("/MiniCreditOptions/properties").has("cashEnabled")).isTrue();
+        assertThat(schemas.at("/MiniCreditOptions/properties").has("signingReady")).isTrue();
+        assertThat(schemas.at("/CreditContractPreview/properties").has("agreementDigest")).isTrue();
+        assertThat(schemas.at("/SubmitOrderRequest/properties").has("creditSignature")).isTrue();
+        assertThat(api.get("paths").get(ORDERS + "/submission-result").at("/get/operationId").asString())
+                .isEqualTo("orderShopSubmissionResult");
         assertThat(quote.get("operationId").asString()).isEqualTo("orderShopQuote");
         assertThat(create.get("operationId").asString()).isEqualTo("orderShopCreate");
         var clubs = api.get("paths").get("/api/mini/v1/trade/order-club-options").get("get");

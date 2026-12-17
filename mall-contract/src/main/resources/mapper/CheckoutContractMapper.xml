@@ -3,21 +3,21 @@
 <mapper namespace="com.rigour.mall.contract.internal.CheckoutContractMapper">
     <!-- 选择档位与预结算必须使用同一生效时间和版本排序。 -->
     <sql id="effective">
-        deleted = 0 AND status = 'ACTIVE' AND activated_at &lt;= UTC_TIMESTAMP(6)
+        v.deleted = 0 AND v.status = 'ACTIVE' AND v.activated_at &lt;= UTC_TIMESTAMP(6)
     </sql>
     <select id="activeTemplates" resultType="com.rigour.mall.contract.api.ContractTemplate">
         SELECT id, template_code, version_no, version
         FROM (
             SELECT id, template_code, version_no, version,
                    ROW_NUMBER() OVER (PARTITION BY template_code ORDER BY version_no DESC, id DESC) AS position_no
-            FROM contract_template_version
+            FROM contract_template_version v
             WHERE <include refid="effective"/> AND template_code IN
             <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
         ) ranked WHERE position_no = 1
     </select>
     <select id="active" resultType="com.rigour.mall.contract.api.ContractTemplate">
         SELECT id, template_code, version_no, version
-        FROM contract_template_version
+        FROM contract_template_version v
         WHERE template_code = #{templateCode} AND <include refid="effective"/>
         ORDER BY version_no DESC, id DESC
         LIMIT 1
@@ -25,22 +25,70 @@
             FOR SHARE
         </if>
     </select>
+    <sql id="chosenVersion">
+        v.id = #{template.id} AND v.template_code = #{template.templateCode}
+        AND v.version_no = #{template.versionNo} AND v.version = #{template.version} AND <include refid="effective"/>
+    </sql>
     <select id="preview" resultType="com.rigour.mall.contract.api.CheckoutContracts$TemplateText">
-        SELECT title, content_html AS content FROM contract_template_version
-        WHERE id = #{template.id} AND template_code = #{template.templateCode}
-          AND version_no = #{template.versionNo} AND version = #{template.version} AND <include refid="effective"/>
+        SELECT title, content_html AS content, seal_image->>'$.file_key' AS seal_file_key
+        FROM contract_template_version v WHERE <include refid="chosenVersion"/>
     </select>
-    <!-- 历史合同只读建单时的模板版本，允许该版本已退役。未签记录不提取签后附件。 -->
+    <sql id="verified">
+        a.deleted = 0 AND a.status = 'VERIFIED' AND a.verified_at &lt;= UTC_TIMESTAMP(6)
+        AND (a.expires_at IS NULL OR a.expires_at > UTC_TIMESTAMP(6))
+    </sql>
+    <select id="authority" resultType="com.rigour.mall.contract.api.CheckoutContracts$SigningAuthority">
+        SELECT buyer_name, buyer_code, seller_name, seller_code, signer_name, authorization_no
+        FROM contract_signing_authority a
+        WHERE a.club_code = #{clubCode} AND a.signer_user_no = #{userNo} AND <include refid="verified"/>
+        <if test="lock">FOR SHARE</if>
+    </select>
+    <!-- 只接收服务端复核并持锁的合同和授权。私有文件引用中不保存临时地址。 -->
+    <insert id="insertSigned">
+        INSERT INTO contract_order_agreement (
+            id, contract_no, order_no, club_code, template_code, template_version_no,
+            signer_name, signer_user_no, sign_mode, signature_image, signed_pdf,
+            contract_amount, credit_days, due_date, status, signed_at, signed_snapshot, signed_seal_image
+        )
+        SELECT #{id}, #{contractNo}, #{orderNo}, a.club_code, v.template_code, v.version_no,
+               a.signer_name, a.signer_user_no, 'HANDWRITING',
+               JSON_OBJECT('file_key', #{evidence.signatureFileKey}, 'url', ''),
+               JSON_OBJECT('file_key', #{evidence.documentFileKey}, 'url', ''),
+               #{amount}, #{days}, #{dueDate}, 'SIGNED', #{evidence.signedAt},
+               JSON_OBJECT('title', #{evidence.title}, 'content', #{evidence.content},
+                           'content_sha256', #{evidence.contentSha256}, 'signature_sha256', #{evidence.signatureSha256},
+                           'document_sha256', #{evidence.documentSha256}, 'approval_hash', #{evidence.approvalHash},
+                           'receipt_message', #{evidence.receiptMessage}, 'receipt_signature', #{evidence.receiptSignature},
+                           'receipt_key_id', #{evidence.keyFingerprint}, 'receipt_algorithm', 'Ed25519',
+                           'quote_hash', #{evidence.quoteHash}, 'authorization_no', a.authorization_no,
+                           'buyer_name', a.buyer_name, 'buyer_code', a.buyer_code,
+                           'seller_name', a.seller_name, 'seller_code', a.seller_code),
+               IF(v.seal_image IS NULL, NULL, JSON_OBJECT('file_key', v.seal_image->>'$.file_key', 'url', ''))
+        FROM contract_template_version v
+        JOIN contract_signing_authority a ON a.club_code = #{clubCode} AND a.signer_user_no = #{evidence.signerUserNo}
+        WHERE <include refid="chosenVersion"/> AND <include refid="verified"/>
+          AND a.verified_at &lt;= #{evidence.signedAt}
+    </insert>
+    <!-- 新合同直接读签署原文。仅缺少快照的历史合同依赖当时引用的模板版本。 -->
+    <sql id="agreementFields">
+        a.order_no, a.contract_no, a.template_code, a.template_version_no AS version_no,
+        IF(a.signed_snapshot IS NULL, v.title, a.signed_snapshot->>'$.title') AS title,
+        IF(a.signed_snapshot IS NULL, v.content_html, a.signed_snapshot->>'$.content') AS content,
+        a.status, a.credit_days, a.due_date, a.contract_amount AS amount, a.signed_at,
+        IF(a.status = 'SIGNED', a.signed_pdf->>'$.file_key', NULL) AS signed_pdf_key
+    </sql>
+    <sql id="historicalTemplate">
+        LEFT JOIN contract_template_version v ON a.signed_snapshot IS NULL
+          AND v.template_code = a.template_code AND v.version_no = a.template_version_no
+    </sql>
     <select id="forBuyer" resultType="com.rigour.mall.contract.api.OrderContractView">
-        SELECT a.order_no, a.contract_no, a.template_code, a.template_version_no AS version_no,
-               v.title, v.content_html AS content, a.status, a.credit_days, a.due_date,
-               a.contract_amount AS amount, a.signed_at,
-               IF(a.status = 'SIGNED', a.signed_pdf->>'$.file_key', NULL) AS signed_pdf_key, NULL AS seal_file_key
+        SELECT <include refid="agreementFields"/>, NULL AS seal_file_key, a.signed_snapshot IS NOT NULL AS signed_snapshot
         FROM contract_order_agreement a
-        JOIN contract_template_version v ON v.template_code = a.template_code
-          AND v.version_no = a.template_version_no AND v.status IN ('ACTIVE','RETIRED') AND v.deleted = 0
+        <include refid="historicalTemplate"/> AND v.status IN ('ACTIVE','RETIRED') AND v.deleted = 0
         WHERE a.order_no = #{orderNo} AND a.club_code = #{clubCode} AND a.deleted = 0
+          AND (a.signed_snapshot IS NOT NULL OR v.id IS NOT NULL)
           AND ((a.status = 'PENDING_SIGN' AND a.signed_at IS NULL
+                AND a.signed_snapshot IS NULL
                 AND (a.signer_user_no IS NULL OR a.signer_user_no = #{userNo}))
             OR (a.status = 'SIGNED' AND a.signed_at IS NOT NULL AND a.signer_user_no = #{userNo}))
         <if test="lock">FOR UPDATE OF a</if>

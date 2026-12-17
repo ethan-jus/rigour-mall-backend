@@ -6,6 +6,16 @@ import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.ContractTemplate;
+import com.rigour.mall.contract.api.SignedCheckoutAgreement;
+import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.trade.api.OrderFulfillmentStatus;
+import com.rigour.mall.trade.api.TradeOrderApprovals;
+import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
+import java.time.Instant;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import com.rigour.mall.credit.api.CheckoutCredit;
 import com.rigour.mall.credit.api.CreditConditions;
 import com.rigour.mall.customer.api.CheckoutClub;
@@ -53,11 +63,28 @@ public class MiniCheckout {
     private final QuoteTickets tickets;
     private final CosObjectStorage images;
     private final MiniCheckoutSubjects subjects;
+    private final IdGenerator ids;
+    private final TradeOrderApprovals approvals;
+    private final SignedContractArchive archive;
+    private final OrderFulfillmentRelease release;
+    private final TransactionTemplate transaction;
+    private final ContractReceipts receipts;
+    private final ApprovalChannel channel;
 
     MiniCheckout(CheckoutBuyerReads buyers, CheckoutCustomerReads customers, TradeCheckoutOrders orders,
             CheckoutCredit credit, CheckoutContracts contracts, CheckoutCalculator calculator, QuoteTickets tickets,
             CosObjectStorage images, MiniCheckoutSubjects subjects, TradeOrderReads orderReads,
-            SystemDictionaries dictionaries, OrderReceivables receivables) {
+            SystemDictionaries dictionaries, OrderReceivables receivables, IdGenerator ids,
+            TradeOrderApprovals approvals, SignedContractArchive archive, OrderFulfillmentRelease release,
+            PlatformTransactionManager manager, ContractReceipts receipts, ApprovalChannel channel) {
+        this.channel = channel;
+        this.receipts = receipts;
+        this.ids = ids;
+        this.approvals = approvals;
+        this.archive = archive;
+        this.release = release;
+        this.transaction = new TransactionTemplate(manager);
+        transaction.setIsolationLevel(Isolation.READ_COMMITTED.value());
         this.receivables = receivables;
         this.dictionaries = dictionaries;
         this.orderReads = orderReads;
@@ -88,39 +115,135 @@ public class MiniCheckout {
         var terms = facts.credit();
         var items = quotedItems(pricing, units);
         CreditContractPreview preview = null;
+        Long orderId = terms == null ? null : ids.nextId();
         if (terms != null) {
             var text = contracts.preview(facts.template());
             if (text == null) {
                 throw BizException.stateConflict("账期合同已变更，请重新选择支付方式");
             }
-            preview = CreditContractPreview.of(facts, text, now);
+            preview = preview(facts, text, now, orderId, false);
         }
-        var ticket = tickets.issue(intent, facts, now.toInstant(ZoneOffset.UTC));
+        var ticket = tickets.issue(intent, facts, now.toInstant(ZoneOffset.UTC), orderId,
+                preview == null ? null : preview.agreementDigest());
         return new OrderQuote(ticket.token(), ticket.expiresAt(), items, pricing.goods(), pricing.discount(),
                 pricing.freight(), pricing.payable(), intent.termCode(), terms == null ? null : terms.termName(),
                 terms == null ? null : terms.days(), facts.club() != null, pricing.options(), List.of(),
                 club == null ? null : Long.toString(club.clubId()), preview);
     }
 
-    /** 同一买家先锁会员行，串行化重试。读已提交隔离避免不同买家抢占尚不存在的幂等索引间隙。 */
+    private CreditContractPreview preview(CheckoutFacts facts, CheckoutContracts.TemplateText text,
+            LocalDateTime now, long id, boolean lock) {
+        var authority = contracts.authority(facts.club().clubCode(), facts.buyer().userNo(), lock);
+        return CreditContractPreview.of(facts, text, now, id, authority, channel.ready() && archive.ready() && receipts.ready(), tickets);
+    }
+
+    /** 仅对未成交、本会员的俱乐部报价发起验证。服务端选择收件人。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public CheckoutResult submit(OrderIntention requested, String key, String token, String note, String approval) {
+    public ApprovalQuote checkApprovalQuote(OrderIntention requested, String quoteToken) {
+        var buyer = activeBuyer(requested.buyerId());
+        var club = subjects.select(buyer, requested.clubId(), false);
+        if (club == null) throw BizException.badRequest("个人采购无需负责人验证");
+        var intent = requested.withClub(club.clubId());
+        var ticket = tickets.read(quoteToken, intent);
+        if (orders.hasUsedQuote(buyer.userNo(), QuoteTickets.hash(quoteToken))) {
+            throw BizException.stateConflict("本次报价已提交，请查看原订单");
+        }
+        var now = LocalDateTime.now(ZoneOffset.UTC);
+        var facts = resolve(intent, buyer, club, ticket.selectionId(), now, false, ProductUnitLabels.CODES);
+        tickets.verify(ticket, facts);
+        if (facts.credit() != null) signingPage(facts, ticket, now, false);
+        if (intent.source() == CheckoutSource.CART) orders.validateCart(buyer.userNo(), club.clubCode(), facts.pricing().items());
+        return new ApprovalQuote(buyer.userNo(), club.clubCode(), club.ownerPhone(), ticket.expiresAt());
+    }
+
+    private CheckoutBuyer activeBuyer(long id) {
+        var buyer = buyers.lockActiveBuyer(id);
+        if (buyer == null) throw BizException.unauthorized("会员状态已变化，请重新登录");
+        return buyer;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public SubmittedOrder submissionResult(long buyerId, String key) {
+        var buyer = activeBuyer(buyerId);
+        var saved = orders.find(buyer.userNo(), tickets.digest(buyerId, key));
+        if (saved == null) throw BizException.notFound("暂未查到提交结果，请用原请求号稍后再查，切勿重复下单");
+        var receipt = saved.receipt();
+        var agreement = receipt.settlementMode() == OrderSettlementMode.CREDIT
+                ? contracts.forBuyer(receipt.orderNo(), saved.clubCode(), buyer.userNo()) : null;
+        return result(receipt, true, agreement != null && agreement.signedSnapshot()).order();
+    }
+
+    private record SigningPage(CreditContractPreview preview, String sealFileKey, String userNo, long id) {}
+    private record Step(CheckoutResult completed, SigningPage signing) {}
+
+    private SigningPage signingPage(CheckoutFacts facts, QuoteTicket ticket, LocalDateTime now, boolean lock) {
+        var text = contracts.preview(facts.template());
+        if (text == null || ticket.orderId() == null) throw BizException.stateConflict("请重新预结算并确认合同");
+        var current = preview(facts, text, now, ticket.orderId(), lock);
+        if (!current.signable()) throw BizException.stateConflict(current.signBlockReason());
+        if (!current.agreementDigest().equals(ticket.agreementDigest())) {
+            throw BizException.stateConflict("合同或签约信息已变化，请重新预结算并签署");
+        }
+        return new SigningPage(current, text.sealFileKey(), facts.buyer().userNo(), ticket.orderId());
+    }
+
+    /** 现金单只进一次交易事务。账期先校验并归档，再锁定复核，避免持有数据库锁等待存储服务。 */
+    public CheckoutResult submit(OrderIntention requested, String key, String token, String note, String approval,
+            CreditSignature signature) {
+        if (signature != null && requested.settlementMode() != OrderSettlementMode.CREDIT) {
+            throw BizException.badRequest("creditSignature", "现金支付请勿提交账期签名");
+        }
+        var first = transaction.execute(tx -> process(requested, key, token, note, approval, signature, null));
+        if (first.completed() != null) return first.completed();
+        var page = first.signing();
+        var preview = page.preview();
+        var contractNo = "HT" + page.id();
+        var signedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        var files = archive.store(contractNo, preview.title(), preview.content(), requested.buyerId(), page.userNo(),
+                signedAt, signature.signaturePngBase64(), page.sealFileKey());
+        // afterCompletion 时连接尚未释放。只记录最终回滚，离开事务后再补偿私有对象。
+        var rollback = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            var result = transaction.execute(tx -> {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override public void afterCompletion(int status) {
+                        rollback.set(status == STATUS_ROLLED_BACK);
+                    }
+                });
+                var signed = receipts.attest(contractNo, page.userNo(), preview, files, signedAt,
+                        QuoteTickets.hash(approval), QuoteTickets.hash(token));
+                return process(requested, key, token, note, approval, signature, signed).completed();
+            });
+            if (result.replayed()) archive.discard(contractNo, files);
+            return result;
+        } finally {
+            // 提交结果不明必须保留原件。仅清理本次已确认无订单引用的独有对象。
+            if (rollback.get()) archive.discard(contractNo, files);
+        }
+    }
+
+    private String requestDigest(OrderIntention scope, String token, String note, String approval, CreditSignature signature) {
+        return signature == null ? tickets.digest(scope, token, note, approval)
+                : tickets.digest(scope, token, note, approval, signature.agreementDigest(),
+                        QuoteTickets.hash(signature.signaturePngBase64()));
+    }
+
+    /** 同一买家先锁会员行。重试先核对原始摘要，已成功的请求不再调用归档服务。 */
+    private Step process(OrderIntention requested, String key, String token, String note, String approval,
+            CreditSignature signature, SignedCheckoutAgreement signed) {
         String requestKey = tickets.digest(requested.buyerId(), key);
         String tokenHash = QuoteTickets.hash(token);
         String approvalHash = approval == null ? null : QuoteTickets.hash(approval);
-        var buyer = buyers.lockActiveBuyer(requested.buyerId());
-        if (buyer == null) {
-            throw BizException.unauthorized("会员状态已变化，请重新登录");
-        }
+        var buyer = activeBuyer(requested.buyerId());
         var saved = orders.find(buyer.userNo(), requestKey);
         if (saved != null) {
             // 对原采购主体计算幂等摘要；俱乐部后来变更、地址删除或报价过期均不阻断重放。
             var replayScope = requested.clubId() == null ? requested.withClub(
                     saved.clubCode() == null ? null : customers.originalClubId(saved.clubCode())) : requested;
-            if (!tickets.digest(replayScope, tokenHash, note, approvalHash).equals(saved.requestHash())) {
+            if (!requestDigest(replayScope, tokenHash, note, approvalHash, signature).equals(saved.requestHash())) {
                 throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于其他下单内容，请先核对我的订单，避免重复下单");
             }
-            return result(saved.receipt(), true);
+            return new Step(result(saved.receipt(), true, signature != null), null);
         }
         if (orders.hasUsedQuote(buyer.userNo(), tokenHash)) {
             throw new BizException(ErrorCode.QUOTE_CHANGED, "该报价已下单，请查看原订单");
@@ -128,7 +251,7 @@ public class MiniCheckout {
         var club = subjects.select(buyer, requested.clubId(), true);
         var intent = requested.withClub(club == null ? null : club.clubId());
         requireSettlement(intent, club);
-        String requestHash = tickets.digest(intent, tokenHash, note, approvalHash);
+        String requestHash = requestDigest(intent, tokenHash, note, approvalHash, signature);
         var ticket = tickets.read(token, intent);
         if (intent.clubId() != null && (approval == null || approval.isBlank())) {
             throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "请先完成本次订单的负责人验证");
@@ -137,6 +260,18 @@ public class MiniCheckout {
         var facts = resolve(intent, buyer, club, ticket.selectionId(), now, true, ProductUnitLabels.CODES);
         tickets.verify(ticket, facts);
         var prices = facts.pricing();
+        if (facts.credit() != null) {
+            approvals.requireVerified(buyer.userNo(), club.clubCode(), club.ownerPhone(), tokenHash, approvalHash);
+            if (intent.source() == CheckoutSource.CART) orders.validateCart(buyer.userNo(), club.clubCode(), prices.items());
+            var page = signingPage(facts, ticket, now, true);
+            if (signature == null || !page.preview().agreementDigest().equals(signature.agreementDigest())) {
+                throw BizException.stateConflict("请先阅读本次预结算合同并由实际下单人手写签署");
+            }
+            if (signed == null) return new Step(null, page);
+            if (!signed.content().equals(page.preview().content()) || !signed.signerUserNo().equals(buyer.userNo())) {
+                throw BizException.stateConflict("签署信息已变化，请重新预结算");
+            }
+        }
         LOG.info("下单复核通过 traceId={} 结算方式={} 货架数={} 赠品行数={} 应付={}",
                 MDC.get("orderTraceId"), intent.settlementMode(), prices.items().size(), prices.gifts().size(), prices.payable());
         var address = facts.address();
@@ -150,9 +285,9 @@ public class MiniCheckout {
                 term == null ? now.plusMinutes(facts.policy().paymentTimeoutMinutes()) : null,
                 facts.policy().policyVersionId(), facts.policy().policyVersion(), snapshot, prices.items(), prices.gifts(),
                 club == null ? null : club.salesOwnerId(),
-                prices.rate().compareTo(BigDecimal.ONE) == 0 ? null : prices.rate(), buyer.verifiedPhone());
+                prices.rate().compareTo(BigDecimal.ONE) == 0 ? null : prices.rate(), buyer.verifiedPhone(), ticket.orderId());
         var receipt = orders.create(draft);
-        // 验证凭证、采购单扣减、额度和待签合同共享同一提交点，任何环节失败均无建单副作用。
+        // 验证凭证、采购单扣减、额度、已签合同和放行共享同一提交点，任何环节失败均无建单副作用。
         if (club != null) {
             orders.bindApproval(receipt.orderNo(), buyer.userNo(), club.clubCode(), club.ownerPhone(), tokenHash, approvalHash);
         }
@@ -167,10 +302,13 @@ public class MiniCheckout {
                 receipt.orderNo(), receivableNo, receipt.payableAmount(), dueDate);
         if (term != null) {
             credit.reserve(term, receipt.orderNo(), prices.payable());
-            contracts.createPending(facts.template(), receipt.orderNo(), contractNumber(receipt),
-                    club.clubCode(), prices.payable(), term.days(), dueDate);
+            contracts.createSigned(facts.template(), receipt.orderNo(), contractNumber(receipt),
+                    club.clubCode(), prices.payable(), term.days(), dueDate, signed);
+            if (!release.releaseCredit(receipt.orderNo(), contractNumber(receipt))) {
+                throw BizException.stateConflict("本次账期订单未能放行，请核对签署状态");
+            }
         }
-        return result(receipt, false);
+        return new Step(result(receipt, false, signed != null), null);
     }
 
     private CheckoutFacts resolve(OrderIntention intent, CheckoutBuyer buyer, CheckoutClub club, String choice,
@@ -239,17 +377,19 @@ public class MiniCheckout {
         return "HT" + receipt.orderId();
     }
 
-    private CheckoutResult result(OrderSubmissionReceipt receipt, boolean replayed) {
+    private CheckoutResult result(OrderSubmissionReceipt receipt, boolean replayed, boolean signed) {
+        var status = signed ? OrderFulfillmentStatus.PENDING_OUTBOUND : null;
         boolean cash = receipt.settlementMode() == OrderSettlementMode.CASH;
         var codes = orderReads.defaultWarehouses(List.of(receipt.orderNo())).stream()
                 .map(OrderDefaultWarehouse::warehouseCode).toList();
         LOG.info("下单默认仓已确认 traceId={} 订单号={} 默认仓编码={} 幂等重放={}",
                 MDC.get("orderTraceId"), receipt.orderNo(), codes, replayed);
         return new CheckoutResult(new SubmittedOrder(receipt.orderNo(), receipt.version(), receipt.pricingVersion(),
-                null, null,
+                status, status,
                 OrderPaymentStatus.UNPAID, receipt.payableAmount(),
                 cash ? receipt.paymentDeadlineAt().toInstant(ZoneOffset.UTC) : null, receipt.termCode(),
-                cash ? null : contractNumber(receipt), cash ? CheckoutNextAction.PAY : CheckoutNextAction.SIGN_CONTRACT,
-                "PENDING", codes), replayed);
+                cash ? null : contractNumber(receipt), cash ? CheckoutNextAction.PAY
+                        : signed ? CheckoutNextAction.VIEW_ORDER : CheckoutNextAction.SIGN_CONTRACT,
+                signed ? "RELEASED" : "PENDING", codes), replayed);
     }
 }

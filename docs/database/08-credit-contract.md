@@ -5,10 +5,10 @@
 ## 1. 核心设计要点
 
 - **账期账户与额度流水**：记录每个俱乐部的授信额度、已占用额度与可用余额，所有占用/释放/结清核销均写不可变流水 `credit_movement` 并按业务号防重。
-- **合同模板版本与订单冻结**：`contract_template_version` 管理正文与电子章 PNG 的草稿/生效/退役版本；下单后生成 `contract_order_agreement` 冻结正文、金额、`signature_image` 和 `signed_pdf` 文件引用，一单一份有效生效合同。
+- **合同模板版本与订单冻结**：`contract_template_version` 管理正文与电子章 PNG 的草稿/生效/退役版本；签后建单时生成 `contract_order_agreement` 冻结正文、金额、`signature_image` 和 `signed_pdf` 文件引用，一单一份有效生效合同。
 - **还款预警与催款去重**：`credit_repayment_reminder` 按 `(order_no, remind_node)` 唯一去重（如到期前 3 天、到期当日、逾期 1 天），对应 `account-warning.js` 与小程序「还款提醒」。
 
-## 2. 分域 ER 图（8 张表）
+## 2. 分域 ER 图（9 张表）
 
 ```mermaid
 erDiagram
@@ -113,7 +113,23 @@ erDiagram
         bigint version
     }
 
+    contract_signing_authority {
+        bigint id PK "雪花ID"
+        varchar club_code UK "俱乐部，与签署人联合唯一"
+        varchar signer_user_no UK "签署会员"
+        varchar buyer_name "采购主体全称"
+        varchar buyer_code "采购主体登记编号"
+        varchar seller_name "销售主体全称"
+        varchar seller_code "销售主体登记编号"
+        varchar signer_name "签署人姓名"
+        varchar authorization_no "授权依据编号"
+        varchar status "待核验、已核验、已撤销"
+        datetime verified_at "核验时间"
+        datetime expires_at "失效时间"
+    }
     contract_order_agreement {
+        json signed_snapshot "已签正文、主体、原件摘要与回执，历史可空"
+        json signed_seal_image "签署时冻结的电子章引用"
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(32) contract_no UK "合同编号"
         varchar(32) order_no UK "销售订单号，逻辑关联 trade_order.order_no"
@@ -144,6 +160,7 @@ erDiagram
 - `credit_account` 通过 `club_code` 唯一定位俱乐部授信账户，扣减和释放额度使用 `version` 防并发冲突。
 - `credit_movement`：只追加，`uk_credit_move_idem (biz_type, biz_no)` 幂等防重。
 - `credit_repayment_reminder` 按 `order_no` 和 `remind_node` 唯一去重。
+- [签署迁移](../../mall-application/src/main/resources/db/migration/V202612172031__contract_signed_snapshot.sql)不创建授权或变更历史合同。已核实的签约资料按俱乐部和本人会员编号查询，签后原件不依赖资料或模板的最新版本。
 - `contract_order_agreement` 通过 `order_no` 关联订单，按 `template_code` 与 `template_version_no` 定位签署时的合同模板版本。合同与账期均从下单日开始，旧订单保留原版本和期限。
 
 ## 业务编号与索引

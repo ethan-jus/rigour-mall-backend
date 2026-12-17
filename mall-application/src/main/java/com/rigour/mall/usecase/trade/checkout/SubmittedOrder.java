@@ -27,11 +27,11 @@ public record SubmittedOrder(
         Instant paymentDeadlineAt,
         @Schema(description = "成交时锁定的账期编码，现金为空。")
         String termCode,
-        @Schema(description = "本单待签合同编号，现金为空。")
+        @Schema(description = "本单独立合同编号，现金为空。")
         String contractNo,
         @Schema(description = "下一步操作。")
         CheckoutNextAction nextAction,
-        @Schema(description = "结算授权状态，建单时为 PENDING 待授权。")
+        @Schema(description = "结算授权状态，现金待支付为 PENDING，账期签后放行为 RELEASED，放行不代表实收。")
         String settlementAuthorizationStatus,
         @Schema(description = "实购与赠品已确定的发货仓编码，去重排序，均待分配时为空数组。重试读取原单当前仓码。")
         List<String> defaultWarehouseCodes) {}
