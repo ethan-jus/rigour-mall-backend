@@ -25,6 +25,8 @@ interface StockPlanMapper {
 
     List<PlanSummary> list(Access scope, Query query, long offset, int size);
 
+    List<StockPlans.UrgentPlanLink> urgentPlanLinks(Access scope, String orderNo);
+
     List<PlanSummary> exportBatch(Access scope, Set<Long> exportUnits, Query query, Long beforeId);
 
     PlanSummary summary(Access scope, long id);

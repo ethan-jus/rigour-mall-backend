@@ -3,6 +3,7 @@ package com.rigour.mall.usecase.trade;
 import com.rigour.mall.supply.api.OrderFulfillment.LineProgress;
 import com.rigour.mall.supply.api.OrderFulfillment.Progress;
 import com.rigour.mall.supply.api.OrderFulfillment.Stage;
+import com.rigour.mall.supply.api.StockPlans.UrgentPlanLink;
 import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.usecase.trade.view.OrderFulfillmentView;
@@ -118,13 +119,28 @@ final class OrderFulfillmentSnapshot {
         return rows.stream().map(row -> row.progress().warehouseCode());
     }
 
-    OrderFulfillmentView view(Map<String, String> warehouses, OrderDetailLabels display, boolean canViewPlans) {
+    boolean hasUrgentPlans() {
+        return rows.stream().anyMatch(row -> row.progress().urgentPlanNo() != null);
+    }
+
+    OrderFulfillmentView view(Map<String, String> warehouses, OrderDetailLabels display,
+                              boolean canViewPlans, List<UrgentPlanLink> links) {
+        var byLine = new HashMap<LineKey, UrgentPlanLink>();
+        for (var link : links) {
+            byLine.put(new LineKey(link.itemKind(), link.lineId()), link);
+        }
         var details = rows.stream().map(row -> {
             var line = row.progress();
+            String planNo = canViewPlans ? line.urgentPlanNo() : null;
+            var link = byLine.get(new LineKey(line.itemKind(), line.lineId()));
+            if (link != null && (planNo == null || !planNo.equals(link.planNo()))) {
+                link = null;
+            }
+            String planView = link == null ? null : link.stockPlan() ? "stock-plans" : "arrivals";
             return new OrderFulfillmentLine(line.itemKind(), Long.toString(line.lineId()), row.source().productName(),
                     row.source().skuCode(), line.taskNo(), line.warehouseCode(), warehouses.get(line.warehouseCode()),
                     line.quantity(), line.reservedQty(), line.shortageQty(), line.shippedQty(),
-                    canViewPlans ? line.urgentPlanNo() : null);
+                    planNo, link == null ? null : link.planId(), planView);
         }).toList();
         return new OrderFulfillmentView(stage.name(), display.label(SystemDictionaries.FULFILLMENT_STAGE, stage.name()), details);
     }

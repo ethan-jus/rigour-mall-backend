@@ -47,6 +47,11 @@ class DatabaseStockPlans implements StockPlans {
     }
 
     @Override
+    public List<UrgentPlanLink> urgentPlanLinks(Access access, String orderNo) {
+        return mapper.urgentPlanLinks(access, orderNo);
+    }
+
+    @Override
     public List<PlanSummary> exportBatch(Access access, Set<Long> exportUnits, Query query, Long beforeId) {
         validate(query);
         return mapper.exportBatch(access, exportUnits, query, beforeId);

@@ -445,6 +445,27 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
                 .endsWith("/FulfillmentTaskLine");
         assertThat(schemas.at("/FulfillmentTaskLine/properties").propertyNames())
                 .contains("lineId", "shortageQty", "urgentPlanNo", "itemKind", "acceptedQty", "rejectedQty");
+        for (String field : List.of("urgentPlanId", "urgentPlanView")) {
+            assertThat(schemas.at("/OrderFulfillmentLine/properties/" + field + "/type").valueStream()
+                    .map(JsonNode::asString).toList()).containsExactlyInAnyOrder("string", "null");
+        }
+        var planView = schemas.at("/OrderFulfillmentLine/properties/urgentPlanView");
+        // OpenAPI 3.1 的纯字符串 enum 会排除 null，pattern 仅约束字符串。
+        assertThat(planView.has("enum")).isFalse();
+        var pattern = planView.get("pattern").asString();
+        assertThat("stock-plans").matches(pattern);
+        assertThat("arrivals").matches(pattern);
+        assertThat("unknown").doesNotMatch(pattern);
+        assertThat("stock-plans/1").doesNotMatch(pattern);
+        var sale = schemas.at("/OrderItemView/properties/sale");
+        assertThat(sale.has("$ref")).isFalse();
+        assertThat(sale.has("type")).isFalse();
+        assertThat(sale.path("oneOf").valueStream().map(node -> node.path("$ref").asString()).toList())
+                .containsExactlyInAnyOrder("#/components/schemas/OrderSaleSnapshot", "#/components/schemas/NullValue");
+        assertThat(schemas.at("/NullValue/type").asString()).isEqualTo("null");
+        assertThat(schemas.at("/OrderSaleSnapshot/type").asString()).isEqualTo("object");
+        assertThat(schemas.at("/OrderSaleSnapshot/properties").propertyNames())
+                .contains("unit", "unitName", "quantity", "unitPrice");
         assertThat(schemas.at("/CustomerAcceptance/properties").propertyNames())
                 .contains("shipmentNo", "acceptedAt", "proofKeys", "lines");
         assertThat(schemas.at("/CustomerAcceptanceLine/properties/lineId/type").asString()).isEqualTo("string");

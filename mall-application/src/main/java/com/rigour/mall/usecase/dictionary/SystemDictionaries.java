@@ -127,7 +127,8 @@ public class SystemDictionaries {
     /** 订单详情一次读取展示名称。主单位沿用商品主档，历史订单仍能显示停用的计量单位。 */
     public Map<String, Map<String, String>> orderDetailLabels() {
         return labels(List.of(ORDER_EVENT, FULFILLMENT_STAGE, "trade_order_status", "trade_order_payment_status", "trade_order_type",
-                "trade_order_price_action", "trade_order_shipment_status", "finance_invoice_status", "product_unit"));
+                "trade_order_price_action", "trade_order_shipment_status", "finance_invoice_status",
+                "product_unit", "product_aux_unit"));
     }
 
     /** 订单导出鉴权后调用一次，按类型编码、业务编码查展示名称。停用项不参与映射。 */

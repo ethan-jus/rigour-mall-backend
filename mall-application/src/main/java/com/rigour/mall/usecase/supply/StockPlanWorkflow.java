@@ -79,6 +79,15 @@ public class StockPlanWorkflow {
         return plans.detail(readScope(actor, arrivals), id);
     }
 
+    /** 订单详情沿用备货页的审批、采购范围。arrivalLink 单独记录获准查看到货的收货仓。 */
+    public List<StockPlans.UrgentPlanLink> urgentPlanLinks(Actor actor, String orderNo) {
+        var scope = readScope(actor, false);
+        if (scope.review().isEmpty() && scope.purchase().isEmpty() && scope.arrivalLink().isEmpty()) {
+            return List.of();
+        }
+        return plans.urgentPlanLinks(scope, orderNo);
+    }
+
     public boolean hasImage(Actor actor, String key) {
         var permissions = actor.access().permissions();
         return (permissions.containsKey("stockPlans") && plans.hasImage(readScope(actor, false), key))
