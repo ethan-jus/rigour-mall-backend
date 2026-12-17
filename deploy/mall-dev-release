@@ -51,20 +51,35 @@ def pull(repo, sha, digest, token):
     return ref, labels
 
 
+def require_banner_baseline(client, creds):
+    # Never run a blanket Flyway upgrade across the staged Banner permission boundary.
+    query = ("SELECT version, script, success FROM flyway_schema_history "
+             "WHERE version IN ('202612161101','202612161102') ORDER BY version")
+    actual = run(*client, 'IFS= read -r user; IFS= read -r MYSQL_PWD; export MYSQL_PWD; '
+                 'exec mysql -hmysql -u "$user" -NB rigour_mall -e "$1"', 'sh', query, data=creds)
+    if actual.splitlines() != [
+        b"202612161101\tV202612161101__operations_home_banners.sql\t1",
+        b"202612161102\tV202612161102__operations_banner_dictionaries.sql\t1",
+    ]:
+        print("Stop: complete the staged Banner permission rollout before enabling CD.", flush=True)
+        raise RuntimeError("Banner baseline missing")
+
+
 def backup(release):
     config = json.loads(compose(release, "config", "--format", "json", migrate=True))
     env = config["services"]["mall-api"]["environment"]
     if not re.fullmatch(r"jdbc:mysql://mysql:3306/rigour_mall(\?.*)?", env["MALL_DB_URL"]):
         raise RuntimeError("Unexpected migration target")
     creds = (env["MALL_DB_USER"] + "\n" + env["MALL_DB_PASSWORD"] + "\n").encode()
+    client = ["docker", "run", "-i", "--rm", "--pull", "never", "--network",
+              config["networks"]["data"]["name"], "--entrypoint", "sh", "mysql:8.4.13.1", "-ec"]
+    require_banner_baseline(client, creds)
     dump = ROOT / "backups" / (release.name + ".sql.gz")
     command = """IFS= read -r user; IFS= read -r MYSQL_PWD; export MYSQL_PWD
 exec mysqldump -hmysql -u "$user" --single-transaction --no-tablespaces --skip-lock-tables \
 --set-gtid-purged=OFF --quick --hex-blob rigour_mall"""
     with tempfile.TemporaryFile(dir=dump.parent) as temp:
-        subprocess.run(["docker", "run", "-i", "--rm", "--pull", "never", "--network",
-                        config["networks"]["data"]["name"], "--entrypoint", "sh",
-                        "mysql:8.4.13.1", "-ec", command], input=creds, stdout=temp,
+        subprocess.run([*client, command], input=creds, stdout=temp,
                        stderr=subprocess.PIPE, timeout=240, check=True)
         temp.seek(0)
         with gzip.open(dump, "xb") as out:

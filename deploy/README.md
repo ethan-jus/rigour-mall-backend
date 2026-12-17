@@ -9,6 +9,10 @@
 3. 使用现有 `current` 软链及相邻的 `releases`、`config`、`backups`、`logs` 目录。`release.env` 记录两个镜像，`revision.txt` 每行记录 backend 或 web 与提交号。运行时与迁移凭据分别保存在服务器 `dev.env` 和 `migrate.env`，权限 0600。确认现有 MySQL 客户端镜像、办公网覆盖文件及 Docker 网络与程序匹配。备份和发布目录限制为 root 可读。
 4. 运行 `python3 deploy/test_release.py`。部署任务只传入提交号、镜像摘要和作业期只读令牌，主机核对 develop 最新提交和镜像标签，使用临时 Docker 配置拉取，再清除登录信息。不要将个人 GitHub 令牌、服务器管理密钥或数据库凭据放入工作流。
 
+## 自动迁移的前提
+
+仅接入已经完成 [首页 Banner 分阶段升级](../docs/architecture/首页Banner.md#上线前检查与回退) 的共享开发环境。新旧节点均须具备字典分组鉴权。每次后端发布先核对 Flyway 中 V202612161101、V202612161102 的脚本及成功标记。未完成、执行失败或记录不符会阻断自动发布。先按专项手册隔离旧接口并完成分阶段升级，禁止通过自动重试跨越权限边界。
+
 ## 发布异常
 
 - 先查对应提交的 Actions。失败时核对主机 `current/revision.txt`、容器实际镜像、健康状态与 `logs/cd-组件-提交号.log`（外部命令失败时生成）。日志可能含内部信息，请勿直接粘贴到公开仓库。

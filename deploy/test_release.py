@@ -46,6 +46,17 @@ class ReleaseTest(unittest.TestCase):
             deploy("web", "a"*40, "digest", "test")
         self.start.assert_not_called()
 
+    def test_missing_or_failed_staged_migration_blocks_backup_and_upgrade(self):
+        first = b"202612161101\tV202612161101__operations_home_banners.sql\t1\n"
+        second = b"202612161102\tV202612161102__operations_banner_dictionaries.sql\t"
+        guard = release["require_banner_baseline"]
+        for history in (b"", first, first + second + b"0"):
+            with patch.dict(guard.__globals__, run=Mock(return_value=history)):
+                with self.assertRaisesRegex(RuntimeError, "Banner baseline"):
+                    guard([], b"")
+        with patch.dict(guard.__globals__, run=Mock(return_value=first + second + b"1")):
+            guard([], b"")
+
     def test_migration_failure_prevents_switch(self):
         import hashlib
         self.pull.return_value = ("api", {"dev.compose.sha256": hashlib.sha256(b"").hexdigest()})
