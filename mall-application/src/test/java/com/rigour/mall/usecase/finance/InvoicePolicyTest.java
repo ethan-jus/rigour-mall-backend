@@ -60,13 +60,19 @@ class InvoicePolicyTest {
 
     @Test
     void totalsKeepCentsAndSeparateMissingRates() {
-        var stats = InvoiceQueries.summarize(List.of(
+        var groups = List.of(
                 new InvoiceGroup("MERCHANT_ORDER", "13%", 2, new BigDecimal("200.90")),
                 new InvoiceGroup("SUPPLIER_PAYABLE", "13%", 1, new BigDecimal("10.21")),
-                new InvoiceGroup("MERCHANT_ORDER", null, 1, new BigDecimal("0.10"))));
+                new InvoiceGroup("MERCHANT_ORDER", null, 1, new BigDecimal("0.10")));
+        var stats = InvoiceQueries.summarize(groups, null);
         assertThat(stats.orderCount()).isEqualTo(3);
         assertThat(stats.supplierCount()).isEqualTo(1);
         assertThat(stats.totalAmount()).isEqualByComparingTo("211.21");
+        var supplier = InvoiceQueries.summarize(groups, "SUPPLIER_PAYABLE");
+        assertThat(supplier.orderCount()).isEqualTo(3);
+        assertThat(supplier.supplierCount()).isOne();
+        assertThat(supplier.totalAmount()).isEqualByComparingTo("10.21");
+        assertThat(supplier.taxRates()).containsExactly(new TaxRateCount("13%", 1));
         assertThat(stats.taxRates()).containsExactlyInAnyOrder(new TaxRateCount("13%", 3), new TaxRateCount("—", 1));
     }
 }

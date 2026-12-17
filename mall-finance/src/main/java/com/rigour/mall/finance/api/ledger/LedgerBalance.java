@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
  * @param status 账款结算状态。
  * @param version 账款乐观锁版本。
  * @param confirmedAt 最近核销或付款登记时间，UTC。
+ * @param receiptTransactionNo 应收单仅有一笔有效全额核销时对应的收款流水号。
  * @param lastPaymentNo 最近一次真实供应商付款单号，仅用于补传。
  * @param invoiceNo 进项票内部唯一编号，用于判断是否已登记。
  * @param printedNo 当前有效供应商票面号码，未登记为空。
@@ -37,6 +38,7 @@ public record LedgerBalance(
         LedgerStatus status,
         long version,
         LocalDateTime confirmedAt,
+        String receiptTransactionNo,
         String lastPaymentNo,
         String invoiceNo,
         String printedNo,

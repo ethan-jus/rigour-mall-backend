@@ -47,9 +47,9 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     }
 
     @Override
-    public List<LedgerBalance> page(boolean receivable, LedgerStatus status, long offset, int size) {
+    public List<LedgerBalance> page(boolean receivable, LedgerStatus status, Boolean pendingInvoice, long offset, int size) {
         return receivable ? ledger.receivables(null, null, null, size, false, status, offset)
-                : ledger.payables(null, null, size, false, status, offset);
+                : ledger.payables(null, null, size, false, status, pendingInvoice, offset);
     }
 
     @Override
@@ -69,7 +69,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     @Override
     public LedgerBalance payable(String no, boolean lock) {
-        return no == null ? null : ledger.payables(no, null, 1, lock, null, 0).stream().findFirst().orElse(null);
+        return no == null ? null : ledger.payables(no, null, 1, lock, null, null, 0).stream().findFirst().orElse(null);
     }
 
     @Override
@@ -102,7 +102,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     @Override
     public List<LedgerBalance> payables(Long before, int limit) {
-        return ledger.payables(null, before, limit, false, null, 0);
+        return ledger.payables(null, before, limit, false, null, null, 0);
     }
 
     @Override

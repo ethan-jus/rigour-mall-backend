@@ -33,6 +33,17 @@
                 FORCE INDEX (idx_finance_receipt_allocation_receivable_no)
                 JOIN finance_receipt c ON c.receipt_no = a.receipt_no
                 WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>) AS confirmed_at,
+               <!-- 账期线下核销可能没有渠道支付单。多笔、金额不符或已冲回时不推断单一流水。 -->
+               CASE WHEN r.status = 'PAID' AND r.received_amount > 0
+                         AND r.received_amount = r.receivable_amount - r.adjusted_amount THEN
+                   (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(
+                       CASE WHEN a.allocated_amount = r.received_amount
+                                 AND a.allocated_amount &lt;= c.amount - c.unallocated_amount
+                            THEN c.bank_serial_no END) END
+                    FROM finance_receipt_allocation a FORCE INDEX (idx_finance_receipt_allocation_receivable_no)
+                    JOIN finance_receipt c ON c.receipt_no = a.receipt_no
+                    WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>)
+               END AS receipt_transaction_no,
                NULL AS last_payment_no, NULL AS invoice_no, NULL AS printed_no, NULL AS invoice_issued_at
         FROM finance_receivable r
     </sql>
@@ -90,7 +101,8 @@
     <select id="payables" resultType="com.rigour.mall.finance.api.ledger.LedgerBalance">
         SELECT p.id, p.payable_no AS account_no, NULL AS order_no, NULL AS club_code, p.supplier_code,
                p.purchase_receipt_no AS purchase_no, p.payable_amount AS amount, p.paid_amount, p.due_date,
-               p.status, p.version, t.paid_at AS confirmed_at, t.payment_no AS last_payment_no,
+               p.status, p.version, t.paid_at AS confirmed_at, NULL AS receipt_transaction_no,
+               t.payment_no AS last_payment_no,
                inv.invoice_no, v.printed_no, inv.issued_at AS invoice_issued_at
         FROM finance_supplier_payable p
         LEFT JOIN finance_supplier_invoice inv ON inv.id = (
@@ -110,6 +122,11 @@
         <if test="number != null">AND p.payable_no = #{number}</if>
         <if test="before != null">AND p.id &lt; #{before}</if>
         <if test="status != null">AND p.status = #{status}</if>
+        <if test="pendingInvoice != null">
+            AND <if test="pendingInvoice">NOT</if> EXISTS (
+                SELECT 1 FROM finance_supplier_invoice i WHERE <include refid="validSupplierInvoice"/>
+            )
+        </if>
         ORDER BY p.id DESC LIMIT #{limit} OFFSET #{offset}
         <if test="lock">FOR UPDATE OF p</if>
     </select>

@@ -26,7 +26,8 @@ interface LedgerMapper {
 
     List<LedgerBalance> payables(@Param("number") String number, @Param("before") Long before,
                                  @Param("limit") int limit, @Param("lock") boolean lock,
-                                 @Param("status") LedgerStatus status, @Param("offset") long offset);
+                                 @Param("status") LedgerStatus status, @Param("pendingInvoice") Boolean pendingInvoice,
+                                 @Param("offset") long offset);
 
     List<LedgerBalance> confirmedOrders(@Param("orderNos") List<String> orderNos);
 
