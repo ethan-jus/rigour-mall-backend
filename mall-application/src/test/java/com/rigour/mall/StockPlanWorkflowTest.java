@@ -6,6 +6,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -282,6 +283,7 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         admin.write("POST", path + "/deliveries", shipment(2, second.get("id").asString(), 7), 201);
         String number = pending.get("plan").get("planNo").asString();
         String filter = "?keyword=" + number + "&warehouseId=" + branch.get("id").asString();
+        String other = "?keyword=" + number + "&warehouseId=" + primary.get("id").asString();
         for (String endpoint : List.of("stock-plans", "arrivals")) {
             var row = admin.read(endpoint + filter).at("/items/0");
             assertThat(row.get("receivingWarehouseName").asString()).isEqualTo("导出分仓");
@@ -289,7 +291,12 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.get("productName").asString()).isEqualTo(second.get("productName").asString());
             assertThat(row.get("warehouseCount").asInt()).isEqualTo(2);
             assertThat(row.get("approvedQty").asInt()).isEqualTo(41);
-            assertThat(admin.read(endpoint + "/summary" + filter).get("approvedQty").asInt()).isEqualTo(41);
+            var summary = admin.read(endpoint + "/summary" + filter);
+            assertThat(summary.get("approvedQty").asInt()).isEqualTo(41);
+            assertThat(summary.get("awaitingCount").asInt()).isOne();
+            assertThat(admin.read(endpoint + "/summary" + other).get("awaitingCount").asInt()).isZero();
+            assertThat(admin.read(endpoint + other + "&pendingOnly=true").get("total").asInt()).isZero();
+            assertThat(admin.read(endpoint + other + "&shippedFrom=2026-12-10").get("total").asInt()).isZero();
             assertThat(excel(admin, endpoint + "/export" + filter)).contains("导出分仓").doesNotContain("导出主仓");
         }
         for (String endpoint : List.of("stock-plans/export", "arrivals/export")) {
@@ -497,6 +504,10 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         String warehouseId = target.get("id").asString();
         assertThat(sales.get("stock-plans?size=101").statusCode()).isEqualTo(400);
         assertThat(sales.get("stock-plans?page=0").statusCode()).isEqualTo(400);
+        assertThat(sales.get("stock-plans?source=other").statusCode()).isEqualTo(400);
+        assertThat(sales.get("stock-plans?shippedFrom=2026-12-12&shippedTo=2026-12-11").statusCode()).isEqualTo(400);
+        assertThat(sales.get("stock-plans/summary?inspectedFrom=2026-12-12&inspectedTo=2026-12-11")
+                .statusCode()).isEqualTo(400);
         sales.write("POST", "stock-plans", plan(warehouseId, box(Integer.MAX_VALUE)), 400);
         sales.write("POST", "stock-plans", plan(warehouseId, box(1.25)), 400);
         var invalidLine = new HashMap<>(box(1));
@@ -512,7 +523,10 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
                 "inputQty", 100, "expectedOn", "2027-03-17"));
         String path = create(sales, form);
         String arrival = path.replace("stock-plans", "arrivals");
+        String filter = "?applicant=split&warehouseId=" + warehouseId;
+        assertThat(sales.read("stock-plans" + filter + "&progress=WAITING").get("total").asInt()).isZero();
         admin.write("POST", path + "/reviews", decision(1, "APPROVED", ""), 201);
+        assertThat(sales.read("stock-plans" + filter + "&progress=WAITING").get("total").asInt()).isOne();
         String item = admin.read(path).get("items").get(0).get("id").asString();
         String send = path + "/deliveries";
         jdbc.update("UPDATE supply_warehouse SET status = 'DISABLED' WHERE id = ?", Long.valueOf(warehouseId));
@@ -540,6 +554,18 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(partial.get("qualifiedQty").asInt()).isEqualTo(55);
         assertThat(partial.get("pendingQty").asInt()).isEqualTo(40);
         assertThat(partial.get("remainingQty").asInt()).isEqualTo(5);
+        var day = Instant.parse(partial.get("inspectedAt").asString()).atZone(ZoneId.of("Asia/Shanghai"))
+                .toLocalDate();
+        String match = filter + "&source=MONTHLY&pendingOnly=true&remainingOnly=true"
+                + "&shippedFrom=2026-12-10&shippedTo=2026-12-10&inspectedFrom=" + day + "&inspectedTo=" + day;
+        for (String endpoint : List.of("stock-plans", "arrivals")) {
+            assertThat(admin.read(endpoint + match).get("total").asInt()).isOne();
+            assertThat(admin.read(endpoint + "/summary" + match).get("qualifiedQty").asInt()).isEqualTo(55);
+            assertThat(excel(admin, endpoint + "/export" + match)).contains(partial.get("planNo").asString());
+            assertThat(admin.read(endpoint + filter + "&source=URGENT").get("total").asInt()).isZero();
+            assertThat(admin.read(endpoint + filter + "&shippedFrom=2026-12-11").get("total").asInt()).isZero();
+            assertThat(admin.read(endpoint + filter + "&inspectedTo=" + day.minusDays(1)).get("total").asInt()).isZero();
+        }
         inventory(warehouseId, 55, 40);
         String warehouse = "supply/warehouses/" + warehouseId;
         String lot = admin.read(warehouse + "/inventory").at("/lots/0/id").asString();

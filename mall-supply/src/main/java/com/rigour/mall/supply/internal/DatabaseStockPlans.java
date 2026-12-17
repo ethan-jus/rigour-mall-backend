@@ -65,6 +65,11 @@ class DatabaseStockPlans implements StockPlans {
 
     private static void validate(Query query) {
         if (query.keyword() != null && query.keyword().length() > 128
+                || query.applicant() != null && query.applicant().length() > 128
+                || invalid(query.source(), Set.of("MONTHLY", "URGENT"))
+                || query.shippedFrom() != null && query.shippedTo() != null && query.shippedFrom().isAfter(query.shippedTo())
+                || query.inspectedFrom() != null && query.inspectedBefore() != null
+                    && !query.inspectedFrom().isBefore(query.inspectedBefore())
                 || query.warehouseId() != null && query.warehouseId() < 1
                 || invalid(query.status(), STATES) || invalid(query.progress(), PROGRESS)
                 || query.planMonth() != null && !query.planMonth().isEmpty()

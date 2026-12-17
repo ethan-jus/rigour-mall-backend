@@ -25,7 +25,9 @@ public interface StockPlans {
         }
     }
 
-    record Query(String keyword, String planMonth, Long warehouseId, String status, String progress) {}
+    record Query(String keyword, String planMonth, Long warehouseId, String status, String progress,
+                 String source, String applicant, Boolean pendingOnly, Boolean remainingOnly,
+                 LocalDate shippedFrom, LocalDate shippedTo, Instant inspectedFrom, Instant inspectedBefore) {}
 
     /** 每条结果均可打开详情。两种入口都可见时优先备货计划，否则只可查看到货。 */
     record UrgentPlanLink(String itemKind, long lineId, String planNo, String planId, boolean stockPlan) {}

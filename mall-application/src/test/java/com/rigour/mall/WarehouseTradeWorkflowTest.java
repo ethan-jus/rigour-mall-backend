@@ -95,6 +95,9 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
         assertThat(missing.get("reservedQty").asInt()).isOne();
         assertThat(missing.get("shortageQty").asInt()).isOne();
         assertThat(missing.get("urgentPlanNo").asString()).isNotBlank();
+        assertThat(admin.read("stock-plans?source=URGENT&keyword=" + ORDER).at("/items/0/planNo").asString())
+                .isEqualTo(missing.get("urgentPlanNo").asString());
+        assertThat(admin.read("stock-plans?source=MONTHLY&keyword=" + ORDER).get("total").asInt()).isZero();
 
         String saleTasks = path(sale) + "/fulfillment-tasks?";
         String giftTasks = path(gift) + "/fulfillment-tasks?";

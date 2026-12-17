@@ -19,6 +19,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpStatus;
@@ -60,9 +61,19 @@ class StockPlanController {
                   @Schema(description = "定位实际收货仓的首条可见行，计划汇总仍计全部授权行") Long warehouseId,
                   @Schema(allowableValues = {"DRAFT", "PENDING_REVIEW", "REJECTED", "APPROVED", "CLOSED"}) String status,
                   @Schema(allowableValues = {"WAITING", "SHIPPED", "PARTIAL", "COMPLETED"}) String progress,
+                  @Schema(allowableValues = {"MONTHLY", "URGENT"}) String source, String applicant,
+                  @Schema(description = "仅查询含待验件数的计划") Boolean pendingOnly,
+                  @Schema(description = "仅查询还有可发件数的计划，含首次发货及补发") Boolean remainingOnly,
+                  LocalDate shippedFrom, LocalDate shippedTo,
+                  @Schema(description = "验收起始日，含北京时间当日") LocalDate inspectedFrom,
+                  @Schema(description = "验收截止日，含北京时间当日") LocalDate inspectedTo,
                   Integer page, Integer size) {
         StockPlans.Query filter() {
-            return new StockPlans.Query(keyword, planMonth, warehouseId, status, progress);
+            var zone = ZoneId.of("Asia/Shanghai");
+            return new StockPlans.Query(keyword, planMonth, warehouseId, status, progress, source,
+                    applicant == null ? null : applicant.strip(), pendingOnly, remainingOnly, shippedFrom, shippedTo,
+                    inspectedFrom == null ? null : inspectedFrom.atStartOfDay(zone).toInstant(),
+                    inspectedTo == null ? null : inspectedTo.plusDays(1).atStartOfDay(zone).toInstant());
         }
     }
 
