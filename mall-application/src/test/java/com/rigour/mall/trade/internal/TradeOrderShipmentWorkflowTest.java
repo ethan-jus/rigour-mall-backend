@@ -94,6 +94,14 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
         reject(new Shipment(order, batch, AT, ACTOR, List.of(new ShippedLine("SALE", 79200, 4))), ErrorCode.STATE_CONFLICT);
         reject(new Shipment(order, batch, AT, ACTOR, List.of(sale, new ShippedLine("GIFT", 79200, 3))), ErrorCode.STATE_CONFLICT);
         reject(new Shipment(order, batch, AT, ACTOR, List.of(sale, sale)), ErrorCode.INVALID_PARAMETER);
+        // 仓配和回传即使一致，赠品也必须属于本单。实购行先写入的数量须一同回滚。
+        var foreignGift = new Shipment(order, "SHIP-OTHER-GIFT", AT, ACTOR,
+                List.of(sale, new ShippedLine("GIFT", 79201, 1)));
+        OrderShipmentFixture.save(jdbc, foreignGift, "QA-CITY");
+        reject(foreignGift, ErrorCode.STATE_CONFLICT);
+        assertThat(mapper.reservation(foreignGift.shipmentNo())).isNull();
+        check(order, "TO_SHIP", 0, 0, 0);
+        check(waiting, "PENDING_PAY", 0, 0, 0);
         assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
             shipments.recordShipment(valid);
             check(order, "PARTIAL_SHIPPED", 1, 0, 1);
@@ -250,19 +258,19 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
-    void matchesBatchTimeSaleQuantitiesAndGiftTotalWithoutGuessingGiftSource() {
+    void matchesBatchTimeAndAggregatesDeliveryRowsOnlyWithinEachSource() {
         String order = seed(79800, "TO_SHIP");
         var sale = new ShippedLine("SALE", 79800, 2);
         var gift = new ShippedLine("GIFT", 79800, 1);
         var batch = new Shipment(order, "SHIP-DETAIL", AT, ACTOR, List.of(sale, gift));
         long id = OrderShipmentFixture.save(jdbc, batch, "QA-CITY");
         var next = new Shipment(order, "SHIP-DETAIL-NEXT", AT.plusSeconds(60), ACTOR, List.of(gift));
-        long nextId = OrderShipmentFixture.save(jdbc, next, "QA-HQ");
+        OrderShipmentFixture.save(jdbc, next, "QA-HQ");
+        jdbc.update("UPDATE supply_shipment_item SET shipped_qty=1 WHERE shipment_id=? AND is_gift=0", id);
         jdbc.update("""
                 INSERT INTO supply_shipment_item (id,shipment_id,order_item_id,sku_id,is_gift,shipped_qty,deleted)
-                VALUES (79801,?,79800,1,0,1,0),(79802,?,79800,1,0,1,0),(79803,?,NULL,2,1,1,0),
-                       (79804,?,79800,1,0,1,1),(79805,?,NULL,2,1,1,0)
-                """, id, id, id, id, nextId);
+                VALUES (79801,?,79800,1,0,1,0),(79804,?,79800,1,0,1,1)
+                """, id, id);
         var conflict = ErrorCode.STATE_CONFLICT;
         reject(new Shipment(order, batch.shipmentNo(), AT.plusNanos(1000), ACTOR, batch.lines()), conflict);
         reject(new Shipment(order, batch.shipmentNo(), AT, ACTOR,
@@ -283,6 +291,87 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
         check(order, "PARTIAL_SHIPPED", 2, 1, 1);
         write(next);
         check(order, "PARTIAL_SHIPPED", 2, 2, 2);
+    }
+
+    @Test
+    void equalGiftTotalsCannotHideSwappedMissingOrExtraSources() {
+        String order = seed(79900, "TO_SHIP");
+        // 同 SKU、不同赠品行，实购与第一条赠品还共用数字 ID。错行数量均在各行上限内。
+        jdbc.update("UPDATE trade_order_gift SET planned_qty=4 WHERE order_no=?", order);
+        jdbc.update("""
+                INSERT INTO trade_order_gift (id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty,delivered_qty)
+                VALUES (79901,?,'QA-GIFT-2','QA-GIFT-SKU','测试赠品',4,0),
+                       (79902,?,'QA-GIFT-3','QA-GIFT-SKU','测试赠品',1,0)
+                """, order, order);
+        var sale = new ShippedLine("SALE", 79900, 3);
+        var one = new ShippedLine("GIFT", 79900, 1);
+        var three = new ShippedLine("GIFT", 79901, 3);
+        var first = new Shipment(order, "SHIP-GIFT-ROWS", AT, ACTOR, List.of(sale, one, three));
+        long id = OrderShipmentFixture.save(jdbc, first, "QA-CITY");
+        // 第二条赠品拆成两条有效配送明细，已删除行不能参与汇总。
+        jdbc.update("UPDATE supply_shipment_item SET shipped_qty=2 WHERE shipment_id=? AND order_gift_id=79901", id);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id,shipment_id,order_gift_id,sku_id,is_gift,shipped_qty,deleted)
+                VALUES (79901,?,79901,2,1,1,0),(79902,?,79902,2,1,1,1)
+                """, id, id);
+        var swapped = new Shipment(order, first.shipmentNo(), AT, ACTOR,
+                List.of(sale, new ShippedLine("GIFT", 79900, 3), new ShippedLine("GIFT", 79901, 1)));
+        reject(swapped, ErrorCode.STATE_CONFLICT);
+        reject(new Shipment(order, first.shipmentNo(), AT, ACTOR,
+                List.of(sale, new ShippedLine("GIFT", 79900, 4))), ErrorCode.STATE_CONFLICT);
+        reject(new Shipment(order, first.shipmentNo(), AT, ACTOR,
+                List.of(sale, one, new ShippedLine("GIFT", 79901, 2), new ShippedLine("GIFT", 79902, 1))),
+                ErrorCode.STATE_CONFLICT);
+        check(order, "TO_SHIP", 0, 0, 0);
+        assertThat(mapper.reservation(first.shipmentNo())).isNull();
+        assertThat(mapper.recordedLines(order, first.shipmentNo())).isEmpty();
+
+        write(first);
+        write(new Shipment(order, first.shipmentNo(), AT, ACTOR, List.of(three, sale, one)));
+        reject(swapped, ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        check(order, "PARTIAL_SHIPPED", 3, 4, 1);
+        assertThat(jdbc.queryForList("SELECT delivered_qty FROM trade_order_gift WHERE order_no=? ORDER BY id",
+                Integer.class, order)).containsExactly(1, 3, 0);
+        assertThat(mapper.recordedLines(order, first.shipmentNo())).containsExactly(one, three, sale);
+        var rest = new Shipment(order, "SHIP-GIFT-REST", AT.plusSeconds(60), ACTOR,
+                List.of(new ShippedLine("GIFT", 79900, 3), new ShippedLine("GIFT", 79901, 1),
+                        new ShippedLine("GIFT", 79902, 1)));
+        OrderShipmentFixture.save(jdbc, rest, "QA-HQ");
+        write(rest);
+        write(first);
+        check(order, "SHIPPED", 3, 9, 2);
+        assertThat(jdbc.queryForList("SELECT delivered_qty FROM trade_order_gift WHERE order_no=? ORDER BY id",
+                Integer.class, order)).containsExactly(4, 4, 1);
+    }
+
+    @Test
+    void newGiftBatchRequiresActiveDeliveryRowsAndUnambiguousGiftSource() {
+        String order = seed(79950, "TO_SHIP");
+        var batch = new Shipment(order, "SHIP-GIFT-SOURCE", AT, ACTOR, List.of(new ShippedLine("GIFT", 79950, 1)));
+        long id = OrderShipmentFixture.save(jdbc, batch, "QA-CITY");
+        jdbc.update("UPDATE supply_shipment_item SET deleted=1 WHERE shipment_id=?", id);
+        reject(batch, ErrorCode.STATE_CONFLICT);
+        jdbc.update("UPDATE supply_shipment_item SET deleted=0,order_gift_id=NULL WHERE shipment_id=?", id);
+        reject(batch, ErrorCode.STATE_CONFLICT);
+        jdbc.update("UPDATE supply_shipment_item SET order_item_id=79950 WHERE shipment_id=?", id);
+        reject(batch, ErrorCode.STATE_CONFLICT);
+        jdbc.update("UPDATE supply_shipment_item SET order_gift_id=79950 WHERE shipment_id=?", id);
+        reject(batch, ErrorCode.STATE_CONFLICT);
+        jdbc.update("UPDATE supply_shipment_item SET order_item_id=NULL,is_gift=0 WHERE shipment_id=?", id);
+        reject(batch, ErrorCode.STATE_CONFLICT);
+        jdbc.update("UPDATE supply_shipment_item SET is_gift=2 WHERE shipment_id=?", id);
+        reject(batch, ErrorCode.STATE_CONFLICT);
+        jdbc.update("UPDATE supply_shipment_item SET is_gift=1,order_gift_id=79951 WHERE shipment_id=?", id);
+        reject(batch, ErrorCode.STATE_CONFLICT);
+        check(order, "TO_SHIP", 0, 0, 0);
+        assertThat(mapper.reservation(batch.shipmentNo())).isNull();
+
+        jdbc.update("UPDATE supply_shipment_item SET order_gift_id=79950 WHERE shipment_id=?", id);
+        write(batch);
+        // 历史回执按首次快照重放，不能因旧配送明细缺来源重复累计。
+        jdbc.update("UPDATE supply_shipment_item SET order_gift_id=NULL WHERE shipment_id=?", id);
+        write(batch);
+        check(order, "PARTIAL_SHIPPED", 0, 1, 1);
     }
 
     @Test
@@ -337,7 +426,7 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForObject("SELECT status FROM trade_order WHERE order_no=?", String.class, order)).isEqualTo(status);
         assertThat(jdbc.queryForObject("SELECT version FROM trade_order WHERE order_no=?", Integer.class, order)).isEqualTo(1 + logs);
         assertThat(jdbc.queryForObject("SELECT SUM(shipped_qty) FROM trade_order_item WHERE order_no=?", Integer.class, order)).isEqualTo(sold);
-        assertThat(jdbc.queryForObject("SELECT delivered_qty FROM trade_order_gift WHERE order_no=?", Integer.class, order)).isEqualTo(gifts);
+        assertThat(jdbc.queryForObject("SELECT SUM(delivered_qty) FROM trade_order_gift WHERE order_no=?", Integer.class, order)).isEqualTo(gifts);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=?", Integer.class, order)).isEqualTo(logs);
     }
 }

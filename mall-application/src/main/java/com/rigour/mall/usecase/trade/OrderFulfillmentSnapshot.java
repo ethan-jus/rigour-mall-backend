@@ -19,8 +19,6 @@ import java.util.stream.Stream;
 
 /** 单次后台详情请求内，将仓库进度与已授权订单的成交行核对，校验通过后才能对外展示。 */
 final class OrderFulfillmentSnapshot {
-    /** 实购和赠品的主键来自不同表，不能仅按行号或 SKU 合并。 */
-    private record LineKey(String itemKind, long lineId) {}
     private record Row(OrderReadLine source, LineProgress progress) {}
 
     private static final int LOG_LIMIT = 8;
@@ -53,7 +51,7 @@ final class OrderFulfillmentSnapshot {
         if (lines.isEmpty() || result.lines().size() != lines.size()) {
             return null;
         }
-        var byLine = new HashMap<LineKey, LineProgress>();
+        var byLine = new HashMap<OrderLineKey, LineProgress>();
         var taskWarehouses = new HashMap<String, String>();
         for (var detail : result.lines()) {
             if (detail == null || (!"SALE".equals(detail.itemKind()) && !"GIFT".equals(detail.itemKind()))
@@ -61,7 +59,7 @@ final class OrderFulfillmentSnapshot {
                     || detail.warehouseCode() == null || detail.warehouseCode().isBlank()
                     || detail.quantity() <= 0 || detail.reservedQty() < 0 || detail.shortageQty() < 0 || detail.shippedQty() < 0
                     || (long) detail.reservedQty() + detail.shortageQty() + detail.shippedQty() != detail.quantity()
-                    || byLine.put(new LineKey(detail.itemKind(), detail.lineId()), detail) != null) {
+                    || byLine.put(new OrderLineKey(detail.itemKind(), detail.lineId()), detail) != null) {
                 return null;
             }
             // 任务号在仓储侧唯一。同仓可有多行，同一任务不能指向两个发货仓。
@@ -74,7 +72,7 @@ final class OrderFulfillmentSnapshot {
         boolean shortage = false;
         var rows = new ArrayList<Row>(lines.size());
         for (var source : lines) {
-            var detail = byLine.remove(new LineKey(source.itemKind(), source.id()));
+            var detail = byLine.remove(new OrderLineKey(source.itemKind(), source.id()));
             if (source.orderId() != orderId || detail == null || source.quantity() != detail.quantity()
                     || source.shippedQty() != detail.shippedQty()) {
                 return null;
@@ -125,14 +123,14 @@ final class OrderFulfillmentSnapshot {
 
     OrderFulfillmentView view(Map<String, String> warehouses, OrderDetailLabels display,
                               boolean canViewPlans, List<UrgentPlanLink> links) {
-        var byLine = new HashMap<LineKey, UrgentPlanLink>();
+        var byLine = new HashMap<OrderLineKey, UrgentPlanLink>();
         for (var link : links) {
-            byLine.put(new LineKey(link.itemKind(), link.lineId()), link);
+            byLine.put(new OrderLineKey(link.itemKind(), link.lineId()), link);
         }
         var details = rows.stream().map(row -> {
             var line = row.progress();
             String planNo = canViewPlans ? line.urgentPlanNo() : null;
-            var link = byLine.get(new LineKey(line.itemKind(), line.lineId()));
+            var link = byLine.get(new OrderLineKey(line.itemKind(), line.lineId()));
             if (link != null && (planNo == null || !planNo.equals(link.planNo()))) {
                 link = null;
             }

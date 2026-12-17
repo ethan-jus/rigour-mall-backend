@@ -148,6 +148,29 @@ class AdminOrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         assertThat(delivered.at("/logistics/warehouseNames")).isEqualTo(changed.at("/items/0/warehouseNames"));
         assertThat(delivered.get("items").valueStream().map(item -> item.get("itemKind").asString() + ":"
                 + item.at("/warehouseNames/0").asString()).toList()).containsExactlyInAnyOrder("SALE:联调发货仓", "GIFT:洛阳配送中心");
+
+        // 赠品改由总部实发。同号实购行仍显示自己的实际仓，旧配送明细缺少来源时不能猜仓。
+        jdbc.update("UPDATE trade_order_gift SET delivered_qty=planned_qty WHERE order_no=?", ORDER);
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_task (id,task_no,order_no,warehouse_id,status)
+                VALUES (36318,'TASK-GIFT',?,36312,'SHIPPED')
+                """, ORDER);
+        jdbc.update("""
+                INSERT INTO supply_shipment (id,shipment_no,task_id,order_no,warehouse_id,delivery_mode,status,shipped_at)
+                VALUES (36319,'QA-SHIP-GIFT',36318,?,36312,'EXPRESS','SHIPPED','2026-12-16 03:00:00')
+                """, ORDER);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id,shipment_id,order_gift_id,sku_id,is_gift,shipped_qty)
+                VALUES (36320,36319,36301,36002,1,1)
+                """);
+        var actual = admin.read(DETAIL);
+        assertThat(actual.get("items").valueStream().map(item -> {
+            assertThat(item.get("warehouseNames").size()).isOne();
+            return item.get("itemKind").asString() + ":" + item.at("/warehouseNames/0").asString();
+        }).toList()).containsExactlyInAnyOrder("SALE:联调发货仓", "GIFT:测试总部仓");
+        jdbc.update("UPDATE supply_shipment_item SET order_gift_id=NULL WHERE id=36320");
+        assertThat(admin.read(DETAIL).get("items").valueStream().map(item -> item.get("itemKind").asString() + ":"
+                + item.at("/warehouseNames/0").asString()).toList()).containsExactlyInAnyOrder("SALE:联调发货仓", "GIFT:洛阳配送中心");
     }
 
     private void seed() {

@@ -7,7 +7,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** 测试仓储实际配送凭据。每批写真实任务与配送单，不替代订单侧校验和数量更新。 */
+/** 测试仓储实际配送凭据。每批写任务、配送单和来源行，不替代订单侧校验和数量更新。 */
 public final class OrderShipmentFixture {
     private static final AtomicLong IDS = new AtomicLong(850000);
 
@@ -31,6 +31,14 @@ public final class OrderShipmentFixture {
                 VALUES (?,?,?,?,?,?)
                 """, id, shipment.shipmentNo(), id, shipment.orderNo(), warehouse,
                 LocalDateTime.ofInstant(shipment.shippedAt().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC));
+        for (var line : shipment.lines()) {
+            boolean gift = "GIFT".equals(line.itemKind());
+            jdbc.update("""
+                    INSERT INTO supply_shipment_item(id,shipment_id,order_item_id,order_gift_id,sku_id,is_gift,shipped_qty)
+                    VALUES (?,?,?,?,?,?,?)
+                    """, IDS.incrementAndGet(), id, gift ? null : line.lineId(), gift ? line.lineId() : null,
+                    gift ? 2 : 1, gift, line.shippedQty());
+        }
         return id;
     }
 }
