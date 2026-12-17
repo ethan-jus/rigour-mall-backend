@@ -45,17 +45,16 @@ import org.springframework.web.bind.annotation.RestController;
 @PreAuthorize("hasAuthority('categories')")
 public class AdminCategoryController {
     public record CreateCategoryRequest(
-            @Size(max = 64) String code,
             @NotBlank(message = "品类名称不能为空") @Size(max = 80) String name,
-            @Size(max = 40) String shortName,
-            @Size(max = 120) String alias,
-            @Size(max = 512) String iconKey,
-            @Size(max = 500) String description,
+            @NotBlank(message = "品类简称不能为空") @Size(max = 40) String shortName,
+            @NotBlank(message = "品类别名不能为空") @Size(max = 120) String alias,
+            @NotBlank(message = "请上传品类图") @Size(max = 512) String iconKey,
+            @NotBlank(message = "品类描述不能为空") @Size(max = 500) String description,
             Long parentId,
-            @Min(0) @jakarta.validation.constraints.Max(9999) Integer sortOrder,
+            @NotNull(message = "请填写排序号") @Min(0) @jakarta.validation.constraints.Max(9999) Integer sortOrder,
             @Size(max = 32) String defaultCreditTermCode,
-            Long defaultSupplierId,
-            CategoryStatus status,
+            @NotNull(message = "请选择默认供应商") Long defaultSupplierId,
+            @NotNull(message = "请选择品类状态") CategoryStatus status,
             Boolean published) {}
 
     public record UpdateCategoryRequest(
@@ -120,7 +119,7 @@ public class AdminCategoryController {
         return categories.get(id);
     }
 
-    @Operation(summary = "新增品类")
+    @Operation(summary = "新增品类", description = "品类 ID 和品类编码由系统在保存时生成，默认待发布。")
     @PostMapping
     @PreAuthorize("hasAuthority('categories.create')")
     @Transactional
@@ -132,19 +131,17 @@ public class AdminCategoryController {
             throw BizException.forbidden("没有发布品类权限");
         }
         checkSupplier(req.defaultSupplierId());
-        if (req.iconKey() != null && !req.iconKey().isBlank()) {
-            images.requirePublicImageReference(req.iconKey());
-        }
+        images.requirePublicImageReference(req.iconKey());
         var saved = categories.create(
                 new CategorySaveCommand(
-                        req.code(),
+                        null,
                         req.name(),
                         req.shortName(),
                         req.alias(),
                         req.iconKey(),
                         req.description(),
                         req.parentId(),
-                        req.sortOrder() == null ? 0 : req.sortOrder(),
+                        req.sortOrder(),
                         req.defaultCreditTermCode(),
                         req.defaultSupplierId(),
                         req.status(),

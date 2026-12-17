@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -23,6 +24,30 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
     @BeforeEach
     void login() throws Exception {
         admin.login("developer", BOOTSTRAP, 200);
+        jdbc.update("INSERT IGNORE INTO supply_supplier (id, supplier_code, name, enabled, cooperation_status) "
+                + "VALUES (8120, 'CHECK-SUPPLIER', '品类测试供应商', 1, 'COOPERATING')");
+    }
+
+    private Map<String, Object> category(String name) {
+        return new HashMap<>(Map.of("name", name, "shortName", name, "alias", "别名", "iconKey", "images/cloth.jpg",
+                "description", "品类说明", "sortOrder", 0, "defaultSupplierId", "8120", "status", "DRAFT"));
+    }
+
+    @Test
+    void categoryRequiresEightFieldsAndGeneratesIdentifiers() throws Exception {
+        var data = category("赛事台呢");
+        for (var key : data.keySet()) {
+            var incomplete = new HashMap<>(data);
+            incomplete.remove(key);
+            admin.write("POST", CATEGORY, incomplete, 400);
+        }
+        var created = admin.write("POST", CATEGORY, data, 201);
+        String id = created.get("id").asString();
+        assertThat(created.get("code").asString()).isEqualTo("CAT" + id);
+        var saved = admin.read(CATEGORY + "/" + id);
+        assertThat(saved.get("code").asString()).isEqualTo(created.get("code").asString());
+        assertThat(saved.get("published").asBoolean()).isFalse();
+        assertThat(saved.get("defaultSupplierId").asString()).isEqualTo("8120");
     }
 
     @Test
@@ -56,18 +81,22 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
 
     @Test
     void renamePreservesHiddenFieldsAndRejectsCycles() throws Exception {
-        var top = admin.write("POST", CATEGORY, Map.of("name", "一级"), 201).get("id").asString();
-        var child = admin.write("POST", CATEGORY, Map.of("name", "子类", "parentId", top,
-                "defaultCreditTermCode", "NET30"), 201).get("id").asString();
+        var top = admin.write("POST", CATEGORY, category("一级"), 201).get("id").asString();
+        var childData = category("子类");
+        childData.put("parentId", top);
+        childData.put("defaultCreditTermCode", "NET30");
+        var child = admin.write("POST", CATEGORY, childData, 201).get("id").asString();
         var updated = admin.write("PUT", CATEGORY + "/" + child, Map.of("version", 1, "name", "改名"), 200);
         assertThat(updated.get("parentId").asString()).isEqualTo(top);
         assertThat(updated.get("level").asInt()).isEqualTo(2);
         assertThat(updated.get("defaultCreditTermCode").asString()).isEqualTo("NET30");
-        String root = admin.write("POST", CATEGORY, Map.of("name", "新上级"), 201).get("id").asString();
+        String root = admin.write("POST", CATEGORY, category("新上级"), 201).get("id").asString();
         admin.write("PUT", CATEGORY + "/" + top, Map.of("version", 1, "name", "一级", "parentId", root), 200);
         assertThat(admin.read(CATEGORY + "/" + child).get("level").asInt()).isEqualTo(3);
         admin.write("PUT", CATEGORY + "/" + top, Map.of("version", 2, "name", "一级", "parentId", child), 400);
-        admin.write("POST", CATEGORY, Map.of("name", "冲突", "status", "DRAFT", "published", true), 400);
+        var conflict = category("冲突");
+        conflict.put("published", true);
+        admin.write("POST", CATEGORY, conflict, 400);
         var supplier = admin.write("POST", SUPPLIER, Map.of("name", "测试", "shortName", "测试",
                 "provinceCode", "110000", "cityCode", "110100"), 201).get("supplier");
         var saved = admin.write("PUT", SUPPLIER + "/" + supplier.get("id").asString(),
@@ -85,8 +114,9 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
         admin.write("POST", "system/accounts", account("master-editor", 1L, "MASTER_EDITOR"), 201);
         var editor = new Browser();
         editor.login("master-editor", EMPLOYEE_PASSWORD, 200);
-        String category = CATEGORY + "/" + admin.write("POST", CATEGORY, Map.of("name","权限测试",
-                "status","ENABLED"), 201).get("id").asString();
+        var data = category("权限测试");
+        data.put("status", "ENABLED");
+        String category = CATEGORY + "/" + admin.write("POST", CATEGORY, data, 201).get("id").asString();
         editor.write("PUT", category, Map.of("version",1,"name","权限测试","published",true), 403);
         editor.write("PUT", category, Map.of("version",1,"name","允许改名"), 200);
         String supplier = SUPPLIER + "/" + admin.write("POST", SUPPLIER, Map.of("name","权限测试",
@@ -104,7 +134,9 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
 
     @Test
     void invalidSelectionCannotReplaceSkuOrEnterListing() throws Exception {
-        var category = admin.write("POST", CATEGORY, Map.of("name","未发布","status","ENABLED"), 201);
+        var data = category("未发布");
+        data.put("status", "ENABLED");
+        var category = admin.write("POST", CATEGORY, data, 201);
         var sku = Map.of("specSummary","规格","basePrice",10,"piecesPerBox",1,"saleUom","PIECE","minSaleQty",1);
         admin.write("POST", PRODUCT, Map.of("unitName","件","name","不应新增","categoryId",category.get("id").asString(),
                 "skus",List.of(sku)), 400);
@@ -150,16 +182,19 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
         admin.write("PUT", url, command, 400);
         assertThat(admin.read(url).get("offers")).isEqualTo(offers);
         assertThat(admin.read(PRODUCT + "/supplier-matches?productId=8110").toString()).contains(id);
-        admin.write("POST", CATEGORY, Map.of("name", "绑定测试", "defaultSupplierId", id), 201);
+        var binding = category("绑定测试");
+        binding.put("defaultSupplierId", id);
+        admin.write("POST", CATEGORY, binding, 201);
         admin.write("DELETE", url + "?version=2", null, 409);
         admin.write("PUT", url + "/status", Map.of("version", 2, "enabled", false, "cooperationStatus", "PAUSED"), 200);
-        admin.write("POST", CATEGORY, Map.of("name", "停用后不可绑定", "defaultSupplierId", id), 400);
+        binding.put("name", "停用后不可绑定");
+        admin.write("POST", CATEGORY, binding, 400);
         assertThat(admin.read(PRODUCT + "/supplier-matches?productId=8110").toString()).doesNotContain(id);
     }
 
     @Test
     void mainCategoryTracksRenameAndCannotBeDeleted() throws Exception {
-        var category = admin.write("POST", CATEGORY, Map.of("name", "球杆"), 201);
+        var category = admin.write("POST", CATEGORY, category("球杆"), 201);
         String path = CATEGORY + "/" + category.get("id").asString();
         var supplier = admin.write("POST", SUPPLIER, Map.of("name", "主品类测试",
                 "mainCategoryCode", category.get("code").asString()), 201).get("supplier");
