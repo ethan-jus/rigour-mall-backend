@@ -67,16 +67,9 @@ AI 编程效率高，但极易产生“顺手改规范、越界改别人代码�
   - `refactor/<domain>-<topic>`：不改变外部行为的专项重构
 - 多人或同一人并行处理两个独立任务时，使用不同分支或 `git worktree`，**严禁在一个脏工作区里混写或混提交两个任务**。
 
-### 4.2 Commit 提交规范（Conventional Commits）
+### 4.2 中文提交与评审规范
 
-格式：`<type>(<scope>): <简明中文说明>`
-
-- `type`：`feat`、`fix`、`docs`、`refactor`、`test`、`chore`、`perf`
-- `scope`：模块或子系统名（如 `identity`、`catalog`、`supply`、`support`、`operations`、`foundation`、`ci`）
-- 示例：
-  - `feat(support): 新增客服工单创建与分配接口`
-  - `fix(identity): 修复账号停用后 Redis Token 未即时失效的问题`
-  - `docs(development): 补充多人与 AI 协同开发及发版规范`
+提交说明、合并申请、评审批注、回复和检查结论使用简体中文。标题直接说明动作和影响范围，省略英文前缀。例如“修复账号停用后访问令牌未及时失效的问题”。文件、命令、分支和代码标识保留原文，报错信息配中文解释。
 
 ### 4.3 PR 评审与合并规则
 
