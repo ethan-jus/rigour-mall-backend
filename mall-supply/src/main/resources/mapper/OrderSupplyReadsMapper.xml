@@ -70,7 +70,8 @@
         ORDER BY s.shipped_at, s.id
     </select>
     <sql id="deliveryLines">
-        SELECT i.shipment_id, i.order_item_id, i.is_gift AS gift, i.shipped_qty
+        SELECT i.shipment_id, i.order_item_id, i.order_gift_id,
+               CAST(i.is_gift AS SIGNED) AS gift_flag, i.shipped_qty
         FROM supply_shipment s JOIN supply_shipment_item i ON i.shipment_id = s.id
         WHERE <include refid="shipmentOrder"/> AND i.deleted = 0
     </sql>
