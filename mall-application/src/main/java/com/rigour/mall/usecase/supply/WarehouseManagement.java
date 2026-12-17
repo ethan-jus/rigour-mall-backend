@@ -64,6 +64,6 @@ public class WarehouseManagement {
     public Map<Long, String> categories(List<Profile> rows) {
         var ids = rows.stream().flatMap(p -> p.stockedSkus().stream()).distinct().toList();
         return catalog.inventory(ids).stream()
-                .collect(Collectors.toMap(SkuDirectory.Sku::id, SkuDirectory.Sku::categoryName));
+                .collect(Collectors.toMap(SkuDirectory.Sku::id, SkuDirectory.Sku::categoryCode));
     }
 }

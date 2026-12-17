@@ -42,6 +42,19 @@ class StockPlanExportControllerTest {
     }
 
     @Test
+    void stoppedPlanUsesTheSameStatusAsTheList() throws IOException {
+        var search = new Search(null, null, null, null, null, null, null);
+        var response = new MockHttpServletResponse();
+        when(plan.id()).thenReturn("31");
+        when(plan.status()).thenReturn("CLOSED");
+        when(workflow.exportBatch(null, false, search.filter(), null)).thenReturn(List.of(plan));
+        controller.plans(null, search, response);
+        try (var book = WorkbookFactory.create(new ByteArrayInputStream(response.getContentAsByteArray()))) {
+            assertThat(book.getSheetAt(0).getRow(1).getCell(4).getStringCellValue()).isEqualTo("已停止");
+        }
+    }
+
+    @Test
     void missingHistoricalDateLeavesAnEmptyColumnInBothFormats() throws IOException {
         var item = mock(Item.class);
         when(item.exportable()).thenReturn(true);

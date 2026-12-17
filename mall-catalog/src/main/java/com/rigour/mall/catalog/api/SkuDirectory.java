@@ -19,10 +19,14 @@ public interface SkuDirectory {
      * @param imageKey 货架封面对象键，无有效图片时为空。
      * @param unitName 商品基础单位名称。
      * @param supplierCode 默认供应商业务编号，未配置时为空。
+     * @param categoryCode 品类编码，同名品类独立统计。
+     * @param saleUnitMode 当前标价的售卖单位 SINGLE 或 CASE，无在售记录时为空。
+     * @param boxQty 当前售卖单位所含件数，与入库批次的历史箱规分开。
      */
     record Sku(long id, String skuCode, String productCode, String productName,
                String categoryName, String specSummary, int packQty, BigDecimal salePrice,
-               String imageKey, String unitName, String supplierCode) {}
+               String imageKey, String unitName, String supplierCode, String categoryCode,
+               String saleUnitMode, Integer boxQty) {}
 
     /** 搜索当前可用于入库与提报的有效规格。分页越界时拒绝。 */
     PageResponse<Sku> search(String keyword, int page, int size);

@@ -98,6 +98,109 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void stockedCategoriesUseCodesAndHistoricalProductUnitsUseLabels() throws Exception {
+        var admin = admin();
+        var local = warehouse(admin, "同名品类仓");
+        jdbc.update("""
+                INSERT INTO sys_dict_item (id, dict_type_id, dict_code, item_code, item_label, sort_order, enabled)
+                VALUES (94300, 20, 'product_unit', 'UNIT_HIST', '支', 100, 0)
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_category (id, code, name, status, published)
+                VALUES (94301, 'CHECK-OTHER', '验证品类', 'ENABLED', 1)
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_spu (id, code, name, category_code, master_status, unit_name)
+                VALUES (94302, 'HIST-GOODS', '历史商品', 'CHECK-OTHER', 'ACTIVE', 'UNIT_HIST')
+                """);
+        jdbc.update("""
+                INSERT INTO catalog_sku (id, product_code, sku_code, spec_summary, base_price, pieces_per_box)
+                VALUES (94303, 'HIST-GOODS', 'HIST-SKU', '旧款', 10, 8)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_warehouse_inventory (id, warehouse_id, sku_id, available_qty)
+                VALUES (94304, ?, 8101, 1), (94305, ?, 94303, 2)
+                """, local.get("id").asLong(), local.get("id").asLong());
+        var detail = admin.read(ROOT + "/by-unit/" + unit(local));
+        assertThat(detail.get("categoryCount").asInt()).isEqualTo(2);
+        var skus = stock(admin, local).get("skus");
+        var labels = new HashMap<String, String>();
+        for (var sku : skus) {
+            labels.put(sku.get("skuCode").asString(), sku.path("unitLabel").asString());
+        }
+        assertThat(labels).containsEntry("HIST-SKU", "支");
+    }
+
+    @Test
+    void pendingActivitiesUseWarehouseLinesEvenWithoutStockAndKeepGiftsSeparate() throws Exception {
+        var admin = admin();
+        var local = warehouse(admin, "出库明细仓");
+        var other = warehouse(admin, "异地发货仓");
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_task (id, task_no, order_no, warehouse_id, status)
+                VALUES (94201, 'LINE-LOCAL', 'DD253650447837593011', ?, 'PENDING'),
+                       (94202, 'LINE-OTHER', 'DD253650447837593011', ?, 'PENDING'),
+                       (94203, 'LINE-PART', 'DD253650447837593012', ?, 'PARTIAL_SHIPPED')
+                """, local.get("id").asLong(), other.get("id").asLong(), local.get("id").asLong());
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_line
+                    (id, task_id, item_kind, source_line_id, sku_id, sku_code, product_name,
+                     quantity, reserved_qty, shipped_qty, deleted)
+                VALUES (94211, 94201, 'SALE', 11, 8101, 'CHECK-A', '接单品名', 6, 0, 0, 0),
+                       (94212, 94201, 'GIFT', 11, 8101, 'CHECK-A', '同规格赠品', 1, 1, 0, 0),
+                       (94213, 94202, 'SALE', 12, 8102, 'CHECK-B', '异仓品名', 9, 0, 0, 0),
+                       (94214, 94201, 'SALE', 13, 8102, 'CHECK-B', '已删品名', 9, 0, 0, 1),
+                       (94215, 94203, 'SALE', 14, 8101, 'CHECK-A', '部分发货', 7, 2, 3, 0)
+                """);
+        var data = stock(admin, local);
+        assertThat(data.get("balances").size()).isZero();
+        assertThat(data.get("activities").size()).isEqualTo(3);
+        assertThat(data.get("skus").size()).isEqualTo(1);
+        assertThat(data.get("skus").get(0).get("skuCode").asString()).isEqualTo("CHECK-A");
+        assertThat(data.get("skus").get(0).get("categoryCode").asString()).isEqualTo("CHECK");
+        assertThat(data.toString()).doesNotContain("异仓品名", "已删品名", "LINE-OTHER");
+        var lines = new HashMap<String, JsonNode>();
+        for (var row : data.get("activities")) {
+            assertThat(row.get("skuId").asString()).isEqualTo("8101");
+            assertThat(row.get("lineId").isString()).isTrue();
+            lines.put(row.get("lineId").asString(), row);
+        }
+        assertThat(lines.get("94211").get("orderNo").asString()).isEqualTo("DD253650447837593011");
+        assertThat(lines.get("94211").get("itemKind").asString()).isEqualTo("SALE");
+        assertThat(lines.get("94211").at("/taskLine/productName").asString()).isEqualTo("接单品名");
+        assertThat(lines.get("94211").at("/taskLine/shortageQty").asInt()).isEqualTo(6);
+        assertThat(lines.get("94212").get("itemKind").asString()).isEqualTo("GIFT");
+        assertThat(lines.get("94212").at("/taskLine/reservedQty").asInt()).isEqualTo(1);
+        assertThat(lines.get("94212").at("/taskLine/taskAvailable").asBoolean()).isTrue();
+        var partial = lines.get("94215").get("taskLine");
+        assertThat(partial.get("shortageQty").asInt()).isEqualTo(2);
+        assertThat(partial.get("shippedQty").asInt()).isEqualTo(3);
+        assertThat(partial.get("taskAvailable").asBoolean()).isFalse();
+
+        jdbc.update("UPDATE supply_fulfillment_line SET item_kind = 'UNKNOWN' WHERE id = 94215");
+        jdbc.update("""
+                INSERT INTO supply_shipment (id, shipment_no, task_id, order_no, warehouse_id, status, shipped_at)
+                VALUES (94221, 'LINE-SENT', 94203, 'DD253650447837593012', ?, 'SHIPPED', UTC_TIMESTAMP(6))
+                """, local.get("id").asLong());
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id, shipment_id, order_item_id, order_gift_id, sku_id, is_gift, shipped_qty)
+                VALUES (94222, 94221, 14, NULL, 8101, 0, 1),
+                       (94223, 94221, NULL, 14, 8101, 1, 1),
+                       (94224, 94221, NULL, 15, 8101, 2, 1)
+                """);
+        lines.clear();
+        for (var row : stock(admin, local).get("activities")) {
+            lines.put(row.get("lineId").asString(), row);
+        }
+        assertThat(lines.get("94222").get("itemKind").asString()).isEqualTo("SALE");
+        assertThat(lines.get("94223").get("itemKind").asString()).isEqualTo("GIFT");
+        assertThat(lines.get("94224").get("itemKind").isNull()).isTrue();
+        assertThat(lines.get("94224").get("qty").asInt()).isOne();
+        assertThat(lines.get("94215").get("itemKind").isNull()).isTrue();
+        assertThat(lines.get("94215").at("/taskLine/quantity").asInt()).isEqualTo(7);
+    }
+
+    @Test
     void warehouseActivitiesOnlyExposeTheirOwnOrdersShipmentsInvoicesAndReturns() throws Exception {
         var admin = admin();
         var local = warehouse(admin, "履约本仓");
@@ -147,11 +250,20 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
                        (93702, 'LOCAL-RETURN', 93011, 'LOCAL-SIGNED', 'CHECK-A', 2, 2),
                        (93703, 'OTHER-RETURN', 93012, 'OTHER-SENT', 'CHECK-A', 1, 1)
                 """);
+        jdbc.update("UPDATE supply_shipment SET carrier_name = '测试快运', tracking_no = 'EXP-31' WHERE id = 93201");
         var data = stock(viewer, local);
         var activities = data.get("activities");
         var statuses = new ArrayList<String>();
         for (JsonNode entry : activities) {
             statuses.add(entry.get("status").asString());
+            if ("LOCAL-TASK".equals(entry.get("no").asString())) {
+                assertThat(entry.path("taskLine").isNull() || entry.path("taskLine").isMissingNode()).isTrue();
+            }
+            if ("LOCAL-SENT".equals(entry.get("no").asString())) {
+                assertThat(entry.get("carrierName").asString()).isEqualTo("测试快运");
+                assertThat(entry.get("trackingNo").asString()).isEqualTo("EXP-31");
+                assertThat(entry.get("shippedAt").asString()).isEqualTo(entry.get("occurredAt").asString());
+            }
         }
         assertThat(statuses).containsExactlyInAnyOrder("PENDING", "SHIPPED", "UNVERIFIED", "INVOICE", "AFTERSALE", "RETURNED");
         assertThat(activities.toString()).contains("LOCAL-INVOICE", "LOCAL-AFTER", "LOCAL-RETURN")
