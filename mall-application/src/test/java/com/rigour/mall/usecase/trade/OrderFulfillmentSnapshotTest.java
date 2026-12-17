@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.rigour.mall.supply.api.OrderFulfillment.LineProgress;
 import com.rigour.mall.supply.api.OrderFulfillment.Progress;
 import com.rigour.mall.supply.api.OrderFulfillment.Stage;
+import com.rigour.mall.supply.api.StockPlans.UrgentPlanLink;
 import com.rigour.mall.trade.api.OrderReadLine;
 import java.util.List;
 import java.util.Map;
@@ -70,7 +71,7 @@ class OrderFulfillmentSnapshotTest {
         var gift = detail("GIFT", 0, 3, 0);
         var result = read(sources, progress(Stage.PARTIAL_SHIPPED, gift, sale));
         assertThat(result.warehouseCodes()).containsOnly("WH");
-        var view = result.view(Map.of(), new OrderDetailLabels(Map.of()), false);
+        var view = result.view(Map.of(), new OrderDetailLabels(Map.of()), false, List.of());
         assertThat(view.stage()).isEqualTo("PARTIAL_SHIPPED");
         assertThat(view.lines().getFirst().lineId()).isEqualTo("9007199254740993");
         assertThat(view.lines().getFirst().warehouseName()).isNull();
@@ -81,6 +82,26 @@ class OrderFulfillmentSnapshotTest {
         assertThat(read(sources, progress(Stage.SHIPPED, sale, gift))).isNull();
         assertThat(read(List.of(line("SALE", 3)), progress(Stage.SHIPPED, detail("SALE", 0, 0, 3)))).isNotNull();
         assertThat(read(SALES, progress(Stage.CANCELLED))).isNotNull();
+    }
+
+    @Test
+    void onlyLinksTheExactSourceAndPlanEvenWhenTheLineNumbersCoincide() {
+        var result = read(List.of(line("SALE", 0), line("GIFT", 0)),
+                progress(Stage.WAITING_STOCK, READY, detail("GIFT", 0, 3, 0)));
+        var links = List.of(new UrgentPlanLink("SALE", ID, "OTHER", "1", true),
+                new UrgentPlanLink("GIFT", ID, "PLAN", "9007199254740995", false));
+        var labels = new OrderDetailLabels(Map.of());
+        var rows = result.view(Map.of(), labels, true, links).lines();
+        assertThat(rows.getFirst().urgentPlanNo()).isEqualTo("PLAN");
+        assertThat(rows.getFirst().urgentPlanId()).isNull();
+        assertThat(rows.getFirst().urgentPlanView()).isNull();
+        assertThat(rows.getLast().urgentPlanId()).isEqualTo("9007199254740995");
+        assertThat(rows.getLast().urgentPlanView()).isEqualTo("arrivals");
+        var restricted = result.view(Map.of(), labels, false, links).lines().getLast();
+        assertThat(restricted.urgentPlanNo()).isNull();
+        assertThat(restricted.urgentPlanId()).isNull();
+        assertThat(restricted.urgentPlanView()).isNull();
+        assertThat(read(SALES, progress(Stage.CANCELLED)).hasUrgentPlans()).isFalse();
     }
 
     @Test

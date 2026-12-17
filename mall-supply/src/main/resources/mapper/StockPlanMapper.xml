@@ -32,6 +32,27 @@
         )
     </sql>
 
+    <sql id="reviewOrPurchase">
+        ((p.status != 'DRAFT' AND h.can_review AND w.can_review)
+         OR (p.status = 'APPROVED' AND w.can_purchase))
+    </sql>
+
+    <!-- 加急计划逐行自动提报，无个人草稿。只按精确来源取入口，不对全量计划计算采购汇总。 -->
+    <select id="urgentPlanLinks" resultType="com.rigour.mall.supply.api.StockPlans$UrgentPlanLink">
+        <include refid="permissions"/>
+        SELECT l.item_kind, l.source_line_id, p.plan_no, p.id, <include refid="reviewOrPurchase"/> AS stock_plan
+        FROM supply_fulfillment_task t
+        JOIN supply_fulfillment_line l ON l.task_id = t.id AND l.deleted = 0
+        JOIN supply_stock_plan p ON p.id = l.urgent_plan_id AND p.deleted = 0
+        JOIN supply_stock_plan_item i ON i.plan_id = p.id AND i.deleted = 0 AND i.sku_id = l.sku_id
+            AND i.receiving_warehouse_id = t.warehouse_id
+        JOIN permissions h ON h.id = p.warehouse_id
+        JOIN permissions w ON w.id = i.receiving_warehouse_id
+        WHERE t.order_no = #{orderNo} AND CAST(t.order_no AS BINARY) = CAST(#{orderNo} AS BINARY)
+          AND t.deleted = 0 AND t.status != 'CANCELLED' AND p.applicant_id IS NULL
+          AND (<include refid="reviewOrPurchase"/> OR (p.status = 'APPROVED' AND w.arrival_link))
+    </select>
+
     <!-- 一张计划可以有多个实际收货仓。先裁剪明细，再统计和筛选，避免从数量、关键词推测未授权商品。 -->
     <sql id="visible">
         <include refid="permissions"/>,
@@ -77,8 +98,8 @@
             JOIN permissions w ON w.id = i.receiving_warehouse_id
             WHERE p.deleted = 0
               AND ((p.applicant_id = #{scope.actorId} AND h.can_submit AND w.can_submit)
-                OR (p.status != 'DRAFT' AND h.can_review AND w.can_review)
-                OR (p.status = 'APPROVED' AND (w.can_purchase OR w.can_arrival)))
+                OR <include refid="reviewOrPurchase"/>
+                OR (p.status = 'APPROVED' AND w.can_arrival))
             <if test="_parameter.containsKey('id')">
                 AND p.id = #{id}
             </if>

@@ -24,5 +24,8 @@ public record OrderFulfillmentView(
             @Schema(description = "仍在预占的件数。") int reservedQty,
             @Schema(description = "等待补占的件数。") int shortageQty,
             @Schema(description = "累计实发件数。") int shippedQty,
-            @Schema(description = "关联的加急备货单号，未关联或无全局备货权限时为空。", nullable = true) String urgentPlanNo) {}
+            @Schema(description = "关联的加急备货单号，未关联或无全局备货权限时为空。", nullable = true) String urgentPlanNo,
+            @Schema(description = "可查看详情的加急计划 ID，十进制字符串。无入口时为空。", nullable = true) String urgentPlanId,
+            @Schema(description = "加急计划只读详情入口，与计划 ID 同时返回。点击后仍须通过详情鉴权。",
+                    allowableValues = {"stock-plans", "arrivals"}, nullable = true) String urgentPlanView) {}
 }

@@ -445,6 +445,12 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
                 .endsWith("/FulfillmentTaskLine");
         assertThat(schemas.at("/FulfillmentTaskLine/properties").propertyNames())
                 .contains("lineId", "shortageQty", "urgentPlanNo", "itemKind", "acceptedQty", "rejectedQty");
+        for (String field : List.of("urgentPlanId", "urgentPlanView")) {
+            assertThat(schemas.at("/OrderFulfillmentLine/properties/" + field + "/type").valueStream()
+                    .map(JsonNode::asString).toList()).containsExactlyInAnyOrder("string", "null");
+        }
+        assertThat(schemas.at("/OrderFulfillmentLine/properties/urgentPlanView/enum").valueStream()
+                .map(JsonNode::asString).toList()).containsExactlyInAnyOrder("stock-plans", "arrivals");
         assertThat(schemas.at("/CustomerAcceptance/properties").propertyNames())
                 .contains("shipmentNo", "acceptedAt", "proofKeys", "lines");
         assertThat(schemas.at("/CustomerAcceptanceLine/properties/lineId/type").asString()).isEqualTo("string");

@@ -43,6 +43,7 @@ import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.supply.StockPlanWorkflow;
 import com.rigour.mall.usecase.trade.view.OrderAfterSale;
 import com.rigour.mall.usecase.trade.view.OrderAmounts;
 import com.rigour.mall.usecase.trade.view.OrderDetail;
@@ -101,6 +102,7 @@ public class ManageOrderQueries {
     private final OrderCatalogReads catalog;
     private final OrderSupplyReads supply;
     private final OrderFulfillmentQuery fulfillment;
+    private final StockPlanWorkflow stockPlans;
     private final OrderFinanceReads finance;
     private final FinanceLedgers ledgers;
     private final OrderAfterSaleReads afterSale;
@@ -114,8 +116,9 @@ public class ManageOrderQueries {
                        OrderCatalogReads catalog, OrderSupplyReads supply, OrderFinanceReads finance, FinanceLedgers ledgers,
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
                        OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files,
-                       SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment) {
+                       SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment, StockPlanWorkflow stockPlans) {
         this.fulfillment = fulfillment;
+        this.stockPlans = stockPlans;
         this.dictionaries = dictionaries;
         this.trade = trade;
         this.identity = identity;
@@ -313,8 +316,10 @@ public class ManageOrderQueries {
                 .filter(Objects::nonNull).distinct().sorted().toList());
         var labels = warehouseLabels(locations);
         var display = new OrderDetailLabels(dictionaries.orderDetailLabels());
-        var fulfillmentView = progress == null ? null : progress.view(labels, display,
-                AdminOrderPermissions.allowed(actor, "stockPlans"));
+        // 单号仍限全局备货权限。只有本单存在加急行时才一次性核实各目标详情的查看范围。
+        boolean canViewPlans = AdminOrderPermissions.allowed(actor, "stockPlans");
+        var fulfillmentView = progress == null ? null : progress.view(labels, display, canViewPlans,
+                canViewPlans && progress.hasUrgentPlans() ? stockPlans.urgentPlanLinks(actor, order.orderNo()) : List.of());
         var items = lineViews(order, lines, shipments, shipmentLines, relatedAfterSales, focusAfterSaleNo, labels, display);
         var names = items.stream().flatMap(item -> item.warehouseNames().stream()).distinct().toList();
         var logistics = logistics(party, lines, tasks, shipments, trade.acceptances(id), names, locations, display);

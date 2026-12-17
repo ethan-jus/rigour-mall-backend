@@ -27,6 +27,9 @@ public interface StockPlans {
 
     record Query(String keyword, String planMonth, Long warehouseId, String status, String progress) {}
 
+    /** 每条结果均可打开详情。两种入口都可见时优先备货计划，否则只可查看到货。 */
+    record UrgentPlanLink(String itemKind, long lineId, String planNo, String planId, boolean stockPlan) {}
+
     record Metrics(long monthCount, long pendingCount, long requestedQty, long awaitingCount,
                    long completedCount, long approvedQty, long qualifiedQty) {}
 
@@ -139,6 +142,9 @@ public interface StockPlans {
 
     /** 按授权收货仓分页，汇总只含可见明细。非法页码或筛选条件拒绝。 */
     PageResponse<PlanSummary> list(Access access, Query query, int page, int size);
+
+    /** 已获订单及全局备货查看权限后，按备货页范围及其到货入口批查本单关联。无可见计划返回空列表。 */
+    List<UrgentPlanLink> urgentPlanLinks(Access access, String orderNo);
 
     /** 列表导出按主键降序分批读取，额外按独立导出仓权限裁剪。空集合表示已读完。 */
     List<PlanSummary> exportBatch(Access access, Set<Long> exportUnits, Query query, Long beforeId);
