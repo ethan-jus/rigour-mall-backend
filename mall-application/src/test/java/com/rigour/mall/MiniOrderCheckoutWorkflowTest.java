@@ -313,6 +313,8 @@ class MiniOrderCheckoutWorkflowTest {
                 .get("total").asLong()).isZero();
         var mine = body(200, send("GET", path, null, buyerToken, null));
         assertThat(mine.get("canCancel").asBoolean()).isTrue();
+        assertThat(mine.at("/order/termCode").isNull()).isTrue();
+        assertThat(mine.at("/order/creditDays").isNull()).isTrue();
         assertThat(mine.get("items").size()).isEqualTo(3);
         assertThat(mine.at("/address/receiverPhone").asString()).contains("****");
         assertThat(body(200, send("GET", path + "/logistics", null, buyerToken, null)).isEmpty()).isTrue();
@@ -385,6 +387,15 @@ class MiniOrderCheckoutWorkflowTest {
         var api = body(200, send("GET", "/v3/api-docs", null, null, null));
         var quote = api.get("paths").get(ORDERS + "/quote").get("post");
         var create = api.get("paths").get(ORDERS).get("post");
+        var schemas = api.at("/components/schemas");
+        assertThat(schemas.at("/MiniOrderShipment/properties").propertyNames()).containsExactlyInAnyOrder(
+                "shipmentNo", "warehouseName", "deliveryMode", "carrierName", "trackingNo", "status", "shippedAt", "acceptedAt");
+        assertThat(schemas.at("/MiniOrderDetail/properties/logistics/items/$ref").asString())
+                .isEqualTo("#/components/schemas/MiniOrderShipment");
+        assertThat(api.get("paths").get(ORDERS + "/{orderNo}/logistics").at("/get/responses/200").toString())
+                .contains("#/components/schemas/MiniOrderShipment");
+        assertThat(schemas.at("/OrderQuote/properties").has("contractPreview")).isTrue();
+        assertThat(schemas.at("/MiniCreditOptions/properties").has("cashEnabled")).isTrue();
         assertThat(quote.get("operationId").asString()).isEqualTo("orderShopQuote");
         assertThat(create.get("operationId").asString()).isEqualTo("orderShopCreate");
         var clubs = api.get("paths").get("/api/mini/v1/trade/order-club-options").get("get");

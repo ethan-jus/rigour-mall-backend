@@ -61,7 +61,7 @@ public class AdminOrderContractController {
     }
 
     @GetMapping("/contract/templates")
-    @Operation(operationId = "orderAdminListContractTemplates", summary = "查询订单合同模板")
+    @Operation(operationId = "orderAdminListContractTemplates", summary = "账期合同模板列表")
     List<TemplateProfile> list(@RequestAttribute Actor actor, HttpServletRequest request) {
         ManageOrderSettings.require(actor, PERMISSION);
         var rows = templates.profiles();
@@ -71,7 +71,7 @@ public class AdminOrderContractController {
     }
 
     @GetMapping(TEMPLATE)
-    @Operation(operationId = "orderAdminGetContractTemplate", summary = "查询合同模板及待生效版本")
+    @Operation(operationId = "orderAdminGetContractTemplate", summary = "账期合同模板详情")
     TemplateProfile get(@RequestAttribute Actor actor, HttpServletRequest request,
                         @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode) {
         ManageOrderSettings.require(actor, PERMISSION);
@@ -79,7 +79,7 @@ public class AdminOrderContractController {
     }
 
     @GetMapping(TEMPLATE + "/versions/{versionId}")
-    @Operation(operationId = "orderAdminGetTemplateVersion", summary = "查看指定合同版本")
+    @Operation(operationId = "orderAdminGetTemplateVersion", summary = "账期合同模板版本详情")
     TemplateEdition edition(@RequestAttribute Actor actor, HttpServletRequest request,
                             @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode,
                             @PathVariable @Positive(message = "合同版本编号必须大于零") long versionId) {
@@ -90,7 +90,8 @@ public class AdminOrderContractController {
     }
 
     @PostMapping(TEMPLATE + "/versions")
-    @Operation(operationId = "orderAdminConfirmTemplate", summary = "确认合同正文并保存待生效版本")
+    @Operation(operationId = "orderAdminConfirmTemplate", summary = "账期合同模板版本确认",
+            description = "仅保存待生效版本，生效需单独操作。")
     TemplateProfile confirm(@RequestAttribute Actor actor, HttpServletRequest request,
                             @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode,
                             @Valid @RequestBody ConfirmTemplateRequest body) {
@@ -102,7 +103,8 @@ public class AdminOrderContractController {
     }
 
     @PostMapping(value = TEMPLATE + "/versions/with-seal", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(operationId = "orderAdminConfirmSealedTemplate", summary = "上传一张私有 PNG 电子章并确认合同待生效版本")
+    @Operation(operationId = "orderAdminConfirmSealedTemplate", summary = "账期合同模板盖章版本确认",
+            description = "上传一张私有 PNG 电子章，仅确认待生效版本。")
     TemplateProfile confirmWithSeal(@RequestAttribute Actor actor, HttpServletRequest request,
                                     @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode,
                                     @RequestParam("version") @Positive(message = "合同版本号无效，请刷新后重试") int version,
@@ -120,7 +122,8 @@ public class AdminOrderContractController {
     }
 
     @PostMapping(TEMPLATE + "/versions/{versionId}/publication")
-    @Operation(operationId = "orderAdminPublishTemplate", summary = "将已确认的合同版本生效")
+    @Operation(operationId = "orderAdminPublishTemplate", summary = "账期合同模板版本生效",
+            description = "只允许已确认的版本生效，历史订单合同保持原版本。")
     TemplateProfile publish(@RequestAttribute Actor actor, HttpServletRequest request,
                             @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode,
                             @PathVariable @Positive(message = "合同版本编号必须大于零") long versionId,
@@ -133,7 +136,7 @@ public class AdminOrderContractController {
 
     @GetMapping("/trade/orders/{orderNo}/contract")
     @PreAuthorize("hasAuthority('orders')")
-    @Operation(operationId = "orderAdminOrderContract", summary = "查看订单已关联的账期合同")
+    @Operation(operationId = "orderAdminOrderContract", summary = "销售订单账期合同查询")
     OrderContractDetail agreement(@RequestAttribute Actor actor, HttpServletRequest request,
                                   HttpServletResponse response, @PathVariable String orderNo) {
         response.setHeader("Cache-Control", "private, no-store");

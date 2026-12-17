@@ -230,8 +230,8 @@ public class LedgerQueries {
             var club = order == null || order.clubCode() == null ? null : clubsByCode.get(order.clubCode());
             var mode = order == null ? null : order.settlementMode().name();
             var matches = payments.getOrDefault(row.orderNo(), List.of());
-            boolean collectible = LedgerPolicy.collectible(row, order, matches);
-            boolean matched = collectible || LedgerPolicy.cashMatched(row, order, matches);
+            String reason = LedgerPolicy.collectionBlockReason(row, order, matches);
+            boolean matched = reason == null || LedgerPolicy.cashMatched(row, order, matches);
             var payment = matched && matches.size() == 1 ? matches.getFirst() : null;
             // 已结清的账期单不再可收款，展示已入账流水不改变任何确认条件。
             String transactionNo = payment == null ? null : payment.transactionNo();
@@ -245,7 +245,8 @@ public class LedgerQueries {
             return new ReceivableRow(row.accountNo(), row.orderNo(), club == null ? null : club.name(),
                     user == null ? null : user.displayName(), mode, days, transactionNo,
                     transactionAmount, row.amount(), row.paidAmount(), LedgerPolicy.unpaid(row),
-                    row.dueDate(), row.status(), utc(row.confirmedAt()), row.version(), canReceive && collectible);
+                    row.dueDate(), row.status(), utc(row.confirmedAt()), row.version(), canReceive && reason == null,
+                    canReceive ? reason : "无订单账款收款权限");
         }).toList();
     }
 

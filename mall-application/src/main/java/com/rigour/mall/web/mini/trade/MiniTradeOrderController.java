@@ -60,8 +60,8 @@ class MiniTradeOrderController {
     }
 
     @PostMapping("/quote")
-    @Operation(operationId = "orderShopQuote", summary = "订单预结算",
-            description = "已核验手机号的会员按在售规格询价。唯一俱乐部可默认使用，多俱乐部必须明确选择。报价 10 分钟有效，不生成订单。")
+    @Operation(operationId = "orderShopQuote", summary = "商城订单预结算",
+            description = "已核验手机号的会员按在售规格询价。唯一俱乐部可默认使用，多俱乐部必须明确选择。报价有效期最长 10 分钟，账期报价不跨北京自然日。账期预结算返回所选生效版本的合同预览和预计到期日。预览不建单、不占额、不代表签署。")
     @ApiResponse(responseCode = "200", description = "本次有效确认报价",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = OrderQuote.class)))
     OrderQuote quote(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @Valid @RequestBody QuoteOrderRequest body,
@@ -77,7 +77,7 @@ class MiniTradeOrderController {
     }
 
     @PostMapping
-    @Operation(operationId = "orderShopCreate", summary = "提交商城订单",
+    @Operation(operationId = "orderShopCreate", summary = "商城订单提交",
             description = "按报价原始购买范围提交，服务端复核并生成 DD 加正雪花 ID。相同请求号及内容返回原单，换号消费相同报价返回 409。")
     @ApiResponse(responseCode = "201", description = "首次建单成功",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = SubmittedOrder.class)))

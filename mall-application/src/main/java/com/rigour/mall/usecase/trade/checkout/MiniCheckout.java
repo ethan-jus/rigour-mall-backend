@@ -26,7 +26,6 @@ import com.rigour.mall.trade.api.TradeCheckoutOrders;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -80,18 +79,27 @@ public class MiniCheckout {
         var club = subjects.select(buyer, requested.clubId(), false);
         var intent = requested.withClub(club == null ? null : club.clubId());
         var units = dictionaries.productUnits();
-        var facts = resolve(intent, buyer, club, choice, LocalDateTime.now(ZoneOffset.UTC), false, units);
+        var now = LocalDateTime.now(ZoneOffset.UTC);
+        var facts = resolve(intent, buyer, club, choice, now, false, units);
         var pricing = facts.pricing();
         if (intent.source() == CheckoutSource.CART) {
             orders.validateCart(buyer.userNo(), club == null ? null : club.clubCode(), pricing.items());
         }
         var terms = facts.credit();
         var items = quotedItems(pricing, units);
-        var ticket = tickets.issue(intent, facts);
+        CreditContractPreview preview = null;
+        if (terms != null) {
+            var text = contracts.preview(facts.template());
+            if (text == null) {
+                throw BizException.stateConflict("账期合同已变更，请重新选择支付方式");
+            }
+            preview = CreditContractPreview.of(facts, text, now);
+        }
+        var ticket = tickets.issue(intent, facts, now.toInstant(ZoneOffset.UTC));
         return new OrderQuote(ticket.token(), ticket.expiresAt(), items, pricing.goods(), pricing.discount(),
                 pricing.freight(), pricing.payable(), intent.termCode(), terms == null ? null : terms.termName(),
                 terms == null ? null : terms.days(), facts.club() != null, pricing.options(), List.of(),
-                club == null ? null : Long.toString(club.clubId()));
+                club == null ? null : Long.toString(club.clubId()), preview);
     }
 
     /** 同一买家先锁会员行，串行化重试。读已提交隔离避免不同买家抢占尚不存在的幂等索引间隙。 */
@@ -153,7 +161,7 @@ public class MiniCheckout {
         }
         // 到期日和合同共用一次北京时间换算。应收创建不代表到账、签约放行或财务核销。
         var dueDate = term == null ? null
-                : now.atZone(ZoneOffset.UTC).withZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate().plusDays(term.days());
+                : CreditContractPreview.dueDate(now, term.days());
         String receivableNo = receivables.open(receipt.orderNo(), draft.clubCode(), receipt.payableAmount(), dueDate);
         LOG.info("应收写入下单事务，订单号={}，应收号={}，金额={}，到期日={}",
                 receipt.orderNo(), receivableNo, receipt.payableAmount(), dueDate);

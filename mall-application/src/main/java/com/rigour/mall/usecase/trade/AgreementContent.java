@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** 用已授权订单的成交快照展开正文，未留存的变量保持原样。 */
-record AgreementContent(String text, List<String> missing) {
+public record AgreementContent(String text, List<String> missing) {
     private static final Pattern VARIABLE = Pattern.compile("[{][{]([^{}]+)[}][}]");
     private static final DateTimeFormatter BEIJING = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
             .withZone(ZoneId.of("Asia/Shanghai"));
@@ -53,6 +53,11 @@ record AgreementContent(String text, List<String> missing) {
                 }
             }
         }
+        return expand(body, values);
+    }
+
+    /** 仅做纯文本单次展开。报价和历史快照各自提供有据可查的变量。 */
+    public static AgreementContent expand(String body, java.util.Map<String, String> values) {
         var missing = new LinkedHashSet<String>();
         String content = VARIABLE.matcher(body).replaceAll(match -> {
             var value = values.get(match.group(1));

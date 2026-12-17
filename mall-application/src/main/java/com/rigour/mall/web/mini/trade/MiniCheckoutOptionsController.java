@@ -38,7 +38,7 @@ class MiniCheckoutOptionsController {
     }
 
     @GetMapping("/order-club-options")
-    @Operation(operationId = "orderShopClubOptions", summary = "查询下单可选俱乐部",
+    @Operation(operationId = "orderShopClubOptions", summary = "采购主体可选俱乐部查询",
             description = "返回当前会员的有效采购俱乐部。唯一项为默认，多项须选择，空列表时仅能个人现金购买。")
     @ApiResponse(responseCode = "200", description = "当前会员可选采购主体",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = MiniOrderClubOptions.class)))
@@ -53,7 +53,7 @@ class MiniCheckoutOptionsController {
     }
 
     @GetMapping("/order-address-options")
-    @Operation(operationId = "orderShopAddressOptions", summary = "查询采购主体收货地址",
+    @Operation(operationId = "orderShopAddressOptions", summary = "采购主体收货地址查询",
             description = "仅返回所选俱乐部或本人可用地址。唯一俱乐部可省略，多俱乐部必须明确选择。联系电话脱敏。")
     @ApiResponse(responseCode = "200", description = "采购主体及有效地址",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = MiniOrderAddressOptions.class)))

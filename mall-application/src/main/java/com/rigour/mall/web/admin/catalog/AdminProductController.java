@@ -149,7 +149,7 @@ public class AdminProductController {
         }
     }
 
-    @Operation(operationId = "catalogAdminSaleableProducts", summary = "查询可售且启用的商品（新增在售、促销选品）",
+    @Operation(operationId = "catalogAdminSaleableProducts", summary = "在售与促销选品目录",
             description = "需要全局 onSale，另需 onSale.create 或同时具备 onSale.promotions、onSale.edit 全局权限。"
                     + "无需参数，不分页。按主档返回启用规格，未启用品类不可选。新增在售排除 alreadyListed 的规格，"
                     + "满额赠和买赠可选已上架或未上架的规格。选品不写入货架，新增保存和发布分别校验权限。")

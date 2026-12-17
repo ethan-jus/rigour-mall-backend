@@ -13,6 +13,8 @@ import org.apache.ibatis.annotations.Param;
 interface CheckoutContractMapper extends BaseMapper<PendingCheckoutAgreement> {
     List<ContractTemplate> activeTemplates(@Param("codes") List<String> codes);
 
+    com.rigour.mall.contract.api.CheckoutContracts.TemplateText preview(@Param("template") ContractTemplate template);
+
     OrderContractView forBuyer(@Param("orderNo") String orderNo, @Param("clubCode") String clubCode,
                                @Param("userNo") String userNo, @Param("lock") boolean lock);
 

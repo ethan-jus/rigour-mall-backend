@@ -49,7 +49,8 @@ class MiniMemberOrderController {
 
     @GetMapping
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(summary = "本人订单或负责人门店订单", operationId = "miniOrders")
+    @Operation(summary = "会员与门店订单列表", operationId = "miniOrders",
+            description = "默认查询本人订单，负责人可按授权查询本门店订单。")
     PageResponse<MiniOrderSummary> orders(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
             @Parameter(description = "默认本人，true 仅查询当前负责的门店") @RequestParam(defaultValue = "false") boolean managed,
             @Parameter(description = "负责人视图可限定单一俱乐部编码") @RequestParam(required = false) String clubCode,
@@ -68,7 +69,7 @@ class MiniMemberOrderController {
 
     @GetMapping("/{orderNo}")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(summary = "查询成交明细、账期、开票条件和可用操作", operationId = "miniOrderDetail")
+    @Operation(summary = "会员订单详情", operationId = "miniOrderDetail")
     MiniOrderDetail detail(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
                            HttpServletRequest request) {
         var detail = orders.detail(buyer.userId(), orderNo);
@@ -79,7 +80,7 @@ class MiniMemberOrderController {
 
     @GetMapping("/{orderNo}/logistics")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(summary = "按销售订单查询物流和签收记录", operationId = "miniOrderLogistics")
+    @Operation(summary = "会员订单物流与签收查询", operationId = "miniOrderLogistics")
     List<MiniOrderDetail.Shipment> logistics(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
                                             @PathVariable String orderNo, HttpServletRequest request) {
         var rows = orders.logistics(buyer.userId(), orderNo);
@@ -89,7 +90,8 @@ class MiniMemberOrderController {
 
     @PostMapping("/{orderNo}/cancel")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "取消本人未发起支付的现金订单", operationId = "cancelMiniOrder")
+    @Operation(summary = "未支付现金订单取消", operationId = "cancelMiniOrder",
+            description = "仅限本人尚未发起支付的现金订单。")
     @ApiResponse(responseCode = "409", description = "已有下游业务、版本冲突或请求键冲突")
     void cancel(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
                 @RequestParam long version, @RequestHeader("Idempotency-Key") String key, HttpServletRequest request) {
@@ -99,7 +101,7 @@ class MiniMemberOrderController {
 
     @PostMapping("/{orderNo}/reminders")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "登记本人订单发货提醒", description = "记录催发货时间和操作，不代表仓管已读。", operationId = "remindMiniOrder")
+    @Operation(summary = "会员订单催发货登记", description = "记录催发货时间和操作，不代表仓管已读。", operationId = "remindMiniOrder")
     @ApiResponse(responseCode = "409", description = "当前无需发货、版本冲突或请求键冲突")
     void remind(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
                 @RequestParam long version, @RequestHeader("Idempotency-Key") String key, HttpServletRequest request) {

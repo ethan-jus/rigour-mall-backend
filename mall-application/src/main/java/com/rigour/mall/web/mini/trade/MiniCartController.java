@@ -58,7 +58,7 @@ class MiniCartController {
 
     @GetMapping
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "shopCart", summary = "查询当前采购单", description = "按当前目录估算已选商品金额，最终按地址及付款方式预结算。")
+    @Operation(operationId = "shopCart", summary = "采购单明细查询", description = "按当前目录估算已选商品金额，最终按地址及付款方式预结算。")
     CartView get(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
                  HttpServletRequest request) {
         return response(request, cart.get(buyer.userId(), subject(buyer, clubId, 0)));
@@ -66,7 +66,7 @@ class MiniCartController {
 
     @PostMapping("/items")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "shopCartAdd", summary = "加入采购单",
+    @Operation(operationId = "shopCartAdd", summary = "采购单商品新增",
             description = "同规格累加并勾选。每次独立加购提供新的 Idempotency-Key，10 分钟内重放返回 409，请刷新采购单。")
     CartView add(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
                  @RequestHeader("Idempotency-Key") String key, @Valid @RequestBody CheckoutItemRequest item,
@@ -77,7 +77,7 @@ class MiniCartController {
 
     @PatchMapping("/items")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "shopCartUpdate", summary = "批量修改购买数量和勾选状态",
+    @Operation(operationId = "shopCartUpdate", summary = "采购单数量与选中状态变更",
             description = "传入行版本及绝对数量或勾选状态，最多 100 行。任一行失败时整体不变。")
     CartView update(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
                     @Valid @RequestBody CartChanges body, HttpServletRequest request) {
@@ -95,7 +95,7 @@ class MiniCartController {
 
     @DeleteMapping("/items/{itemId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(operationId = "shopCartRemove", summary = "移除采购单明细")
+    @Operation(operationId = "shopCartRemove", summary = "采购单商品移除")
     void remove(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
                 @PathVariable String itemId, @RequestParam String version, HttpServletRequest request) {
         cart.remove(buyer.userId(), subject(buyer, clubId, 1),
@@ -106,7 +106,7 @@ class MiniCartController {
 
     @DeleteMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(operationId = "shopCartClear", summary = "清空本人当前采购主体的采购单")
+    @Operation(operationId = "shopCartClear", summary = "采购单清空")
     void clear(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
                HttpServletRequest request) {
         int removed = cart.clear(buyer.userId(), subject(buyer, clubId, 0));

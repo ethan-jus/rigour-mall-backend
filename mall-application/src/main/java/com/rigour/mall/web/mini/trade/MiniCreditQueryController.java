@@ -45,8 +45,8 @@ class MiniCreditQueryController {
 
     @GetMapping("/order-credit-options")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "orderShopCreditOptions", summary = "查询当前采购主体可选的账期档位",
-            description = "仅返回可用额度大于零且已绑定生效合同的档位。报价与下单重新核对金额及实际额度。")
+    @Operation(operationId = "orderShopCreditOptions", summary = "采购主体可用账期查询",
+            description = "仅返回可用额度大于零且已绑定生效合同的档位。报价与下单重新核对金额及实际额度。cashEnabled 表示现金支付开关，items 仅列可选的生效账期。切换后须重新报价。")
     MiniCreditOptions options(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                               @Parameter(description = "唯一俱乐部时可省略，多俱乐部必须指定。")
                               @RequestParam(required = false) String clubId,
@@ -61,8 +61,8 @@ class MiniCreditQueryController {
 
     @GetMapping("/orders/{orderNo}/contract")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "orderShopContract", summary = "查询本人账期订单的待签预览或已签合同",
-            description = "按下单冻结的版本和日期读取。仅返回本人签署的原件，每次重新签发临时地址。")
+    @Operation(operationId = "orderShopContract", summary = "会员订单账期合同查询",
+            description = "按下单冻结的版本和日期读取。仅返回本人签署的原件，每次重新签发临时地址。仅限本人待签预览或已签合同。")
     @ApiResponse(responseCode = "409", description = "订单和合同的成交金额或天数不一致")
     MiniOrderContract contract(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                                @PathVariable String orderNo, HttpServletRequest request, HttpServletResponse response) {

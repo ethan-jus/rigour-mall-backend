@@ -51,7 +51,7 @@ public class MiniInvoiceQueryController {
 
     @GetMapping
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "miniInvoices", summary = "分页查询本人的有效开票记录")
+    @Operation(operationId = "miniInvoices", summary = "会员开票记录列表")
     public PageResponse<MiniInvoiceSummary> page(
             @Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
             @Parameter(description = "不传查全部有效申请。", schema = @Schema(allowableValues = {"PENDING", "ISSUED"}))
@@ -64,7 +64,7 @@ public class MiniInvoiceQueryController {
 
     @GetMapping("/{requestNo}")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "miniInvoiceDetail", summary = "查看本人开票进度、关联订单及当前原件信息")
+    @Operation(operationId = "miniInvoiceDetail", summary = "会员开票申请详情")
     public MiniInvoiceDetail detail(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                                     @PathVariable String requestNo, HttpServletResponse response) {
         response.setHeader("Cache-Control", "private, no-store");
@@ -72,7 +72,7 @@ public class MiniInvoiceQueryController {
     }
 
     @GetMapping("/{requestNo}/original")
-    @Operation(operationId = "miniInvoiceOriginal", summary = "下载本人已开票的当前原件")
+    @Operation(operationId = "miniInvoiceOriginal", summary = "会员发票原件下载")
     @ApiResponse(responseCode = "200", description = "当前发票图片或 PDF 原件",
             content = @Content(mediaType = "application/octet-stream", schema = @Schema(type = "string", format = "binary")))
     public void original(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,

@@ -25,6 +25,7 @@ import java.time.LocalDate;
  * @param confirmedAt 最近财务确认时间。
  * @param version 账款乐观锁版本。
  * @param canConfirm 当前员工和单据是否允许确认。
+ * @param confirmBlockReason 不可人工确认收款的原因，可确认时为空。
  */
 public record ReceivableRow(
         @Schema(description = "应收单号。") String receivableNo,
@@ -42,4 +43,5 @@ public record ReceivableRow(
         @Schema(description = "结算状态编码。") LedgerStatus status,
         @Schema(description = "最近财务确认时间。") Instant confirmedAt,
         @Schema(description = "账款乐观锁版本。") long version,
-        @Schema(description = "当前员工和单据是否允许确认。") boolean canConfirm) implements LedgerRow {}
+        @Schema(description = "当前员工和单据是否允许确认。") boolean canConfirm,
+        @Schema(description = "不可人工确认收款的原因，可确认时为空。") String confirmBlockReason) implements LedgerRow {}
