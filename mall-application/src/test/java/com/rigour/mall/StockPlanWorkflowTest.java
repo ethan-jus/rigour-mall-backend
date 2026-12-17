@@ -126,6 +126,9 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(result.statusCode()).isEqualTo(200);
         var report = json.readTree(result.body());
         var schemas = report.path("components").path("schemas");
+        var ledger = report.path("paths").path("/api/admin/v1/supply/warehouses/{id}/ledger/export").path("get");
+        assertThat(ledger.path("parameters").toString()).contains("keyword", "lotId", "transitOnly", "supplier");
+        assertThat(ledger.at("/responses/200/content").propertyNames()).containsExactly("text/csv");
         var image = report.path("paths").path("/api/admin/v1/supply/product-image").at("/get/responses/200/content");
         assertThat(image.propertyNames()).containsExactly("application/json");
         var link = image.path("application/json").at("/schema/$ref").asString();
@@ -431,6 +434,40 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void purchaseLedgerLinksInTransitAndFullyRejectedGoodsWithoutLots() throws Exception {
+        var admin = admin();
+        var local = warehouse(admin, "在途追溯仓");
+        var other = warehouse(admin, "异仓追溯隔离");
+        var sales = employee(admin, "ledger-sales", local, "SALES");
+        String id = local.get("id").asString();
+        String path = create(sales, plan(id, box(1)));
+        String arrival = path.replace("stock-plans", "arrivals");
+        admin.write("POST", path + "/reviews", decision(1, "APPROVED", ""), 201);
+        var plan = admin.read(path);
+        String number = plan.at("/plan/planNo").asString();
+        admin.write("POST", path + "/deliveries", shipment(2, plan.at("/items/0/id").asString(), 4), 201);
+        String inventory = "supply/warehouses/" + id + "/inventory";
+        var transit = admin.read(inventory);
+        assertThat(transit.get("lots").size()).isZero();
+        assertThat(transit.at("/ledger/0/bizType").asString()).isEqualTo("PURCHASE_SHIP");
+        assertThat(transit.at("/ledger/0/sourcePlanNo").asString()).isEqualTo(number);
+
+        var line = admin.read(arrival).at("/deliveryItems/0");
+        admin.write("POST", receiptPath(arrival, line), receipt(3, line, 0, 4, "全部拒收"), 201);
+        var rejected = admin.read(inventory);
+        assertThat(rejected.get("lots").size()).isZero();
+        assertThat(rejected.get("ledger").size()).isEqualTo(2);
+        assertThat(rejected.at("/ledger/0/bizType").asString()).isEqualTo("PURCHASE_IN");
+        assertThat(rejected.at("/ledger/0/sourcePlanNo").asString()).isEqualTo(number);
+
+        jdbc.update("UPDATE supply_purchase_receipt SET warehouse_id = ? WHERE delivery_id = ?",
+                other.get("id").asLong(), line.get("deliveryId").asLong());
+        var mismatch = admin.read(inventory);
+        assertThat(mismatch.at("/ledger/0/sourcePlanNo").isNull()).isTrue();
+        assertThat(mismatch.at("/ledger/1/sourcePlanNo").asString()).isEqualTo(number);
+    }
+
+    @Test
     void mixedWarehouseDeliveryCannotBeClosedOrPostedToTheFirstWarehouse() throws Exception {
         var admin = admin();
         var a = warehouse(admin, "旧批次甲仓");
@@ -454,6 +491,12 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         // 模拟旧批次混入异仓明细。只见首行和可见整批两种情况下，都不能变更任何库存或单据。
         jdbc.update("UPDATE supply_stock_plan_item SET receiving_warehouse_id = ? WHERE id = ?",
                 b.get("id").asLong(), Long.valueOf(second));
+        var ledger = inspector.read("supply/warehouses/" + warehouseId + "/inventory").get("ledger");
+        assertThat(ledger.size()).isEqualTo(2);
+        for (var entry : ledger) {
+            boolean wrongWarehouse = entry.get("skuId").asString().equals("8102");
+            assertThat(entry.get("sourcePlanNo").isNull()).isEqualTo(wrongWarehouse);
+        }
         String arrival = path.replace("stock-plans", "arrivals");
         var lines = admin.read(arrival).get("deliveryItems");
         var line = inspector.read(arrival).at("/deliveryItems/0");

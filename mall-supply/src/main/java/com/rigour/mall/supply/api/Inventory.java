@@ -17,7 +17,8 @@ public interface Inventory {
                long version, String sourceItemId) {}
     record Entry(String skuId, String lotId, String bizType, String bizNo, int deltaAvailable,
                  int deltaReserved, int deltaInTransit, int afterAvailable, Integer afterReserved,
-                 Integer afterInTransit, Instant occurredAt, String reason, @JsonIgnore Long operatorId) {}
+                 Integer afterInTransit, Instant occurredAt, String reason, @JsonIgnore Long operatorId,
+                 String sourcePlanNo) {}
     record Input(long skuId, String inputUnit, int inputQty, int packQty) {}
     record Dispatch(long lotId, long version, int qty) {}
     record Inspection(@JsonIgnore Long receiptId, String itemId, int qualifiedQty, int damagedQty,

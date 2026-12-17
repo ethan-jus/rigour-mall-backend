@@ -76,9 +76,24 @@
         ORDER BY received_at, id FOR UPDATE
     </select>
     <select id="ledger" resultType="com.rigour.mall.supply.api.Inventory$Entry">
-        SELECT sku_id, lot_id, biz_type, biz_no, delta_available, delta_reserved, delta_in_transit,
-               after_available, after_reserved, after_in_transit, occurred_at, reason, created_by
-        FROM supply_inventory_ledger WHERE warehouse_id = #{warehouse} ORDER BY occurred_at DESC, id DESC
+        SELECT e.sku_id, e.lot_id, e.biz_type, e.biz_no, e.delta_available, e.delta_reserved, e.delta_in_transit,
+               e.after_available, e.after_reserved, e.after_in_transit, e.occurred_at, e.reason, e.created_by,
+               p.plan_no AS source_plan_no
+        FROM supply_inventory_ledger e
+        <!-- 发货及纯拒收没有入库批次。分别按发货行、验收行反查，来源异常只留空计划号。 -->
+        LEFT JOIN supply_purchase_receipt_item ri ON e.biz_type = 'PURCHASE_IN'
+            AND ri.id = e.biz_item_id AND ri.sku_id = e.sku_id
+        LEFT JOIN supply_purchase_receipt r ON r.id = ri.receipt_id
+            AND r.warehouse_id = e.warehouse_id AND r.receipt_no = e.biz_no
+        LEFT JOIN supply_purchase_delivery_item di
+            ON di.id = IF(e.biz_type = 'PURCHASE_SHIP', e.biz_item_id, ri.delivery_item_id) AND di.sku_id = e.sku_id
+        LEFT JOIN supply_purchase_delivery d ON d.id = di.delivery_id
+            AND ((e.biz_type = 'PURCHASE_SHIP' AND d.delivery_no = e.biz_no) OR d.id = r.delivery_id)
+        LEFT JOIN supply_stock_plan_item pi ON pi.id = di.plan_item_id AND pi.plan_id = d.plan_id
+            AND pi.receiving_warehouse_id = e.warehouse_id AND pi.sku_id = e.sku_id
+        LEFT JOIN supply_stock_plan p ON p.id = pi.plan_id AND p.deleted = 0
+        WHERE e.warehouse_id = #{warehouse}
+        ORDER BY e.occurred_at DESC, e.id DESC
     </select>
 
     <insert id="operation">
