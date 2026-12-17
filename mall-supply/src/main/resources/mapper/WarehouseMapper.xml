@@ -94,6 +94,13 @@
             </if>
             <if test="f.status != null and f.status != ''">AND w.status = #{f.status}</if>
             <if test="f.full != null">AND w.is_full = #{f.full}</if>
+            <if test="f.warehouseType != null">AND w.warehouse_type = #{f.warehouseType}</if>
+            <if test="f.hasStock != null">
+                AND EXISTS (
+                    SELECT 1 FROM supply_warehouse_inventory b
+                    WHERE b.warehouse_id = w.id AND (b.available_qty > 0 OR b.reserved_qty > 0)
+                ) = #{f.hasStock}
+            </if>
         </if>
     </sql>
     <select id="count" resultType="long">

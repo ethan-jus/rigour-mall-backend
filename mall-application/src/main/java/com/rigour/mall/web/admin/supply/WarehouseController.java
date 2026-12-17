@@ -115,7 +115,8 @@ class WarehouseController {
         return warehouses.summary(SupplyAccess.units(actor, "warehouses"));
     }
 
-    @Operation(summary = "按授权范围分页查询包含停用仓的主档")
+    @Operation(summary = "按授权范围分页查询包含停用仓的主档",
+            description = "warehouseType 区分总部仓和本地仓，hasStock 按可用加占用是否大于零筛选，不含在途。")
     @ApiResponse(responseCode = "200", description = "查询成功", useReturnTypeSchema = true)
     @GetMapping
     @PreAuthorize("hasAuthority('warehouses')")

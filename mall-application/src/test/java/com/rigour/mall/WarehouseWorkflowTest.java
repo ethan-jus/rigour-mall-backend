@@ -514,6 +514,13 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         assertThat(balance.get("availableQty").asInt()).isZero();
         assertThat(balance.get("inTransitQty").asInt()).isEqualTo(10);
 
+        String withStock = "?warehouseType=REGIONAL&hasStock=true";
+        assertThat(admin.get(ROOT + "/export" + withStock).body()).contains("转出仓").doesNotContain("签收仓");
+        assertThat(admin.read(ROOT + withStock + "&keyword=签收仓").get("total").asInt()).isZero();
+        assertThat(admin.read(ROOT + "?warehouseType=HQ&keyword=转出仓").get("total").asInt()).isZero();
+        assertThat(admin.read(ROOT + "?hasStock=false&keyword=签收仓").get("total").asInt()).isOne();
+        assertThat(admin.get(ROOT + "?warehouseType=UNKNOWN").statusCode()).isEqualTo(400);
+
         admin.write("POST", "system/roles", Map.of("code", "CHECK_EXPORT", "name", "本仓核货导出", "enabled", true,
                 "grants", List.of(grant("warehouseDetail", "UNIT"), grant("warehouseDetail.export", "UNIT"))), 201);
         admin.write("POST", "system/accounts", account("check-export", unit(b), "CHECK_EXPORT"), 201);
