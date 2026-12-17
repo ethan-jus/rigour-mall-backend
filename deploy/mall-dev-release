@@ -1,0 +1,205 @@
+#!/usr/bin/python3 -I
+"""Installed by an operator, never loaded from the submitted image or a checkout."""
+import fcntl
+import gzip
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path("/opt/rigour/mall")
+REPOS = {"api": "ethan-jus/rigour-mall-backend", "web": "ethan-jus/rigour-mall-admin-web"}
+SHA = r"[0-9a-f]{40}"
+DIGEST = r"sha256:[0-9a-f]{64}"
+
+
+def run(*args, data=None, timeout=180):
+    return subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          timeout=timeout, check=True).stdout
+
+
+def compose(release, *args, migrate=False):
+    env = ROOT / "config" / ("migrate.env" if migrate else "dev.env")
+    return run("docker", "compose", "--env-file", env, "--env-file", release / "release.env",
+               "-f", release / "compose.dev.yaml", "-f", ROOT / "config/office.compose.yaml",
+               *args, timeout=360)
+
+
+def tip(repo, sha, token):
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/branches/develop",
+                                 headers={"Authorization": "Bearer " + token, "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=20) as response:
+        if json.load(response)["commit"]["sha"] != sha:
+            raise RuntimeError("Superseded develop revision")
+
+
+def pull(repo, sha, digest, token):
+    ref = f"ghcr.io/{repo}@{digest}"
+    with tempfile.TemporaryDirectory(dir="/run") as cfg:
+        run("docker", "--config", cfg, "login", "ghcr.io", "-u", repo.split("/")[0],
+            "--password-stdin", data=token.encode())
+        run("docker", "--config", cfg, "pull", "--platform", "linux/amd64", ref, timeout=600)
+    labels = json.loads(run("docker", "image", "inspect", ref))[0]["Config"]["Labels"]
+    if labels.get("org.opencontainers.image.revision") != sha:
+        raise RuntimeError("Image revision mismatch")
+    return ref, labels
+
+
+def require_banner_baseline(client, creds):
+    # Never run a blanket Flyway upgrade across the staged Banner permission boundary.
+    query = ("SELECT version, script, success FROM flyway_schema_history "
+             "WHERE version IN ('202612161101','202612161102') ORDER BY version")
+    actual = run(*client, 'IFS= read -r user; IFS= read -r MYSQL_PWD; export MYSQL_PWD; '
+                 'exec mysql -hmysql -u "$user" -NB rigour_mall -e "$1"', 'sh', query, data=creds)
+    if actual.splitlines() != [
+        b"202612161101\tV202612161101__operations_home_banners.sql\t1",
+        b"202612161102\tV202612161102__operations_banner_dictionaries.sql\t1",
+    ]:
+        print("Stop: complete the staged Banner permission rollout before enabling CD.", flush=True)
+        raise RuntimeError("Banner baseline missing")
+
+
+def backup(release):
+    config = json.loads(compose(release, "config", "--format", "json", migrate=True))
+    env = config["services"]["mall-api"]["environment"]
+    if not re.fullmatch(r"jdbc:mysql://mysql:3306/rigour_mall(\?.*)?", env["MALL_DB_URL"]):
+        raise RuntimeError("Unexpected migration target")
+    creds = (env["MALL_DB_USER"] + "\n" + env["MALL_DB_PASSWORD"] + "\n").encode()
+    client = ["docker", "run", "-i", "--rm", "--pull", "never", "--network",
+              config["networks"]["data"]["name"], "--entrypoint", "sh", "mysql:8.4.13.1", "-ec"]
+    require_banner_baseline(client, creds)
+    dump = ROOT / "backups" / (release.name + ".sql.gz")
+    command = """IFS= read -r user; IFS= read -r MYSQL_PWD; export MYSQL_PWD
+exec mysqldump -hmysql -u "$user" --single-transaction --no-tablespaces --skip-lock-tables \
+--set-gtid-purged=OFF --quick --hex-blob rigour_mall"""
+    with tempfile.TemporaryFile(dir=dump.parent) as temp:
+        subprocess.run([*client, command], input=creds, stdout=temp,
+                       stderr=subprocess.PIPE, timeout=240, check=True)
+        temp.seek(0)
+        with gzip.open(dump, "xb") as out:
+            shutil.copyfileobj(temp, out)
+    with gzip.open(dump) as src:
+        tables = 0
+        last = b""
+        for line in src:
+            tables += line.startswith(b"CREATE TABLE ")
+            last = line
+        if not tables or not last.startswith(b"-- Dump completed"):
+            raise RuntimeError("Backup incomplete")
+
+
+def health():
+    for endpoint in ("health/readiness", "health"):
+        result = run("docker", "exec", "rigour-mall-dev-mall-api-1", "curl", "-fsS",
+                     "--max-time", "5", "http://127.0.0.1:8080/actuator/" + endpoint)
+        if json.loads(result)["status"] != "UP":
+            raise RuntimeError("API unavailable")
+    curl = ("curl", "-sS", "--max-time", "5")
+    base = "http://127.0.0.1:18180"
+    html = run(*curl, "-f", base + "/").decode()
+    assets = re.findall(r'(?:src|href)="(/assets/[\w.-]+\.(?:js|css))"', html)
+    if not any(x.endswith(".js") for x in assets):
+        raise RuntimeError("Missing application bundle")
+    for asset in assets:
+        run(*curl, "-f", "-o", "/dev/null", base + asset)
+    if run(*curl, "-o", "/dev/null", "-w", "%{http_code}", base + "/api/admin/v1/auth/me") != b"401":
+        raise RuntimeError("Unexpected gateway response")
+
+
+def start(release, component):
+    compose(release, "up", "-d", "--no-deps", "--pull", "never", "--wait",
+            "--wait-timeout", "120", "mall-" + component)
+    for attempt in range(10):
+        try:
+            health()
+            return
+        except Exception:
+            if attempt == 9:
+                raise
+            time.sleep(2)
+
+
+def switch(old, new, component):
+    try:
+        start(new, component)
+        link = new / "next"
+        link.symlink_to(new.relative_to(ROOT))
+        link.replace(ROOT / "current")
+    except Exception:
+        print("Switch failed. Restoring previous application image.", flush=True)
+        start(old, component)
+        print("Previous application healthy. Database unchanged by rollback.", flush=True)
+        raise
+
+
+def deploy(component, sha, digest, token):
+    repo = REPOS[component]
+    tip(repo, sha, token)
+    ref, labels = pull(repo, sha, digest, token)
+    print("Image verified. Waiting for the shared deployment lock.", flush=True)
+    with (ROOT / ".onsale-deploy.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        tip(repo, sha, token)
+        old = (ROOT / "current").resolve(strict=True)
+        if old.parent != ROOT / "releases":
+            raise RuntimeError("Invalid release directory")
+        refs = dict(line.split("=", 1) for line in (old / "release.env").read_text().splitlines())
+        revisions = dict(line.split() for line in (old / "revision.txt").read_text().splitlines())
+        for part in REPOS:
+            expected = refs[f"MALL_{part.upper()}_IMAGE"]
+            actual = run("docker", "inspect", "-f", "{{.Config.Image}}", f"rigour-mall-dev-mall-{part}-1")
+            if expected != actual.decode().strip():
+                raise RuntimeError("Running image differs from the current release")
+        if component == "api":
+            import hashlib
+            if labels.get("dev.compose.sha256") != hashlib.sha256((old / "compose.dev.yaml").read_bytes()).hexdigest():
+                raise RuntimeError("Review and install the new Compose configuration first")
+        health()
+        refs[f"MALL_{component.upper()}_IMAGE"] = ref
+        revisions["backend" if component == "api" else "web"] = sha
+        new = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-") + component + "-" + sha[:8] + "-",
+                                    dir=ROOT / "releases"))
+        shutil.copyfile(old / "compose.dev.yaml", new / "compose.dev.yaml")
+        (new / "release.env").write_text("".join(f"{k}={v}\n" for k, v in refs.items()))
+        (new / "previous").write_text(old.name + "\n")
+        for filename in ("revision.txt", "release-commits"):
+            (new / filename).write_text("".join(f"{k} {v}\n" for k, v in revisions.items()))
+        compose(new, "config", "--quiet")
+        if component == "api":
+            print("Backing up the development database before Flyway.", flush=True)
+            backup(new)
+            tip(repo, sha, token)
+            result = compose(new, "run", "--pull", "never", "--rm", "--no-deps",
+                             "mall-api", "migrate", migrate=True)
+            (new / "migrate.log").write_bytes(result)
+        switch(old, new, component)
+        print("Deployment healthy:", component, sha, digest, flush=True)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    os.environ.clear()
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+    os.environ["HOME"] = "/root"
+    os.chdir(ROOT)
+    component, = sys.argv[1:]
+    sha, digest, token = (sys.stdin.readline(8192).strip() for _ in range(3))
+    if component not in REPOS or not re.fullmatch(SHA, sha) or not re.fullmatch(DIGEST, digest) or not token:
+        sys.exit("Invalid release request")
+    try:
+        deploy(component, sha, digest, token)
+    except Exception as exc:
+        # Never echo command arguments, environment, registry credentials or private server logs to Actions.
+        import traceback
+        frame = traceback.extract_tb(exc.__traceback__)
+        location = " > ".join(f"{f.name}:{f.lineno}" for f in frame if f.filename == __file__)
+        if isinstance(exc, subprocess.CalledProcessError):
+            with (ROOT / "logs" / f"cd-{component}-{sha}.log").open("ab") as log:
+                log.write(exc.output or exc.stderr or b"")
+        sys.exit(f"Development release failed ({type(exc).__name__}, {location}). Check the host.")
