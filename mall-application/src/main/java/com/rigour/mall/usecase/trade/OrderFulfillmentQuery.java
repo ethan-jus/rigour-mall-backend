@@ -1,8 +1,11 @@
 package com.rigour.mall.usecase.trade;
 
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.supply.api.OrderFulfillment;
 import com.rigour.mall.supply.api.OrderFulfillment.Progress;
+import com.rigour.mall.supply.api.StockPlans.UrgentPlanLink;
 import com.rigour.mall.trade.api.OrderReadLine;
+import com.rigour.mall.usecase.supply.StockPlanWorkflow;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,9 +19,23 @@ import org.springframework.transaction.interceptor.TransactionAspectSupport;
 final class OrderFulfillmentQuery {
     private static final Logger log = LoggerFactory.getLogger(OrderFulfillmentQuery.class);
     private final ObjectProvider<OrderFulfillment> provider;
+    private final StockPlanWorkflow stockPlans;
 
-    OrderFulfillmentQuery(ObjectProvider<OrderFulfillment> provider) {
+    OrderFulfillmentQuery(ObjectProvider<OrderFulfillment> provider, StockPlanWorkflow stockPlans) {
         this.provider = provider;
+        this.stockPlans = stockPlans;
+    }
+
+    /** 入口属于附加信息。无法核实目标权限时只关闭跳转，保留已经校验过的履约进度。 */
+    List<UrgentPlanLink> readLinks(Actor actor, String orderNo) {
+        try {
+            return stockPlans.urgentPlanLinks(actor, orderNo);
+        } catch (RuntimeException ex) {
+            preserveRollback();
+            log.warn("加急备货入口查询失败，traceId={} 订单号={} 异常={}",
+                    MDC.get("orderTraceId"), OrderFulfillmentSnapshot.logCode(orderNo), ex.getClass().getSimpleName());
+            return List.of();
+        }
     }
 
     /** 缺少仓库实现、服务异常和错误回包均不代填进度。已有物流和签收信息可独立查看。 */
@@ -36,12 +53,7 @@ final class OrderFulfillmentQuery {
             }
             result = warehouse.getFulfillmentProgress(orderNo);
         } catch (RuntimeException ex) {
-            // 仓库若已标记事务必须回滚，明确回滚当前详情自己的只读事务，避免结束时再抛异常。
-            // 不清除回滚标记，也不接管调用方的外层事务或任何写事务。
-            var tx = TransactionAspectSupport.currentTransactionStatus();
-            if (tx.isNewTransaction() && tx.isReadOnly() && tx.isRollbackOnly()) {
-                tx.setRollbackOnly();
-            }
+            preserveRollback();
             log.warn("getFulfillmentProgress 查询仓库进度失败，traceId={} 订单号={} 异常={} 耗时毫秒={}",
                     trace, orderNo, ex.getClass().getSimpleName(), elapsed(start));
             return null;
@@ -55,6 +67,15 @@ final class OrderFulfillmentQuery {
                     trace, orderNo, result.stage(), snapshot.logSummary(), elapsed(start));
         }
         return snapshot;
+    }
+
+    // 仓库若已标记事务必须回滚，明确回滚当前详情自己的只读事务，避免结束时再抛异常。
+    // 不清除回滚标记，也不接管调用方的外层事务或任何写事务。
+    private static void preserveRollback() {
+        var tx = TransactionAspectSupport.currentTransactionStatus();
+        if (tx.isNewTransaction() && tx.isReadOnly() && tx.isRollbackOnly()) {
+            tx.setRollbackOnly();
+        }
     }
 
     private static long elapsed(long start) {

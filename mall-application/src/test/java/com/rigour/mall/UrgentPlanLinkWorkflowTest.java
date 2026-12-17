@@ -3,6 +3,7 @@ package com.rigour.mall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -108,6 +109,20 @@ class UrgentPlanLinkWorkflowTest extends AdminHttpTestSupport {
         assertThat(buyer.read(path).get("reviews").size()).isZero();
         assertThat(admin.read(path).get("reviews").size()).isOne();
         verifyPartialReceipt(receiver, saleId, plan.at("/items/0/id").asString());
+
+        // 附加批查失败时，详情及获准查看的编号仍可用于人工核对，入口必须关闭。
+        doThrow(new IllegalStateException("批查暂不可用"))
+                .doAnswer(call -> tx.execute(status -> {
+                    throw new IllegalStateException("批查参与外部只读事务时失败");
+                })).when(plans).urgentPlanLinks(any(), eq(ORDER));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var degraded = admin.read(DETAIL);
+            assertThat(degraded.get("items").size()).isEqualTo(2);
+            assertThat(line(degraded, "SALE").get("shortageQty").asInt()).isEqualTo(11);
+            assertThat(line(degraded, "SALE").get("urgentPlanNo")).isEqualTo(saleLine.get("urgentPlanNo"));
+            assertNoLink(line(degraded, "SALE"));
+            assertNoLink(line(degraded, "GIFT"));
+        }
     }
 
     private void verifyPartialReceipt(Browser receiver, String id, String itemId) throws Exception {
