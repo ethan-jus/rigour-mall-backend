@@ -107,7 +107,7 @@ class CatalogListingService implements ListingCatalog {
         Edit edit = normalize(input);
         ListingStatus target = edit.status() == null ? ListingStatus.PENDING : edit.status();
         if (target == ListingStatus.OFF_SHELF) {
-            throw BizException.badRequest("新增货架须先保存待发布或发布为在售");
+            throw BizException.badRequest("status", "新增在售商品时请选择待发布或在售");
         }
         RequestRow request = reserve(staffId, "CREATE", requestKey, digest(
                 body(edit, Objects.toString(target), edit.productCode(), edit.skuCode())));
@@ -133,7 +133,7 @@ class CatalogListingService implements ListingCatalog {
                     edit.saleUnitMode(), edit.boxQty(), casePackQty(edit, sku.defaultPackQty()), edit.description(),
                     publishedAt, publishedAt, staffId, staffId));
         } catch (DuplicateKeyException duplicate) {
-            throw BizException.duplicate("该 SKU 已有有效货架，请查看已有在售记录");
+            throw BizException.duplicate("该规格已添加到在售商品列表，请在列表中查看或编辑");
         }
         replaceImages(saleProductNo, staffId, edit.imageFileKeys());
         return requireListing(mapper.detail(saleProductNo));
@@ -154,7 +154,7 @@ class CatalogListingService implements ListingCatalog {
         ListingStatus target = edit.status() != row.status() ? edit.status() : null;
         if (target != null) {
             if (!mayChangeStatus) {
-                throw BizException.forbidden("缺少变更在售商品状态的权限");
+                throw BizException.forbidden("没有变更在售商品状态的权限，请联系管理员授权");
             }
             checkTransition(row, target, true);
         }
@@ -177,14 +177,14 @@ class CatalogListingService implements ListingCatalog {
         boolean emptyDraft = row.status() == ListingStatus.PENDING && row.firstPublishedAt() == null && target == null;
         boolean stopping = row.status() == ListingStatus.ON_SALE && target == ListingStatus.OFF_SHELF;
         if (hasImages || !(emptyDraft || stopping)) {
-            throw BizException.badRequest("发布或编辑已有图片的商品须保留至少一张效果图");
+            throw BizException.badRequest("imageFileKeys", "发布或编辑已有图片的商品须保留至少一张效果图");
         }
     }
 
     private ListingRow updateListing(long staffId, ListingRow row, Edit edit, ListingStatus target) {
         if ((edit.productCode() != null && !edit.productCode().equals(row.productCode()))
                 || (edit.skuCode() != null && !edit.skuCode().equals(row.skuCode()))) {
-            throw BizException.stateConflict("该货架已经绑定 SKU，编辑时不能更换");
+            throw BizException.stateConflict("该在售商品已绑定规格，其他规格请单独新增");
         }
         if (mapper.updateContent(row.id(), row.version(), edit.saleUnitMode(), edit.boxQty(),
                 casePackQty(edit, row.casePackQty()), edit.description(), target, staffId) != 1) {
@@ -223,7 +223,7 @@ class CatalogListingService implements ListingCatalog {
     @Transactional
     public Mutation<Saved> delete(long staffId, String saleProductNo, long version, String requestKey) {
         if (version < 1) {
-            throw BizException.badRequest("删除货架须提供大于等于 1 的版本");
+            throw BizException.badRequest("version", "商品版本无效，请刷新后再删除");
         }
         RequestRow request = reserveForNumber(staffId, "DELETE", requestKey, saleProductNo,
                 number -> digest(List.of(number, Long.toString(version))));
@@ -233,7 +233,7 @@ class CatalogListingService implements ListingCatalog {
 
         ListingRow row = requireVersion(saleProductNo, version);
         if (!deletable(row)) {
-            throw new BizException(ErrorCode.LISTING_NOT_DELETABLE, "仅允许删除从未发布的待发布草稿");
+            throw new BizException(ErrorCode.LISTING_NOT_DELETABLE, "仅允许删除从未发布的待发布草稿，已发布的商品可改为停售");
         }
         if (mapper.deleteDraft(row.id(), version, staffId) != 1) {
             throw changed();
@@ -252,7 +252,7 @@ class CatalogListingService implements ListingCatalog {
         mapper.claimRequest(idGenerator.nextId(), staffId, "IMPORT", requestKey, requestHash);
         ImportRequestRow existing = mapper.readImportRequest(staffId, requestKey);
         if (existing == null || !requestHash.equals(existing.requestHash())) {
-            throw BizException.stateConflict("该 Idempotency-Key 已用于其他导入请求");
+            throw BizException.stateConflict("本次提交凭证已用于另一批导入，请先核对导入结果再重新提交");
         }
         return existing.resultJson();
     }
@@ -261,7 +261,7 @@ class CatalogListingService implements ListingCatalog {
     @Transactional(propagation = Propagation.MANDATORY)
     public void completeImport(long staffId, String requestKey, String resultJson) {
         if (mapper.completeImportRequest(staffId, requestKey, resultJson) != 1) {
-            throw BizException.stateConflict("导入请求回执已存在");
+            throw BizException.stateConflict("本次导入结果已保存，请刷新列表核对");
         }
     }
 
@@ -301,7 +301,7 @@ class CatalogListingService implements ListingCatalog {
 
         ListingStatus target = edit.status() == null ? ListingStatus.PENDING : edit.status();
         if (target == ListingStatus.OFF_SHELF) {
-            throw BizException.badRequest("新增货架须先保存待发布或发布为在售");
+            throw BizException.badRequest("status", "新增在售商品时请选择待发布或在售");
         }
         if (target == ListingStatus.ON_SALE && !publishAllowed) {
             throw BizException.forbidden("缺少直接发布货架的权限");
@@ -366,7 +366,7 @@ class CatalogListingService implements ListingCatalog {
         }
         if (changeStatus) {
             if (!actions.changeStatus()) {
-                throw BizException.forbidden("缺少变更在售商品状态的权限");
+                throw BizException.forbidden("没有变更在售商品状态的权限，请联系管理员授权");
             }
             checkTransition(row, target, false);
         }
@@ -435,7 +435,10 @@ class CatalogListingService implements ListingCatalog {
     @Override
     @Transactional(readOnly = true)
     public MiniProductDetail publishedProduct(String saleProductNo) {
-        ListingRow row = requireListing(mapper.publishedProduct(saleProductNo));
+        ListingRow row = mapper.publishedProduct(saleProductNo);
+        if (row == null) {
+            throw BizException.notFound("商品不存在或已下架，请返回商品列表重新选择");
+        }
         Offer offer = offer(row);
         return new MiniProductDetail(row.saleProductNo(), row.productCode(), row.productName(), row.categoryCode(),
                 row.categoryName(), offer.listPrice(), row.description(),
@@ -455,7 +458,16 @@ class CatalogListingService implements ListingCatalog {
                 if (clean(row.description()) == null || images.isEmpty()) {
                     throw BizException.stateConflict("发布前请填写商品描述并维护至少一张在售商品图片");
                 }
-                images.forEach(image -> imageUrls.requirePublicImageReference(image.fileKey()));
+                try {
+                    images.forEach(image -> imageUrls.requirePublicImageReference(image.fileKey()));
+                } catch (BizException invalid) {
+                    throw switch (invalid.errorCode()) {
+                        case INVALID_PARAMETER -> BizException.badRequest("商品效果图已失效，请编辑商品并重新上传后再发布");
+                        case OBJECT_STORAGE_UNAVAILABLE -> new BizException(invalid.errorCode(),
+                                "商品图片服务暂不可用，请稍后再发布", invalid);
+                        default -> invalid;
+                    };
+                }
             }
         }
     }
@@ -467,8 +479,8 @@ class CatalogListingService implements ListingCatalog {
         SkuRow sku = mapper.lockAvailableSku(productCode, skuCode, requirePublished);
         if (sku == null) {
             throw BizException.stateConflict(requirePublished
-                    ? "请确认商品和规格匹配且已启用，所属品类及上级品类均已发布"
-                    : "商品、品类或 SKU 已停用，或所选规格不属于该商品");
+                    ? "请确认商品可售、规格已启用且与商品匹配，所属品类及上级品类均已发布"
+                    : "商品、品类或规格当前不可用，或规格与商品不匹配，请重新选择");
         }
         return sku;
     }
@@ -483,7 +495,7 @@ class CatalogListingService implements ListingCatalog {
 
     private static ListingRow requireListing(ListingRow row) {
         if (row == null) {
-            throw BizException.notFound("在售商品不存在或当前不可见");
+            throw BizException.notFound("在售商品不存在或当前不可见，请刷新列表重新选择");
         }
         return row;
     }
@@ -594,26 +606,29 @@ class CatalogListingService implements ListingCatalog {
     private static Edit normalize(Edit value, boolean editing) {
         if (value.saleUnitMode() == null || value.boxQty() < 1
                 || (value.saleUnitMode() == SaleUnitMode.SINGLE && value.boxQty() != 1)) {
-            throw BizException.badRequest("售卖单位换算量无效，按件销售时每个售卖单位须折合 1 件");
+            throw BizException.badRequest("boxQty", "每个售卖单位的基础件数须为正整数，按件销售时请填 1");
         }
         Integer casePackQty = value.casePackQty();
         if (casePackQty != null && (casePackQty < 1
                 || (value.saleUnitMode() == SaleUnitMode.CASE && casePackQty != value.boxQty()))) {
-            throw BizException.badRequest("整箱数量须为正整数，按箱销售时须与售卖单位换算量一致");
+            throw BizException.badRequest("casePackQty", "整箱数量须为正整数，按箱销售时须与每售卖单位件数一致");
         }
         if (value.imageFileKeys() == null || (!editing && value.imageFileKeys().isEmpty())
                 || value.imageFileKeys().size() > 10) {
-            throw BizException.badRequest("请填写 1 至 10 个在售商品图片文件键");
+            throw BizException.badRequest("imageFileKeys", "请上传 1 至 10 张商品效果图");
         }
         List<String> keys = value.imageFileKeys().stream().map(CatalogListingService::clean).toList();
         if (keys.stream().anyMatch(key -> key == null || !FILE_KEY.matcher(key).matches()
                 || key.endsWith("/") || key.contains("//") || key.contains("/../") || key.endsWith("/..")
-                || key.contains("/./") || key.endsWith("/.")) || new HashSet<>(keys).size() != keys.size()) {
-            throw BizException.badRequest("图片文件键必须是有效的相对对象键，且不能重复");
+                || key.contains("/./") || key.endsWith("/."))) {
+            throw BizException.badRequest("imageFileKeys", "商品效果图无效，请重新上传");
+        }
+        if (new HashSet<>(keys).size() != keys.size()) {
+            throw BizException.badRequest("imageFileKeys", "商品效果图重复，请移除重复图片后保存");
         }
         String description = clean(value.description());
         if (description == null || description.length() > 6000) {
-            throw BizException.badRequest("请填写不超过 6000 字符的商品描述");
+            throw BizException.badRequest("description", "请填写商品描述，最多 6000 个字符");
         }
         return new Edit(clean(value.productCode()), clean(value.skuCode()), value.saleUnitMode(), value.boxQty(),
                 casePackQty, value.status(), description, keys);
@@ -621,7 +636,7 @@ class CatalogListingService implements ListingCatalog {
 
     private static void validateRequestKey(String requestKey) {
         if (requestKey == null || !REQUEST_KEY.matcher(requestKey).matches()) {
-            throw BizException.badRequest("请提供 1 至 128 字符的有效 Idempotency-Key");
+            throw BizException.badRequest("Idempotency-Key", "提交凭证无效，请刷新页面后重新提交");
         }
     }
 
@@ -647,7 +662,7 @@ class CatalogListingService implements ListingCatalog {
         RequestRow existing = mapper.readRequest(actorId, action, requestKey);
         if (existing == null || (!requestHash.equals(existing.requestHash())
                 && !matchesAlternateHash.test(existing.requestHash()))) {
-            throw BizException.stateConflict("该 Idempotency-Key 已用于其他请求");
+            throw BizException.stateConflict("本次提交内容与上次不一致，请先刷新商品列表核对结果再提交");
         }
         return existing;
     }

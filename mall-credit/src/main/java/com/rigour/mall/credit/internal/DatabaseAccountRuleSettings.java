@@ -28,7 +28,7 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
 
     private AccountPolicyRow policy(boolean lock) {
         var p = mapper.policy(lock);
-        if (p == null) throw BizException.stateConflict("缺少当前订单支付策略");
+        if (p == null) throw BizException.stateConflict("未找到有效的订单支付设置，请联系管理员");
         return p;
     }
 
@@ -64,11 +64,20 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
     @Override
     @Transactional
     public void saveRisk(RiskChange r, long actor) {
-        if (r == null || r.version() == null || r.basisConfirmed() == null
-                || !("OVERDUE".equals(r.basis()) || "AGING".equals(r.basis()))
-                || r.stageOneDays() == null || r.stageTwoDays() == null || r.stageOneDays() < 1
-                || r.stageOneDays() >= r.stageTwoDays() || r.stageTwoDays() >= 90) {
-            throw BizException.badRequest("请选择风控口径，并满足 1 ≤ 第一阶段 < 第二阶段 < 90 天");
+        if (r == null || r.version() == null) {
+            throw BizException.badRequest("version", "缺少风控设置版本号，请刷新后重试");
+        }
+        if (!("OVERDUE".equals(r.basis()) || "AGING".equals(r.basis()))) {
+            throw BizException.badRequest("basis", "请选择按逾期天数或账龄计算风险");
+        }
+        if (r.basisConfirmed() == null) {
+            throw BizException.badRequest("basisConfirmed", "请指定是否已确认风控口径");
+        }
+        if (r.stageOneDays() == null || r.stageOneDays() < 1 || r.stageOneDays() >= 89) {
+            throw BizException.badRequest("stageOneDays", "第一阶段天数须在 1 至 88 天之间");
+        }
+        if (r.stageTwoDays() == null || r.stageOneDays() >= r.stageTwoDays() || r.stageTwoDays() >= 90) {
+            throw BizException.badRequest("stageTwoDays", "第二阶段天数须大于第一阶段且小于 90 天");
         }
         verify(mapper.risk(r, actor), 1);
     }
@@ -76,9 +85,11 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
     @Override
     @Transactional
     public List<Mode> save(Change change, long actor) {
-        if (change == null || change.version() == null || change.modes() == null
-                || change.modes().size() < 2 || change.modes().size() > 32) {
-            throw BizException.badRequest("须提交现金、货到付款和最多30个信用账期");
+        if (change == null || change.version() == null) {
+            throw BizException.badRequest("version", "缺少账期设置版本号，请刷新后重试");
+        }
+        if (change.modes() == null || change.modes().size() < 2 || change.modes().size() > 32) {
+            throw BizException.badRequest("modes", "请保留现金、货到付款，并最多设置 30 个信用账期");
         }
         if (policy(true).version() != change.version()) throw conflict();
         var remaining = new LinkedHashMap<String, Mode>();
@@ -87,18 +98,27 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         var newRows = new ArrayList<AccountRuleMapper.NewTerm>();
         var updates = new ArrayList<Mode>();
         String preferred = null;
-        for (Draft draft : change.modes()) {
-            if (draft == null || draft.days() == null || draft.name() == null || draft.name().isBlank()
-                    || draft.name().strip().length() > 30 || draft.enabled() == null || draft.preferred() == null) {
-                throw BizException.badRequest("模式名称须为1至30字，天数、启用及默认标志必填");
+        for (int i = 0; i < change.modes().size(); i++) {
+            Draft draft = change.modes().get(i);
+            String path = "modes[" + i + "]";
+            String row = "第 " + (i + 1) + " 个支付档位";
+            if (draft == null) throw BizException.badRequest(path, row + "不能为空");
+            if (draft.name() == null || draft.name().isBlank() || draft.name().strip().length() > 30) {
+                throw BizException.badRequest(path + ".name", row + "的名称须为 1 至 30 个字符");
             }
+            if (draft.enabled() == null) throw BizException.badRequest(path + ".enabled", row + "须选择启用状态");
+            if (draft.preferred() == null) throw BizException.badRequest(path + ".preferred", row + "须指定是否默认");
+            if (draft.days() == null) throw BizException.badRequest(path + ".days", row + "须填写账期天数");
             String code = draft.termCode();
             String name = draft.name().strip();
             int count = draft.days();
             if ("CASH".equals(code) ? count != 0 : count < 1 || count > 30) {
-                throw BizException.badRequest("现金固定0天，货到付款及信用账期均为1至30天");
+                throw BizException.badRequest(path + ".days", row + ("CASH".equals(code)
+                        ? "为现金支付，天数固定为 0" : "的账期须在 1 至 30 天之间"));
             }
-            if (!"COD".equals(code) && !days.add(count)) throw BizException.badRequest("信用账期天数不能重复");
+            if (!"COD".equals(code) && !days.add(count)) {
+                throw BizException.badRequest(path + ".days", row + "的天数与其他档位重复，请核对");
+            }
             if (code == null) {
                 long id = ids.nextId();
                 code = "TERM" + id;
@@ -106,22 +126,29 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
                         new Mode(code, name, count, draft.enabled(), "CT-TERM-" + id)));
             } else {
                 Mode stored = remaining.remove(code);
-                if (stored == null || !stored.name().equals(name)
-                        || (!"COD".equals(code) && stored.days() != count)) {
-                    throw BizException.badRequest("未知、重复或已退役档位，已保存的信用账期请删除后重新新增");
+                if (stored == null) {
+                    throw BizException.badRequest(path + ".termCode", row + "不存在、已移除或重复，请刷新后核对");
+                }
+                if (!stored.name().equals(name)) {
+                    throw BizException.badRequest(path + ".name", row + "已保存，不能直接修改名称");
+                }
+                if (!"COD".equals(code) && stored.days() != count) {
+                    throw BizException.badRequest(path + ".days", row + "已保存，要修改天数请移除后重新新增信用账期");
                 }
                 if (stored.enabled() != draft.enabled() || count != stored.days()) {
                     updates.add(new Mode(code, name, count, draft.enabled(), stored.templateCode()));
                 }
             }
             if (draft.preferred()) {
-                if (preferred != null || !draft.enabled()) throw BizException.badRequest("只能选择一个已启用的默认支付方式");
+                if (preferred != null || !draft.enabled()) {
+                    throw BizException.badRequest(path + ".preferred", "只能选择一个已启用的默认支付方式");
+                }
                 preferred = code;
             }
         }
-        if (preferred == null) throw BizException.badRequest("请选择启用中的默认支付方式");
+        if (preferred == null) throw BizException.badRequest("modes", "请选择启用中的默认支付方式");
         if (remaining.containsKey("CASH") || remaining.containsKey("COD")) {
-            throw BizException.badRequest("现金和货到付款为基础支付方式，只能启停");
+            throw BizException.badRequest("modes", "现金和货到付款为基础支付方式，不能删除");
         }
         verify(mapper.choose(change.version(), preferred, actor), 1);
         if (!remaining.isEmpty()) verify(mapper.retire(List.copyOf(remaining.keySet()), actor), remaining.size());

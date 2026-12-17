@@ -35,13 +35,22 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         String other = token(39802);
         call(null, "GET", CART, null, null, 401);
         call(token(39803), "GET", CART, null, null, 403);
-        call(member, "GET", CART + "?clubId=0", null, null, 400);
+        var invalidClub = call(member, "GET", CART + "?clubId=0", null, null, 400);
+        assertThat(invalidClub.at("/errors/0/field").asString()).isEqualTo("clubId");
+        assertThat(invalidClub.get("detail").asString()).contains("重新选择俱乐部");
         call(member, "GET", CART + "?clubId=39860", null, null, 404);
         call(member, "POST", ITEMS, boxes(2), null, 400);
         for (Number quantity : List.of(0, -1, 1.5, 1000001)) {
-            call(member, "POST", ITEMS, boxes(quantity), "invalid", 400);
+            var invalid = call(member, "POST", ITEMS, boxes(quantity), "invalid", 400);
+            assertThat(invalid.at("/errors/0/field").asString()).isEqualTo("quantity");
+            assertThat(invalid.get("detail").asString()).contains("数量");
+            if (quantity.intValue() == 0) {
+                assertThat(invalid.get("code").asString()).isEqualTo("VALIDATION_FAILED");
+                assertThat(invalid.at("/errors/0/message").asString()).isEqualTo("购买数量至少为 1");
+            }
         }
-        call(member, "POST", ITEMS, boxes(1), "minimum", 409);
+        var minimum = call(member, "POST", ITEMS, boxes(1), "minimum", 409);
+        assertThat(minimum.get("detail").asString()).contains("起订量", "增加购买数量");
         call(member, "POST", ITEMS, Map.of("offerId", CASE, "skuCode", "CHECK-B", "quantity", 2), "sku", 409);
         assertThat(get(member).get("items").size()).isZero();
 
@@ -65,7 +74,10 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         patch(other, List.of(deselect), 404);
         call(other, "DELETE", ITEMS + "/" + id + "?version=1", null, null, 404);
         patch(member, List.of(deselect, deselect), 400);
-        patch(member, List.of(Map.of("itemId", id, "version", "1")), 400);
+        var noEdit = patch(member, List.of(Map.of("itemId", id, "version", "1")), 400);
+        assertThat(noEdit.at("/errors/0/field").asString()).isEqualTo("items[0]");
+        var noVersion = patch(member, List.of(Map.of("itemId", id, "version", "0", "selected", false)), 400);
+        assertThat(noVersion.at("/errors/0/field").asString()).isEqualTo("items[0].version");
         patch(member, List.of(Map.of("itemId", id, "version", "1", "quantity", 2.1)), 400);
         patch(member, List.of(Map.of("itemId", id, "version", "1", "quantity", 1)), 409);
         money(patch(member, List.of(deselect), 200), "payableAmount", "0");

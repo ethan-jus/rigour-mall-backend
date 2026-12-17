@@ -33,7 +33,7 @@ public class MiniOrderContractQueries {
     public MiniOrderContract contract(long userId, String orderNo) {
         var buyer = buyers.findActiveBuyer(userId);
         if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()) {
-            throw BizException.forbidden("当前会员不可用");
+            throw BizException.forbidden("会员信息不可用，请重新登录或联系客服");
         }
         var order = orders.find(orderNo);
         if (order == null || !buyer.userNo().equals(order.userNo()) || order.clubCode() == null

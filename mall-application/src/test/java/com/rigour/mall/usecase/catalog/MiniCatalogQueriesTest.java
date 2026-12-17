@@ -89,7 +89,7 @@ class MiniCatalogQueriesTest {
         assertThat(estimate.savedAmount()).isZero();
         assertThat(estimate.promotions()).isEmpty();
         assertThatThrownBy(() -> MiniCatalogQueries.estimate(OFFER, STOCK, 2, UNITS, List.of(), null, List.of()))
-                .isInstanceOf(BizException.class).hasMessageContaining("起订量");
+                .isInstanceOf(BizException.InvalidField.class).hasMessageContaining("起订量为 3整箱");
     }
 
     @Test

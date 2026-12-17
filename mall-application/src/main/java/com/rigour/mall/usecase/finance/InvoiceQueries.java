@@ -49,7 +49,8 @@ public class InvoiceQueries {
                             String invoiceType, int page, int size) {
         InvoicePolicy.require(actor, InvoicePolicy.menu(status));
         var query = InvoicePolicy.filter(status, keyword, business, invoiceType);
-        if (page < 1 || size < 1 || size > 100) throw BizException.badRequest("页码从 1 开始，每页 1 至 100 条");
+        if (page < 1) throw BizException.badRequest("page", "页码从 1 开始");
+        if (size < 1 || size > 100) throw BizException.badRequest("size", "每页条数应为 1 至 100 条");
         var stats = summarize(invoices.groups(query));
         long count = stats.orderCount() + stats.supplierCount();
         long offset = (page - 1L) * size;

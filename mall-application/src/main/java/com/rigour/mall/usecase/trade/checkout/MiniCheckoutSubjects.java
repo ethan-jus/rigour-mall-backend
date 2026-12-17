@@ -62,13 +62,13 @@ public class MiniCheckoutSubjects {
                 return null;
             }
             if (clubs.size() > 1) {
-                throw BizException.badRequest("当前有多个可采购俱乐部，请先选择俱乐部");
+                throw BizException.badRequest("clubId", "当前有多个可采购俱乐部，请先选择俱乐部");
             }
             selected = clubs.getFirst().clubId();
         }
         var club = customers.club(buyer.userId(), buyer.verifiedPhone(), selected, lock);
         if (club == null) {
-            throw BizException.notFound("未找到可采购的俱乐部");
+            throw BizException.notFound("所选俱乐部不存在或无采购权限，请重新选择俱乐部");
         }
         return club;
     }

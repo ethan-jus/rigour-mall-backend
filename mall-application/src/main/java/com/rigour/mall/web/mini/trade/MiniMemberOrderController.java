@@ -48,6 +48,7 @@ class MiniMemberOrderController {
     }
 
     @GetMapping
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(summary = "本人订单或负责人门店订单", operationId = "miniOrders")
     PageResponse<MiniOrderSummary> orders(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
             @Parameter(description = "默认本人，true 仅查询当前负责的门店") @RequestParam(defaultValue = "false") boolean managed,
@@ -66,6 +67,7 @@ class MiniMemberOrderController {
     }
 
     @GetMapping("/{orderNo}")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(summary = "查询成交明细、账期、开票条件和可用操作", operationId = "miniOrderDetail")
     MiniOrderDetail detail(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
                            HttpServletRequest request) {
@@ -76,6 +78,7 @@ class MiniMemberOrderController {
     }
 
     @GetMapping("/{orderNo}/logistics")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(summary = "按销售订单查询物流和签收记录", operationId = "miniOrderLogistics")
     List<MiniOrderDetail.Shipment> logistics(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
                                             @PathVariable String orderNo, HttpServletRequest request) {

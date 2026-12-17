@@ -9,7 +9,6 @@ import java.util.HashMap;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderHead;
-import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.math.BigDecimal;
@@ -42,7 +41,7 @@ class InvoiceEligibility {
         if (numbers == null || numbers.isEmpty() || numbers.size() > 50
                 || numbers.stream().anyMatch(s -> s == null || !s.matches("[A-Za-z0-9_-]{1,32}"))
                 || numbers.stream().distinct().count() != numbers.size()) {
-            throw BizException.badRequest("请选择 1 至 50 笔不同的有效订单");
+            throw BizException.badRequest("orderNos", "请选择 1 至 50 笔不同的有效订单");
         }
         var sorted = numbers.stream().sorted().toList();
         for (String no : sorted) {
@@ -57,10 +56,10 @@ class InvoiceEligibility {
             if (!Objects.equals(first.clubCode(), head.clubCode()) || !first.userNo().equals(head.userNo())) {
                 throw BizException.stateConflict("仅支持同一申请人、同一采购主体合开");
             }
-            if (head.displayStatus() != OrderFulfillmentStatus.COMPLETED) throw BizException.stateConflict("订单尚未完成");
+            if (head.displayStatus() != OrderFulfillmentStatus.COMPLETED) throw BizException.stateConflict(InvoiceBlockReason.unfinished(head));
         }
         Map<Long, String> scope = heads.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
-        if (!afterSales.pendingOrders(scope).isEmpty()) throw BizException.stateConflict("请先处理未结束的售后");
+        if (!afterSales.pendingOrders(scope).isEmpty()) throw BizException.stateConflict(InvoiceBlockReason.AFTER_SALE);
         return heads;
     }
 
@@ -72,13 +71,12 @@ class InvoiceEligibility {
         Map<String, BigDecimal> result = new HashMap<>();
         for (var head : heads) {
             var bill = confirmed.get(head.orderNo());
-            if (bill == null || bill.amount().compareTo(head.payableAmount()) > 0
-                    || !Objects.equals(head.clubCode(), bill.clubCode())) {
-                throw BizException.stateConflict(head.settlementMode() == OrderSettlementMode.CASH
-                        ? "微信支付尚未全额核销" : "财务尚未确认全额收款");
+            if (bill == null) throw BizException.stateConflict(InvoiceBlockReason.unconfirmed(head));
+            if (bill.amount().compareTo(head.payableAmount()) > 0 || !Objects.equals(head.clubCode(), bill.clubCode())) {
+                throw BizException.stateConflict("收款记录与订单信息不一致，请联系财务核对后再申请开票");
             }
             var free = bill.amount().subtract(used.getOrDefault(head.orderNo(), BigDecimal.ZERO));
-            if (free.signum() <= 0) throw BizException.stateConflict("订单没有可开余额，请核对已有申请");
+            if (free.signum() <= 0) throw BizException.stateConflict(InvoiceBlockReason.NO_BALANCE);
             result.put(head.orderNo(), free);
         }
         return result;

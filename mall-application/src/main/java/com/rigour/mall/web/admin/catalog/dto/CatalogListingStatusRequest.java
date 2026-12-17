@@ -12,5 +12,6 @@ import jakarta.validation.constraints.NotNull;
  * @param version 请求前查询得到的货架乐观锁版本，用于检测其他员工的更新。
  */
 public record CatalogListingStatusRequest(
-        @NotNull @Schema(description = "目标货架状态") ListingStatus status,
-        @NotNull @Min(1) @Schema(description = "最近查询得到的乐观锁版本") Long version) {}
+        @NotNull(message = "请选择商品状态") @Schema(description = "目标货架状态") ListingStatus status,
+        @NotNull(message = "缺少版本信息，请刷新后重试") @Min(value = 1, message = "版本信息无效，请刷新后重试")
+        @Schema(description = "最近查询得到的乐观锁版本") Long version) {}

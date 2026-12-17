@@ -48,11 +48,13 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         admin.login("developer", BOOTSTRAP, 200);
         admin.write("GET", BASE + "?status=NOT_APPLIED", null, 400);
         admin.write("GET", BASE + "?status=PENDING&size=101", null, 400);
-        assertThatThrownBy(() -> apply("early")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> apply("early")).isInstanceOf(BizException.class)
+                .hasMessage("微信支付结果尚未确认，请稍后再申请开票");
         collect();
         var no = apply("accepted");
         assertThat(apply("accepted")).isEqualTo(no);
-        assertThatThrownBy(() -> apply("again")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> apply("again")).isInstanceOf(BizException.class)
+                .hasMessage("该订单已无可开票金额，请查看已有开票申请");
         String path = BASE + "/" + no;
         assertThat(admin.read(BASE + "?status=PENDING&keyword=" + no).at("/stats/orderCount").asInt()).isEqualTo(1);
         assertThat(admin.read(path).at("/orderNos/0").asString()).isEqualTo("DD-INV-QA");

@@ -68,7 +68,7 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     public void bindApproval(String orderNo, String userNo, String clubCode, String ownerPhone, String quoteTokenHash,
                              String approvalTokenHash) {
         if (mapper.bindApproval(orderNo, userNo, clubCode, ownerPhone, quoteTokenHash, approvalTokenHash) != 1) {
-            throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "负责人验证已失效或不适用于本次订单");
+            throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "负责人验证已失效或不适用于本次订单，请重新验证");
         }
     }
 

@@ -79,6 +79,17 @@ class CatalogPromotionWorkflowTest {
         assertThat(empty.get("items").size()).isZero();
 
         var create = Map.of("name", "球拍组合赠品", "condition", CONDITION, "gift", GIFT, "minOrderAmount", 100);
+        var badGift = new LinkedHashMap<>(GIFT);
+        badGift.put("quantity", 0);
+        var invalid = send(400, "POST", RULES, Map.of("condition", CONDITION, "gift", badGift, "minOrderAmount", 100),
+                token, "invalid-gift-count");
+        assertThat(invalid.get("code").asString()).isEqualTo("VALIDATION_FAILED");
+        assertThat(invalid.get("detail").asString()).contains("赠品", "数量", "正整数");
+        assertThat(invalid.at("/errors/0/field").asString()).isEqualTo("gift.quantity");
+        assertThat(invalid.at("/errors/0/message").asString()).contains("正整数");
+        var invalidKeyword = send(400, "GET", RULES + "?keyword=" + "a".repeat(101), null, token, null);
+        assertThat(invalidKeyword.at("/errors/0/field").asString()).isEqualTo("keyword");
+        assertThat(invalidKeyword.get("detail").asString()).contains("关键词", "100");
         var saved = send(201, "POST", RULES, create, token, "create-rule");
         assertThat(saved.get("version").asLong()).isEqualTo(1);
         assertThat(send(201, "POST", RULES, create, token, "create-rule")).isEqualTo(saved);
@@ -159,11 +170,13 @@ class CatalogPromotionWorkflowTest {
 
         // 打开选品弹窗后，规格或品类状态可能变化。保存与生效都必须复核。
         jdbc.update("UPDATE catalog_sku SET deleted = 1 WHERE sku_code = 'PROMO-SKU-GIFT'");
-        send(409, "POST", RULES, create, token, "deleted-gift");
+        assertThat(send(409, "POST", RULES, create, token, "deleted-gift").get("detail").asString())
+                .contains("赠送商品规格", "重新选择赠品");
         send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 4), token, "deleted-default");
         jdbc.update("UPDATE catalog_sku SET deleted = 0 WHERE sku_code = 'PROMO-SKU-GIFT'");
         jdbc.update("UPDATE catalog_category SET status = 'DISABLED' WHERE code = 'PROMO-CAT'");
-        send(409, "POST", RULES, create, token, "inactive-category");
+        assertThat(send(409, "POST", RULES, create, token, "inactive-category").get("detail").asString())
+                .contains("条件商品规格", "重新选择条件商品");
         jdbc.update("UPDATE catalog_category SET status = 'ENABLED' WHERE code = 'PROMO-CAT'");
         jdbc.update("UPDATE catalog_sku SET status = 'DISABLED' WHERE sku_code = 'PROMO-SKU-GIFT'");
         assertThat(send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 4), token, "invalid-gift")

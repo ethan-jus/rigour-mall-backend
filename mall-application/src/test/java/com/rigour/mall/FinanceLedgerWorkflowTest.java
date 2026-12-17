@@ -73,6 +73,10 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void collect(Browser admin, String token) throws Exception {
+        assertThat(admin.read(AR + "?keyword=" + "%C4%B0".repeat(51)).get("total").asLong()).isZero();
+        var tooLong = admin.write("GET", AR + "?keyword=" + "x".repeat(101), null, 400);
+        assertThat(tooLong.at("/errors/0/field").asString()).isEqualTo("keyword");
+        assertThat(tooLong.path("detail").asString()).isEqualTo("搜索关键词不能超过 100 个字符");
         var accounts = admin.read(AR + "?keyword=AR-&size=1");
         assertThat(accounts.get("total").asInt()).isEqualTo(2);
         assertThat(accounts.at("/summary/unpaidAmount").asDouble()).isEqualTo(180);

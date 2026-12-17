@@ -50,6 +50,7 @@ public class MiniInvoiceQueryController {
     }
 
     @GetMapping
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "miniInvoices", summary = "分页查询本人的有效开票记录")
     public PageResponse<MiniInvoiceSummary> page(
             @Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
@@ -62,6 +63,7 @@ public class MiniInvoiceQueryController {
     }
 
     @GetMapping("/{requestNo}")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "miniInvoiceDetail", summary = "查看本人开票进度、关联订单及当前原件信息")
     public MiniInvoiceDetail detail(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                                     @PathVariable String requestNo, HttpServletResponse response) {

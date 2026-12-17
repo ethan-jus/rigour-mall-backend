@@ -130,7 +130,9 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(two.get("defaultClubId").isNull()).isTrue();
         assertThat(two.get("choiceRequired").asBoolean()).isTrue();
         get(400, addresses, token);
-        post(400, ORDERS + "/quote", checkout, token, null);
+        var noClub = post(400, ORDERS + "/quote", checkout, token, null);
+        assertThat(noClub.at("/errors/0/field").asString()).isEqualTo("clubId");
+        assertThat(noClub.get("detail").asString()).contains("请先选择俱乐部");
         assertThat(post(200, ORDERS + "/quote", explicit, token, null).get("clubId").asString()).isEqualTo("39710");
         post(404, ORDERS + "/quote", Map.of("addressId", "39713", "clubId", "39799", "settlementMode", "CREDIT",
                 "termCode", "QA-NET30", "items", checkout.get("items")), token, null);
@@ -175,7 +177,9 @@ class MiniCreditCheckoutWorkflowTest {
 
         jdbc.update("UPDATE trade_cart_item SET quantity=3 WHERE id=39745");
         jdbc.update("UPDATE credit_account SET used_amount=120.00 WHERE id=39752");
-        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("code").asString()).isEqualTo("STATE_CONFLICT");
+        var insufficient = post(409, ORDERS, submission, token, ORDER_KEY);
+        assertThat(insufficient.get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(insufficient.get("detail").asString()).contains("账期额度不足", "更换支付方式");
         assertNoCommittedOrder();
         assertThat(cartQuantity()).isEqualTo(3);
         assertThat(usedCredit()).isEqualByComparingTo("120.00");

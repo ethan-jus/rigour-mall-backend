@@ -76,7 +76,7 @@ public class InvoiceCommands {
 
     public InvoiceMutation apply(long buyerId, String key, List<String> orders, InvoiceProfile input) {
         var profile = InvoicePolicy.validate(input);
-        if (orders == null) throw BizException.badRequest("请选择需要开票的订单");
+        if (orders == null) throw BizException.badRequest("orderNos", "请选择需要开票的订单");
         return tx.execute(status -> retries.run(buyerId, "MINI_INVOICE", key, List.of(orders, profile),
                 InvoiceMutation.class, () -> {
                     var buyer = buyers.findActiveBuyer(buyerId);
@@ -96,7 +96,7 @@ public class InvoiceCommands {
         InvoicePolicy.require(actor, "invoicePending.edit");
         var profile = InvoicePolicy.validate(data);
         if (profile.taxRate() != null && dictionaries.options(List.of("tax_rate")).get("tax_rate").stream()
-                .noneMatch(v -> profile.taxRate().equals(v.code()))) throw BizException.badRequest("请重新选择有效税率");
+                .noneMatch(v -> profile.taxRate().equals(v.code()))) throw BizException.badRequest("taxRate", "请重新选择有效税率");
         return write(actor, no, "INV_EDIT", key, List.of(no, version, profile), () -> {
             var row = pending(no, version);
             invoices.revise(row, profile, actor.access().id());
@@ -143,18 +143,18 @@ public class InvoiceCommands {
     private InvoiceMutation upload(Actor actor, String no, String key, String action, MultipartFile file,
                                    long version, String number, String dateText) {
         var type = "INV_SUPPLIER".equals(action) ? UploadType.validate(file, false) : UploadType.invoice(file);
-        String invoiceNo = InvoicePolicy.clean(number, 100);
+        String invoiceNo = InvoicePolicy.clean(number, 100, "invoiceNo", "发票号码");
         LocalDate date;
         try {
             date = dateText == null || dateText.isBlank() ? null : LocalDate.parse(dateText);
         } catch (java.time.format.DateTimeParseException ex) {
-            throw BizException.badRequest("开票日期应为有效的年-月-日");
+            throw BizException.badRequest("issuedAt", "请按年-月-日填写有效的开票日期");
         }
         if (!type.displayName(file).toLowerCase(java.util.Locale.ROOT).endsWith("." + type.extension())
                 && !(type == UploadType.JPEG && type.displayName(file).toLowerCase(java.util.Locale.ROOT).endsWith(".jpeg"))) {
-            throw BizException.badRequest("文件扩展名和实际内容不符");
+            throw BizException.badRequest("file", "文件扩展名和实际内容不符，请重新选择发票原件");
         }
-        if (date != null && date.isAfter(LocalDate.now(ZONE))) throw BizException.badRequest("开票日期不能晚于今天");
+        if (date != null && date.isAfter(LocalDate.now(ZONE))) throw BizException.badRequest("issuedAt", "开票日期不能晚于今天");
         var input = new InvoiceUpload(invoiceNo, date, number != null, dateText != null,
                 type.displayName(file), hash(file), version);
         String ref = files.upload("invoice", file);
@@ -190,7 +190,7 @@ public class InvoiceCommands {
         }
         var existing = invoices.find(no);
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
-            if (existing.version() != input.version()) throw BizException.versionConflict("发票已更新");
+            if (existing.version() != input.version()) throw BizException.versionConflict("发票已更新，请刷新后核对最新记录");
             invoices.replace(existing, source(input, ref, existing), user);
             return "替换发票原件";
         }
@@ -233,7 +233,7 @@ public class InvoiceCommands {
             in.transferTo(OutputStream.nullOutputStream());
             return HexFormat.of().formatHex(in.getMessageDigest().digest());
         } catch (IOException | NoSuchAlgorithmException e) {
-            throw BizException.badRequest("文件校验失败");
+            throw BizException.badRequest("file", "无法校验文件，请重新选择文件后上传");
         }
     }
 }

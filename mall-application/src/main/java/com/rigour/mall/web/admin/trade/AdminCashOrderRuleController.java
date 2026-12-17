@@ -80,7 +80,7 @@ class AdminCashOrderRuleController {
     @GetMapping("/{ruleId}")
     CashOrderRule detail(@RequestAttribute Actor actor, @PathVariable long ruleId, HttpServletRequest request) {
         AdminOrderPermissions.require(actor, AdminOrderPermissions.CASH_RULES);
-        return record(request, rules.find(checkPositive(ruleId)));
+        return record(request, rules.find(checkPositive(ruleId, "ruleId")));
     }
 
     @Operation(operationId = "orderCashRuleCreate", summary = "新建现金折扣周期规则")
@@ -97,10 +97,10 @@ class AdminCashOrderRuleController {
     CashOrderRule update(@RequestAttribute Actor actor, @PathVariable long ruleId, @RequestHeader("Idempotency-Key") String key,
                          @Valid @RequestBody CashOrderRuleRequest body, HttpServletRequest request) {
         if (body.version() == null) {
-            throw BizException.badRequest("编辑现金折扣规则必须提供当前版本");
+            throw BizException.badRequest("version", "缺少规则版本号，请刷新后重新编辑");
         }
         recordInput(body);
-        return record(request, manage.update(actor, checkPositive(ruleId), body.version(), key, body.draft()));
+        return record(request, manage.update(actor, checkPositive(ruleId, "ruleId"), body.version(), key, body.draft()));
     }
 
     @Operation(operationId = "orderCashRuleTransition", summary = "启用或停用现金折扣规则")
@@ -109,7 +109,7 @@ class AdminCashOrderRuleController {
                          @Valid @RequestBody CashOrderRuleStatusRequest body, HttpServletRequest request) {
         LOG.info("现金规则状态入参 traceId={} ruleId={} version={} enabled={}",
                 MDC.get("orderTraceId"), ruleId, body.version(), body.enabled());
-        return record(request, manage.status(actor, checkPositive(ruleId), body.version(), body.enabled(), key));
+        return record(request, manage.status(actor, checkPositive(ruleId, "ruleId"), body.version(), body.enabled(), key));
     }
 
     @Operation(operationId = "orderCashRuleDelete", summary = "删除停用的现金折扣规则")
@@ -117,7 +117,7 @@ class AdminCashOrderRuleController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@RequestAttribute Actor actor, @PathVariable long ruleId, @RequestParam long version,
                 @RequestHeader("Idempotency-Key") String key, HttpServletRequest request) {
-        manage.delete(actor, checkPositive(ruleId), checkPositive(version), key);
+        manage.delete(actor, checkPositive(ruleId, "ruleId"), checkPositive(version, "version"), key);
         OrderRequestLogFilter.result(request, Map.of("ruleId", Long.toString(ruleId), "version", version, "deleted", true));
     }
 
@@ -137,9 +137,9 @@ class AdminCashOrderRuleController {
         return response;
     }
 
-    private static long checkPositive(long value) {
+    private static long checkPositive(long value, String field) {
         if (value <= 0) {
-            throw BizException.badRequest("规则编号和版本必须大于零");
+            throw BizException.badRequest(field, "ruleId".equals(field) ? "折扣规则编号必须大于零" : "折扣规则版本号必须大于零");
         }
         return value;
     }

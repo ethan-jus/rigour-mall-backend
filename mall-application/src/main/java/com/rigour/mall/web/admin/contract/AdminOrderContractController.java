@@ -47,6 +47,7 @@ public class AdminOrderContractController {
     private static final Logger LOG = LoggerFactory.getLogger(AdminOrderContractController.class);
     private static final String TEMPLATE = "/contract/templates/{templateCode}";
     private static final String CODE = "[A-Za-z0-9_-]{1,64}";
+    private static final String CODE_MESSAGE = "合同模板编号仅支持 1 至 64 位英文字母、数字、下划线或短横线";
     private static final String PERMISSION = "orders.contractTemplates";
     private final ContractTemplateSettings templates;
     private final ContractSealUploads seals;
@@ -72,7 +73,7 @@ public class AdminOrderContractController {
     @GetMapping(TEMPLATE)
     @Operation(operationId = "orderAdminGetContractTemplate", summary = "查询合同模板及待生效版本")
     TemplateProfile get(@RequestAttribute Actor actor, HttpServletRequest request,
-                        @PathVariable @Pattern(regexp = CODE) String templateCode) {
+                        @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode) {
         ManageOrderSettings.require(actor, PERMISSION);
         return summary(request, templates.profile(templateCode));
     }
@@ -80,8 +81,8 @@ public class AdminOrderContractController {
     @GetMapping(TEMPLATE + "/versions/{versionId}")
     @Operation(operationId = "orderAdminGetTemplateVersion", summary = "查看指定合同版本")
     TemplateEdition edition(@RequestAttribute Actor actor, HttpServletRequest request,
-                            @PathVariable @Pattern(regexp = CODE) String templateCode,
-                            @PathVariable @Positive long versionId) {
+                            @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode,
+                            @PathVariable @Positive(message = "合同版本编号必须大于零") long versionId) {
         ManageOrderSettings.require(actor, PERMISSION);
         var value = templates.edition(templateCode, versionId);
         OrderRequestLogFilter.result(request, Map.of("模板", templateCode, "版本号", value.versionNo(), "状态", value.status()));
@@ -91,7 +92,7 @@ public class AdminOrderContractController {
     @PostMapping(TEMPLATE + "/versions")
     @Operation(operationId = "orderAdminConfirmTemplate", summary = "确认合同正文并保存待生效版本")
     TemplateProfile confirm(@RequestAttribute Actor actor, HttpServletRequest request,
-                            @PathVariable @Pattern(regexp = CODE) String templateCode,
+                            @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode,
                             @Valid @RequestBody ConfirmTemplateRequest body) {
         long actorId = ManageOrderSettings.require(actor, PERMISSION);
         LOG.info("确认合同入参 traceId={} 操作人={} 模板={} 版本={} 正文长度={}", MDC.get("orderTraceId"),
@@ -103,14 +104,15 @@ public class AdminOrderContractController {
     @PostMapping(value = TEMPLATE + "/versions/with-seal", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(operationId = "orderAdminConfirmSealedTemplate", summary = "上传一张私有 PNG 电子章并确认合同待生效版本")
     TemplateProfile confirmWithSeal(@RequestAttribute Actor actor, HttpServletRequest request,
-                                    @PathVariable @Pattern(regexp = CODE) String templateCode,
-                                    @RequestParam("version") @Positive int version,
-                                    @RequestParam("content") @NotBlank @Size(max = 50000) String content,
+                                    @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode,
+                                    @RequestParam("version") @Positive(message = "合同版本号无效，请刷新后重试") int version,
+                                    @RequestParam("content") @NotBlank(message = "请填写合同正文")
+                                    @Size(max = 50000, message = "合同正文不能超过 50000 个字符") String content,
                                     @RequestPart("file") MultipartFile file) {
         long actorId = ManageOrderSettings.require(actor, PERMISSION);
         var multipart = WebUtils.getNativeRequest(request, MultipartHttpServletRequest.class);
         if (multipart == null || multipart.getMultiFileMap().size() != 1 || multipart.getFiles("file").size() != 1) {
-            throw BizException.badRequest("只能上传一张 PNG 电子章");
+            throw BizException.badRequest("file", "只能上传一张 PNG 电子章");
         }
         LOG.info("确认合同电子章入参 traceId={} 操作人={} 模板={} 版本={} 正文长度={} 文件字节={}",
                 MDC.get("orderTraceId"), actorId, templateCode, version, content.length(), file.getSize());
@@ -120,8 +122,9 @@ public class AdminOrderContractController {
     @PostMapping(TEMPLATE + "/versions/{versionId}/publication")
     @Operation(operationId = "orderAdminPublishTemplate", summary = "将已确认的合同版本生效")
     TemplateProfile publish(@RequestAttribute Actor actor, HttpServletRequest request,
-                            @PathVariable @Pattern(regexp = CODE) String templateCode,
-                            @PathVariable @Positive long versionId, @Valid @RequestBody PublishTemplateRequest body) {
+                            @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode,
+                            @PathVariable @Positive(message = "合同版本编号必须大于零") long versionId,
+                            @Valid @RequestBody PublishTemplateRequest body) {
         long actorId = ManageOrderSettings.require(actor, PERMISSION);
         LOG.info("生效合同入参 traceId={} 操作人={} 模板={} 主档版本={} 待生效版本ID={}", MDC.get("orderTraceId"),
                 actorId, templateCode, body.version(), versionId);
