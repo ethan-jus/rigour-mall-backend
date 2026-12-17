@@ -2,10 +2,15 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.supply.internal.InventoryMapper">
     <select id="fulfillment" resultType="com.rigour.mall.supply.api.Inventory$Fulfillment">
-        SELECT order_no, NULL AS shipment_no, 'PENDING' AS stage, task_no AS no, NULL AS sku_id,
-               NULL AS qty, NULL AS tracking_no, created_at AS occurred_at
-        FROM supply_fulfillment_task
-        WHERE warehouse_id = #{warehouse} AND deleted = 0 AND status IN ('PENDING','PARTIAL_SHIPPED')
+        <!-- 同一任务的实购、赠品可有相同规格。直接取履约行，不按规格或预占批次联表。 -->
+        SELECT f.order_no, NULL AS shipment_no, 'PENDING' AS stage, f.task_no AS no, l.sku_id,
+               NULL AS qty, NULL AS tracking_no, f.created_at AS occurred_at,
+               l.id AS line_id, l.item_kind, l.sku_code, l.product_name, l.quantity, l.reserved_qty,
+               l.shipped_qty, f.status AS task_status, NULL AS carrier_name, NULL AS shipped_at
+        FROM supply_fulfillment_task f
+        LEFT JOIN supply_fulfillment_line l ON l.task_id = f.id AND l.deleted = 0
+        WHERE f.warehouse_id = #{warehouse} AND f.deleted = 0 AND f.status IN ('PENDING','PARTIAL_SHIPPED')
+          AND (l.id IS NULL OR l.shipped_qty &lt; l.quantity)
         UNION ALL
         <!-- 配送状态和承运商回传不提供客户逐行实签量。此处数量始终是实发件数。 -->
         SELECT d.order_no, d.shipment_no,
@@ -15,12 +20,14 @@
                      AND e.deleted = 0
                ) THEN 'SHIPPED' ELSE 'UNVERIFIED' END,
                d.shipment_no, i.sku_id, i.shipped_qty, d.tracking_no,
-               COALESCE(t.signed_at, d.shipped_at)
+               COALESCE(t.signed_at, d.shipped_at), i.id, IF(i.is_gift, 'GIFT', 'SALE'),
+               NULL, NULL, NULL, NULL, NULL, NULL, COALESCE(d.carrier_name, c.name), d.shipped_at
         FROM supply_shipment d
+        LEFT JOIN supply_carrier c ON c.id = d.carrier_id
         JOIN supply_shipment_item i ON i.shipment_id = d.id AND i.deleted = 0
         LEFT JOIN supply_shipment_tracking t ON t.shipment_id = d.id AND t.deleted = 0
         WHERE d.warehouse_id = #{warehouse} AND d.deleted = 0
-        ORDER BY occurred_at DESC, no DESC, sku_id
+        ORDER BY occurred_at DESC, no DESC, sku_id, line_id
     </select>
     <select id="source" resultType="com.rigour.mall.supply.api.Inventory$Source">
         SELECT l.source_no, l.source_type, p.plan_no, d.delivery_no, COALESCE(r.receipt_no, tr.receipt_no),

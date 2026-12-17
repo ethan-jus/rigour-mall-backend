@@ -125,7 +125,9 @@ class InventoryController {
         return Map.of("no", no);
     }
 
-    @Operation(summary = "查询单仓余额、批次、流水和调拨明细")
+    @Operation(summary = "查询单仓余额、批次、流水、调拨和仓储活动",
+            description = "PENDING 按本仓未完成履约行返回 taskLine，历史无明细时为空。"
+                    + "配送 qty 为实发件数，退货处理中为申请件数，退货完成为仓收件数。发票仅返回申请信息。")
     @ApiResponse(responseCode = "200", description = "查询成功", useReturnTypeSchema = true)
     @GetMapping("/{id}/inventory")
     @PreAuthorize("hasAuthority('warehouseDetail')")
@@ -135,9 +137,13 @@ class InventoryController {
         var units = SupplyAccess.units(actor, "warehouseDetail");
         var stock = inventory.snapshot(units, id);
         var rows = activity.list(units, id);
-        var keys = java.util.stream.Stream.concat(
+        var keys = java.util.stream.Stream.of(
                         stock.balances().stream().map(Inventory.Balance::skuId),
+                        stock.lots().stream().map(Inventory.Lot::skuId),
+                        stock.ledger().stream().map(Inventory.Entry::skuId),
+                        stock.transfers().stream().flatMap(t -> t.items().stream()).map(Inventory.Line::skuId),
                         rows.stream().map(WarehouseActivity.Row::skuId))
+                .flatMap(Function.identity())
                 .filter(Objects::nonNull)
                 .distinct()
                 .map(Long::valueOf)

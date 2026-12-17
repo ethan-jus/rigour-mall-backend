@@ -15,7 +15,29 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class WarehouseActivity {
-    public record Row(String status, String no, String skuId, Integer qty, String trackingNo, Instant occurredAt) {}
+    /** 任务行按基础件计量。接单快照与当前商品主档分开展示，实发只通过配送行计入累计。 */
+    public record TaskLine(String skuCode, String productName, int quantity, int reservedQty, int shortageQty,
+                           int shippedQty, boolean taskAvailable) {
+        TaskLine(Inventory.Fulfillment line) {
+            this(line.skuCode(), line.productName(), line.quantity(), line.reservedQty(),
+                    line.quantity() - line.reservedQty() - line.shippedQty(), line.shippedQty(),
+                    "PENDING".equals(line.taskStatus()));
+        }
+    }
+
+    public record Row(String status, String no, String skuId, Integer qty, String trackingNo, Instant occurredAt,
+                      String orderNo, String lineId, String itemKind, TaskLine taskLine, String carrierName,
+                      Instant shippedAt) {
+        Row(Inventory.Fulfillment line) {
+            this(line.status(), line.no(), line.skuId(), line.qty(), line.trackingNo(), line.occurredAt(),
+                    line.orderNo(), line.lineId(), line.itemKind(),
+                    line.quantity() == null ? null : new TaskLine(line), line.carrierName(), line.shippedAt());
+        }
+
+        Row(String status, String no, String skuId, Integer qty, String trackingNo, Instant occurredAt) {
+            this(status, no, skuId, qty, trackingNo, occurredAt, null, null, null, null, null, null);
+        }
+    }
 
     private final Inventory inventory;
     private final WarehouseInvoices invoices;
@@ -36,7 +58,7 @@ public class WarehouseActivity {
         var result = new ArrayList<Row>();
         // 订单可能跨仓。只从授权仓的履约记录取订单号和发货单号，不将整份订单的商品或客户资料带回。
         for (var line : inventory.fulfillment(units, warehouse)) {
-            result.add(new Row(line.status(), line.no(), line.skuId(), line.qty(), line.trackingNo(), line.occurredAt()));
+            result.add(new Row(line));
             orders.add(line.orderNo());
             if (line.shipmentNo() != null) {
                 shipments.add(line.shipmentNo());

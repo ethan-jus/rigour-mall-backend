@@ -39,7 +39,7 @@
                (SELECT img.file_ref->>'$.file_key' FROM catalog_listing_image img
                 WHERE img.sale_product_no = l.sale_product_no AND img.deleted = 0
                 ORDER BY img.is_cover DESC, img.sort_order, img.id LIMIT 1) AS image_key,
-               p.unit_name, p.supplier_code
+               p.unit_name, p.supplier_code, c.code AS category_code, l.sale_unit_mode, l.box_qty
         <include refid="source"/>
         WHERE 1 = 1
         <if test="active"><include refid="eligible"/></if>

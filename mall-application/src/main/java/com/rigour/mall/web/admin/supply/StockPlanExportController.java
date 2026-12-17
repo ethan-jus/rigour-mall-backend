@@ -43,7 +43,7 @@ class StockPlanExportController {
             .withZone(ZoneId.of("Asia/Shanghai"));
     private static final Map<String, String> STATES = Map.of(
             "DRAFT", "草稿", "PENDING_REVIEW", "待审批", "APPROVED", "已批准", "REJECTED", "已驳回",
-            "CLOSED", "已关闭", "WAITING", "待发货", "SHIPPED", "待验收", "PARTIAL", "部分到货", "COMPLETED", "已到齐");
+            "CLOSED", "已停止", "WAITING", "待发货", "SHIPPED", "待验收", "PARTIAL", "部分到货", "COMPLETED", "已到齐");
 
     private final StockPlanWorkflow workflow;
     private final StaffPlatform staff;

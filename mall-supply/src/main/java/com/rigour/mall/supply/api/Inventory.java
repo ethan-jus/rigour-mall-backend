@@ -40,7 +40,9 @@ public interface Inventory {
                         int shippedQty, Integer packQty, int qualifiedQty, int damagedQty,
                         int rejectedQty, int shortQty, int pending) {}
     record Fulfillment(String orderNo, String shipmentNo, String status, String no, String skuId, Integer qty,
-                       String trackingNo, Instant occurredAt) {}
+                       String trackingNo, Instant occurredAt, String lineId, String itemKind, String skuCode,
+                       String productName, Integer quantity, Integer reservedQty, Integer shippedQty,
+                       String taskStatus, String carrierName, Instant shippedAt) {}
     record Source(String sourceNo, String sourceType, String planNo, String deliveryNo, String receiptNo,
                   String transferNo, String sourceLotId, String fromName, String toName, String address,
                   String carrierName, String trackingNo, Instant dispatchedAt, LocalDate shippedOn, Instant receivedAt,

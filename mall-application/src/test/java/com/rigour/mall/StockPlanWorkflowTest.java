@@ -59,6 +59,8 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
             assertThat(skus.get("total").asInt()).isOne();
             assertThat(skus.at("/items/0/imageKey").asString()).isEqualTo(original);
             assertThat(skus.at("/items/0/salePrice").asInt()).isEqualTo(60);
+            assertThat(skus.at("/items/0/saleUnitMode").asString()).isEqualTo("CASE");
+            assertThat(skus.at("/items/0/saleUnitQty").asInt()).isEqualTo(6);
             assertThat(skus.at("/items/0/packQty").asInt()).isEqualTo(12);
             var plan = create(sales, plan(target.get("id").asString(), box(1)));
             jdbc.update("UPDATE catalog_listing_image SET deleted = 1 WHERE id = 8121");

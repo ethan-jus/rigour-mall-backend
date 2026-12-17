@@ -45,14 +45,17 @@ class SupplyController {
     @Schema(name = "SupplyProduct", description = "备货选品规格，与小程序在售商品分开描述")
     record Product(String id, String skuCode, String productCode, String productName, String categoryName,
                    String specSummary, int packQty, @Schema(description = "当前在售标价，元，未发布为空") BigDecimal salePrice,
-                   String imageKey, String unitName, String supplierName) {
+                   String imageKey, String unitName, String supplierName, String categoryCode, String supplierCode,
+                   String unitLabel, @Schema(description = "当前计价单位 SINGLE 或 CASE") String saleUnitMode,
+                   @Schema(description = "当前每售卖单位件数，非历史入库箱规") Integer saleUnitQty) {
         Product(Sku s) {
-            this(s, null);
+            this(s, null, null, null);
         }
 
-        Product(Sku s, String supplierName) {
+        Product(Sku s, String supplierName, String supplierCode, String unitLabel) {
             this(Long.toString(s.id()), s.skuCode(), s.productCode(), s.productName(), s.categoryName(),
-                    s.specSummary(), s.packQty(), s.salePrice(), s.imageKey(), s.unitName(), supplierName);
+                    s.specSummary(), s.packQty(), s.salePrice(), s.imageKey(), s.unitName(), supplierName,
+                    s.categoryCode(), supplierCode, unitLabel, s.saleUnitMode(), s.boxQty());
         }
     }
 
