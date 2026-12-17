@@ -75,10 +75,30 @@
         <include refid="lot"/> AND sku_id = #{sku} AND remaining_qty > 0 AND deleted = 0
         ORDER BY received_at, id FOR UPDATE
     </select>
+    <sql id="ledgerColumns">
+        e.sku_id, e.lot_id, e.biz_type, e.biz_no, e.delta_available, e.delta_reserved, e.delta_in_transit,
+        e.after_available, e.after_reserved, e.after_in_transit, e.occurred_at, e.reason, e.created_by
+    </sql>
+    <!-- CSV 不展开来源计划。以 (occurred_at, id) 续查，避免同一时刻多笔过账时跳行。 -->
+    <select id="ledgerBatch" resultType="com.rigour.mall.supply.api.Inventory$Entry">
+        SELECT <include refid="ledgerColumns"/>, NULL AS source_plan_no, e.id AS ledger_id
+        FROM supply_inventory_ledger e
+        WHERE e.warehouse_id = #{warehouse}
+        <if test="filter.skuId != null">AND e.sku_id = #{filter.skuId}</if>
+        <if test="filter.lotId != null">AND e.lot_id = #{filter.lotId}</if>
+        <if test="filter.bizType != null and filter.bizType != ''">AND e.biz_type = #{filter.bizType}</if>
+        <if test="filter.transitOnly">AND e.delta_in_transit != 0</if>
+        <if test="filter.from != null">AND e.occurred_at >= #{filter.from}</if>
+        <if test="filter.before != null">AND e.occurred_at &lt; #{filter.before}</if>
+        <if test="cursor != null">
+            AND (e.occurred_at &lt; #{cursor.occurredAt}
+                 OR (e.occurred_at = #{cursor.occurredAt} AND e.id &lt; #{cursor.ledgerId}))
+        </if>
+        ORDER BY e.occurred_at DESC, e.id DESC
+        LIMIT #{limit}
+    </select>
     <select id="ledger" resultType="com.rigour.mall.supply.api.Inventory$Entry">
-        SELECT e.sku_id, e.lot_id, e.biz_type, e.biz_no, e.delta_available, e.delta_reserved, e.delta_in_transit,
-               e.after_available, e.after_reserved, e.after_in_transit, e.occurred_at, e.reason, e.created_by,
-               p.plan_no AS source_plan_no
+        SELECT <include refid="ledgerColumns"/>, p.plan_no AS source_plan_no, e.id AS ledger_id
         FROM supply_inventory_ledger e
         <!-- 发货及纯拒收没有入库批次。分别按发货行、验收行反查，来源异常只留空计划号。 -->
         LEFT JOIN supply_purchase_receipt_item ri ON e.biz_type = 'PURCHASE_IN'

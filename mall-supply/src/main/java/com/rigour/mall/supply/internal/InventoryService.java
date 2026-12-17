@@ -68,9 +68,9 @@ class InventoryService implements Inventory {
 
     @Override
     @Transactional(readOnly = true)
-    public List<Entry> ledger(Set<Long> units, long warehouseId) {
+    public List<Entry> ledgerBatch(Set<Long> units, long warehouseId, LedgerFilter filter, Entry cursor, int limit) {
         requireActive(units, warehouseId);
-        return db.ledger(warehouseId);
+        return db.ledgerBatch(warehouseId, filter, cursor, limit);
     }
 
     @Override

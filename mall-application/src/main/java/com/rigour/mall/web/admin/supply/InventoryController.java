@@ -57,6 +57,7 @@ import org.springframework.web.bind.annotation.RestController;
 @ApiResponse(responseCode = "404", description = "仓库或单据不可用")
 @ApiResponse(responseCode = "409", description = "已办理、过期或库存不足")
 class InventoryController {
+    private static final int LEDGER_BATCH_SIZE = 500;
     private static final String KEY = "[a-zA-Z0-9._:-]{1,64}";
 
     record EntryView(@JsonUnwrapped Inventory.Entry entry, String operatorName) {}
@@ -301,11 +302,19 @@ class InventoryController {
         if (filter.from() != null && filter.to() != null && filter.from().isAfter(filter.to())) {
             throw BizException.badRequest("库存流水起始日期不能晚于截止日期");
         }
-        var ledger = inventory.ledger(units, id);
-        var keys = ledger.stream().map(Inventory.Entry::skuId).distinct().map(Long::valueOf).toList();
-        var bySku = products.describe(skus.inventory(keys)).stream()
-                .collect(Collectors.toMap(Product::id, Function.identity()));
-        filter.write(response, entries(ledger), bySku);
+        var query = filter.query();
+        var batch = inventory.ledgerBatch(units, id, query, null, LEDGER_BATCH_SIZE);
+        var csv = filter.open(response);
+        while (!batch.isEmpty()) {
+            var keys = batch.stream().map(Inventory.Entry::skuId).distinct().map(Long::valueOf).toList();
+            var bySku = products.describe(skus.inventory(keys)).stream()
+                    .collect(Collectors.toMap(Product::id, Function.identity()));
+            filter.write(csv, entries(batch), bySku);
+            if (batch.size() < LEDGER_BATCH_SIZE || response.getWriter().checkError()) {
+                break;
+            }
+            batch = inventory.ledgerBatch(units, id, query, batch.getLast(), LEDGER_BATCH_SIZE);
+        }
         staff.record(actor, "仓库管理", "导出库存流水", Long.toString(id), !response.getWriter().checkError());
     }
 

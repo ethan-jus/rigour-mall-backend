@@ -473,6 +473,34 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void ledgerExportDoesNotSkipTiedTimesOrStopAtAnEmptyFilteredBatch() throws Exception {
+        var admin = admin();
+        var local = warehouse(admin, "流水分页仓");
+        jdbc.update("""
+                INSERT INTO supply_inventory_ledger
+                    (id, warehouse_id, sku_id, biz_type, biz_no, delta_available, after_available, occurred_at)
+                WITH RECURSIVE seq(n) AS (
+                    SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 501
+                )
+                SELECT 9000000000 + n, ?, 8101, 'MANUAL_IN', CONCAT('PAGE-', n, '-END'), 1, n,
+                       '2026-12-16 16:00:00.123456'
+                FROM seq
+                """, local.get("id").asLong());
+        String url = path(local) + "/ledger/export?skuId=8101&from=2026-12-17&to=2026-12-17";
+        var all = admin.get(url);
+        assertThat(all.statusCode()).isEqualTo(200);
+        var rows = all.body().lines().skip(1).toList();
+        assertThat(rows).hasSize(501);
+        for (int index = 0; index < rows.size(); index++) {
+            assertThat(rows.get(index)).contains("\"PAGE-" + (501 - index) + "-END\"");
+        }
+        var last = admin.get(url + "&keyword=PAGE-1-END");
+        assertThat(last.statusCode()).isEqualTo(200);
+        assertThat(last.body().lines().count()).isEqualTo(2);
+        assertThat(last.body()).contains("\"PAGE-1-END\"");
+    }
+
+    @Test
     void ledgerExportMatchesShanghaiDaysAndVisibleSkuFields() throws Exception {
         var admin = admin();
         var local = warehouse(admin, "流水查询仓");

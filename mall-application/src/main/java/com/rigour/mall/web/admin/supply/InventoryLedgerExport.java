@@ -1,6 +1,7 @@
 package com.rigour.mall.web.admin.supply;
 
 import com.rigour.mall.supply.api.Inventory.Entry;
+import com.rigour.mall.supply.api.Inventory.LedgerFilter;
 import com.rigour.mall.web.admin.CsvExport;
 import com.rigour.mall.web.admin.supply.InventoryController.EntryView;
 import com.rigour.mall.web.admin.supply.SupplyController.Product;
@@ -18,7 +19,7 @@ import java.util.stream.Stream;
 
 record InventoryLedgerExport(
         @Schema(description = "按商品、规格、品类、业务单号、批次或经办人模糊匹配") String keyword,
-        String skuId, String lotId,
+        @Schema(type = "string") Long skuId, @Schema(type = "string") Long lotId,
         @Schema(description = "品类编码，历史无编码时按名称") String category,
         @Schema(description = "默认供应商编码，无编码时按名称") String supplier,
         String bizType, String operatorName, LocalDate from, LocalDate to,
@@ -26,10 +27,19 @@ record InventoryLedgerExport(
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZONE);
 
-    void write(HttpServletResponse response, List<EntryView> entries, Map<String, Product> products) throws IOException {
-        var csv = new CsvExport(response, "inventory-ledger.csv", "发生时间", "业务类型", "业务单号", "入库批次",
+    LedgerFilter query() {
+        return new LedgerFilter(skuId, lotId, bizType, Boolean.TRUE.equals(transitOnly),
+                from == null ? null : from.atStartOfDay(ZONE).toInstant(),
+                to == null ? null : to.plusDays(1).atStartOfDay(ZONE).toInstant());
+    }
+
+    CsvExport open(HttpServletResponse response) throws IOException {
+        return new CsvExport(response, "inventory-ledger.csv", "发生时间", "业务类型", "业务单号", "入库批次",
                 "商品编码", "商品", "规格编码", "规格", "品类", "默认供应商", "可用变动", "占用变动", "在途变动",
                 "变动后可用", "变动后占用", "变动后在途", "经办人", "原因");
+    }
+
+    void write(CsvExport csv, List<EntryView> entries, Map<String, Product> products) {
         String term = Objects.toString(keyword, "").toLowerCase(Locale.ROOT);
         for (var row : entries) {
             Entry e = row.entry();
@@ -48,14 +58,9 @@ record InventoryLedgerExport(
     }
 
     private boolean matches(Entry e, String operator, Product p, String term) {
-        if (!exact(skuId, e.skuId()) || !exact(lotId, e.lotId()) || !exact(bizType, e.bizType())
-                || !exact(operatorName, operator) || Boolean.TRUE.equals(transitOnly) && e.deltaInTransit() == 0
+        if (!exact(bizType, e.bizType()) || !exact(operatorName, operator)
                 || !exact(category, p == null ? null : codeOrName(p.categoryCode(), p.categoryName()))
                 || !exact(supplier, p == null ? null : codeOrName(p.supplierCode(), p.supplierName()))) {
-            return false;
-        }
-        var day = e.occurredAt().atZone(ZONE).toLocalDate();
-        if (from != null && day.isBefore(from) || to != null && day.isAfter(to)) {
             return false;
         }
         if (term.isEmpty()) {
