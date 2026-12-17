@@ -25,6 +25,11 @@
             FOR SHARE
         </if>
     </select>
+    <select id="preview" resultType="com.rigour.mall.contract.api.CheckoutContracts$TemplateText">
+        SELECT title, content_html AS content FROM contract_template_version
+        WHERE id = #{template.id} AND template_code = #{template.templateCode}
+          AND version_no = #{template.versionNo} AND version = #{template.version} AND <include refid="effective"/>
+    </select>
     <!-- 历史合同只读建单时的模板版本，允许该版本已退役。未签记录不提取签后附件。 -->
     <select id="forBuyer" resultType="com.rigour.mall.contract.api.OrderContractView">
         SELECT a.order_no, a.contract_no, a.template_code, a.template_version_no AS version_no,

@@ -29,7 +29,9 @@ import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -98,16 +100,21 @@ public class MiniMemberOrders {
         long offset = (long) (page - 1) * size;
         long count = 0;
         var matches = new ArrayList<OrderPaymentMatch>(size);
+        var pending = mode == OrderSettlementMode.CREDIT && payment == OrderPaymentStatus.UNPAID
+                ? new MiniPendingCreditPage(offset, size, LocalDate.now(ZoneId.of("Asia/Shanghai"))) : null;
         OrderPaymentCandidate cursor = null;
         while (true) {
             var batch = members.candidates(managed ? null : buyer.userNo(), codes, filters,
                     cursor == null ? null : cursor.createdAt(), cursor == null ? 0 : cursor.id(), BATCH);
             for (var row : OrderPaymentMatch.matches(finance, filters, batch)) {
-                if (count++ >= offset && matches.size() < size) matches.add(row);
+                if (pending != null) pending.add(row);
+                else if (count >= offset && matches.size() < size) matches.add(row);
+                count++;
             }
             if (batch.size() < BATCH) break;
             cursor = batch.getLast();
         }
+        if (pending != null) matches.addAll(pending.rows());
         if (matches.isEmpty()) return PageResponse.of(List.of(), count, page, size);
         var numbers = matches.stream().collect(Collectors.toMap(m -> m.order().id(), m -> m.order().orderNo()));
         var goods = orders.goods(List.copyOf(numbers.keySet())).stream()
@@ -126,7 +133,8 @@ public class MiniMemberOrders {
                 utc(head.createdAt()), head.settlementMode(), payment, head.displayStatus(),
                 invoice == null ? InvoiceStatus.NOT_APPLIED : invoice.status(), head.payableAmount(),
                 bill == null ? null : bill.dueDate(), utc(head.payExpireAt()), goods == null ? null : goods.productName(),
-                goods == null ? 0 : goods.quantity(), goods == null ? 0 : goods.lineCount());
+                goods == null ? 0 : goods.quantity(), goods == null ? 0 : goods.lineCount(),
+                head.termCode(), head.creditDays());
     }
 
     /** 只使用成交时的商品行、默认仓和地址。负责人代查不下发他人收货地址或发票原件。 */

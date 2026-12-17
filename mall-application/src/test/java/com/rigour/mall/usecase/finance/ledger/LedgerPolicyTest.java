@@ -60,8 +60,26 @@ class LedgerPolicyTest {
         when(order.paymentStage()).thenReturn(OrderPaymentStage.RELEASED);
         assertThat(LedgerPolicy.collectible(balance, order, List.of())).isTrue();
         assertThat(LedgerPolicy.collectible(open("CLUB-B"), order, List.of())).isFalse();
+        when(order.workflowStatus()).thenReturn(OrderWorkflowStatus.PENDING_SIGN);
+        assertThat(LedgerPolicy.collectible(balance, order, List.of())).isFalse();
+        assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of())).contains("待签署");
         when(order.workflowStatus()).thenReturn(OrderWorkflowStatus.CLOSED);
         assertThat(LedgerPolicy.collectible(balance, order, List.of())).isFalse();
+    }
+
+    @Test
+    void collectionReasonUsesTheSameEligibilityAsConfirmation() {
+        var balance = open("CLUB-A");
+        var order = order(OrderSettlementMode.CREDIT, "CLUB-A");
+        var payment = transaction(AMOUNT, 2);
+        assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of())).contains("未放行");
+        when(order.paymentStage()).thenReturn(OrderPaymentStage.RELEASED);
+        assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(payment))).isNull();
+        assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(transaction(AMOUNT, 1)))).contains("价格版本");
+        assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(transaction(BigDecimal.ONE, 2)))).contains("金额");
+        assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(payment, payment))).contains("多笔");
+        assertThat(LedgerPolicy.collectible(balance, order, List.of(payment, payment))).isFalse();
+        assertThat(LedgerPolicy.collectionBlockReason(open("CLUB-B"), order, List.of())).contains("俱乐部");
     }
 
     private static LedgerBalance open(String club) {

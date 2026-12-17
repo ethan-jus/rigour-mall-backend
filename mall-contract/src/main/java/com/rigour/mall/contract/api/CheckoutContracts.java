@@ -9,6 +9,12 @@ public interface CheckoutContracts {
     /** 按已启用档位绑定的模板编码批量返回各自当前生效的最新版本，未生效编码不返回。 */
     List<ContractTemplate> activeTemplates(List<String> codes);
 
+    /** 仅查询本次预结算已核验的生效版本，不提供草稿、历史版本或私有附件。 */
+    TemplateText preview(ContractTemplate template);
+
+    /** 供实际下单人阅读的模板标题和纯文本，不代表已签合同。 */
+    record TemplateText(String title, String content) {}
+
     /** 仅用于本人订单。按订单与俱乐部核对冻结合同，已签时须签署人也是该会员，不可见时返回空。 */
     OrderContractView forBuyer(String orderNo, String clubCode, String userNo);
 

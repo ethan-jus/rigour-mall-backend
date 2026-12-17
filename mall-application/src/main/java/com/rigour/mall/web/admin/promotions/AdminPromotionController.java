@@ -59,7 +59,7 @@ public class AdminPromotionController {
         this.manage = manage;
     }
 
-    @Operation(operationId = "catalogAdminListPromotionRules", summary = "查询买赠活动",
+    @Operation(operationId = "catalogAdminListPromotionRules", summary = "买赠活动列表",
             description = "分页查询普通商品买赠规则，同时返回渠道默认满额赠配置及已生效规则数量。")
     @GetMapping("/rules")
     PromotionPageResponse list(
@@ -75,7 +75,7 @@ public class AdminPromotionController {
                 result.total(), result.activeCount(), result.page(), result.size());
     }
 
-    @Operation(operationId = "catalogAdminCreatePromotionRule", summary = "新增商品买赠规则",
+    @Operation(operationId = "catalogAdminCreatePromotionRule", summary = "商品买赠规则新增",
             description = "保存一条未生效的买赠规则，条件和赠品均按所选 SKU 和单位配置。")
     @PostMapping("/rules")
     @ResponseStatus(HttpStatus.CREATED)
@@ -85,14 +85,14 @@ public class AdminPromotionController {
         return PromotionSavedResponse.from(manage.create(actor, input.edit(), requestKey));
     }
 
-    @Operation(operationId = "catalogAdminGetPromotionRule", summary = "查看买赠规则",
+    @Operation(operationId = "catalogAdminGetPromotionRule", summary = "买赠活动详情",
             description = "按业务编号查询规则、当前版本和当前操作者允许的动作。")
     @GetMapping("/rules/{ruleNo}")
     PromotionRuleResponse detail(@RequestAttribute Actor actor, @PathVariable String ruleNo) {
         return response(actor, manage.detail(actor, requireNumber(ruleNo)));
     }
 
-    @Operation(operationId = "catalogAdminUpdatePromotionRule", summary = "编辑普通买赠规则",
+    @Operation(operationId = "catalogAdminUpdatePromotionRule", summary = "商品买赠规则变更",
             description = "按查询取得的规则版本更新普通买赠规则。")
     @PutMapping("/rules/{ruleNo}")
     PromotionSavedResponse update(@RequestAttribute Actor actor, @PathVariable String ruleNo,
@@ -102,8 +102,8 @@ public class AdminPromotionController {
         return PromotionSavedResponse.from(manage.update(actor, requireNumber(ruleNo), input.version(), input.edit(), requestKey));
     }
 
-    @Operation(operationId = "catalogAdminDeletePromotionRule", summary = "删除未曾生效的买赠规则",
-            description = "仅允许按当前版本删除从未生效的普通买赠规则。")
+    @Operation(operationId = "catalogAdminDeletePromotionRule", summary = "买赠活动删除",
+            description = "仅允许按当前版本删除从未生效的普通买赠规则。仅未曾生效的规则允许删除。")
     @DeleteMapping("/rules/{ruleNo}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@RequestAttribute Actor actor, @PathVariable String ruleNo,
@@ -117,7 +117,7 @@ public class AdminPromotionController {
         manage.delete(actor, requireNumber(ruleNo), version, requestKey);
     }
 
-    @Operation(operationId = "catalogAdminSaveDefaultPromotion", summary = "保存默认满额赠",
+    @Operation(operationId = "catalogAdminSaveDefaultPromotion", summary = "默认满额赠配置",
             description = "维护当前渠道唯一默认配置。开启并保存后，需要通过状态接口生效。")
     @PutMapping("/default")
     ResponseEntity<PromotionSavedResponse> saveDefault(
@@ -128,7 +128,7 @@ public class AdminPromotionController {
         return saved == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(PromotionSavedResponse.from(saved));
     }
 
-    @Operation(operationId = "catalogAdminChangePromotionState", summary = "生效或取消生效买赠规则",
+    @Operation(operationId = "catalogAdminChangePromotionState", summary = "买赠活动生效状态变更",
             description = "按当前版本切换普通买赠或默认满额赠状态，返回最新规则。")
     @PatchMapping("/rules/{ruleNo}/status")
     PromotionRuleResponse changeStatus(@RequestAttribute Actor actor, @PathVariable String ruleNo,

@@ -25,8 +25,10 @@ import java.time.LocalDate;
  * @param productName 首件商品成交名称。
  * @param quantity 购买总件数，不含赠品。
  * @param lineCount 购买行数。
+ * @param termCode 成交时的账期档位编码，现金单或未留存档位时为空。
+ * @param creditDays 成交时的账期天数，现金单或未留存天数时为空。
  */
 public record MiniOrderSummary(String orderNo, long version, String clubCode, boolean mine, Instant createdAt,
         OrderSettlementMode settlementMode, OrderPaymentStatus paymentStatus, OrderFulfillmentStatus orderStatus,
         InvoiceStatus invoiceStatus, BigDecimal payableAmount, LocalDate dueDate, Instant paymentDeadlineAt,
-        String productName, long quantity, long lineCount) {}
+        String productName, long quantity, long lineCount, String termCode, Integer creditDays) {}

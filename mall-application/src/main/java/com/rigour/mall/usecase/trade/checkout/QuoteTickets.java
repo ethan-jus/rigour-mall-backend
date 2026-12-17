@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -36,10 +37,20 @@ final class QuoteTickets {
         this.json = json;
     }
 
-    QuoteTicket issue(OrderIntention intent, CheckoutFacts facts) {
+    /** 账期预览的到期日与报价日绑定，跨北京自然日须重新报价，现金保持原时长。 */
+    static Instant expiresAt(Instant issuedAt, Instant quotedAt, boolean credit) {
+        Instant expiry = issuedAt.truncatedTo(ChronoUnit.SECONDS).plus(TTL);
+        if (!credit) return expiry;
+        var beijing = ZoneId.of("Asia/Shanghai");
+        var midnight = quotedAt.atZone(beijing).toLocalDate().plusDays(1).atStartOfDay(beijing).toInstant();
+        if (!issuedAt.isBefore(midnight)) throw changed();
+        return expiry.isBefore(midnight) ? expiry : midnight;
+    }
+
+    QuoteTicket issue(OrderIntention intent, CheckoutFacts facts, Instant quotedAt) {
         String nonce = randomValue();
         String key = randomValue();
-        Instant expiry = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(TTL);
+        Instant expiry = expiresAt(Instant.now(), quotedAt, facts.credit() != null);
         String gift = facts.pricing().selected() == null ? "" : facts.pricing().selected().ruleNo();
         String terms = terms(facts, false);
         String state = expiry.getEpochSecond() + ":" + digest(intent) + ":" + terms + ":" + gift;

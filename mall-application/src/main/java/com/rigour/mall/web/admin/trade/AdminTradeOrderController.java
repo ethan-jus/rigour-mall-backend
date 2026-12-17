@@ -43,7 +43,7 @@ public class AdminTradeOrderController {
         this.useCase = useCase;
     }
 
-    @Operation(operationId = "orderAdminList", summary = "后台订单列表",
+    @Operation(operationId = "orderAdminList", summary = "销售订单列表",
             description = "按条件分页查询订单。本页及统计使用同一已授权筛选范围。现金支付或账期授权的阶段与实际支付状态可分别筛选。")
     @ApiResponse(responseCode = "200", description = "分页订单列表与当前筛选统计",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = OrderListPage.class)))
@@ -76,7 +76,7 @@ public class AdminTradeOrderController {
         return result;
     }
 
-    @Operation(operationId = "orderAdminDetail", summary = "后台订单详情",
+    @Operation(operationId = "orderAdminDetail", summary = "销售订单详情",
             description = "按订单号查询商品快照、支付、发票、配送、售后和日志。缺少真实关联事实时返回空值或空集合。")
     @ApiResponse(responseCode = "200", description = "订单及其关联信息",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = OrderDetail.class)))

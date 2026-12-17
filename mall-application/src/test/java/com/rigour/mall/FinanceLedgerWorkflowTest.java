@@ -66,6 +66,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         var reader = new Browser();
         reader.login("ar-view", EMPLOYEE_PASSWORD, 200);
         assertThat(reader.read(AR + "/AR-CREDIT").at("/account/canConfirm").asBoolean()).isFalse();
+        assertThat(reader.read(AR + "/AR-CREDIT").at("/account/confirmBlockReason").asString()).contains("权限");
         assertThat(reader.get(AP).statusCode()).isEqualTo(403);
         assertThat(reader.get(AR + "/export").statusCode()).isEqualTo(403);
         post(login("ar-view", EMPLOYEE_PASSWORD), AR + "/AR-CREDIT/confirm", "reader",
@@ -88,6 +89,8 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(second.at("/items/0/receivableNo")).isNotEqualTo(first.at("/items/0/receivableNo"));
         assertThat(admin.read(AR + "?page=3&size=1").path("items").isEmpty()).isTrue();
         assertThat(admin.read(AR + "/AR-CASH").at("/account/canConfirm").asBoolean()).isFalse();
+        assertThat(admin.read(AR + "/AR-CASH").at("/account/confirmBlockReason").asString()).contains("自动核销");
+        assertThat(admin.read(AR + "/AR-CREDIT").at("/account/canConfirm").asBoolean()).isTrue();
         post(token, AR + "/AR-CASH/confirm", "no-channel", confirmation(1, "WX-QA-001", 180), 409);
         jdbc.update("""
                 INSERT INTO finance_payment_txn
@@ -105,6 +108,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         post(token, AR + "/AR-CREDIT/confirm", "wrong-channel", confirmation(1, "WX-QA-001", 180), 409);
         upload(token, AR + "/AR-CASH", 409);
         jdbc.update("UPDATE trade_order SET status='PENDING_SIGN' WHERE order_no='DD-QA-CREDIT'");
+        assertThat(admin.read(AR + "/AR-CREDIT").at("/account/confirmBlockReason").asString()).contains("待签署");
         upload(token, AR + "/AR-CREDIT", 409);
         verifyNoInteractions(storage);
         jdbc.update("UPDATE trade_order SET status='COMPLETED' WHERE order_no='DD-QA-CREDIT'");

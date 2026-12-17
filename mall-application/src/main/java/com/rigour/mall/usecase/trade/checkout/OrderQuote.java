@@ -34,4 +34,6 @@ public record OrderQuote(
         @Schema(description = "成功可提交时为空，阻断性错误以 HTTP 错误返回。")
         List<String> blockingReasons,
         @Schema(description = "本次报价最终采用的俱乐部ID，以字符串传输；个人采购为空。")
-        String clubId) {}
+        String clubId,
+        @Schema(description = "账期订单预览，现金为空。阅读预览不签约、不建单、不占用额度。")
+        CreditContractPreview contractPreview) {}

@@ -90,7 +90,7 @@ public class AdminCatalogController {
         this.operations = operations;
     }
 
-    @Operation(operationId = "catalogAdminListListings", summary = "查询在售商品",
+    @Operation(operationId = "catalogAdminListListings", summary = "在售商品列表",
             description = "按商品名称、品类、状态和默认供应商分页筛选，返回当前渠道的货架统计和运营数据。")
     @GetMapping("/listings")
     CatalogListingPageResponse list(
@@ -114,14 +114,14 @@ public class AdminCatalogController {
                 result.total(), result.page(), result.size(), result.stats());
     }
 
-    @Operation(operationId = "catalogAdminListingSupplierOptions", summary = "在售商品供应商选项")
+    @Operation(operationId = "catalogAdminListingSupplierOptions", summary = "在售商品供应商查询")
     @GetMapping("/listings/supplier-options")
     ListingSupplierOptions supplierOptions(@RequestAttribute Actor actor) {
         manage.actions(actor);
         return new ListingSupplierOptions(operations.suppliers());
     }
 
-    @Operation(operationId = "catalogAdminGetListing", summary = "查看在售商品",
+    @Operation(operationId = "catalogAdminGetListing", summary = "在售商品详情",
             description = "按在售商品编号查询货架、当前版本和可执行操作。")
     @GetMapping("/listings/{saleProductNo}")
     CatalogListingResponse detail(@RequestAttribute Actor actor, @PathVariable String saleProductNo) {
@@ -130,7 +130,7 @@ public class AdminCatalogController {
         return CatalogListingResponse.from(row, operations.metrics(List.of(row)).get(row.skuCode()));
     }
 
-    @Operation(operationId = "catalogAdminCreateListing", summary = "新增在售商品",
+    @Operation(operationId = "catalogAdminCreateListing", summary = "在售商品新增",
             description = "从有效商品中选择一个 SKU，保存货架配置和图片键。")
     @PostMapping("/listings")
     @ResponseStatus(HttpStatus.CREATED)
@@ -146,7 +146,7 @@ public class AdminCatalogController {
         return manage.create(actor, input.edit(), requestKey);
     }
 
-    @Operation(operationId = "catalogAdminUpdateListing", summary = "编辑在售商品",
+    @Operation(operationId = "catalogAdminUpdateListing", summary = "在售商品资料变更",
             description = "按当前版本更新售卖单位、箱规、描述和图集，有状态操作权限时可以一并保存目标状态。")
     @PutMapping("/listings/{saleProductNo}")
     Saved update(
@@ -163,8 +163,8 @@ public class AdminCatalogController {
         return manage.update(actor, saleProductNo, input.version(), input.edit(), requestKey);
     }
 
-    @Operation(operationId = "catalogAdminChangeListingStatus", summary = "发布、取消发布或停售",
-            description = "按当前版本流转在售状态，并返回更新后的版本。")
+    @Operation(operationId = "catalogAdminChangeListingStatus", summary = "在售商品发布状态变更",
+            description = "按当前版本流转在售状态，并返回更新后的版本。支持发布、取消发布和停售。")
     @PatchMapping("/listings/{saleProductNo}/status")
     StatusChange changeStatus(
             @RequestAttribute Actor actor,
@@ -178,7 +178,7 @@ public class AdminCatalogController {
         return manage.changeStatus(actor, saleProductNo, input.version(), input.status(), requestKey);
     }
 
-    @Operation(operationId = "catalogAdminDeleteListing", summary = "删除未发布的在售商品草稿",
+    @Operation(operationId = "catalogAdminDeleteListing", summary = "在售商品草稿删除",
             description = "按货架版本软删除从未发布的待发布草稿及图集。相同幂等请求可以安全重试。")
     @DeleteMapping("/listings/{saleProductNo}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -189,7 +189,7 @@ public class AdminCatalogController {
         manage.delete(actor, saleProductNo, version, requestKey);
     }
 
-    @Operation(operationId = "catalogAdminDownloadListingTemplate", summary = "下载在售商品导入模板",
+    @Operation(operationId = "catalogAdminDownloadListingTemplate", summary = "在售商品导入模板下载",
             description = "下载原型十列 XLS 模板。示例行不会导入。商品名称列可填写准确的主档名称或 SKU 编码。")
     @ApiResponse(responseCode = "200", description = "在售商品-导入模板.xls",
             headers = @Header(name = "Content-Disposition", description = "UTF-8 下载文件名"),
@@ -204,7 +204,7 @@ public class AdminCatalogController {
                 .contentType(MediaType.parseMediaType(XLS)).contentLength(file.length).body(file);
     }
 
-    @Operation(operationId = "catalogAdminSubmitListingImport", summary = "批量导入在售商品",
+    @Operation(operationId = "catalogAdminSubmitListingImport", summary = "在售商品批量导入",
             description = "支持十列 XLSX、XLS、CSV（UTF-8 或 GB18030）和原 SKU 编码工作簿。最多处理 500 个非空数据行，文件最大 8 MiB。"
                     + "同文件重复 SKU 跳过保留首行，覆盖保留末行。仅 CREATE_OR_UPDATE + OVERWRITE 且具备 onSale.edit 才更新已有货架。"
                     + "十列模板按商品名称或 SKU 匹配，新增只建待发布草稿。已有货架仅更新显式填写的单个/整箱和商品或发布状态。"
@@ -246,7 +246,7 @@ public class AdminCatalogController {
                         .map(error -> new CatalogListingImportError(error.rowNumber(), error.message())).toList());
     }
 
-    @Operation(operationId = "catalogAdminUploadImages", summary = "上传在售商品效果图",
+    @Operation(operationId = "catalogAdminUploadImages", summary = "在售商品效果图上传",
             description = "上传 1 至 10 张 JPEG、PNG 或 WebP 图片，每张最多 8 MiB。返回公开对象键和预览地址。")
     @PostMapping(path = "/listing-images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     List<CatalogListingImageUploadResponse> uploadImages(
@@ -259,7 +259,7 @@ public class AdminCatalogController {
                 image.fileName(), image.objectKey(), image.publicUrl(), image.contentType(), image.sizeBytes())).toList();
     }
 
-    @Operation(operationId = "catalogAdminListListingCandidates", summary = "搜索可用于货架的商品规格",
+    @Operation(operationId = "catalogAdminListListingCandidates", summary = "上架候选商品规格查询",
             description = "查询有效商品 SKU。LISTING 排除其他货架已使用的 SKU；PROMOTION 允许选择已上架或未上架的有效 SKU。")
     @GetMapping("/products/options")
     PageResponse<CatalogSkuOptionResponse> options(
@@ -289,7 +289,7 @@ public class AdminCatalogController {
                 candidates.total(), candidates.page(), candidates.size());
     }
 
-    @Operation(operationId = "catalogAdminCategoryOptions", summary = "查询品类筛选选项",
+    @Operation(operationId = "catalogAdminCategoryOptions", summary = "在售商品品类查询",
             description = "返回未删除的品类编码和名称，可指定仅显示已启用品类。")
     @GetMapping("/categories/options")
     CategoryOptions categoryOptions(@RequestAttribute Actor actor,

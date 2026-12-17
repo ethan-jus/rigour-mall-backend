@@ -2,6 +2,7 @@ package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.trade.api.OrderAddress;
 import com.rigour.mall.trade.api.OrderItemStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -57,6 +58,7 @@ public record MiniOrderDetail(MiniOrderSummary order, BigDecimal goodsAmount, Bi
      * @param shippedAt 出库时间。
      * @param acceptedAt 已登记的签收时间。
      */
+    @Schema(name = "MiniOrderShipment", description = "会员可见的销售订单发货与签收记录。")
     public record Shipment(String shipmentNo, String warehouseName, String deliveryMode, String carrierName,
             String trackingNo, String status, Instant shippedAt, Instant acceptedAt) {}
 }

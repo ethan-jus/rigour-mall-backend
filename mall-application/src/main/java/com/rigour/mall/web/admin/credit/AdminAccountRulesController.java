@@ -37,7 +37,7 @@ public class AdminAccountRulesController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('orders')")
-    @Operation(operationId = "orderAdminAccountRules", summary = "查询支付与账期、默认方式和内部风控参数")
+    @Operation(operationId = "orderAdminAccountRules", summary = "订单支付方式与账期配置查询")
     AccountSettings read(@RequestAttribute Actor actor, HttpServletRequest request) {
         ManageOrderSettings.require(actor, "orders");
         return summary(request, terms.read());
@@ -45,7 +45,7 @@ public class AdminAccountRulesController {
 
     @PutMapping
     @PreAuthorize("hasAuthority('orders.accountRules')")
-    @Operation(operationId = "orderAdminSaveAccountRules", summary = "保存全部支付方式与账期",
+    @Operation(operationId = "orderAdminSaveAccountRules", summary = "订单支付方式与账期配置变更",
             description = "新信用档位省略termCode，后端分配编号及模板。缺席档位退役。现金0天，货到付款及信用档1至30天。")
     AccountSettings save(@RequestAttribute Actor actor, HttpServletRequest request, @RequestBody PaymentTerms.Change value) {
         long id = ManageOrderSettings.require(actor, "orders.accountRules");
@@ -57,8 +57,8 @@ public class AdminAccountRulesController {
 
     @PutMapping("/risk")
     @PreAuthorize("hasAuthority('orders.accountRules')")
-    @Operation(operationId = "orderAdminSaveCreditRisk", summary = "独立保存内部风控口径和两阶段阈值",
-            description = "1 ≤ 第一阶段 < 第二阶段 < 90。逾期90天仅人工评估，不改变合同期限。")
+    @Operation(operationId = "orderAdminSaveCreditRisk", summary = "账期风控参数配置",
+            description = "1 ≤ 第一阶段 < 第二阶段 < 90。逾期90天仅人工评估，不改变合同期限。内部风控阈值独立保存，不作为商城支付档位。")
     AccountSettings risk(@RequestAttribute Actor actor, HttpServletRequest request, @RequestBody PaymentTerms.RiskChange value) {
         long id = ManageOrderSettings.require(actor, "orders.accountRules");
         LOG.info("保存内部风控入参 traceId={} 操作人={} 参数={}", MDC.get("orderTraceId"), id, value);

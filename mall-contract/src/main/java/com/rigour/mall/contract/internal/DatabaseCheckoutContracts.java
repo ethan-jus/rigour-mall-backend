@@ -30,6 +30,11 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
     }
 
     @Override
+    public TemplateText preview(ContractTemplate template) {
+        return mapper.preview(template);
+    }
+
+    @Override
     public OrderContractView forBuyer(String orderNo, String clubCode, String userNo) {
         return mapper.forBuyer(orderNo, clubCode, userNo, false);
     }
