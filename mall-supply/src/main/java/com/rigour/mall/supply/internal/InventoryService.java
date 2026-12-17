@@ -68,6 +68,13 @@ class InventoryService implements Inventory {
 
     @Override
     @Transactional(readOnly = true)
+    public List<Entry> ledger(Set<Long> units, long warehouseId) {
+        requireActive(units, warehouseId);
+        return db.ledger(warehouseId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<ChecklistRow> checklist(Set<Long> units, long warehouseId, Long transferId) {
         requireActive(units, warehouseId);
         var rows = db.checklist(warehouseId, transferId);

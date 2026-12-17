@@ -35,11 +35,13 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -148,16 +150,19 @@ class InventoryController {
                 .distinct()
                 .map(Long::valueOf)
                 .toList();
-        var operators = stock.ledger().stream()
+        return new InventoryView(stock.balances(), stock.lots(), stock.transfers(), entries(stock.ledger()),
+                products.describe(skus.inventory(keys)), rows);
+    }
+
+    private List<EntryView> entries(List<Inventory.Entry> ledger) {
+        var operators = ledger.stream()
                 .map(Inventory.Entry::operatorId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
         var names = staff.displayNames(operators);
-        var entries = stock.ledger().stream()
+        return ledger.stream()
                 .map(e -> new EntryView(e, e.operatorId() == null ? null : names.get(e.operatorId())))
                 .toList();
-        return new InventoryView(stock.balances(), stock.lots(), stock.transfers(), entries,
-                products.describe(skus.inventory(keys)), rows);
     }
 
     @Operation(summary = "查询本仓指定批次的来源与物流")
@@ -280,6 +285,27 @@ class InventoryController {
                     Long.toString((long) b.availableQty() + b.reservedQty()), Integer.toString(b.inTransitQty()));
         }
         staff.record(actor, "仓库管理", "导出库存", Long.toString(id), !response.getWriter().checkError());
+    }
+
+    @Operation(summary = "按筛选条件导出授权仓库存流水",
+            description = "日期按北京时间含起止日，调拨差异与含差异入库均按 TRANSFER_IN 筛选。")
+    @ApiResponse(responseCode = "200", description = "库存流水 CSV",
+            content = @Content(mediaType = "text/csv", schema = @Schema(type = "string", format = "binary")))
+    @GetMapping(value = "/{id}/ledger/export", produces = "text/csv")
+    @PreAuthorize("hasAuthority('warehouseDetail.export')")
+    void exportLedger(@RequestAttribute Actor actor, @PathVariable long id,
+                      @ParameterObject @ModelAttribute InventoryLedgerExport filter, HttpServletResponse response)
+            throws IOException {
+        var units = SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export");
+        if (filter.from() != null && filter.to() != null && filter.from().isAfter(filter.to())) {
+            throw BizException.badRequest("库存流水起始日期不能晚于截止日期");
+        }
+        var ledger = inventory.ledger(units, id);
+        var keys = ledger.stream().map(Inventory.Entry::skuId).distinct().map(Long::valueOf).toList();
+        var bySku = products.describe(skus.inventory(keys)).stream()
+                .collect(Collectors.toMap(Product::id, Function.identity()));
+        filter.write(response, entries(ledger), bySku);
+        staff.record(actor, "仓库管理", "导出库存流水", Long.toString(id), !response.getWriter().checkError());
     }
 
     @Operation(summary = "下载调拨核货清单，不办理签收")

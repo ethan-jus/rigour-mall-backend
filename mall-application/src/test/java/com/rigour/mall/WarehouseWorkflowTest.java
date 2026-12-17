@@ -473,6 +473,34 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void ledgerExportMatchesShanghaiDaysAndVisibleSkuFields() throws Exception {
+        var admin = admin();
+        var local = warehouse(admin, "流水查询仓");
+        var input = new HashMap<>(receive(1));
+        input.put("reason", "=1+1");
+        admin.write("POST", path(local) + "/receipts", input, 201);
+        jdbc.update("""
+                UPDATE supply_inventory_ledger SET occurred_at = '2026-12-16 16:00:00'
+                WHERE warehouse_id = ?
+                """, local.get("id").asLong());
+        String url = path(local) + "/ledger/export?";
+        var day = admin.get(url + "from=2026-12-17&to=2026-12-17&category=CHECK&skuId=8101&keyword=check-goods");
+        assertThat(day.statusCode()).isEqualTo(200);
+        assertThat(day.body()).contains("手工入库", "CHECK-A", "2026-12-17 00:00:00", "'=1+1");
+        assertThat(day.body().lines().count()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM iam_audit WHERE action_name = '导出库存流水' AND target = ?
+                """, Integer.class, local.get("id").asString())).isOne();
+        for (String condition : List.of("to=2026-12-16", "from=2026-12-18", "category=验证品类", "supplier=OTHER",
+                "skuId=8102", "keyword=CHECK-B", "transitOnly=true", "operatorName=OTHER")) {
+            var empty = admin.get(url + condition);
+            assertThat(empty.statusCode()).as(condition).isEqualTo(200);
+            assertThat(empty.body().lines().count()).as(condition).isOne();
+        }
+        assertThat(admin.get(url + "from=2026-12-17&to=2026-12-16").statusCode()).isEqualTo(400);
+    }
+
+    @Test
     void atomicDispatchAndPartialReceiptsKeepLotAndBalanceInSync() throws Exception {
         var admin = admin();
         var a = warehouse(admin, "转出仓");
@@ -528,6 +556,7 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         exporter.login("check-export", EMPLOYEE_PASSWORD, 200);
         assertThat(exporter.get(base + "/export?warehouseId=" + a.get("id").asString()).statusCode()).isEqualTo(404);
         assertThat(exporter.get(path(a) + "/export").statusCode()).isEqualTo(404);
+        assertThat(exporter.get(path(a) + "/ledger/export").statusCode()).isEqualTo(404);
 
         admin.write("POST", "system/roles", Map.of("code", "SIGN_ONLY", "name", "仅签收", "enabled", true,
                 "grants", List.of(grant("warehouseDetail", "UNIT"), grant("warehouseDetail.sign", "UNIT"))), 201);
@@ -535,6 +564,7 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         var receiver = new Browser();
         receiver.login("check-sign", EMPLOYEE_PASSWORD, 200);
         assertThat(receiver.get(path(b) + "/checklist/export").statusCode()).isEqualTo(403);
+        assertThat(receiver.get(path(b) + "/ledger/export").statusCode()).isEqualTo(403);
         var receipt = Map.of("requestKey", key(), "version", 1, "items", List.of(
                 Map.of("itemId", item, "qualifiedQty", 7, "damagedQty", 1, "reason", "外包装破损")));
         receiver.write("POST", sign, receipt, 201);
@@ -564,6 +594,14 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         assertThat(closed.at("/transfers/0/receipts/0/items/0/reason").asString()).isEqualTo("已核对短少");
         assertThat(closed.at("/transfers/0/receipts/1/items/0/reason").asString()).isEqualTo("外包装破损");
         assertThat(closed.get("ledger").size()).isEqualTo(3);
+        String ledger = path(b) + "/ledger/export?transitOnly=true&bizType=TRANSFER_IN";
+        var differences = exporter.get(ledger);
+        assertThat(differences.statusCode()).isEqualTo(200);
+        assertThat(differences.body()).contains("调拨差异", "调拨入库含差异", "外包装破损", "已核对短少")
+                .doesNotContain("调拨在途");
+        String lotId = closed.at("/lots/0/id").asString();
+        assertThat(exporter.get(ledger + "&lotId=" + lotId + "&operatorName=check-sign").body())
+                .contains("调拨入库含差异").doesNotContain("调拨差异");
         var finished = admin.get(path(b) + "/checklist/export");
         assertThat(finished.statusCode()).isEqualTo(200);
         assertThat(finished.body()).contains("核验人签字").doesNotContain("CHECK-A");

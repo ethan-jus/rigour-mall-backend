@@ -64,6 +64,9 @@ public interface Inventory {
     /** 只查授权启用仓的余额，不加载库存历史。 */
     List<Balance> balances(Set<Long> units, long warehouseId);
 
+    /** 仅查授权启用仓的流水，按发生时间和记录 ID 倒序。 */
+    List<Entry> ledger(Set<Long> units, long warehouseId);
+
     /** 指定单据须关联授权启用仓，否则返回 404。未指定时仅查本仓待收行。 */
     List<ChecklistRow> checklist(Set<Long> units, long warehouseId, Long transferId);
 
