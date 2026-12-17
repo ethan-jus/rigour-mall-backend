@@ -99,11 +99,17 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("UPDATE catalog_listing_image SET file_ref = JSON_OBJECT('file_key','catalog/listings/球.jpg','url','') WHERE id = 8123");
             String encoded = "catalog/listings/%E7%90%83.jpg";
             assertThat(other.read(preview + encoded).get("url").asString()).isEqualTo(publicBase + encoded);
+            jdbc.update("UPDATE catalog_listing SET sale_unit_mode = 'SINGLE', box_qty = 12 WHERE id = 8120");
+            var single = sales.read("supply/skus?keyword=CHECK-A");
+            assertThat(single.at("/items/0/salePrice").asInt()).isEqualTo(10);
+            assertThat(single.at("/items/0/saleUnitQty").asInt()).isOne();
+            assertThat(single.at("/items/0/packQty").asInt()).isEqualTo(12);
             jdbc.update("UPDATE catalog_listing SET status = 'OFF_SHELF' WHERE id = 8120");
             assertThat(other.get(preview + encoded).statusCode()).isEqualTo(404);
             var offShelf = sales.read("supply/skus?keyword=CHECK-A");
             assertThat(offShelf.get("total").asInt()).isOne();
             assertThat(offShelf.at("/items/0/salePrice").isNull()).isTrue();
+            assertThat(offShelf.at("/items/0/saleUnitQty").isNull()).isTrue();
             assertThat(offShelf.at("/items/0/imageKey").isNull()).isTrue();
         } finally {
             jdbc.update("UPDATE catalog_spu SET enabled = 1 WHERE id = 8110");

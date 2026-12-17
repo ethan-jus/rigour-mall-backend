@@ -6,6 +6,9 @@
         AND l.status = 'ON_SALE'
         AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
     </sql>
+    <sql id="saleUnitQty">
+        CASE l.sale_unit_mode WHEN 'CASE' THEN l.box_qty WHEN 'SINGLE' THEN 1 END
+    </sql>
     <sql id="source">
         FROM catalog_sku s
         JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
@@ -35,11 +38,12 @@
     <select id="find" resultType="com.rigour.mall.catalog.api.SkuDirectory$Sku">
         SELECT s.id, s.sku_code, p.code, p.name AS product_name, c.name AS category_name,
                s.spec_summary, s.pieces_per_box,
-               s.base_price * CASE l.sale_unit_mode WHEN 'CASE' THEN l.box_qty WHEN 'SINGLE' THEN 1 END AS sale_price,
+               s.base_price * <include refid="saleUnitQty"/> AS sale_price,
                (SELECT img.file_ref->>'$.file_key' FROM catalog_listing_image img
                 WHERE img.sale_product_no = l.sale_product_no AND img.deleted = 0
                 ORDER BY img.is_cover DESC, img.sort_order, img.id LIMIT 1) AS image_key,
-               p.unit_name, p.supplier_code, c.code AS category_code, l.sale_unit_mode, l.box_qty
+               p.unit_name, p.supplier_code, c.code AS category_code, l.sale_unit_mode,
+               <include refid="saleUnitQty"/> AS box_qty
         <include refid="source"/>
         WHERE 1 = 1
         <if test="active"><include refid="eligible"/></if>
