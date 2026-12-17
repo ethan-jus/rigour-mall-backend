@@ -51,7 +51,7 @@ record InventoryLedgerExport(
             }
             response.setContentType("text/csv;charset=UTF-8");
             response.setHeader("Content-Disposition", "attachment; filename=inventory-ledger.csv");
-            response.setContentLengthLong(Files.size(file));
+            // 由容器在请求结束时完成响应，避免客户端按预设长度提前结束下载，此时导出审计可能还未写入。
             Files.copy(file, response.getOutputStream());
         } finally {
             Files.deleteIfExists(file);

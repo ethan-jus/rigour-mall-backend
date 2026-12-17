@@ -489,6 +489,9 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         String url = path(local) + "/ledger/export?skuId=8101&from=2026-12-17&to=2026-12-17";
         var all = admin.get(url);
         assertThat(all.statusCode()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM iam_audit WHERE action_name = '导出库存流水' AND target = ?
+                """, Integer.class, local.get("id").asString())).isOne();
         var rows = all.body().lines().skip(1).toList();
         assertThat(rows).hasSize(501);
         for (int index = 0; index < rows.size(); index++) {
