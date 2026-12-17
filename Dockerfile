@@ -2,7 +2,7 @@ FROM --platform=$BUILDPLATFORM eclipse-temurin:25.0.5.1_2-jdk-noble AS build
 RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
 WORKDIR /workspace
 COPY . .
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -ntp package -DskipTests
+RUN --mount=type=cache,target=/root/.m2 ./scripts/maven-ci.sh package -DskipTests
 
 FROM eclipse-temurin:25.0.5.1_2-jre-noble
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*

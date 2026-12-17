@@ -52,7 +52,7 @@ jobs:
       - name: Compile, test module boundaries and verify MySQL workflow
         env:
           MVNW_VERBOSE: 'true'
-        run: ./mvnw -B -ntp verify
+        run: ./scripts/maven-ci.sh verify
 
   image:
     needs: [repository-policy, backend-verify]
