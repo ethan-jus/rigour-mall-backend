@@ -24,10 +24,11 @@ class StockPlanExportControllerTest {
     private final StockPlanExportController controller =
             new StockPlanExportController(workflow, mock(StaffPlatform.class));
     private final PlanSummary plan = mock(PlanSummary.class);
+    private final Search search = new Search(null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, null);
 
     @Test
     void failedSecondBatchDoesNotPublishPartialWorkbook() {
-        var search = new Search(null, null, null, null, null, null, null);
         var response = new MockHttpServletResponse();
         when(plan.id()).thenReturn("31");
         when(plan.status()).thenReturn("PENDING_REVIEW");
@@ -43,7 +44,6 @@ class StockPlanExportControllerTest {
 
     @Test
     void stoppedPlanUsesTheSameStatusAsTheList() throws IOException {
-        var search = new Search(null, null, null, null, null, null, null);
         var response = new MockHttpServletResponse();
         when(plan.id()).thenReturn("31");
         when(plan.status()).thenReturn("CLOSED");

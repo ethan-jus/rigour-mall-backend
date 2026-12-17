@@ -57,15 +57,24 @@
     <sql id="visible">
         <include refid="permissions"/>,
         visible AS (
-            SELECT i.id, i.plan_id, i.sku_id, i.sku_code, i.spec_summary, i.product_code, i.product_name,
+            SELECT i.id, i.plan_id, p.plan_no, p.applicant_name, origin.order_no,
+                   i.sku_id, i.sku_code, i.spec_summary, i.product_code, i.product_name,
                    i.category_name, i.unit_mode, i.input_qty, i.pack_qty, i.requested_qty,
                    i.approved_qty, i.received_qty, i.expected_on, i.receiving_warehouse_id,
                    i.receiving_warehouse_name, i.receiving_address, i.image_key,
+                   <choose>
+                       <when test="_parameter.containsKey('query') and query.warehouseId != null">
+                           i.receiving_warehouse_id = #{query.warehouseId}
+                       </when>
+                       <otherwise>TRUE</otherwise>
+                   </choose> AS matches_warehouse,
                    (SELECT MAX(l.delivery_id) FROM supply_purchase_delivery_item l
                     WHERE l.plan_item_id = i.id) AS last_delivery,
                    (SELECT MAX(r.inspected_at) FROM supply_purchase_delivery_item l
+                    JOIN supply_purchase_delivery b ON b.id = l.delivery_id AND b.plan_id = i.plan_id
                     JOIN supply_purchase_receipt_item a ON a.delivery_item_id = l.id
-                    JOIN supply_purchase_receipt r ON r.id = a.receipt_id
+                    JOIN supply_purchase_receipt r ON r.id = a.receipt_id AND r.delivery_id = b.id
+                        AND r.warehouse_id = i.receiving_warehouse_id
                     WHERE l.plan_item_id = i.id) AS inspected_at,
                    COALESCE((SELECT SUM(d.shipped_qty) FROM supply_purchase_delivery_item d
                              WHERE d.plan_item_id = i.id), 0) AS shipped,
@@ -114,14 +123,75 @@
                 <if test="query.status != null and query.status != ''">
                     AND p.status = #{query.status}
                 </if>
+                <if test="query.source == 'MONTHLY'">AND f.id IS NULL</if>
+                <if test="query.source == 'URGENT'">AND f.id IS NOT NULL</if>
+                <if test="query.applicant != null and query.applicant != ''">
+                    AND LOCATE(#{query.applicant}, p.applicant_name) > 0
+                </if>
+                <if test="(query.progress != null and query.progress != '') or query.pendingOnly or query.remainingOnly">
+                    AND p.status = 'APPROVED'
+                </if>
             </if>
         )
     </sql>
 
+    <!-- 按同一可见明细定位展示行。日期只匹配同一发货批次，验收还须核对实际收货仓。 -->
+    <sql id="matchingLine">
+        <bind name="byDate" value="query.shippedFrom != null or query.shippedTo != null
+            or query.inspectedFrom != null or query.inspectedBefore != null"/>
+        <bind name="byKeyword" value="query.keyword != null and query.keyword != ''"/>
+        <if test="query.pendingOnly">AND v.shipped > v.received_qty + v.rejected</if>
+        <if test="query.remainingOnly">AND v.unfilled > v.shipped - v.received_qty - v.rejected</if>
+        <if test="byDate or byKeyword">
+            AND (
+                <if test="byKeyword and !byDate"><include refid="keyword"/> OR</if>
+                EXISTS (
+                    SELECT 1 FROM supply_purchase_delivery_item l
+                    JOIN supply_purchase_delivery b ON b.id = l.delivery_id AND b.plan_id = v.plan_id
+                    <if test="query.inspectedFrom != null or query.inspectedBefore != null">
+                        JOIN supply_purchase_receipt_item a ON a.delivery_item_id = l.id
+                        JOIN supply_purchase_receipt r ON r.id = a.receipt_id AND r.delivery_id = b.id
+                            AND r.warehouse_id = v.receiving_warehouse_id
+                    </if>
+                    WHERE l.plan_item_id = v.id
+                    <if test="query.shippedFrom != null">AND b.shipped_on >= #{query.shippedFrom}</if>
+                    <if test="query.shippedTo != null">AND b.shipped_on &lt;= #{query.shippedTo}</if>
+                    <if test="query.inspectedFrom != null">AND r.inspected_at >= #{query.inspectedFrom}</if>
+                    <if test="query.inspectedBefore != null">AND r.inspected_at &lt; #{query.inspectedBefore}</if>
+                    <if test="byKeyword">
+                        AND (<if test="byDate"><include refid="keyword"/> OR</if>
+                             LOCATE(#{query.keyword}, b.tracking_no) > 0 OR LOCATE(#{query.keyword}, b.delivery_no) > 0)
+                    </if>
+                )
+            )
+        </if>
+    </sql>
+
+    <sql id="keyword">
+        LOCATE(#{query.keyword}, v.plan_no) > 0 OR LOCATE(#{query.keyword}, v.order_no) > 0
+        OR LOCATE(#{query.keyword}, v.applicant_name) > 0 OR LOCATE(#{query.keyword}, v.product_name) > 0
+        OR LOCATE(#{query.keyword}, v.category_name) > 0 OR LOCATE(#{query.keyword}, v.sku_code) > 0
+        OR LOCATE(#{query.keyword}, v.product_code) > 0
+    </sql>
+
     <sql id="summaries">
         <include refid="visible"/>,
+        matched AS (
+            SELECT v.id, v.plan_id, v.category_name, v.receiving_warehouse_id, v.expected_on,
+                   v.last_delivery, v.inspected_at, v.requested_qty, v.approved_qty, v.shipped,
+                   v.received_qty, v.rejected, v.unfilled, v.owner_scope, v.review_scope, v.show_header,
+                   v.exportable, v.review_exportable, v.can_purchase, v.can_track, v.shippable, v.receivable,
+                   v.matches_warehouse, (v.matches_warehouse
+                       <if test="_parameter.containsKey('query')"><include refid="matchingLine"/></if>
+                   ) AS matches_filter
+            FROM visible v
+        ),
         totals AS (
-            SELECT v.plan_id, MIN(v.id) AS first_id, COUNT(*) AS item_count,
+            SELECT v.plan_id,
+                   <!-- 仅按命中行定位展示字段。未命中时 first_id 为空，由下游内连接排除该计划。 -->
+                   MIN(CASE WHEN v.matches_filter THEN v.id END) AS first_id,
+                   MAX(v.matches_filter AND v.shipped > v.received_qty + v.rejected) AS awaiting,
+                   COUNT(*) AS item_count,
                    COUNT(DISTINCT v.category_name) AS category_count,
                    COUNT(DISTINCT v.receiving_warehouse_id) AS warehouse_count,
                    MAX(v.last_delivery) AS last_delivery, MAX(v.inspected_at) AS inspected_at,
@@ -133,14 +203,15 @@
                    MAX(v.review_exportable) AS review_exportable, MAX(v.can_purchase) AS can_purchase,
                    MAX(v.can_track) AS can_track,
                    SUM(GREATEST(0, v.unfilled - (v.shipped - v.rejected - v.received_qty))) AS remaining,
-                   MAX(v.shippable AND v.unfilled > v.shipped - v.rejected - v.received_qty) AS shippable,
-                   MAX(v.receivable AND v.shipped > v.received_qty + v.rejected) AS receivable,
+                   MAX(v.matches_warehouse AND v.shippable
+                       AND v.unfilled > v.shipped - v.rejected - v.received_qty) AS shippable,
+                   MAX(v.matches_warehouse AND v.receivable AND v.shipped > v.received_qty + v.rejected) AS receivable,
                    CASE WHEN SUM(v.approved_qty) > 0 AND SUM(v.received_qty) = SUM(v.approved_qty)
                              THEN 'COMPLETED'
                         WHEN SUM(v.received_qty) > 0 THEN 'PARTIAL'
                         WHEN SUM(v.shipped) > SUM(v.rejected) THEN 'SHIPPED'
                         ELSE 'WAITING' END AS progress
-            FROM visible v
+            FROM matched v
             GROUP BY v.plan_id
         )
     </sql>
@@ -179,25 +250,6 @@
     <sql id="filtered">
         <include refid="summarySource"/>
         <where>
-            <if test="query.warehouseId != null">
-                AND EXISTS (SELECT 1 FROM visible x WHERE x.plan_id = p.id
-                            AND x.receiving_warehouse_id = #{query.warehouseId})
-            </if>
-            <if test="query.keyword != null and query.keyword != ''">
-                AND (LOCATE(#{query.keyword}, p.plan_no) > 0
-                     OR LOCATE(#{query.keyword}, ft.order_no) > 0
-                     OR LOCATE(#{query.keyword}, p.applicant_name) > 0
-                     OR EXISTS (SELECT 1 FROM visible x WHERE x.plan_id = p.id
-                                AND (LOCATE(#{query.keyword}, x.product_name) > 0
-                                  OR LOCATE(#{query.keyword}, x.category_name) > 0
-                                  OR LOCATE(#{query.keyword}, x.sku_code) > 0
-                                  OR LOCATE(#{query.keyword}, x.product_code) > 0))
-                     OR EXISTS (SELECT 1 FROM visible x
-                                JOIN supply_purchase_delivery_item l ON l.plan_item_id = x.id
-                                JOIN supply_purchase_delivery b ON b.id = l.delivery_id
-                                WHERE x.plan_id = p.id AND (LOCATE(#{query.keyword}, b.tracking_no) > 0
-                                  OR LOCATE(#{query.keyword}, b.delivery_no) > 0)))
-            </if>
             <if test="query.progress != null and query.progress != ''">
                 AND t.progress = #{query.progress}
             </if>
@@ -234,7 +286,7 @@
         SELECT COALESCE(SUM(p.plan_month = #{month} AND fl.id IS NULL), 0) AS month_count,
                COALESCE(SUM(p.status = 'PENDING_REVIEW'), 0) AS pending_count,
                COALESCE(SUM(t.requested), 0) AS requested_qty,
-               COALESCE(SUM(t.shipped > t.qualified + t.rejected), 0) AS awaiting_count,
+               COALESCE(SUM(p.status = 'APPROVED' AND t.awaiting), 0) AS awaiting_count,
                COALESCE(SUM(t.progress = 'COMPLETED'), 0) AS completed_count,
                COALESCE(SUM(t.approved), 0) AS approved_qty,
                COALESCE(SUM(t.qualified), 0) AS qualified_qty

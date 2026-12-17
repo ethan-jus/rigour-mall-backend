@@ -10,7 +10,9 @@ import java.util.Set;
 public interface WarehouseDirectory {
     record Option(long id, String name, String address) {}
     record Region(String code, String name, String parentCode, int level) {}
-    record Filter(String keyword, String cityCode, String status, Boolean full) {}
+    enum WarehouseType { HQ, REGIONAL }
+    record Filter(String keyword, String cityCode, String status, Boolean full,
+                  WarehouseType warehouseType, Boolean hasStock) {}
     record Summary(long total, long enabled, long regional, long full) {}
     record Warehouse(String id, String iamUnitId, String warehouseCode, String name, String warehouseType,
                      String ownerName, String contactPhone, String provinceCode, String cityCode,

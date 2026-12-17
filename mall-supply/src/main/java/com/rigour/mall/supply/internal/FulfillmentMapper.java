@@ -6,6 +6,7 @@ import com.rigour.mall.supply.api.OrderFulfillment.LineProgress;
 import com.rigour.mall.supply.api.WarehouseDirectory.Option;
 import com.rigour.mall.supply.api.WarehouseFulfillment.Dispatch;
 import com.rigour.mall.supply.api.WarehouseFulfillment.ProofTarget;
+import com.rigour.mall.supply.api.WarehouseFulfillment.TaskFilter;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
@@ -49,8 +50,8 @@ interface FulfillmentMapper {
 
     Long unit(long warehouse, Set<Long> units);
     String orderNo(long warehouse, String taskNo, Set<Long> units);
-    long count(long warehouse, String keyword);
-    List<Header> tasks(long warehouse, String keyword, long offset, int size);
+    long count(long warehouse, TaskFilter filter);
+    List<Header> tasks(long warehouse, TaskFilter filter, long offset, int size);
     List<Row> rows(List<Long> tasks, boolean lock);
     LockedTask lockTask(long warehouse, String orderNo, String taskNo);
     ProofTarget proofTarget(long warehouse, String taskNo, String shipmentNo, Set<Long> units);

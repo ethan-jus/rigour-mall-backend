@@ -42,14 +42,14 @@ class DatabaseWarehouseFulfillment implements WarehouseFulfillment {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<FulfillmentTask> tasks(Access access, long warehouseId, String keyword, int page, int size) {
+    public PageResponse<FulfillmentTask> tasks(Access access, long warehouseId, TaskFilter filter, int page, int size) {
         PageResponse.validate(page, size);
         Long unit = db.unit(warehouseId, access.view());
         if (unit == null) {
             throw BizException.notFound("仓库不可用或不在授权范围内");
         }
-        var headers = db.tasks(warehouseId, keyword, (page - 1L) * size, size);
-        long total = db.count(warehouseId, keyword);
+        var headers = db.tasks(warehouseId, filter, (page - 1L) * size, size);
+        long total = db.count(warehouseId, filter);
         if (headers.isEmpty()) {
             return PageResponse.of(List.of(), total, page, size);
         }

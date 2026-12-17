@@ -113,25 +113,45 @@
           AND EXISTS (SELECT 1 FROM supply_fulfillment_line WHERE task_id = t.id AND deleted = 0)
     </select>
     <sql id="filter">
-        WHERE t.warehouse_id = #{warehouse} AND t.deleted = 0 AND t.status IN ('PENDING','SHIPPED')
-          AND EXISTS (SELECT 1 FROM supply_fulfillment_line WHERE task_id = t.id AND deleted = 0)
-        <if test="keyword != null and keyword != ''">
-          AND (LOCATE(#{keyword}, t.order_no) > 0 OR LOCATE(#{keyword}, t.task_no) > 0)
-        </if>
-    </sql>
-    <select id="count" resultType="long">
-        SELECT COUNT(*) FROM supply_fulfillment_task t <include refid="filter"/>
-    </select>
-    <select id="tasks" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Header">
-        SELECT t.id, t.task_no, t.order_no, t.version, t.status,
-               s.shipment_no, s.carrier_name, s.tracking_no, s.shipped_at, s.status, a.result_json
         FROM supply_fulfillment_task t
         LEFT JOIN supply_shipment s ON s.task_id = t.id AND s.warehouse_id = t.warehouse_id
              AND s.order_no = t.order_no AND s.deleted = 0
         LEFT JOIN supply_fulfillment_request a ON a.action_code = 'ACCEPT' AND a.business_no = s.shipment_no
              AND a.deleted = 0
+        WHERE t.warehouse_id = #{warehouse} AND t.deleted = 0 AND t.status IN ('PENDING','SHIPPED')
+          AND EXISTS (SELECT 1 FROM supply_fulfillment_line WHERE task_id = t.id AND deleted = 0)
+        <if test="filter.keyword != null and filter.keyword != ''">
+          AND (LOCATE(#{filter.keyword}, t.order_no) > 0 OR LOCATE(#{filter.keyword}, t.task_no) > 0
+            OR LOCATE(#{filter.keyword}, s.shipment_no) > 0 OR LOCATE(#{filter.keyword}, s.tracking_no) > 0)
+        </if>
+        <if test="filter.taskNo != null and filter.taskNo != ''">
+          AND t.task_no = #{filter.taskNo}
+        </if>
+        <if test="filter.shipmentNo != null and filter.shipmentNo != ''">
+          AND s.shipment_no = #{filter.shipmentNo}
+        </if>
+        <choose>
+            <when test="filter.stage == 'WAITING_STOCK' or filter.stage == 'READY_TO_SHIP'">
+                AND t.status = 'PENDING'
+                AND <if test="filter.stage == 'READY_TO_SHIP'">NOT</if> EXISTS (
+                    SELECT 1 FROM supply_fulfillment_line
+                    WHERE task_id = t.id AND deleted = 0 AND quantity > reserved_qty + shipped_qty
+                )
+            </when>
+            <when test="filter.stage == 'SHIPPED'">AND t.status = 'SHIPPED'</when>
+            <when test="filter.stage == 'PENDING_ACCEPTANCE'">
+                AND t.status = 'SHIPPED' AND s.status IN ('SHIPPED','DELIVERED') AND a.id IS NULL
+            </when>
+        </choose>
+    </sql>
+    <select id="count" resultType="long">
+        SELECT COUNT(*) <include refid="filter"/>
+    </select>
+    <select id="tasks" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Header">
+        SELECT t.id, t.task_no, t.order_no, t.version, t.status,
+               s.shipment_no, s.carrier_name, s.tracking_no, s.shipped_at, s.status, a.result_json
         <include refid="filter"/>
-        ORDER BY (t.status = 'PENDING') DESC, t.id DESC LIMIT #{size} OFFSET #{offset}
+        ORDER BY (t.status = 'PENDING') DESC, t.id DESC, s.id DESC LIMIT #{size} OFFSET #{offset}
     </select>
     <select id="rows" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Row">
         SELECT l.id, l.task_id, l.item_kind, l.source_line_id, l.sku_id, l.sku_code, l.product_name,

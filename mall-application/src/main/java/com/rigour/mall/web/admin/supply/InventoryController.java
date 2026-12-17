@@ -35,11 +35,13 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -55,6 +57,7 @@ import org.springframework.web.bind.annotation.RestController;
 @ApiResponse(responseCode = "404", description = "仓库或单据不可用")
 @ApiResponse(responseCode = "409", description = "已办理、过期或库存不足")
 class InventoryController {
+    private static final int LEDGER_BATCH_SIZE = 500;
     private static final String KEY = "[a-zA-Z0-9._:-]{1,64}";
 
     record EntryView(@JsonUnwrapped Inventory.Entry entry, String operatorName) {}
@@ -126,7 +129,8 @@ class InventoryController {
     }
 
     @Operation(summary = "查询单仓余额、批次、流水、调拨和仓储活动",
-            description = "PENDING 按本仓未完成履约行返回 taskLine，历史无明细时为空。"
+            description = "采购发货、验收流水按本仓实际明细返回 sourcePlanNo，来源无法核实时为空。"
+                    + "PENDING 按本仓未完成履约行返回 taskLine，历史无明细时为空。"
                     + "配送 qty 为实发件数，退货处理中为申请件数，退货完成为仓收件数。发票仅返回申请信息。")
     @ApiResponse(responseCode = "200", description = "查询成功", useReturnTypeSchema = true)
     @GetMapping("/{id}/inventory")
@@ -148,16 +152,19 @@ class InventoryController {
                 .distinct()
                 .map(Long::valueOf)
                 .toList();
-        var operators = stock.ledger().stream()
+        return new InventoryView(stock.balances(), stock.lots(), stock.transfers(), entries(stock.ledger()),
+                products.describe(skus.inventory(keys)), rows);
+    }
+
+    private List<EntryView> entries(List<Inventory.Entry> ledger) {
+        var operators = ledger.stream()
                 .map(Inventory.Entry::operatorId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
         var names = staff.displayNames(operators);
-        var entries = stock.ledger().stream()
+        return ledger.stream()
                 .map(e -> new EntryView(e, e.operatorId() == null ? null : names.get(e.operatorId())))
                 .toList();
-        return new InventoryView(stock.balances(), stock.lots(), stock.transfers(), entries,
-                products.describe(skus.inventory(keys)), rows);
     }
 
     @Operation(summary = "查询本仓指定批次的来源与物流")
@@ -280,6 +287,42 @@ class InventoryController {
                     Long.toString((long) b.availableQty() + b.reservedQty()), Integer.toString(b.inTransitQty()));
         }
         staff.record(actor, "仓库管理", "导出库存", Long.toString(id), !response.getWriter().checkError());
+    }
+
+    @Operation(summary = "按筛选条件导出授权仓库存流水",
+            description = "日期按北京时间含起止日，调拨差异与含差异入库均按 TRANSFER_IN 筛选。")
+    @ApiResponse(responseCode = "200", description = "库存流水 CSV",
+            content = @Content(mediaType = "text/csv", schema = @Schema(type = "string", format = "binary")))
+    @GetMapping(value = "/{id}/ledger/export", produces = "text/csv")
+    @PreAuthorize("hasAuthority('warehouseDetail.export')")
+    void exportLedger(@RequestAttribute Actor actor, @PathVariable long id,
+                      @ParameterObject @ModelAttribute InventoryLedgerExport filter, HttpServletResponse response)
+            throws IOException {
+        var units = SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.export");
+        if (filter.from() != null && filter.to() != null && filter.from().isAfter(filter.to())) {
+            throw BizException.badRequest("库存流水起始日期不能晚于截止日期");
+        }
+        var query = filter.query();
+        var first = inventory.ledgerBatch(units, id, query, null, LEDGER_BATCH_SIZE);
+        boolean success = false;
+        try {
+            filter.download(response, csv -> {
+                var batch = first;
+                while (!batch.isEmpty()) {
+                    var keys = batch.stream().map(Inventory.Entry::skuId).distinct().map(Long::valueOf).toList();
+                    var bySku = products.describe(skus.inventory(keys)).stream()
+                            .collect(Collectors.toMap(Product::id, Function.identity()));
+                    filter.write(csv, entries(batch), bySku);
+                    if (batch.size() < LEDGER_BATCH_SIZE) {
+                        break;
+                    }
+                    batch = inventory.ledgerBatch(units, id, query, batch.getLast(), LEDGER_BATCH_SIZE);
+                }
+            });
+            success = true;
+        } finally {
+            staff.record(actor, "仓库管理", "导出库存流水", Long.toString(id), success);
+        }
     }
 
     @Operation(summary = "下载调拨核货清单，不办理签收")

@@ -10,6 +10,8 @@ public interface WarehouseFulfillment {
     record Access(Set<Long> view, Set<Long> ship, Set<Long> accept, boolean shipmentConnected,
                   boolean acceptanceConnected) {}
 
+    record TaskFilter(String keyword, String taskNo, String shipmentNo, String stage) {}
+
     record FulfillmentTask(String taskNo, String orderNo, long version, String stage, boolean canShip,
                            String blockedReason, List<FulfillmentTaskLine> lines, String shipmentNo,
                            String carrierName, String trackingNo, Instant shippedAt, boolean canAccept,
@@ -48,7 +50,7 @@ public interface WarehouseFulfillment {
     record ProofTarget(long shipmentId, boolean registered) {}
 
     /** 本仓可见任务。出库和签收分别核对操作权限及交易接入，签收凭证仅返回本仓获授权人员。 */
-    PageResponse<FulfillmentTask> tasks(Access access, long warehouseId, String keyword, int page, int size);
+    PageResponse<FulfillmentTask> tasks(Access access, long warehouseId, TaskFilter filter, int page, int size);
 
     /** 先检查操作范围，再返回任务所属订单号供交易锁单。越权和缺失均返回未找到。 */
     String orderNo(Set<Long> units, long warehouseId, String taskNo);
