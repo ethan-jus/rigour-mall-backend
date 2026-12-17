@@ -6,6 +6,7 @@ import com.rigour.mall.supply.api.WarehouseFulfillment.AcceptanceForm;
 import com.rigour.mall.supply.api.WarehouseFulfillment.Counted;
 import com.rigour.mall.supply.api.WarehouseFulfillment.Dispatch;
 import com.rigour.mall.supply.api.WarehouseFulfillment.FulfillmentTask;
+import com.rigour.mall.supply.api.WarehouseFulfillment.TaskFilter;
 import com.rigour.mall.usecase.supply.CustomerShipments;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -66,12 +67,18 @@ class FulfillmentController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('warehouseDetail')")
-    @Operation(summary = "按订单号或任务号查询本仓预占、缺口、加急备货和配送")
+    @Operation(summary = "查询本仓预占、缺口、加急备货和配送",
+            description = "keyword 模糊匹配订单、任务、配送批次或运单号。taskNo 和 shipmentNo 精确定位。"
+                    + "PENDING_ACCEPTANCE 仅表示本仓未登记且配送状态允许，办理仍以 canAccept 为准。")
     PageResponse<FulfillmentTask> list(@RequestAttribute Actor actor, @PathVariable long id,
                                        @RequestParam(required = false) @Size(max = 128) String keyword,
+                                       @RequestParam(required = false) @Size(max = 32) String taskNo,
+                                       @RequestParam(required = false) @Size(max = 32) String shipmentNo,
+                                       @RequestParam(required = false)
+                                       @Pattern(regexp = "WAITING_STOCK|READY_TO_SHIP|SHIPPED|PENDING_ACCEPTANCE|") String stage,
                                        @RequestParam(defaultValue = "1") int page,
                                        @RequestParam(defaultValue = "20") int size) {
-        return shipments.tasks(actor, id, keyword, page, size);
+        return shipments.tasks(actor, id, new TaskFilter(keyword, taskNo, shipmentNo, stage), page, size);
     }
 
     @PostMapping("/{taskNo}/shipments")
