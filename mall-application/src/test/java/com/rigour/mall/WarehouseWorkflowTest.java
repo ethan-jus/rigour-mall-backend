@@ -176,6 +176,28 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         assertThat(partial.get("shortageQty").asInt()).isEqualTo(2);
         assertThat(partial.get("shippedQty").asInt()).isEqualTo(3);
         assertThat(partial.get("taskAvailable").asBoolean()).isFalse();
+
+        jdbc.update("UPDATE supply_fulfillment_line SET item_kind = 'UNKNOWN' WHERE id = 94215");
+        jdbc.update("""
+                INSERT INTO supply_shipment (id, shipment_no, task_id, order_no, warehouse_id, status, shipped_at)
+                VALUES (94221, 'LINE-SENT', 94203, 'DD253650447837593012', ?, 'SHIPPED', UTC_TIMESTAMP(6))
+                """, local.get("id").asLong());
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id, shipment_id, order_item_id, order_gift_id, sku_id, is_gift, shipped_qty)
+                VALUES (94222, 94221, 14, NULL, 8101, 0, 1),
+                       (94223, 94221, NULL, 14, 8101, 1, 1),
+                       (94224, 94221, NULL, 15, 8101, 2, 1)
+                """);
+        lines.clear();
+        for (var row : stock(admin, local).get("activities")) {
+            lines.put(row.get("lineId").asString(), row);
+        }
+        assertThat(lines.get("94222").get("itemKind").asString()).isEqualTo("SALE");
+        assertThat(lines.get("94223").get("itemKind").asString()).isEqualTo("GIFT");
+        assertThat(lines.get("94224").get("itemKind").isNull()).isTrue();
+        assertThat(lines.get("94224").get("qty").asInt()).isOne();
+        assertThat(lines.get("94215").get("itemKind").isNull()).isTrue();
+        assertThat(lines.get("94215").at("/taskLine/quantity").asInt()).isEqualTo(7);
     }
 
     @Test

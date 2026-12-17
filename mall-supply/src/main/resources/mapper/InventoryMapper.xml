@@ -5,7 +5,9 @@
         <!-- 同一任务的实购、赠品可有相同规格。直接取履约行，不按规格或预占批次联表。 -->
         SELECT f.order_no, NULL AS shipment_no, 'PENDING' AS stage, f.task_no AS no, l.sku_id,
                NULL AS qty, NULL AS tracking_no, f.created_at AS occurred_at,
-               l.id AS line_id, l.item_kind, l.sku_code, l.product_name, l.quantity, l.reserved_qty,
+               l.id AS line_id,
+               CASE CAST(l.item_kind AS BINARY) WHEN 'SALE' THEN 'SALE' WHEN 'GIFT' THEN 'GIFT' END AS item_kind,
+               l.sku_code, l.product_name, l.quantity, l.reserved_qty,
                l.shipped_qty, f.status AS task_status, NULL AS carrier_name, NULL AS shipped_at
         FROM supply_fulfillment_task f
         LEFT JOIN supply_fulfillment_line l ON l.task_id = f.id AND l.deleted = 0
@@ -20,7 +22,8 @@
                      AND e.deleted = 0
                ) THEN 'SHIPPED' ELSE 'UNVERIFIED' END,
                d.shipment_no, i.sku_id, i.shipped_qty, d.tracking_no,
-               COALESCE(t.signed_at, d.shipped_at), i.id, IF(i.is_gift, 'GIFT', 'SALE'),
+               COALESCE(t.signed_at, d.shipped_at), i.id,
+               CASE i.is_gift WHEN 0 THEN 'SALE' WHEN 1 THEN 'GIFT' END,
                NULL, NULL, NULL, NULL, NULL, NULL, COALESCE(d.carrier_name, c.name), d.shipped_at
         FROM supply_shipment d
         LEFT JOIN supply_carrier c ON c.id = d.carrier_id
