@@ -15,8 +15,8 @@ import java.time.LocalDate;
  * @param buyerName 下单用户昵称。
  * @param payMode 订单支付方式编码。
  * @param overdueDays 账期订单到期后未收齐的逾期天数。
- * @param transactionNo 可核验的本单渠道流水号，无有效流水时为空。
- * @param transactionAmount 匹配的渠道到账金额，无有效流水时为空。
+ * @param transactionNo 已结清账期单的唯一有效全额核销流水号，其他订单为可核验的渠道流水号。
+ * @param transactionAmount 对应核销或渠道到账金额，无有效流水时为空。
  * @param amount 合同或采购单对应的应收净额或应付总额，元。
  * @param paidAmount 累计核销金额或已付金额，元。
  * @param unpaidAmount 剩余待结清金额，元。
@@ -33,8 +33,8 @@ public record ReceivableRow(
         @Schema(description = "下单用户昵称。") String buyerName,
         @Schema(description = "订单支付方式编码。") String payMode,
         @Schema(description = "账期订单到期后未收齐的逾期天数。") int overdueDays,
-        @Schema(description = "可核验的本单渠道流水号，无有效流水时为空。") String transactionNo,
-        @Schema(description = "匹配的渠道到账金额，无有效流水时为空。") BigDecimal transactionAmount,
+        @Schema(description = "已结清账期单的唯一有效全额核销流水号，其他订单为可核验的渠道流水号。") String transactionNo,
+        @Schema(description = "对应核销或渠道到账金额，无有效流水时为空。") BigDecimal transactionAmount,
         @Schema(description = "合同或采购单对应的应收净额或应付总额，元。") BigDecimal amount,
         @Schema(description = "累计核销金额或已付金额，元。") BigDecimal paidAmount,
         @Schema(description = "剩余待结清金额，元。") BigDecimal unpaidAmount,

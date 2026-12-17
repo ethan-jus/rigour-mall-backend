@@ -10,7 +10,12 @@ public interface FinanceLedgers {
     List<LedgerGroup> groups(boolean receivable);
 
     /** 只读取当前页，空状态表示全部。 */
-    List<LedgerBalance> page(boolean receivable, LedgerStatus status, long offset, int size);
+    default List<LedgerBalance> page(boolean receivable, LedgerStatus status, long offset, int size) {
+        return page(receivable, status, null, offset, size);
+    }
+
+    /** 只读取当前页。pendingInvoice 仅对应付生效，true 表示未收进项票，false 表示已收，空值不限。 */
+    List<LedgerBalance> page(boolean receivable, LedgerStatus status, Boolean pendingInvoice, long offset, int size);
 
     /** 按主键倒序分批读取未关闭且有余额的应收。 */
     List<OpenReceivable> outstanding(Long before, int size);

@@ -33,6 +33,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** 每次读取同一事务快照，商品、库存、公开活动与单位均按页批量取数，不能跨用户缓存地区估价。 */
@@ -131,12 +132,20 @@ public class MiniCatalogQueries {
 
     // 目录只标记必须总部直发的品类，不能据定位或全仓库存承诺具体发货仓。下单按收货地址再次选仓。
     private Set<String> directCategories(LocalDateTime now) {
-        var policy = supply.headquartersCategories(now, false);
-        if (policy == null) {
+        // 直发提示是可选信息。策略读取或解析失败不影响估价，未知不能等同于非直发。
+        JsonNode codes;
+        try {
+            String policy = supply.headquartersCategories(now, false);
+            if (policy == null) {
+                return null;
+            }
+            codes = json.readTree(policy);
+        } catch (RuntimeException ex) {
+            LOG.warn("小程序商品直发策略不可用，暂不展示直发标志 traceId={} 异常类型={}",
+                    MDC.get("catalogTraceId"), ex.getClass().getSimpleName());
             return null;
         }
-        var codes = json.readTree(policy);
-        if (!codes.isArray()) {
+        if (codes == null || !codes.isArray()) {
             return null;
         }
         var direct = new HashSet<String>();

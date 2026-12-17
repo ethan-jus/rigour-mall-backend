@@ -68,7 +68,7 @@ class ReceivableController {
             @RequestParam(required = false) LedgerStatus status,
             @RequestParam(required = false) String payMode,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
-        return queries.receivables(actor, new LedgerFilter(keyword, status, payMode, null, page, size));
+        return queries.receivables(actor, new LedgerFilter(keyword, status, payMode, null, null, page, size));
     }
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
@@ -88,7 +88,7 @@ class ReceivableController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) LedgerStatus status,
             @RequestParam(required = false) String payMode) throws IOException {
-        exports.receivables(actor, new LedgerFilter(keyword, status, payMode, null, 1, 100), response);
+        exports.receivables(actor, new LedgerFilter(keyword, status, payMode, null, null, 1, 100), response);
     }
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
