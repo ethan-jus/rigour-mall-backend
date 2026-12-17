@@ -37,13 +37,12 @@ record InventoryLedgerExport(
             if (!matches(e, row.operatorName(), p, term)) {
                 continue;
             }
-            csv.row(TIME.format(e.occurredAt()), label(e), e.bizNo(), e.lotId(),
+            csv.rowWithIntegers(TIME.format(e.occurredAt()), label(e), e.bizNo(), e.lotId(),
                     p == null ? null : p.productCode(), p == null ? null : p.productName(),
                     p == null ? e.skuId() : p.skuCode(), p == null ? null : p.specSummary(),
                     p == null ? null : p.categoryName(), p == null ? null : p.supplierName(),
-                    Integer.toString(e.deltaAvailable()), Integer.toString(e.deltaReserved()),
-                    Integer.toString(e.deltaInTransit()), Integer.toString(e.afterAvailable()),
-                    Objects.toString(e.afterReserved(), ""), Objects.toString(e.afterInTransit(), ""),
+                    e.deltaAvailable(), e.deltaReserved(), e.deltaInTransit(),
+                    e.afterAvailable(), e.afterReserved(), e.afterInTransit(),
                     row.operatorName(), e.reason());
         }
     }

@@ -498,6 +498,14 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
             assertThat(empty.body().lines().count()).as(condition).isOne();
         }
         assertThat(admin.get(url + "from=2026-12-17&to=2026-12-16").statusCode()).isEqualTo(400);
+
+        var lot = stock(admin, local).at("/lots/0");
+        admin.write("POST", path(local) + "/adjustments", Map.of(
+                "requestKey", key(), "lotId", lot.get("id").asString(), "version", lot.get("version").asLong(),
+                "deltaQty", -8, "reason", "-8"), 201);
+        var adjustment = admin.get(url + "bizType=ADJUST");
+        assertThat(adjustment.statusCode()).isEqualTo(200);
+        assertThat(adjustment.body()).contains("\"-8\",\"0\",\"0\",\"4\"", "\"'-8\"");
     }
 
     @Test
@@ -598,6 +606,7 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
         var differences = exporter.get(ledger);
         assertThat(differences.statusCode()).isEqualTo(200);
         assertThat(differences.body()).contains("调拨差异", "调拨入库含差异", "外包装破损", "已核对短少")
+                .contains("\"7\",\"0\",\"-8\"", "\"0\",\"0\",\"-2\"")
                 .doesNotContain("调拨在途");
         String lotId = closed.at("/lots/0/id").asString();
         assertThat(exporter.get(ledger + "&lotId=" + lotId + "&operatorName=check-sign").body())

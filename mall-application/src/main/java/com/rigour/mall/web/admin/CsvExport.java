@@ -11,6 +11,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 public final class CsvExport {
@@ -26,6 +27,14 @@ public final class CsvExport {
 
     public void row(String... fields) {
         out.println(Arrays.stream(fields).map(CsvExport::cell).collect(Collectors.joining(",")));
+    }
+
+    /** 仅允许整数类型直接输出负号。文本即使形似数字也沿用原有公式防护。 */
+    public void rowWithIntegers(Object... fields) {
+        out.println(Arrays.stream(fields)
+                .map(field -> field instanceof Integer number
+                        ? "\"" + number + "\"" : cell(Objects.toString(field, null)))
+                .collect(Collectors.joining(",")));
     }
 
     /** 适用于有严格行数上限的小文件，保留 UTF-8 BOM 和提交前组装响应的行为。 */
