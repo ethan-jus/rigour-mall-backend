@@ -303,19 +303,26 @@ class InventoryController {
             throw BizException.badRequest("库存流水起始日期不能晚于截止日期");
         }
         var query = filter.query();
-        var batch = inventory.ledgerBatch(units, id, query, null, LEDGER_BATCH_SIZE);
-        var csv = filter.open(response);
-        while (!batch.isEmpty()) {
-            var keys = batch.stream().map(Inventory.Entry::skuId).distinct().map(Long::valueOf).toList();
-            var bySku = products.describe(skus.inventory(keys)).stream()
-                    .collect(Collectors.toMap(Product::id, Function.identity()));
-            filter.write(csv, entries(batch), bySku);
-            if (batch.size() < LEDGER_BATCH_SIZE || response.getWriter().checkError()) {
-                break;
-            }
-            batch = inventory.ledgerBatch(units, id, query, batch.getLast(), LEDGER_BATCH_SIZE);
+        var first = inventory.ledgerBatch(units, id, query, null, LEDGER_BATCH_SIZE);
+        boolean success = false;
+        try {
+            filter.download(response, csv -> {
+                var batch = first;
+                while (!batch.isEmpty()) {
+                    var keys = batch.stream().map(Inventory.Entry::skuId).distinct().map(Long::valueOf).toList();
+                    var bySku = products.describe(skus.inventory(keys)).stream()
+                            .collect(Collectors.toMap(Product::id, Function.identity()));
+                    filter.write(csv, entries(batch), bySku);
+                    if (batch.size() < LEDGER_BATCH_SIZE) {
+                        break;
+                    }
+                    batch = inventory.ledgerBatch(units, id, query, batch.getLast(), LEDGER_BATCH_SIZE);
+                }
+            });
+            success = true;
+        } finally {
+            staff.record(actor, "仓库管理", "导出库存流水", Long.toString(id), success);
         }
-        staff.record(actor, "仓库管理", "导出库存流水", Long.toString(id), !response.getWriter().checkError());
     }
 
     @Operation(summary = "下载调拨核货清单，不办理签收")

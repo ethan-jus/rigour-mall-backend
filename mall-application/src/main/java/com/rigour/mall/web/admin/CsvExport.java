@@ -18,9 +18,17 @@ public final class CsvExport {
     private final PrintWriter out;
 
     public CsvExport(HttpServletResponse response, String filename, String... header) throws IOException {
+        this(responseWriter(response, filename), header);
+    }
+
+    private static PrintWriter responseWriter(HttpServletResponse response, String filename) throws IOException {
         response.setContentType("text/csv;charset=UTF-8");
         response.setHeader("Content-Disposition", "attachment; filename=" + filename);
-        out = response.getWriter();
+        return response.getWriter();
+    }
+
+    public CsvExport(PrintWriter writer, String... header) {
+        out = writer;
         out.print("\uFEFF");
         row(header);
     }

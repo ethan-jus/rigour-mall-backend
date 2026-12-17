@@ -8,6 +8,8 @@ import com.rigour.mall.web.admin.supply.SupplyController.Product;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.nio.file.Files;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -15,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 record InventoryLedgerExport(
@@ -33,10 +36,26 @@ record InventoryLedgerExport(
                 to == null ? null : to.plusDays(1).atStartOfDay(ZONE).toInstant());
     }
 
-    CsvExport open(HttpServletResponse response) throws IOException {
-        return new CsvExport(response, "inventory-ledger.csv", "发生时间", "业务类型", "业务单号", "入库批次",
-                "商品编码", "商品", "规格编码", "规格", "品类", "默认供应商", "可用变动", "占用变动", "在途变动",
-                "变动后可用", "变动后占用", "变动后在途", "经办人", "原因");
+    // 后续批次可能因仓库停用或查询失败而中止，全部完成前不能向客户端发送文件。
+    void download(HttpServletResponse response, Consumer<CsvExport> writeRows) throws IOException {
+        var file = Files.createTempFile("inventory-ledger-", ".csv");
+        try {
+            var writer = new PrintWriter(Files.newBufferedWriter(file));
+            try (writer) {
+                writeRows.accept(new CsvExport(writer, "发生时间", "业务类型", "业务单号", "入库批次",
+                        "商品编码", "商品", "规格编码", "规格", "品类", "默认供应商", "可用变动", "占用变动", "在途变动",
+                        "变动后可用", "变动后占用", "变动后在途", "经办人", "原因"));
+            }
+            if (writer.checkError()) {
+                throw new IOException("库存流水文件写入失败");
+            }
+            response.setContentType("text/csv;charset=UTF-8");
+            response.setHeader("Content-Disposition", "attachment; filename=inventory-ledger.csv");
+            response.setContentLengthLong(Files.size(file));
+            Files.copy(file, response.getOutputStream());
+        } finally {
+            Files.deleteIfExists(file);
+        }
     }
 
     void write(CsvExport csv, List<EntryView> entries, Map<String, Product> products) {
