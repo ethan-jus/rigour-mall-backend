@@ -308,7 +308,8 @@ class FinanceLifecycleWorkflowTest extends AdminHttpTestSupport {
     private Bill credit(String state, int dueIn, String status, int received, int amount) {
         long orderId = ids.nextId();
         var no = "DD" + orderId;
-        var ar = "AR" + ids.nextId();
+        long receivableId = ids.nextId();
+        var ar = "AR" + receivableId;
         jdbc.update("""
                 INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,
                     discount_amount,payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
@@ -321,7 +322,7 @@ class FinanceLifecycleWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,received_amount,status,due_date)
                 VALUES (?,?,?,?,?,?,?,?)
-                """, ids.nextId(), ar, no, club, amount, received, status, LocalDate.now(BEIJING).plusDays(dueIn));
+                """, receivableId, ar, no, club, amount, received, status, LocalDate.now(BEIJING).plusDays(dueIn));
         return new Bill(no, ar, amount);
     }
 
