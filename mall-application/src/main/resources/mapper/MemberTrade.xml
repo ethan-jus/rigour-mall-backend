@@ -14,6 +14,17 @@
                 AND r.status = 'PAID' AND r.deleted = 0 AND r.received_amount &gt;= r.receivable_amount - r.adjusted_amount))
         )
     </sql>
+    <!-- 旧单只支持实购。两张成交表允许同号，按申请行性质匹配快照。 -->
+    <sql id="afterSaleGoods">
+        (SELECT GROUP_CONCAT(CONCAT(COALESCE(i.spu_name_snapshot, g.gift_name_snapshot), ' × ', ai.applied_qty)
+                             ORDER BY ai.id SEPARATOR '；')
+         FROM aftersale_request_item ai
+         LEFT JOIN trade_order_item i ON COALESCE(ai.item_kind, 'SALE') = 'SALE'
+             AND i.id = ai.order_item_id AND i.order_no = a.order_no AND i.deleted = 0
+         LEFT JOIN trade_order_gift g ON ai.item_kind = 'GIFT'
+             AND g.id = ai.order_item_id AND g.order_no = a.order_no AND g.deleted = 0
+         WHERE ai.aftersale_no = a.aftersale_no AND ai.deleted = 0)
+    </sql>
     <sql id="agreement">
         a.order_no = o.order_no AND a.deleted = 0 AND a.status != 'VOID'
     </sql>
