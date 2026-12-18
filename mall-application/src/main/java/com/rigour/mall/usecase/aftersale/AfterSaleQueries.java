@@ -90,8 +90,12 @@ public class AfterSaleQueries {
         if (access.warehouseId() != null && candidates.isEmpty()) {
             throw AfterSaleAccess.missing();
         }
-        return new AfterSaleView.Options(orderNo, order.clubCode() == null ? order.userNo() : order.clubCode(),
+        return new AfterSaleView.Options(orderNo, customer(order),
                 order.closedAt() == null ? candidates : List.of());
+    }
+
+    private static String customer(OrderHead order) {
+        return order.clubCode() == null ? order.userNo() : order.clubCode();
     }
 
     private static Goods goods(Origin origin) {
@@ -166,7 +170,9 @@ public class AfterSaleQueries {
                     i.received(), origin == null ? "UNKNOWN" : i.progress(), context.actions(i));
         }).toList();
         return new AfterSaleView(no, orderNo, head.type(), head.source(), head.status(), head.reason(),
-                context.whole() ? head.description() : null, head.version(), head.createdAt(),
+                context.whole() ? head.description() : null,
+                context.actions().contains("REVIEW") ? customer(context.order()) : null,
+                head.version(), head.createdAt(),
                 context.actions(), lines, files.history(context));
     }
 

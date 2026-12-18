@@ -8,7 +8,7 @@ import tools.jackson.databind.ser.std.ToStringSerializer;
 
 @Schema(description = "整单进度与当前入口有权查看的明细，版本用于提交，仓库完成不代表结案")
 public record AfterSaleView(String afterSaleNo, String orderNo, String type, String source, String status,
-                            String reason, String description, long version, Instant createdAt,
+                            String reason, String description, String customer, long version, Instant createdAt,
                             List<String> allowedActions, List<Line> items, List<Entry> history) {
     @Schema(description = "实签批次和基础件数。商品信息来自成交快照")
     public record Goods(

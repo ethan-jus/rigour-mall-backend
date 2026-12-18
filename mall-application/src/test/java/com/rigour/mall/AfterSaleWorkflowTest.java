@@ -160,6 +160,7 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThat(mini(45101 + base, pathPrefix, apply(Type.EXCHANGE, 2), "same").statusCode()).isEqualTo(409);
         assertThat(mini(45101 + base, pathPrefix, apply(Type.EXCHANGE, 0), "bad").statusCode()).isEqualTo(400);
         String no = json.readTree(first.body()).get("afterSaleNo").asString();
+        assertThat(admin.read(pathPrefix + "/" + no).path("customer").asString("")).isEqualTo("QA-AF-BUYER" + number);
         assertThat(admin.read("trade/orders/" + order).at("/afterSales/0/allowedActions").toString()).contains("REVIEW");
         assertThat(queries.options(local, order).items().getFirst().available()).isEqualTo(2);
         assertThatThrownBy(() -> commands.review(local, order, no, "bad", new Review(1, false, "")))
@@ -195,6 +196,7 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         var here = queries.detail(local, order, no);
         assertThat(here.items()).hasSize(1);
         assertThat(here.description()).isNull();
+        assertThat(here.customer()).isNull();
         assertThat(here.allowedActions()).containsExactly("DETAIL");
         assertThatThrownBy(() -> commands.review(local, order, no, "local", new Review(1, true, null)))
                 .isInstanceOf(BizException.class);
