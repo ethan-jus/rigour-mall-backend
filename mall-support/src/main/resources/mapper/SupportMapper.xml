@@ -83,7 +83,8 @@
             </when>
             <otherwise>u.primary_club_id AS club_id, NULL AS order_no FROM identity_user u</otherwise>
         </choose>
-        WHERE u.id = #{id} AND u.status = 'ACTIVE' AND u.deleted = 0 AND u.directory_deleted_at IS NULL
+        <!-- 后台移出名录不影响已认证客户提交和回复工单。 -->
+        WHERE u.id = #{id} AND u.status = 'ACTIVE' AND u.deleted = 0
     </select>
     <select id="lock" resultType="com.rigour.mall.support.internal.SupportMapper$State">
         SELECT t.status, t.assignee_id AS agent_id, t.version, t.public_version

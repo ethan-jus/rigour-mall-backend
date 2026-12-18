@@ -2,10 +2,12 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rigour.mall.support.api.SupportDesk;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
     private final Browser admin = new Browser();
@@ -182,7 +184,7 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
-    void deleteRemovesOnlyTheAuthorizedDirectoryEntryAndKeepsIdentityAndOrders() throws Exception {
+    void deleteRemovesOnlyTheAuthorizedDirectoryEntryAndKeepsIdentityAndOrders(@Autowired SupportDesk desk) throws Exception {
         jdbc.update("""
                 INSERT INTO identity_user(id,user_no,display_name,version)
                 VALUES (98178,'QA-DELETE-02','删除测试',3)
@@ -218,5 +220,13 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
                 SELECT COUNT(*) FROM iam_audit WHERE action_name='删除用户'
                   AND target LIKE 'QA-DELETE-02%' AND result='SUCCESS'
                 """, Integer.class)).isOne();
+
+        var ticket = desk.submit(98178, new SupportDesk.Submission("其他问题", "订单咨询", "请查询", "QA-DELETE-ORDER"),
+                "directory-submit");
+        var conversation = desk.forCustomer(98178, ticket.id());
+        desk.respond(98178, ticket.id(), SupportDesk.CustomerAction.message,
+                new SupportDesk.Change(conversation.ticket().version(), "补充说明", null, null), "directory-reply");
+        assertThat(desk.forCustomer(98178, ticket.id()).messages()).extracting(SupportDesk.Message::text)
+                .containsExactly("请查询", "补充说明");
     }
 }
