@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
  * @param afterSaleNo 售后单业务编号。
  * @param requestedType 退货退款或换货原始类型。
  * @param status 售后当前原始状态。
+ * @param itemKind SALE 实购或 GIFT 赠品，历史申请沿用实购语义。
  * @param orderItemId 关联订单商品行 ID。
  * @param quantity 对应订单商品实际申请件数。
  * @param trackingNo 已记录的退回运单号。
@@ -20,6 +21,7 @@ public record OrderAfterSaleRead(
         String afterSaleNo,
         String requestedType,
         String status,
+        String itemKind,
         Long orderItemId,
         Integer quantity,
         String trackingNo,

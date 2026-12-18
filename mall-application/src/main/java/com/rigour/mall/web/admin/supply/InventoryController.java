@@ -140,7 +140,7 @@ class InventoryController {
     InventoryView stock(@RequestAttribute Actor actor, @PathVariable long id) {
         var units = SupplyAccess.units(actor, "warehouseDetail");
         var stock = inventory.snapshot(units, id);
-        var rows = activity.list(units, id);
+        var rows = activity.list(actor, units, id);
         var keys = java.util.stream.Stream.of(
                         stock.balances().stream().map(Inventory.Balance::skuId),
                         stock.lots().stream().map(Inventory.Lot::skuId),

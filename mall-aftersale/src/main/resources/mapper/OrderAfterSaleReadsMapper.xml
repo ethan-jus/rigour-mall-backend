@@ -14,7 +14,7 @@
     </sql>
     <select id="byOrder" resultType="com.rigour.mall.aftersale.api.OrderAfterSaleRead">
         SELECT a.id, a.aftersale_no AS after_sale_no, a.aftersale_type AS requested_type, a.status,
-               i.order_item_id, i.applied_qty AS quantity, a.return_tracking_no AS tracking_no, a.created_at, a.updated_at
+               COALESCE(i.item_kind, 'SALE') AS item_kind, i.order_item_id, i.applied_qty AS quantity, a.return_tracking_no AS tracking_no, a.created_at, a.updated_at
         FROM aftersale_request a
         LEFT JOIN aftersale_request_item i ON i.aftersale_no = a.aftersale_no
             AND i.deleted = 0

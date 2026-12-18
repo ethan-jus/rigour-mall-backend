@@ -1,6 +1,5 @@
 package com.rigour.mall.usecase.trade;
 
-import com.rigour.mall.aftersale.api.OrderAfterSaleRead;
 import com.rigour.mall.aftersale.api.OrderAfterSaleReads;
 import com.rigour.mall.customer.api.CheckoutClubOption;
 import com.rigour.mall.customer.api.CheckoutCustomerReads;
@@ -149,12 +148,13 @@ public class MiniMemberOrders {
         var summary = summary(buyer, order, orders.goods(List.of(order.id())).stream().findFirst().orElse(null),
                 payment, bill, invoice);
         var sales = afterSales.byOrder(no).stream().filter(row -> row.orderItemId() != null)
-                .collect(Collectors.groupingBy(OrderAfterSaleRead::orderItemId));
+                .collect(Collectors.groupingBy(row -> new OrderLineKey(row.itemKind(), row.orderItemId())));
         var lines = orders.lines(order.id()).stream().map(line -> new MiniOrderDetail.Item(Long.toString(line.id()),
                 line.itemKind(), line.saleProductNo(), line.skuCode(), line.productName(), line.skuSpec(),
                 line.coverFileKey() == null ? null : images.publicImageUrl(line.coverFileKey()).orElse(null),
                 line.saleUnit(), line.saleQuantity(), line.saleUnitPrice(), line.quantity(), line.shippedQty(),
-                line.acceptedQty(), line.subtotal(), ManageOrderQueries.lineStatus(order, line, sales.getOrDefault(line.id(), List.of())),
+                line.acceptedQty(), line.subtotal(), ManageOrderQueries.lineStatus(order, line,
+                        sales.getOrDefault(new OrderLineKey(line.itemKind(), line.id()), List.of())),
                 line.defaultWarehouseCode())).toList();
         boolean confirmed = bill != null && ledgers.confirmed(bill.receivableNo());
         boolean eligible = summary.mine() && confirmed && invoice == null

@@ -1,5 +1,7 @@
 package com.rigour.mall.usecase.trade;
 
+import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
+import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
 import com.rigour.mall.aftersale.api.OrderAfterSaleRead;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.aftersale.api.OrderAfterSaleReads;
@@ -106,6 +108,7 @@ public class ManageOrderQueries {
     private final OrderFinanceReads finance;
     private final FinanceLedgers ledgers;
     private final OrderAfterSaleReads afterSale;
+    private final AfterSaleQueries saleQueries;
     private final OrderContractReads contract;
     private final CosObjectStorage storage;
     private final OrderContractFiles files;
@@ -116,7 +119,9 @@ public class ManageOrderQueries {
                        OrderCatalogReads catalog, OrderSupplyReads supply, OrderFinanceReads finance, FinanceLedgers ledgers,
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
                        OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files,
-                       SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment) {
+                       SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment,
+                       AfterSaleQueries saleQueries) {
+        this.saleQueries = saleQueries;
         this.fulfillment = fulfillment;
         this.dictionaries = dictionaries;
         this.trade = trade;
@@ -305,8 +310,9 @@ public class ManageOrderQueries {
 
         var party = party(order);
         var lines = trade.lines(id);
-        var itemsById = index(lines.stream().filter(line -> line.itemKind().equals("SALE")).toList(), OrderReadLine::id);
-        var requests = afterSaleViews(relatedAfterSales, itemsById);
+        var itemsById = index(lines, line -> new OrderLineKey(line.itemKind(), line.id()));
+        var requests = afterSaleViews(relatedAfterSales, itemsById, relatedAfterSales.isEmpty()
+                ? Map.of() : saleQueries.summary(AfterSaleAccess.admin(actor, null), order));
         var pendingAfterSale = relatedAfterSales.stream().anyMatch(record -> AFTER_SALE_PENDING.contains(record.status()));
         var tasks = supply.tasks(orderKey);
         var shipments = supply.shipments(order.orderNo());
@@ -418,13 +424,12 @@ public class ManageOrderQueries {
             }
         }
         var afterSaleByLine = requests.stream().filter(request -> request.orderItemId() != null)
-                .collect(Collectors.groupingBy(OrderAfterSaleRead::orderItemId));
+                .collect(Collectors.groupingBy(row -> new OrderLineKey(row.itemKind(), row.orderItemId())));
         return lines.stream().map(line -> {
             var ref = references.get(line);
             var supplier = ref == null ? null : suppliers.get(ref);
             boolean gift = "GIFT".equals(line.itemKind());
-            var related = gift ? List.<OrderAfterSaleRead>of()
-                    : afterSaleByLine.getOrDefault(line.id(), List.of());
+            var related = afterSaleByLine.getOrDefault(new OrderLineKey(line.itemKind(), line.id()), List.of());
             var chosen = selectAfterSale(related, focusAfterSaleNo);
             var warehouseNames = deliveredByLine.getOrDefault(new OrderLineKey(line.itemKind(), line.id()), List.of()).stream()
                     .map(delivery -> shipmentsById.get(delivery.shipmentId())).filter(Objects::nonNull)
@@ -467,7 +472,7 @@ public class ManageOrderQueries {
 
     static OrderItemStatus lineStatus(OrderHead order, OrderReadLine line, List<OrderAfterSaleRead> requests) {
         if (order.displayStatus() == null) return null;
-        if ("GIFT".equals(line.itemKind())) {
+        if ("GIFT".equals(line.itemKind()) && requests.isEmpty()) {
             // 旧已完成订单未采集独立的赠品签收凭证，不能根据已发数补造实签或关联同 ID 的实购售后。
             if (order.displayStatus() == OrderFulfillmentStatus.COMPLETED && line.acceptedQty() < line.quantity()) return null;
             return lineStatus(line, List.of());
@@ -488,7 +493,9 @@ public class ManageOrderQueries {
         return item.shippedQty() > 0 ? OrderItemStatus.PENDING_SIGN : OrderItemStatus.PENDING_OUTBOUND;
     }
 
-    private static List<OrderAfterSale> afterSaleViews(List<OrderAfterSaleRead> requests, Map<Long, OrderReadLine> items) {
+    private static List<OrderAfterSale> afterSaleViews(List<OrderAfterSaleRead> requests,
+                                                       Map<OrderLineKey, OrderReadLine> items,
+                                                       Map<String, List<String>> actions) {
         return requests.stream().collect(Collectors.groupingBy(OrderAfterSaleRead::id,
                         java.util.LinkedHashMap::new, Collectors.toList())).values().stream().map(rows -> {
             var first = rows.getFirst();
@@ -498,13 +505,13 @@ public class ManageOrderQueries {
                 case "REJECTED", "CANCELLED" -> "REJECTED";
                 default -> "PENDING";
             };
-            String names = rows.stream().map(OrderAfterSaleRead::orderItemId).filter(Objects::nonNull)
-                    .map(items::get).filter(Objects::nonNull).map(OrderReadLine::productName).distinct()
+            String names = rows.stream().filter(row -> row.orderItemId() != null)
+                    .map(row -> items.get(new OrderLineKey(row.itemKind(), row.orderItemId()))).filter(Objects::nonNull).map(OrderReadLine::productName).distinct()
                     .collect(Collectors.joining("、"));
             return new OrderAfterSale(first.afterSaleNo(), names.isEmpty() ? null : names,
                     rows.stream().map(OrderAfterSaleRead::quantity).filter(Objects::nonNull).mapToInt(Integer::intValue).sum(),
                     type, afterSaleStatus(first), stage, stage.equals("DONE") ? type : null, first.trackingNo(),
-                    null, List.of());
+                    null, actions.getOrDefault(first.afterSaleNo(), List.of()));
         }).toList();
     }
 

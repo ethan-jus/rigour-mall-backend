@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.supply.internal.DispatchedGoodsMapper">
+    <select id="lines" resultType="com.rigour.mall.supply.api.DispatchedGoods$Line">
+        SELECT s.order_no, s.shipment_no, i.id AS shipment_item_id, l.item_kind, l.source_line_id, l.sku_code, i.shipped_qty,
+               w.id AS warehouse_id, w.iam_unit_id, w.name, w.status = 'ENABLED' AS active
+        FROM supply_shipment s
+        JOIN supply_warehouse w ON w.id = s.warehouse_id AND w.deleted = 0 AND w.iam_unit_id IS NOT NULL
+        JOIN supply_fulfillment_task t ON t.id = s.task_id AND t.warehouse_id = w.id
+            AND t.order_no = s.order_no AND t.deleted = 0 AND t.status != 'CANCELLED'
+        JOIN supply_shipment_item i ON i.shipment_id = s.id AND i.deleted = 0
+        JOIN supply_fulfillment_line l ON l.task_id = t.id AND l.sku_id = i.sku_id AND l.deleted = 0
+            AND ((i.is_gift = 0 AND i.order_gift_id IS NULL AND l.item_kind = 'SALE' AND l.source_line_id = i.order_item_id)
+              OR (i.is_gift = 1 AND i.order_item_id IS NULL AND l.item_kind = 'GIFT' AND l.source_line_id = i.order_gift_id))
+        WHERE s.order_no IN <foreach collection="list" item="no" open="(" separator="," close=")">#{no}</foreach>
+          AND s.deleted = 0 AND s.shipped_at IS NOT NULL
+          AND s.status IN ('SHIPPED', 'DELIVERED', 'ACCEPTED', 'EXCEPTION')
+    </select>
+</mapper>
