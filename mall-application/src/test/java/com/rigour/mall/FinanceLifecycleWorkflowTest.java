@@ -306,13 +306,14 @@ class FinanceLifecycleWorkflowTest extends AdminHttpTestSupport {
     private record Bill(String order, String no, int amount) {}
 
     private Bill credit(String state, int dueIn, String status, int received, int amount) {
-        var no = "DD" + ids.nextId();
+        long orderId = ids.nextId();
+        var no = "DD" + orderId;
         var ar = "AR" + ids.nextId();
         jdbc.update("""
                 INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,
                     discount_amount,payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
                 VALUES (?,?,'CLUB','CREDIT',?,?,?,0,?,?,UTC_TIMESTAMP(6),1,0)
-                """, ids.nextId(), no, buyer, club, amount, amount, state);
+                """, orderId, no, buyer, club, amount, amount, state);
         jdbc.update("""
                 INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
                 VALUES (?,?,1,'SYSTEM_QUOTE',?,1,?)
