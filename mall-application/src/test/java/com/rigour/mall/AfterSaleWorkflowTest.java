@@ -23,6 +23,7 @@ import com.rigour.mall.usecase.aftersale.AfterSaleForms.Selection;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Ship;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Type;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
+import com.rigour.mall.usecase.dashboard.Overview;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -36,6 +37,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.ibatis.session.SqlSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,6 +48,7 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
     @Autowired AfterSaleCommands commands;
     @Autowired AfterSaleQueries queries;
     @Autowired StaffPlatform staff;
+    @Autowired SqlSession sql;
     @Autowired StringRedisTemplate tokens;
     @MockitoBean FileStorage files;
 
@@ -184,6 +187,34 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
                     .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
         }
         return HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void dashboardSeparatesSaleAndGiftWithSameSourceAndSku() {
+        var gift = new Apply(Type.EXCHANGE, "赠品破损", null,
+                List.of(new Selection(45402 + base, 1)), List.of());
+        String giftNo = commands.apply(buyer, order, "gift", gift).afterSaleNo();
+        assertThat(dashboardCases(45401 + base)).isEmpty();
+        assertThat(dashboardCases(45402 + base)).containsExactly(giftNo);
+
+        // 同一来源行拆到另一仓的任务，不应显示已发仓的售后。
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_line
+                    (id,task_id,item_kind,source_line_id,sku_id,sku_code,product_name,quantity,shipped_qty)
+                VALUES (?,?,'GIFT',?,8101,'CHECK-A','同名商品',1,0)
+                """, 45403 + base, 45401 + base, 45301 + base);
+        assertThat(dashboardCases(45403 + base)).isEmpty();
+
+        String legacy = commands.apply(buyer, order, "sale", apply(Type.RETURN_REFUND, 1)).afterSaleNo();
+        jdbc.update("UPDATE aftersale_request_item SET item_kind = NULL WHERE aftersale_no = ?", legacy);
+        assertThat(dashboardCases(45401 + base)).containsExactly(legacy);
+        assertThat(dashboardCases(45402 + base)).containsExactly(giftNo);
+    }
+
+    private List<String> dashboardCases(long line) {
+        List<Overview.AfterSale> rows = sql.selectList("com.rigour.mall.usecase.dashboard.OverviewMapper.afterSales",
+                Map.of("line", line));
+        return rows.stream().map(Overview.AfterSale::number).toList();
     }
 
     @Test
