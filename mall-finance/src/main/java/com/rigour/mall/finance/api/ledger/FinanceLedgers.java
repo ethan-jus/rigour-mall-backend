@@ -53,6 +53,9 @@ public interface FinanceLedgers {
     /** 批量读取本次授权订单无退款、有流水号的成功支付。已入账的仅返回归属本单的有效核销。 */
     List<LedgerTransaction> transactions(List<String> orderNos, boolean lock);
 
+    /** 账期收款核对保留异常交易，避免待对账和已退款的成功支付被当作没有线上流水。 */
+    List<LedgerTransaction> collectionTransactions(List<String> orderNos, boolean lock);
+
     /** 按业务编号查看收款及凭证。 */
     List<LedgerHistoryLine> receipts(String receivableNo);
 

@@ -59,7 +59,7 @@ public class LedgerEvidence {
             throw BizException.stateConflict("账款状态不支持上传凭证");
         }
         if (!supplier && (row.orderNo() == null || !LedgerPolicy.collectible(row, orders.find(row.orderNo()),
-                ledgers.transactions(List.of(row.orderNo()), false)))) {
+                ledgers.collectionTransactions(List.of(row.orderNo()), false)))) {
             throw BizException.stateConflict("只有已放行且待全额确认的账期订单可以上传收款凭证");
         }
         if (!supplier && returns.pending(row.orderNo())) {

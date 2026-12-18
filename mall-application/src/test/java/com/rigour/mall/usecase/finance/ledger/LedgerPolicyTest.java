@@ -39,10 +39,10 @@ class LedgerPolicyTest {
         assertThat(LedgerPolicy.cashMatched(balance, order, List.of(payment))).isTrue();
         assertThat(LedgerPolicy.collectible(balance, order, List.of(payment))).isFalse();
         for (var invalid : List.of(
-                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.plusSeconds(1), NOW),
-                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.minusMinutes(2), NOW),
-                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, null, NOW, NOW),
-                new LedgerTransaction("DD", "WX", "BANK_TRANSFER", AMOUNT, 2, NOW, NOW))) {
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.plusSeconds(1), NOW, true),
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.minusMinutes(2), NOW, true),
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, null, NOW, NOW, true),
+                new LedgerTransaction("DD", "WX", "BANK_TRANSFER", AMOUNT, 2, NOW, NOW, true))) {
             assertThat(LedgerPolicy.cashMatched(balance, order, List.of(invalid))).isFalse();
         }
         when(order.payExpireAt()).thenReturn(NOW.minusSeconds(1));
@@ -60,6 +60,8 @@ class LedgerPolicyTest {
         when(order.paymentStage()).thenReturn(OrderPaymentStage.RELEASED);
         assertThat(LedgerPolicy.collectible(balance, order, List.of())).isTrue();
         assertThat(LedgerPolicy.collectible(open("CLUB-B"), order, List.of())).isFalse();
+        when(order.workflowStatus()).thenReturn(OrderWorkflowStatus.PENDING_PAY);
+        assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of())).contains("未放行");
         when(order.workflowStatus()).thenReturn(OrderWorkflowStatus.PENDING_SIGN);
         assertThat(LedgerPolicy.collectible(balance, order, List.of())).isFalse();
         assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of())).contains("待签署");
@@ -75,6 +77,14 @@ class LedgerPolicyTest {
         assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of())).contains("未放行");
         when(order.paymentStage()).thenReturn(OrderPaymentStage.RELEASED);
         assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(payment))).isNull();
+        var missingPrice = new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, null, NOW, NOW, true);
+        assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(missingPrice))).contains("价格版本");
+        for (var invalid : List.of(
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW, NOW, false),
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.minusMinutes(2), NOW, true),
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.plusSeconds(1), NOW, true))) {
+            assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(invalid))).contains("流水异常");
+        }
         assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(transaction(AMOUNT, 1)))).contains("价格版本");
         assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(transaction(BigDecimal.ONE, 2)))).contains("金额");
         assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(payment, payment))).contains("多笔");
@@ -98,12 +108,13 @@ class LedgerPolicyTest {
     }
 
     private static LedgerTransaction transaction(BigDecimal amount, int version) {
-        return new LedgerTransaction("DD", "WX0001", "WECHAT", amount, version, NOW, NOW);
+        return new LedgerTransaction("DD", "WX0001", "WECHAT", amount, version, NOW, NOW, true);
     }
 
     private static OrderHead order(OrderSettlementMode mode, String club) {
         var order = mock(OrderHead.class);
         when(order.orderNo()).thenReturn("DD");
+        when(order.createdAt()).thenReturn(NOW.minusMinutes(1));
         when(order.settlementMode()).thenReturn(mode);
         when(order.clubCode()).thenReturn(club);
         when(order.workflowStatus()).thenReturn(OrderWorkflowStatus.COMPLETED);

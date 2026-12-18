@@ -128,10 +128,13 @@ class CatalogListingService implements ListingCatalog {
         LocalDateTime publishedAt = target == ListingStatus.ON_SALE
                 ? LocalDateTime.ofInstant(createdAt, ZoneOffset.UTC) : null;
         try {
-            mapper.insert(new ListingInsert(id, saleProductNo, MINI_PROGRAM,
+            var listing = new ListingInsert(id, saleProductNo, MINI_PROGRAM,
                     sku.productCode(), sku.skuCode(), sku.productName(), sku.baseSalePrice(), target,
                     edit.saleUnitMode(), edit.boxQty(), casePackQty(edit, sku.defaultPackQty()), edit.description(),
-                    publishedAt, publishedAt, staffId, staffId));
+                    publishedAt, publishedAt, staffId, staffId);
+            if (mapper.insert(listing) != 1) {
+                throw new IllegalStateException("在售商品主记录未写入");
+            }
         } catch (DuplicateKeyException duplicate) {
             throw BizException.duplicate("该规格已添加到在售商品列表，请在列表中查看或编辑");
         }
@@ -275,7 +278,11 @@ class CatalogListingService implements ListingCatalog {
     public ListingImportRowAction importRow(long staffId, ListingImportDraft draft, ListingImportMode mode,
                                             ListingDuplicateStrategy duplicateStrategy, boolean publishAllowed,
                                             long listingNumber) {
-        ListingRow existing = mapper.listingBySku(clean(draft.skuCode()));
+        String skuCode = clean(draft.skuCode());
+        if (skuCode == null) {
+            throw BizException.badRequest("skuCode", "请填写 SKU 编码");
+        }
+        ListingRow existing = mapper.listingBySku(skuCode);
         if (existing != null && (mode == ListingImportMode.CREATE_ONLY
                 || duplicateStrategy == ListingDuplicateStrategy.SKIP)) {
             return ListingImportRowAction.SKIPPED;
@@ -334,6 +341,9 @@ class CatalogListingService implements ListingCatalog {
     @Transactional(propagation = Propagation.NESTED)
     public ListingImportRowAction importPrototypeRow(long staffId, ListingImportSkuResolution match,
                                                       ListingImportPatch patch, Actions actions, long listingNumber) {
+        if (match == null || match.ambiguous() || clean(match.skuCode()) == null) {
+            throw BizException.badRequest("未唯一匹配到启用的商品规格，请在商品名称列填写准确 SKU 编码");
+        }
         if (match.saleProductNo() == null) {
             // 十列模板不提供图文，新建只生成待发布草稿。并发首次新增由渠道和 SKU 的唯一约束拦截。
             if (patch.targetStatus(ListingStatus.PENDING) != ListingStatus.PENDING) {
@@ -354,6 +364,9 @@ class CatalogListingService implements ListingCatalog {
             throw BizException.forbidden("缺少编辑在售商品权限");
         }
         // 十列没有客户端版本。以批量解析时读到的业务编号和版本为准，拒绝期间的编辑、删除和同 SKU 重建。
+        if (match.version() == null || match.version() < 1) {
+            throw changed();
+        }
         ListingRow row = requireVersion(match.saleProductNo(), match.version());
         if (!match.skuCode().equals(row.skuCode())) {
             throw changed();
@@ -514,7 +527,9 @@ class CatalogListingService implements ListingCatalog {
             images.add(new ImageRow(idGenerator.nextId(), saleProductNo, keys.get(order),
                     imageUrls.publicImageUrl(keys.get(order)).orElse(""), order, order == 0, staffId));
         }
-        mapper.insertImages(images);
+        if (mapper.insertImages(images) != images.size()) {
+            throw new IllegalStateException("货架效果图未完整写入");
+        }
     }
 
     private Map<String, List<ImageRow>> imagesFor(List<ListingRow> rows) {

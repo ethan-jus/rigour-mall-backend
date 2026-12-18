@@ -84,7 +84,7 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(outside.get("detail").asString()).contains("从可用档位中选择折扣");
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/eligible").asBoolean()).isFalse();
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/receivable/receivableNo").asString())
-                .isEqualTo("QA-ADMIN-REC");
+                .isEqualTo("AR39551");
         assertThat(editable.at("/salesDiscount/currentRateBps").asInt()).isEqualTo(8000);
         assertThat(editable.at("/salesDiscount/options/0/minOrderAmount").asInt()).isEqualTo(100);
         assertThat(editable.at("/salesDiscount/history").size()).isZero();
@@ -233,8 +233,15 @@ class AdminOrderOperationsWorkflowTest {
         var unknownCity = new LinkedHashMap<>(ruleDraft);
         unknownCity.put("cityCodes", List.of("419900"));
         assertThat(send("POST", RULES, token, "cash-unknown-city", unknownCity).statusCode()).isEqualTo(400);
+        var suppliedCode = new LinkedHashMap<>(ruleDraft);
+        suppliedCode.put("ruleCode", "CD123");
+        var rejected = body(400, send("POST", RULES, token, "cash-custom-code", suppliedCode));
+        assertThat(rejected.at("/errors/0/field").asString()).isEqualTo("ruleCode");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM catalog_cash_discount_rule WHERE rule_code='CD123'", Integer.class)).isZero();
+        ruleDraft.put("ruleCode", "");
         var firstRule = body(201, send("POST", RULES, token, "cash-create", ruleDraft));
         String ruleId = firstRule.get("id").asString();
+        assertThat(firstRule.get("ruleCode").asString()).isEqualTo("CD" + ruleId);
         assertThat(body(201, send("POST", RULES, token, "cash-create", ruleDraft))).isEqualTo(firstRule);
         assertThat(firstRule.get("enabled").asBoolean()).isFalse();
         assertThat(firstRule.get("salesMinRateBps").asInt()).isEqualTo(9100);
@@ -370,7 +377,7 @@ class AdminOrderOperationsWorkflowTest {
                 """);
         jdbc.update("""
                 INSERT INTO finance_receivable (id,receivable_no,order_no,club_code,receivable_amount,received_amount,due_date)
-                VALUES (39551,'QA-ADMIN-REC','DD39512',NULL,123,0,'2026-12-30'),
+                VALUES (39551,'AR39551','DD39512',NULL,123,0,'2026-12-30'),
                        (39552,'AR39552','DD39511',NULL,123,0,NULL)
                 """);
     }

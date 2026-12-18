@@ -217,7 +217,7 @@ public class LedgerQueries {
     private List<ReceivableRow> receivableRows(Actor actor, List<LedgerBalance> rows) {
         var numbers = rows.stream().map(LedgerBalance::orderNo).toList();
         var orders = trade.heads(numbers).stream().collect(Collectors.toMap(OrderHead::orderNo, Function.identity()));
-        var payments = finance.transactions(numbers, false).stream().collect(Collectors.groupingBy(LedgerTransaction::orderNo));
+        var payments = finance.collectionTransactions(numbers, false).stream().collect(Collectors.groupingBy(LedgerTransaction::orderNo));
         var users = orders.values().stream().map(OrderHead::userNo).filter(Objects::nonNull).distinct().toList();
         var codes = orders.values().stream().map(OrderHead::clubCode).filter(Objects::nonNull).distinct().toList();
         var names = users.isEmpty() ? Map.<String, OrderBuyerIdentity>of()

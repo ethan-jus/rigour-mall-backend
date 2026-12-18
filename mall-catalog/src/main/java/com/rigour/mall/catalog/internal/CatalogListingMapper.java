@@ -59,7 +59,7 @@ interface CatalogListingMapper extends BaseMapper<ListingInsert> {
 
     void retireImages(@Param("saleProductNo") String saleProductNo, @Param("staffId") long staffId);
 
-    void insertImages(@Param("images") List<ImageRow> images);
+    int insertImages(@Param("images") List<ImageRow> images);
 
     List<ImageRow> images(@Param("listingNumbers") List<String> listingNumbers);
 

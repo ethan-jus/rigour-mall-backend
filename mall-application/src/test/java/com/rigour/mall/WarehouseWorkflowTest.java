@@ -228,13 +228,13 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_request (id, request_no, user_no, invoice_type, title, total_amount)
-                VALUES (93401, 'LOCAL-INVOICE', 'MEMBER-31', 'VAT_NORMAL', '测试票一', 15),
-                       (93402, 'OTHER-INVOICE', 'MEMBER-32', 'VAT_NORMAL', '测试票二', 20)
+                VALUES (93401, 'KP93411', 'MEMBER-31', 'VAT_NORMAL', '测试票一', 15),
+                       (93402, 'KP93412', 'MEMBER-32', 'VAT_NORMAL', '测试票二', 20)
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_order (id, request_no, order_no, applied_amount)
-                VALUES (93501, 'LOCAL-INVOICE', 'DD253650447837593001', 15),
-                       (93502, 'OTHER-INVOICE', 'DD253650447837593002', 20)
+                VALUES (93501, 'KP93411', 'DD253650447837593001', 15),
+                       (93502, 'KP93412', 'DD253650447837593002', 20)
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request
@@ -266,12 +266,12 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
             }
         }
         assertThat(statuses).containsExactlyInAnyOrder("PENDING", "SHIPPED", "UNVERIFIED", "INVOICE", "AFTERSALE", "RETURNED");
-        assertThat(activities.toString()).contains("LOCAL-INVOICE", "LOCAL-AFTER", "LOCAL-RETURN")
-                .doesNotContain("OTHER-", "测试票一");
+        assertThat(activities.toString()).contains("KP93411", "LOCAL-AFTER", "LOCAL-RETURN")
+                .doesNotContain("OTHER-", "KP93412", "测试票一");
         assertThat(data.get("balances").size()).isZero();
         assertThat(viewer.get(path(remote) + "/inventory").statusCode()).isEqualTo(404);
-        assertThat(stock(admin, remote).get("activities").toString()).contains("OTHER-INVOICE", "OTHER-RETURN")
-                .doesNotContain("LOCAL-");
+        assertThat(stock(admin, remote).get("activities").toString()).contains("KP93412", "OTHER-RETURN")
+                .doesNotContain("LOCAL-", "KP93411");
     }
 
     @Test

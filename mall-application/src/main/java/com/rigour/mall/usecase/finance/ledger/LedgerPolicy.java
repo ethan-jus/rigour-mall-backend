@@ -63,18 +63,29 @@ final class LedgerPolicy {
                 || order.workflowStatus() == OrderWorkflowStatus.CLOSED) return "订单已取消或关闭";
         if (order.settlementMode() != OrderSettlementMode.CREDIT) return "现金订单由系统自动核销";
         if (order.workflowStatus() == OrderWorkflowStatus.PENDING_SIGN) return "合同待签署，订单未放行";
-        if (order.paymentStage() != OrderPaymentStage.RELEASED) return "账期订单尚未放行";
+        // 历史异常单可能仅填有 paid_at，不能用这个时间把待支付当作已放行。
+        if (order.paymentStage() != OrderPaymentStage.RELEASED || order.workflowStatus() == OrderWorkflowStatus.PENDING_PAY) {
+            return "账期订单尚未放行";
+        }
         if (order.clubCode() == null || !Objects.equals(balance.clubCode(), order.clubCode())) {
             return "账款与订单所属俱乐部不匹配";
         }
-        if (balance.paidAmount().signum() > 0) return "已有收款记录，请核对收款历史";
+        if (balance.paidAmount().signum() > 0 || balance.confirmedAt() != null) {
+            return "已有收款记录，请核对收款历史";
+        }
         if (balance.status() == LedgerStatus.PARTIAL_PAID) return "部分收款状态与已收金额不符，请核对收款历史";
         if (!open(balance) || balance.amount().compareTo(order.payableAmount()) > 0) return "请核对应收余额与订单金额";
         if (payments.size() > 1) return "存在多笔到账流水，请先核对";
         if (payments.isEmpty()) return null;
         LedgerTransaction payment = payments.getFirst();
+        if (!payment.verified() || !order.orderNo().equals(payment.orderNo()) || payment.transactionNo() == null
+                || payment.transactionNo().isBlank() || payment.paidAt() == null || payment.checkedAt() == null
+                || order.createdAt() == null || payment.paidAt().isBefore(order.createdAt())
+                || payment.paidAt().isAfter(payment.checkedAt())) {
+            return "支付流水异常，请核对到账及退款记录";
+        }
         if (payment.amount().compareTo(balance.amount()) != 0) return "到账金额与应收余额不一致";
-        if (payment.pricingVersion() != null && !payment.pricingVersion().equals(order.pricingVersion())) {
+        if (payment.pricingVersion() == null || !payment.pricingVersion().equals(order.pricingVersion())) {
             return "到账流水与订单价格版本不一致";
         }
         return null;
@@ -90,7 +101,7 @@ final class LedgerPolicy {
             return false;
         }
         var payment = payments.getFirst();
-        return "WECHAT".equals(payment.channel()) && order.orderNo().equals(payment.orderNo())
+        return payment.verified() && "WECHAT".equals(payment.channel()) && order.orderNo().equals(payment.orderNo())
                 && payment.transactionNo() != null && !payment.transactionNo().isBlank()
                 && payment.amount().compareTo(balance.amount()) == 0
                 && payment.pricingVersion() != null && payment.pricingVersion().equals(order.pricingVersion())

@@ -22,5 +22,13 @@ interface AccountRuleMapper {
 
     /** @param id 档位主键
      * @param value 新的信用账期及绑定信息 */
-    record NewTerm(long id, Mode value) {}
+    record NewTerm(long id, Mode value) {
+        public NewTerm {
+            // 只校验新建档位，既有 CASH、COD、NET15、NET30 等保留原绑定。
+            if (id <= 0 || value == null || !("TERM" + id).equals(value.termCode())
+                    || !("CT-TERM-" + id).equals(value.templateCode())) {
+                throw new IllegalArgumentException("新增账期编号及其专属模板编号须对应同一档位主键");
+            }
+        }
+    }
 }

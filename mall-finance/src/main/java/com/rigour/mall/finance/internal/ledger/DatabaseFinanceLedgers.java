@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.internal.ledger;
 
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.ledger.CashPaymentCandidate;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
@@ -10,6 +11,7 @@ import com.rigour.mall.finance.api.ledger.LedgerPosting;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.finance.api.ledger.LedgerVoucherFile;
+import com.rigour.mall.finance.internal.FinanceAmounts;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
@@ -112,6 +114,11 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     @Override
     public List<LedgerTransaction> transactions(List<String> numbers, boolean lock) {
+        return collectionTransactions(numbers, lock).stream().filter(LedgerTransaction::verified).toList();
+    }
+
+    @Override
+    public List<LedgerTransaction> collectionTransactions(List<String> numbers, boolean lock) {
         return numbers.isEmpty() ? List.of() : ledger.transactions(numbers, lock);
     }
 
@@ -129,6 +136,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Transactional(propagation = Propagation.MANDATORY)
     public void receive(List<LedgerPosting> postings) {
         if (postings.isEmpty()) return;
+        postings.forEach(post -> FinanceAmounts.requirePositive(post.amount()));
         var manual = postings.stream().filter(post -> post.manual()).map(LedgerPosting::transactionNo).toList();
         if (!manual.isEmpty() && ledger.existingTransaction(manual)) {
             throw BizException.stateConflict("该流水属于线上支付，请核对订单、支付状态及退款记录");
@@ -163,7 +171,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     private void postReceipt(LedgerPosting post) {
         long id = ids.nextId();
         Long actor = post.actorId();
-        String no = "RCPT" + id;
+        String no = FinanceNumber.RECEIPT.generate(id);
         expect(ledger.receive(post), 1);
         expect(receipts.insert(new LedgerReceipt(id, no, post.balance().clubCode(), post.channel(),
                 post.transactionNo(), post.amount(), BigDecimal.ZERO, post.receivedAt(), actor, actor)), 1);
@@ -177,9 +185,10 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void pay(LedgerPosting post) {
+        FinanceAmounts.requirePositive(post.amount());
         long id = ids.nextId();
         long actor = post.actorId();
-        String no = "PMT" + id;
+        String no = FinanceNumber.SUPPLIER_PAYMENT.generate(id);
         expect(ledger.pay(post), 1);
         expect(payments.insert(new LedgerPayment(id, no, post.balance().accountNo(), post.balance().supplierCode(),
                 post.amount(), post.transactionNo(), actor, post.receivedAt(), actor, actor)), 1);

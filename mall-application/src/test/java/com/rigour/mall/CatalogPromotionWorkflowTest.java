@@ -169,6 +169,10 @@ class CatalogPromotionWorkflowTest {
         assertThat(send(200, "GET", defaultPath, null, token, null).get("status").asString()).isEqualTo("DRAFT");
 
         // 打开选品弹窗后，规格或品类状态可能变化。保存与生效都必须复核。
+        jdbc.update("UPDATE catalog_sku SET pieces_per_box=0 WHERE sku_code='PROMO-SKU-GIFT'");
+        send(409, "POST", RULES, create, token, "bad-gift-pack");
+        send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 4), token, "bad-default-pack");
+        jdbc.update("UPDATE catalog_sku SET pieces_per_box=8 WHERE sku_code='PROMO-SKU-GIFT'");
         jdbc.update("UPDATE catalog_sku SET deleted = 1 WHERE sku_code = 'PROMO-SKU-GIFT'");
         assertThat(send(409, "POST", RULES, create, token, "deleted-gift").get("detail").asString())
                 .contains("赠送商品规格", "重新选择赠品");

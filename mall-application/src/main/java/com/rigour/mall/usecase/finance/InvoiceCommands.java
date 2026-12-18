@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.finance;
 
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
@@ -83,7 +84,7 @@ public class InvoiceCommands {
                     var buyer = buyers.findActiveBuyer(buyerId);
                     if (buyer == null) throw BizException.forbidden("会员已停用");
                     var heads = eligibility.lock(orders, buyer.userNo());
-                    String no = "KP" + ids.nextId();
+                    String no = FinanceNumber.INVOICE_REQUEST.generate(ids.nextId());
                     var available = eligibility.available(heads, null);
                     var rows = heads.stream().map(h -> new InvoiceAllocation(no, h.orderNo(),
                             available.get(h.orderNo()))).toList();
@@ -178,7 +179,7 @@ public class InvoiceCommands {
         long user = actor.access().id();
         if ("INV_ISSUE".equals(action)) {
             var row = pending(no, input.version());
-            var rows = eligibility.recheck(no, row.totalAmount());
+            var rows = eligibility.recheck(row);
             invoices.issue(row, rows, source(input, ref, null), user);
             return "登记开票";
         }
@@ -210,7 +211,7 @@ public class InvoiceCommands {
 
     /** 内部编号仅用于关联原件和订单。旧客户端换件未传字段时沿用原值，显式留空才清除。 */
     private InvoiceSource source(InvoiceUpload input, String ref, InvoiceRow previous) {
-        String code = previous == null ? "FP" + ids.nextId() : previous.invoiceNo();
+        String code = previous == null ? FinanceNumber.INVOICE.generate(ids.nextId()) : previous.invoiceNo();
         String printed = previous != null && !input.numberProvided() ? previous.printedNo() : input.invoiceNo();
         LocalDateTime issued = input.issuedAt() == null ? null
                 : input.issuedAt().atStartOfDay(ZONE).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();

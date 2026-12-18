@@ -3,15 +3,16 @@ package com.rigour.mall.usecase.finance;
 import com.rigour.mall.aftersale.api.OrderAfterSaleReads;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
-import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.invoice.InvoiceReservation;
-import java.util.HashMap;
+import com.rigour.mall.finance.api.invoice.InvoiceRow;
+import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -82,10 +83,15 @@ class InvoiceEligibility {
         return result;
     }
 
-    List<InvoiceAllocation> recheck(String no, BigDecimal total) {
-        var items = invoices.allocations(List.of(no));
+    List<InvoiceAllocation> recheck(InvoiceRow request) {
+        var items = invoices.allocations(List.of(request.requestNo()));
         var heads = lock(items.stream().map(InvoiceAllocation::orderNo).toList(), null);
-        var available = available(heads, no);
+        // lock 已核对全部订单属于同一会员和主体，这里再与原申请比对，财务经办人无需是下单人。
+        var first = heads.getFirst();
+        if (!first.userNo().equals(request.userNo()) || !Objects.equals(first.clubCode(), request.clubCode())) {
+            throw BizException.stateConflict("申请人或俱乐部与关联订单不一致，请核对原开票申请");
+        }
+        var available = available(heads, request.requestNo());
         Map<String, BigDecimal> amounts = items.stream().collect(Collectors.toMap(InvoiceAllocation::orderNo, InvoiceAllocation::amount));
         for (var head : heads) {
             var amount = amounts.get(head.orderNo());
@@ -93,7 +99,7 @@ class InvoiceEligibility {
                 throw BizException.stateConflict("可开余额已变动，请核对申请");
             }
         }
-        if (amounts.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(total) != 0) {
+        if (amounts.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(request.totalAmount()) != 0) {
             throw BizException.stateConflict("开票分摊与申请金额不一致");
         }
         return items;

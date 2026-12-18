@@ -25,6 +25,8 @@ import java.time.LocalDateTime;
  * @param version 操作版本。
  * @param hasFile 是否有可用原件。
  * @param payableClosed 关联应付单是否已关闭。销项发票为否。
+ * @param userNo 原销项申请会员编号，用于核对下单人，与财务经办人无关。
+ * @param clubCode 原申请的俱乐部编号，个人订单为空。
  */
 public record InvoiceRow(
         String requestNo,
@@ -44,4 +46,6 @@ public record InvoiceRow(
         LocalDateTime issuedAt,
         long version,
         boolean hasFile,
-        boolean payableClosed) {}
+        boolean payableClosed,
+        String userNo,
+        String clubCode) {}

@@ -121,6 +121,13 @@ class CatalogListingWorkflowTest {
         mismatched.put("productCode", "QA-PRODUCT-HIDDEN");
         assertThat(response(409, send("POST", LISTINGS, mismatched, token, "wrong-product"))
                 .get("code").asString()).isEqualTo("STATE_CONFLICT");
+        // 主档启用但销售单位异常时，选品和新增不能先放行、等到结算才失败。
+        jdbc.update("UPDATE catalog_sku SET sale_uom='INVALID' WHERE sku_code='QA-SKU-BLUE'");
+        var choices = findProduct(response(200, send("GET", SALEABLE, null, token, null)), "QA-PRODUCT");
+        assertThat(choices.get("skus")).hasSize(1);
+        assertThat(choices.at("/skus/0/skuCode").asString()).isEqualTo("QA-SKU-RED");
+        response(409, send("POST", LISTINGS, draft, token, "invalid-master-unit"));
+        jdbc.update("UPDATE catalog_sku SET sale_uom='BOX' WHERE sku_code='QA-SKU-BLUE'");
         JsonNode created = response(201, send("POST", LISTINGS, draft, token, "create-draft"));
         assertThat(created.get("version").asLong()).isEqualTo(1);
         String number = created.get("saleProductNo").asString();
@@ -212,6 +219,10 @@ class CatalogListingWorkflowTest {
         assertThat(response(409, send("PATCH", statusPath, publish, token, "unpublished-category"))
                 .get("code").asString()).isEqualTo("STATE_CONFLICT");
         setCategoryPublished(token, 901, 2, true);
+        jdbc.update("UPDATE catalog_sku SET min_sale_qty=0 WHERE sku_code='QA-SKU-BLUE'");
+        response(409, send("PATCH", statusPath, publish, token, "invalid-master-minimum"));
+        assertThat(send("GET", miniDetailPath, null, null, null).statusCode()).isEqualTo(404);
+        jdbc.update("UPDATE catalog_sku SET min_sale_qty=2 WHERE sku_code='QA-SKU-BLUE'");
         // 模拟历史副图不属于当前公桶。两种发布路径均拒绝，不能只核验封面。
         doThrow(BizException.badRequest("历史效果图不属于商城公桶"))
                 .when(storage).requirePublicImageReference("catalog/qa-side.png");

@@ -1,11 +1,9 @@
 package com.rigour.mall.contract.internal;
 
-import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.ContractTemplate;
 import com.rigour.mall.contract.api.OrderContractView;
 import com.rigour.mall.contract.api.SignedCheckoutAgreement;
-import com.rigour.mall.contract.internal.model.PendingCheckoutAgreement;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -14,7 +12,9 @@ import org.apache.ibatis.annotations.Param;
 
 /** 订单合同及签约依据持久化。 */
 @Mapper
-interface CheckoutContractMapper extends BaseMapper<PendingCheckoutAgreement> {
+interface CheckoutContractMapper {
+    SignedCheckoutAgreement lockForCreation(CheckoutContracts.NewOrder order);
+
     List<ContractTemplate> activeTemplates(@Param("codes") List<String> codes);
 
     CheckoutContracts.TemplateText preview(@Param("template") ContractTemplate template);

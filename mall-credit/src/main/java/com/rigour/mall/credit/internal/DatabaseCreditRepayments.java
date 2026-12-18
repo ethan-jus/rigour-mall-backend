@@ -8,6 +8,7 @@ import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -30,10 +31,17 @@ class DatabaseCreditRepayments implements CreditRepayments {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public int release(List<Payment> payments, long actor) {
+        if (payments == null) throw mismatch();
         if (payments.isEmpty()) return 0;
         var orders = new HashMap<String, Payment>();
+        var receivables = new HashSet<String>();
         for (var payment : payments) {
-            if (orders.putIfAbsent(payment.orderNo(), payment) != null) throw mismatch();
+            // 还款引用原账款编号，不能把历史编号改写成新单格式。REPAY 按应收编号防重。
+            if (payment == null || payment.orderNo() == null || payment.orderNo().isBlank()
+                    || payment.receivableNo() == null || payment.receivableNo().isBlank()
+                    || payment.payable() == null || payment.received() == null
+                    || !receivables.add(payment.receivableNo())
+                    || orders.putIfAbsent(payment.orderNo(), payment) != null) throw mismatch();
         }
         var rows = mapper.reservations(orders.keySet().stream().sorted().toList());
         var missing = new ArrayList<>(orders.keySet());

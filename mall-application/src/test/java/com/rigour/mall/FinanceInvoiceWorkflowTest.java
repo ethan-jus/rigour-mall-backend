@@ -64,6 +64,12 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         when(storage.upload(anyString(), anyString(), anyString(), anyLong(), any()))
                 .thenAnswer(call -> "local/invoice/" + UUID.randomUUID() + ".png");
         when(storage.sign(anyString())).thenAnswer(call -> "https://test.invalid/" + UUID.randomUUID());
+        // 单笔挂错同金额订单也必须拦截；经办财务与申请会员本就不同。
+        jdbc.update("UPDATE finance_invoice_request SET user_no='OTHER' WHERE request_no=?", no);
+        assertThat(upload(token, path + "/issue", 2, null, null, 409)).contains("申请人或俱乐部");
+        jdbc.update("UPDATE finance_invoice_request SET user_no='INV-USER',club_code='OTHER' WHERE request_no=?", no);
+        assertThat(upload(token, path + "/issue", 2, null, null, 409)).contains("申请人或俱乐部");
+        jdbc.update("UPDATE finance_invoice_request SET club_code=NULL WHERE request_no=?", no);
         upload(token, path + "/issue", 2);
         assertThat(admin.read(BASE + "?status=PENDING").get("total").asInt()).isZero();
         var issued = admin.read(BASE + "?status=ISSUED").at("/items/0");
@@ -155,15 +161,15 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private void verifyOrderKeyword(Browser admin) throws Exception {
         jdbc.update("""
                 INSERT INTO finance_invoice_order(id,request_no,order_no,applied_amount,deleted)
-                VALUES (37981,'KP-SUPPLEMENT','DD37981',80,0),
-                       (37982,'KP-SUPPLEMENT','DD37982',100,0),
-                       (37983,'KP-SUPPLEMENT','DD37991',100,1)
+                VALUES (37981,'KP37980','DD37981',80,0),
+                       (37982,'KP37980','DD37982',100,0),
+                       (37983,'KP37980','DD37991',100,1)
                 """);
         String query = "?status=PENDING&keyword=DD3798";
         var all = admin.read(BASE + query);
         assertThat(all.path("total").asLong()).isOne();
         assertThat(all.path("items").size()).isOne();
-        assertThat(all.at("/items/0/requestNo").asString()).isEqualTo("KP-SUPPLEMENT");
+        assertThat(all.at("/items/0/requestNo").asString()).isEqualTo("KP37980");
         assertThat(all.at("/items/0/orderNos").size()).isEqualTo(2);
         assertThat(all.at("/stats/orderCount").asLong()).isOne();
         assertThat(all.at("/stats/supplierCount").asLong()).isZero();
@@ -187,7 +193,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             var sheet = book.getSheetAt(0);
             var row = sheet.getRow(1);
             assertInvoiceHeaders(sheet);
-            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("KP-SUPPLEMENT");
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("KP37980");
             assertThat(row.getCell(3).getStringCellValue()).isEqualTo("DD37981、DD37982");
             assertThat(row.getCell(3).getCellStyle().getWrapText()).isTrue();
             assertThat(sheet.getColumnWidth(3)).isGreaterThanOrEqualTo(44 * 256);
@@ -248,21 +254,21 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private void verifyRedExclusion(Browser admin, String requestNo, String salesKey) throws Exception {
         jdbc.update("""
                 INSERT INTO finance_invoice_request(id,request_no,user_no,invoice_type,title,total_amount,status)
-                VALUES(3798,'KP-SUPPLEMENT','INV-USER','VAT_NORMAL','待补充申请',180,'NEED_SUPPLEMENT')
+                VALUES(3798,'KP37980','INV-USER','VAT_NORMAL','待补充申请',180,'NEED_SUPPLEMENT')
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_document(id,request_no,doc_type,invoice_no,amount,status,red_for_invoice_no,deleted)
-                VALUES(3799,?,'RED','FP-RED-TEST',180,'ISSUED',?,1)
+                VALUES(3799,?,'RED','FP37990',180,'ISSUED',?,1)
                 """, requestNo, salesKey);
         String issued = BASE + "?status=ISSUED&keyword=" + requestNo;
         assertThat(admin.read(issued).at("/items/0/requestNo").asString()).isEqualTo(requestNo);
-        jdbc.update("UPDATE finance_invoice_document SET deleted=0 WHERE invoice_no='FP-RED-TEST'");
+        jdbc.update("UPDATE finance_invoice_document SET deleted=0 WHERE invoice_no='FP37990'");
         var reversed = admin.read(issued);
         assertThat(reversed.path("items").isEmpty()).isTrue();
         assertThat(reversed.at("/stats/orderCount").asInt()).isZero();
         var pending = admin.read(BASE + "?status=PENDING");
         assertThat(pending.path("total").asInt()).isOne();
-        assertThat(pending.at("/items/0/requestNo").asString()).isEqualTo("KP-SUPPLEMENT");
+        assertThat(pending.at("/items/0/requestNo").asString()).isEqualTo("KP37980");
     }
 
     /** 首次登记不填票号仍算已开。换件省略参数沿用，显式空值清空。历史原件保留当时票面。 */
@@ -451,18 +457,18 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount,received_amount,status)
-                VALUES (3795,'AR-INV','DD3793',180,180,'PAID')
+                VALUES (3795,'AR3795','DD3793',180,180,'PAID')
                 """);
     }
 
     private void collect() {
         jdbc.update("""
                 INSERT INTO finance_receipt(id,receipt_no,pay_channel,bank_serial_no,amount,unallocated_amount,status,received_at)
-                VALUES (3796,'SK-INV','WECHAT','WX-INV',180,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                VALUES (3796,'RCPT3796','WECHAT','WX-INV',180,0,'CONFIRMED',UTC_TIMESTAMP(6))
                 """);
         jdbc.update("""
                 INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
-                VALUES (3797,'SK-INV','AR-INV',180,'ALLOCATE')
+                VALUES (3797,'RCPT3796','AR3795',180,'ALLOCATE')
                 """);
     }
 }

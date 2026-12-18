@@ -32,8 +32,11 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     private final TradeCheckoutOrderMapper mapper;
     private final PublicImageUrls imageUrls;
     private final IdGenerator ids;
+    private final SignedCreditVerification signatures;
 
-    DatabaseTradeCheckoutOrders(TradeCheckoutOrderMapper mapper, IdGenerator ids, PublicImageUrls imageUrls) {
+    DatabaseTradeCheckoutOrders(TradeCheckoutOrderMapper mapper, IdGenerator ids, PublicImageUrls imageUrls,
+                                SignedCreditVerification signatures) {
+        this.signatures = signatures;
         this.mapper = mapper;
         this.imageUrls = imageUrls;
         this.ids = ids;
@@ -94,17 +97,21 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public OrderSubmissionReceipt create(OrderSubmissionDraft draft) {
+        draft.requireConsistentAmounts();
+        boolean credit = draft.settlementMode() == OrderSettlementMode.CREDIT;
+        if (credit != (draft.reservedOrderId() != null) || credit && draft.reservedOrderId() <= 0
+                || !credit && (draft.termCode() != null || draft.creditTermDays() != null)) {
+            throw BizException.stateConflict("订单编号、账期和结算方式不匹配，请重新预结算");
+        }
         var items = draft.items().stream().map(item -> new CheckoutOrderItemRow(ids.nextId(), item,
                 basePrice(item.unitPrice(), item.packQuantity()),
                 item.coverFileKey() == null ? null : imageUrls.publicImageUrl(item.coverFileKey()).orElse(""))).toList();
-        if (items.isEmpty()) {
-            throw new IllegalArgumentException("订单商品不能为空");
-        }
-        if ((draft.settlementMode() == OrderSettlementMode.CREDIT) != (draft.reservedOrderId() != null)) {
-            throw BizException.stateConflict("订单编号和结算方式不匹配，请重新预结算");
-        }
-        long orderId = draft.reservedOrderId() == null ? ids.nextId() : draft.reservedOrderId();
+        long orderId = credit ? draft.reservedOrderId() : ids.nextId();
         String orderNo = SalesOrderNumber.fromId(orderId);
+        // 报价预留编号不代表已签署。写任何交易记录前必须锁定经核验的本人合同。
+        if (credit && !signatures.matches(orderNo, draft)) {
+            throw BizException.stateConflict("本次账期合同未签署或与订单不一致，请重新确认并签署");
+        }
         long priceVersionId = ids.nextId();
         String status = draft.settlementMode() == OrderSettlementMode.CASH ? "PENDING_PAY" : "PENDING_SIGN";
         var order = new CheckoutOrderInsert(orderId, orderNo, draft.clubCode() == null ? "PERSONAL" : "CLUB", draft.settlementMode(),

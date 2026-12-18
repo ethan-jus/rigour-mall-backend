@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.trade.checkout;
 
+import com.rigour.mall.contract.api.ContractNumber;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.FileStorage;
@@ -80,10 +81,7 @@ public class SignedContractArchive {
 
     private static Owner owner(String contractNo) {
         // 预签时已分配唯一 HT 编号，不要求存在订单。与管理端模板印章目录分离。
-        if (contractNo == null || !contractNo.matches("HT[1-9][0-9]{0,18}")) {
-            throw BizException.stateConflict("合同编号无效，请重新确认订单");
-        }
-        return new Owner("contract_signed", Long.parseLong(contractNo.substring(2)));
+        return new Owner("contract_signed", ContractNumber.orderId(contractNo));
     }
 
     private Metadata upload(Owner owner, long buyerId, String name, String mime, byte[] bytes) {

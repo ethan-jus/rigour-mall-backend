@@ -2,10 +2,10 @@ package com.rigour.mall.catalog.internal;
 
 import com.rigour.mall.catalog.api.promotion.PromotionFilters;
 import com.rigour.mall.catalog.api.promotion.PromotionRuleStatus;
-import com.rigour.mall.catalog.api.promotion.PromotionRuleType;
 import com.rigour.mall.catalog.internal.model.PromotionLineInsert;
 import com.rigour.mall.catalog.internal.model.PromotionLineRow;
 import com.rigour.mall.catalog.internal.model.PromotionRequestRow;
+import com.rigour.mall.catalog.internal.model.PromotionRuleInsert;
 import com.rigour.mall.catalog.internal.model.PromotionRuleRow;
 import com.rigour.mall.catalog.internal.model.PromotionSkuRow;
 import java.math.BigDecimal;
@@ -35,8 +35,7 @@ interface CatalogPromotionMapper {
 
     PromotionSkuRow lockActiveSku(@Param("skuCode") String skuCode);
 
-    int insertRule(@Param("id") long id, @Param("ruleNo") String ruleNo, @Param("type") PromotionRuleType type,
-                   @Param("name") String name, @Param("minimum") BigDecimal minimum, @Param("actorId") long actorId);
+    int insertRule(PromotionRuleInsert rule);
 
     int updateRule(@Param("ruleNo") String ruleNo, @Param("version") long version, @Param("name") String name,
                    @Param("minimum") BigDecimal minimum, @Param("status") PromotionRuleStatus status,

@@ -15,6 +15,7 @@ import com.rigour.mall.catalog.api.promotion.PromotionRuleType;
 import com.rigour.mall.catalog.api.promotion.PromotionSaved;
 import com.rigour.mall.catalog.internal.model.PromotionLineInsert;
 import com.rigour.mall.catalog.internal.model.PromotionLineRow;
+import com.rigour.mall.catalog.internal.model.PromotionRuleInsert;
 import com.rigour.mall.catalog.internal.model.PromotionRuleRow;
 import com.rigour.mall.catalog.internal.model.PromotionSkuRow;
 import com.rigour.mall.foundation.BizException;
@@ -97,9 +98,10 @@ class CatalogPromotionService implements PromotionCatalog {
             var condition = newLine(ruleNo, CONDITION, edit.condition(), staffId);
             var gift = newLine(ruleNo, GIFT, edit.gift(), staffId);
             String name = edit.name() == null ? "商品买赠 " + condition.skuCode() : edit.name();
-            mapper.insertRule(id, ruleNo, PromotionRuleType.PRODUCT_GIFT, name, edit.minOrderAmount(), staffId);
-            mapper.insertLine(condition);
-            mapper.insertLine(gift);
+            insertRule(new PromotionRuleInsert(id, ruleNo, PromotionRuleType.PRODUCT_GIFT,
+                    name, edit.minOrderAmount(), staffId));
+            insertLine(condition);
+            insertLine(gift);
             return new PromotionSaved(ruleNo, 1);
         }, edit);
     }
@@ -117,8 +119,8 @@ class CatalogPromotionService implements PromotionCatalog {
             String name = edit.name() == null ? row.name() : edit.name();
             var saved = save(row, name, edit.minOrderAmount(), row.status(), row.activatedTime(), staffId);
             mapper.retireLines(row.ruleNo(), staffId);
-            mapper.insertLine(condition);
-            mapper.insertLine(gift);
+            insertLine(condition);
+            insertLine(gift);
             return saved;
         }, ruleNo, version, edit);
     }
@@ -178,7 +180,7 @@ class CatalogPromotionService implements PromotionCatalog {
         var saved = save(row, row.name(), minimum, PromotionRuleStatus.DRAFT, row.activatedTime(), staffId);
         if (gift != null) {
             mapper.retireLines(row.ruleNo(), staffId);
-            mapper.insertLine(gift);
+            insertLine(gift);
         }
         return saved;
     }
@@ -192,11 +194,12 @@ class CatalogPromotionService implements PromotionCatalog {
         String ruleNo = CatalogBusinessCode.DEFAULT_PROMOTION;
         var gift = newLine(ruleNo, GIFT, edit.gift(), staffId);
         try {
-            mapper.insertRule(id, ruleNo, PromotionRuleType.DEFAULT_GIFT, "默认满额赠", minimum, staffId);
+            insertRule(new PromotionRuleInsert(id, ruleNo, PromotionRuleType.DEFAULT_GIFT,
+                    "默认满额赠", minimum, staffId));
         } catch (DuplicateKeyException conflict) {
             throw staleVersion();
         }
-        mapper.insertLine(gift);
+        insertLine(gift);
         return new PromotionSaved(ruleNo, 1);
     }
 
@@ -221,6 +224,18 @@ class CatalogPromotionService implements PromotionCatalog {
             }
             return view(requireRule(mapper.detail(row.ruleNo())), lines);
         }, ruleNo, version, active);
+    }
+
+    private void insertRule(PromotionRuleInsert rule) {
+        if (mapper.insertRule(rule) != 1) {
+            throw new IllegalStateException("买赠规则主记录未写入");
+        }
+    }
+
+    private void insertLine(PromotionLineInsert line) {
+        if (mapper.insertLine(line) != 1) {
+            throw new IllegalStateException("买赠规则商品明细未写入");
+        }
     }
 
     private void requireActivatable(PromotionRuleRow row, List<PromotionLineRow> lines) {

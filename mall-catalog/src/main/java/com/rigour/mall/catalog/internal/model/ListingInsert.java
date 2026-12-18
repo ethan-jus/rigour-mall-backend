@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
+import com.rigour.mall.catalog.internal.CatalogBusinessCode;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
@@ -45,4 +46,12 @@ public record ListingInsert(
         LocalDateTime firstPublishedAt,
         LocalDateTime publishedAt,
         long createdBy,
-        long updatedBy) {}
+        long updatedBy) {
+    public ListingInsert {
+        CatalogBusinessCode.requireNewListing(saleProductNo);
+        if (id == null || id <= 0 || channelCode == null || channelCode.isBlank()
+                || productCode == null || productCode.isBlank() || skuCode == null || skuCode.isBlank()) {
+            throw new IllegalArgumentException("新增在售商品须有正数主键、销售渠道、商品编码与 SKU 编码");
+        }
+    }
+}

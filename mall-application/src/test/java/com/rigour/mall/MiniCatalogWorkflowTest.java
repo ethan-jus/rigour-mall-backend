@@ -61,6 +61,17 @@ class MiniCatalogWorkflowTest extends AdminHttpTestSupport {
         assertThat(shopper.get(detail + "?cityCode=410300").statusCode()).isEqualTo(400);
         assertThat(shopper.get(detail + "?provinceCode=440000&cityCode=410300").statusCode()).isEqualTo(400);
 
+        // 异常规格不能占用热门分页位置，赠品也要按当前主档复核。零价仍可展示。
+        jdbc.update("UPDATE catalog_sku SET min_sale_qty=0 WHERE sku_code='CHECK-B'");
+        assertThat(shopper.read(filter).get("total").asLong()).isEqualTo(2);
+        assertThat(shopper.get("products/" + SMALL).statusCode()).isEqualTo(404);
+        assertThat(shopper.read(local).at("/purchase/promotions")).isEmpty();
+        jdbc.update("UPDATE catalog_sku SET min_sale_qty=1, base_price=0 WHERE sku_code='CHECK-B'");
+        assertThat(shopper.read("products/" + SMALL).get("buyable").asBoolean()).isFalse();
+        jdbc.update("UPDATE catalog_sku SET base_price=10 WHERE sku_code='CHECK-B'");
+        jdbc.update("UPDATE catalog_promo_gift_rule SET valid_to=UTC_TIMESTAMP(6) WHERE rule_no='PR-9602'");
+        assertThat(shopper.read(local).at("/purchase/promotions")).isEmpty();
+
         // 父品类取消发布后，热门、详情和公开品类必须同步隐藏，不受之前的库存或现金估价影响。
         jdbc.update("UPDATE catalog_category SET published=0 WHERE code='CHECK-ROOT'");
         assertThat(shopper.read(filter).get("items")).isEmpty();
@@ -109,18 +120,18 @@ class MiniCatalogWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO catalog_cash_discount_rule
                     (id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,discount_rate,valid_from)
-                VALUES (8261,'CHECK-GLOBAL','全国九折',NULL,NULL,0,0.9000,'2025-01-01'),
-                       (8262,'CHECK-CITY','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),230,0.8000,'2025-01-01')
+                VALUES (8261,'CD8261','全国九折',NULL,NULL,0,0.9000,'2025-01-01'),
+                       (8262,'CD8262','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),230,0.8000,'2025-01-01')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_promo_gift_rule
                     (id,rule_no,channel_code,rule_type,rule_name,rule_status,min_order_amount,enabled,activated_time)
-                VALUES (8263,'CHECK-GIFT','MINI_PROGRAM','PRODUCT_GIFT','满三箱赠一卷','ACTIVE',330,1,'2025-01-01')
+                VALUES (8263,'PR-9602','MINI_PROGRAM','PRODUCT_GIFT','满三箱赠一卷','ACTIVE',330,1,'2025-01-01')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_promo_gift_rule_item(id,rule_no,item_role,sku_code,quantity,unit_mode,pack_qty)
-                VALUES (8264,'CHECK-GIFT','CONDITION','CHECK-A',3,'CASE',12),
-                       (8265,'CHECK-GIFT','GIFT','CHECK-B',1,'SINGLE',1)
+                VALUES (8264,'PR-9602','CONDITION','CHECK-A',3,'CASE',12),
+                       (8265,'PR-9602','GIFT','CHECK-B',1,'SINGLE',1)
                 """);
     }
 }

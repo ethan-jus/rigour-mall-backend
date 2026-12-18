@@ -49,7 +49,7 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         assertThat(result.path("availableAmount").asInt()).isEqualTo(120);
         assertThat(result.path("items").size()).isEqualTo(1);
         assertThat(result.at("/items/0/templateVersion").asInt()).isEqualTo(1);
-        assertThat(result.at("/items/0/termCode").asString()).isEqualTo("QA-TERM");
+        assertThat(result.at("/items/0/termCode").asString()).isEqualTo("TERM48122");
         assertThat(get(owner, OPTIONS + "?clubId=48110", 200)).isEqualTo(result);
         jdbc.update("""
                 INSERT INTO customer_club_purchase_role (id,club_id,user_id,role_type,member_name,member_phone,effective_at)
@@ -78,12 +78,12 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
                 INSERT INTO trade_order (id, order_no, order_type, pay_mode, user_no, club_code, goods_amount,
                     discount_amount, payable_amount, status, credit_term_code, credit_term_days, created_at)
                 VALUES (48141,'DD48141','CLUB','CREDIT','QA-TERM-A','QA-STORE-A',90,0,90,
-                        'PENDING_SIGN','QA-TERM',7,'2026-12-14 16:30:00')
+                        'PENDING_SIGN','TERM48122',7,'2026-12-14 16:30:00')
                 """);
         jdbc.update("""
                 INSERT INTO contract_order_agreement (id, contract_no, order_no, club_code, template_code,
                     template_version_no, contract_amount, credit_days, due_date)
-                VALUES (48142,'HT-QA','DD48141','QA-STORE-A','QA-TPL',1,90,7,'2026-12-22')
+                VALUES (48142,'HT48141','DD48141','QA-STORE-A','CT-TERM-48122',1,90,7,'2026-12-22')
                 """);
         get(null, CONTRACT, 401);
         get(owner, CONTRACT, 404);
@@ -98,7 +98,7 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         assertThat(preview.path("creditDays").asInt()).isEqualTo(7);
         assertThat(preview.path("dueDate").asString()).isEqualTo("2026-12-22");
         assertThat(preview.path("versionNo").asInt()).isEqualTo(1);
-        assertThat(preview.path("content").asString()).contains("HT-QA", "DD48141", "¥90.00", "2026-12-22");
+        assertThat(preview.path("content").asString()).contains("HT48141", "DD48141", "¥90.00", "2026-12-22");
         assertThat(preview.at("/unresolvedVariables/0").asString()).isEqualTo("俱乐部名称");
         assertThat(preview.path("contractFile").isNull()).isTrue();
         assertThat(jdbc.queryForObject("SELECT status FROM trade_order WHERE id=48141", String.class))
@@ -180,15 +180,16 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO credit_payment_term_option (id,term_code,term_name,credit_days,contract_template_code,enabled)
-                VALUES (48122,'QA-TERM','7 天账期',7,'QA-TPL',1),(48123,'QA-OFF','已停用',20,'QA-TPL',0),
-                       (48124,'QA-DRAFT','未发布',20,'QA-NONE',1)
+                VALUES (48122,'TERM48122','7 天账期',7,'CT-TERM-48122',1),(48123,'TERM48123','已停用',20,'CT-TERM-48123',0),
+                       (48124,'TERM48124','未发布',20,'CT-TERM-48124',1)
                 """);
         jdbc.update("""
                 INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status,activated_at)
-                VALUES (48131,'QA-TPL',1,'旧版','{{合同编号}} {{订单编号}} {{应付金额}} {{账期到期日}} {{俱乐部名称}}',
+                VALUES (48131,'CT-TERM-48122',1,'旧版','{{合同编号}} {{订单编号}} {{应付金额}} {{账期到期日}} {{俱乐部名称}}',
                         'ACTIVE',UTC_TIMESTAMP(6) - INTERVAL 1 DAY),
-                       (48132,'QA-TPL',2,'新版','新模板','ACTIVE',UTC_TIMESTAMP(6) + INTERVAL 1 DAY),
-                       (48133,'QA-NONE',1,'未生效模板','草稿','DRAFT',NULL)
+                       (48132,'CT-TERM-48122',2,'新版','新模板','ACTIVE',UTC_TIMESTAMP(6) + INTERVAL 1 DAY),
+                       (48133,'CT-TERM-48124',1,'未生效模板','草稿','DRAFT',NULL),
+                       (48134,'CT-TERM-48123',1,'停用档位','已生效模板','ACTIVE',UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
                 """);
     }
 }

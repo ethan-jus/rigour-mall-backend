@@ -55,7 +55,7 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
         post(token, "batch-confirm", "other", request, 409);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt", Integer.class)).isEqualTo(4);
         // 第一户另有 50 元占用和 10 元冻结。3 号历史订单未占授信，不生成还款额度流水。
-        var first = new Payment("DD79501", "RC-1", "AR-RC-1", BigDecimal.valueOf(120), BigDecimal.valueOf(120));
+        var first = new Payment("DD79501", "RC-1", "AR79701", BigDecimal.valueOf(120), BigDecimal.valueOf(120));
         transactions.executeWithoutResult(status -> assertThat(repayments.release(List.of(first), 711L)).isZero());
         assertThat(used(1)).isEqualTo(50);
         assertThat(used(2)).isZero();
@@ -70,15 +70,15 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForList("""
                 SELECT CONCAT(order_no,'/',biz_no,'/',delta_amount,'/',after_used_amount)
                 FROM credit_movement WHERE biz_type='REPAY' AND created_by=updated_by ORDER BY order_no
-                """, String.class)).containsExactly("DD79501/AR-RC-1/-120.00/140.00",
-                "DD79502/AR-RC-2/-90.00/50.00", "DD79504/AR-RC-4/-120.00/0.00");
+                """, String.class)).containsExactly("DD79501/AR79701/-120.00/140.00",
+                "DD79502/AR79702/-90.00/50.00", "DD79504/AR79704/-120.00/0.00");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no LIKE 'DD7950%'", Integer.class)).isEqualTo(3);
     }
 
     @Test
     void rejectsOrphanedReservationAndWrongClubWithoutChangingCredit() {
         var amount = BigDecimal.valueOf(60);
-        var paid = new Payment("DD79900", "RC-A", "AR-ORPHAN", amount, amount);
+        var paid = new Payment("DD79900", "RC-A", "AR79900", amount, amount);
         jdbc.update("INSERT INTO credit_account(id,club_code,credit_limit,used_amount) VALUES(79901,'RC-B',200,60)");
         jdbc.update("""
                 INSERT INTO credit_movement(id,account_id,order_no,biz_type,biz_no,delta_amount,after_used_amount)
@@ -120,7 +120,7 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("""
                     INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,adjusted_amount,due_date)
                     VALUES (?,?,?,?,120,?,UTC_DATE())
-                    """, 79700 + i, "AR-RC-" + i, no, club, i == 2 ? 30 : 0);
+                    """, 79700 + i, "AR" + (79700 + i), no, club, i == 2 ? 30 : 0);
             if (i != 3) jdbc.update("""
                     INSERT INTO credit_reservation(id,account_id,order_no,reserved_amount,released_amount,status)
                     VALUES (?,?,?,120,?,?)
@@ -133,7 +133,7 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
     }
 
     private static Map<String, Object> item(int index, int amount) {
-        return Map.of("receivableNo", "AR-RC-" + index, "transactionNo", "BANK-RC-" + index,
+        return Map.of("receivableNo", "AR" + (79700 + index), "transactionNo", "BANK-RC-" + index,
                 "amount", amount, "version", 1);
     }
 

@@ -65,7 +65,7 @@
         JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
         JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
         WHERE s.sku_code = #{skuCode}
-            AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
+            AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.saleableSku"/>
         FOR SHARE
     </select>
     <insert id="insertRule">

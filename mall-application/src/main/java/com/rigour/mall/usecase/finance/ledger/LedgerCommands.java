@@ -108,7 +108,7 @@ public class LedgerCommands {
         }
         var heads = orders.heads(orderNos).stream().collect(Collectors.toMap(OrderHead::orderNo, Function.identity()));
         var pendingReturns = returns.pending(balances.values(), heads);
-        var payments = ledgers.transactions(orderNos, true).stream().collect(Collectors.groupingBy(LedgerTransaction::orderNo));
+        var payments = ledgers.collectionTransactions(orderNos, true).stream().collect(Collectors.groupingBy(LedgerTransaction::orderNo));
         var postings = new ArrayList<LedgerPosting>();
         for (var item : items) {
             var row = balances.get(item.receivableNo());
@@ -118,8 +118,9 @@ public class LedgerCommands {
             if (order != null && order.settlementMode() == OrderSettlementMode.CASH) {
                 throw BizException.stateConflict("现金订单按微信实际到账流水自动核销，请勿手动确认");
             }
-            if (!LedgerPolicy.collectible(row, order, matches)) {
-                throw BizException.stateConflict("订单未放行、已结清或渠道流水与实际应收不匹配，请核对后再确认");
+            String blocked = LedgerPolicy.collectionBlockReason(row, order, matches);
+            if (blocked != null) {
+                throw BizException.stateConflict((batch ? row.accountNo() + "：" : "") + blocked);
             }
             if (pendingReturns.contains(row.orderNo())) {
                 throw BizException.stateConflict((batch ? row.accountNo() + "：" : "") + ReceivableReturns.BLOCK_REASON);

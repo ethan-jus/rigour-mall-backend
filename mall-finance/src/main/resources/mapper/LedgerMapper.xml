@@ -157,11 +157,8 @@
 
     <select id="transactions" resultType="com.rigour.mall.finance.api.ledger.LedgerTransaction">
         SELECT p.order_no, p.channel_txn_no AS transaction_no, p.channel, p.amount,
-               p.price_version_no AS pricing_version, p.paid_at, UTC_TIMESTAMP(6) AS checked_at
-        FROM finance_payment_txn p
-        WHERE <include refid="settleablePayment"/>
-          AND p.order_no IN
-          <foreach collection="orders" item="no" open="(" separator="," close=")">#{no}</foreach>
+               p.price_version_no AS pricing_version, p.paid_at, UTC_TIMESTAMP(6) AS checked_at,
+               CASE WHEN <include refid="settleablePayment"/>
           AND (NOT EXISTS (SELECT 1 FROM finance_receipt c WHERE c.bank_serial_no = p.channel_txn_no)
                OR EXISTS (
                    SELECT 1 FROM finance_receipt c
@@ -170,7 +167,11 @@
                    WHERE c.bank_serial_no = p.channel_txn_no AND c.pay_channel = p.channel
                      AND r.order_no = p.order_no AND r.deleted = 0 AND r.status = 'PAID'
                      AND a.allocated_amount = p.amount AND <include refid="allocated"/>
-               ))
+               )) THEN 1 ELSE 0 END AS verified
+        FROM finance_payment_txn p
+        WHERE p.biz_type = 'SALES_ORDER' AND p.deleted = 0 AND p.status IN ('SUCCEEDED','RECONCILE_NEEDED')
+          AND p.order_no IN
+          <foreach collection="orders" item="no" open="(" separator="," close=")">#{no}</foreach>
         ORDER BY p.order_no, p.id
         <if test="lock">FOR UPDATE</if>
     </select>
@@ -217,13 +218,15 @@
         SELECT EXISTS (SELECT 1 FROM finance_payment_txn WHERE channel_txn_no IN
             <foreach collection="serials" item="no" open="(" separator="," close=")">#{no}</foreach>)
     </select>
+    <!-- 仅整单核销。历史部分到账仅供核对，付款仍按供应商余额支持分批。 -->
     <update id="receive">
         UPDATE finance_receivable
         SET status = 'PAID', received_amount = received_amount + #{post.amount}, version = version + 1,
             updated_by = #{post.actorId}, updated_at = UTC_TIMESTAMP(6)
         WHERE receivable_no = #{post.balance.accountNo} AND version = #{post.balance.version}
-          AND deleted = 0 AND status IN ('OPEN', 'PARTIAL_PAID')
-          AND receivable_amount - adjusted_amount - received_amount = #{post.amount} AND #{post.amount} > 0
+          AND order_no = #{post.balance.orderNo} AND club_code &lt;=> #{post.balance.clubCode}
+          AND deleted = 0 AND status = 'OPEN' AND received_amount = 0
+          AND receivable_amount - adjusted_amount = #{post.amount} AND #{post.amount} > 0
     </update>
     <update id="pay">
         UPDATE finance_supplier_payable
@@ -231,6 +234,7 @@
             paid_amount = paid_amount + #{post.amount}, version = version + 1,
             updated_by = #{post.actorId}, updated_at = UTC_TIMESTAMP(6)
         WHERE payable_no = #{post.balance.accountNo} AND version = #{post.balance.version}
+          AND supplier_code = #{post.balance.supplierCode}
           AND deleted = 0 AND status IN ('OPEN', 'PARTIAL_PAID')
           AND payable_amount - paid_amount >= #{post.amount} AND #{post.amount} > 0
     </update>

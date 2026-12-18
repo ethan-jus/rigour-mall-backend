@@ -272,7 +272,7 @@ class AdminOrderReadWorkflowTest {
         assertThat(unmatched.at("/buyerAndShipping/buyerName").isNull()).isTrue();
         assertThat(unmatched.at("/buyerAndShipping/clubName").isNull()).isTrue();
         assertThat(unmatched.at("/buyerAndShipping/receiverPhone").isNull()).isTrue();
-        assertThat(unmatched.toString()).doesNotContain("QA-REC-PAID");
+        assertThat(unmatched.toString()).doesNotContain("AR36222");
 
         assertThat(output.getOut()).contains("operation=订单列表", "operation=订单详情", "orderNo=" + NEW_ORDER_NO)
                 .doesNotContain("13800000000", "街道测试门牌", token);
@@ -342,12 +342,12 @@ class AdminOrderReadWorkflowTest {
         // 新的专票申请不能覆盖原有效普票的票种和申请时间。
         jdbc.update("""
                 INSERT INTO finance_invoice_request (id,request_no,user_no,club_code,invoice_type,title,total_amount,status,created_at)
-                VALUES (36401,'QA-INV-TWO','QA-BUYER','QA-CLUB','VAT_SPECIAL','联调俱乐部专票',400.50,
+                VALUES (36401,'KP36401','QA-BUYER','QA-CLUB','VAT_SPECIAL','联调俱乐部专票',400.50,
                         'NEED_SUPPLEMENT','2026-12-15 05:15:00')
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_order (id,request_no,order_no,applied_amount)
-                VALUES (36402,'QA-INV-TWO',?,400.50)
+                VALUES (36402,'KP36401',?,400.50)
                 """, NEW_ORDER_NO);
         var issued = invoiceForOrder(token, "ISSUED");
         assertThat(issued.get("appliedAt").asString()).isEqualTo("2026-12-15T04:20:00Z");
@@ -355,7 +355,7 @@ class AdminOrderReadWorkflowTest {
         assertThat(issued.get("invoiceType").asString()).isEqualTo("VAT_NORMAL");
 
         // 已开票但未登记票面日期，仍优先于更新的待补申请，时间线不借用申请时间。
-        jdbc.update("UPDATE finance_invoice_document SET issued_at=NULL WHERE invoice_no='QA-INVOICENO-ONE'");
+        jdbc.update("UPDATE finance_invoice_document SET issued_at=NULL WHERE invoice_no='FP36323'");
         assertThat(invoiceForOrder(token, "ISSUED").get("issuedAt").isNull()).isTrue();
         var service = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token)).at("/statusNodes/serviceSteps/0");
         assertThat(service.get("title").asString()).isEqualTo("已开票");
@@ -365,7 +365,7 @@ class AdminOrderReadWorkflowTest {
         jdbc.update("""
                 INSERT INTO finance_invoice_document
                     (id,request_no,invoice_no,doc_type,red_for_invoice_no,amount,status,issued_at)
-                VALUES (36403,'QA-INV-ONE','QA-INVOICENO-RED','RED','QA-INVOICENO-ONE',-400.50,'ISSUED','2026-12-15 05:30:00')
+                VALUES (36403,'KP36321','FP36403','RED','FP36323',-400.50,'ISSUED','2026-12-15 05:30:00')
                 """);
         var pending = invoiceForOrder(token, "PENDING");
         assertThat(pending.get("invoiceType").asString()).isEqualTo("VAT_SPECIAL");
@@ -373,13 +373,13 @@ class AdminOrderReadWorkflowTest {
         assertThat(pending.get("issuedAt").isNull()).isTrue();
         assertThat(pending.get("documentType").isNull()).isTrue();
 
-        jdbc.update("UPDATE finance_invoice_document SET status='RED_REVERSED' WHERE invoice_no='QA-INVOICENO-ONE'");
-        jdbc.update("UPDATE finance_invoice_document SET deleted=1 WHERE invoice_no='QA-INVOICENO-RED'");
-        jdbc.update("UPDATE finance_invoice_request SET status='PENDING' WHERE request_no='QA-INV-TWO'");
+        jdbc.update("UPDATE finance_invoice_document SET status='RED_REVERSED' WHERE invoice_no='FP36323'");
+        jdbc.update("UPDATE finance_invoice_document SET deleted=1 WHERE invoice_no='FP36403'");
+        jdbc.update("UPDATE finance_invoice_request SET status='PENDING' WHERE request_no='KP36401'");
         invoiceForOrder(token, "PENDING");
         for (String status : List.of("REJECTED", "CANCELLED", "ISSUED")) {
             // 只有申请标成已开票、没有有效蓝票，同样不能推断已开票。
-            jdbc.update("UPDATE finance_invoice_request SET status=? WHERE request_no='QA-INV-TWO'", status);
+            jdbc.update("UPDATE finance_invoice_request SET status=? WHERE request_no='KP36401'", status);
             var empty = invoiceForOrder(token, "NOT_APPLIED");
             assertThat(empty.get("invoiceType").isNull()).isTrue();
             assertThat(empty.get("appliedAt").isNull()).isTrue();
@@ -440,8 +440,8 @@ class AdminOrderReadWorkflowTest {
                 """, HISTORICAL_ORDER_NO, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO finance_receivable (id,receivable_no,order_no,club_code,receivable_amount,received_amount,due_date,status)
-                VALUES (36221,'QA-REC-OPEN','DD36202','QA-CLUB',380.70,0,'2026-12-31','OPEN'),
-                       (36222,'QA-REC-PAID',?,'QA-CLUB',400.50,400.50,'2026-12-31','PAID')
+                VALUES (36221,'AR36221','DD36202','QA-CLUB',380.70,0,'2026-12-31','OPEN'),
+                       (36222,'AR36222',?,'QA-CLUB',400.50,400.50,'2026-12-31','PAID')
                 """, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO finance_payment_txn (id,txn_no,order_no,channel,amount,status,paid_at)
@@ -504,19 +504,19 @@ class AdminOrderReadWorkflowTest {
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_request (id,request_no,user_no,club_code,invoice_type,title,total_amount,status,created_at)
-                VALUES (36321,'QA-INV-ONE','QA-BUYER','QA-CLUB','VAT_NORMAL','联调发票',400.50,'ISSUED','2026-12-15 04:20:00')
+                VALUES (36321,'KP36321','QA-BUYER','QA-CLUB','VAT_NORMAL','联调发票',400.50,'ISSUED','2026-12-15 04:20:00')
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_order (id,request_no,order_no,applied_amount)
-                VALUES (36322,'QA-INV-ONE',?,400.50)
+                VALUES (36322,'KP36321',?,400.50)
                 """, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO finance_invoice_document (id,request_no,invoice_no,amount,status,issued_at)
-                VALUES (36323,'QA-INV-ONE','QA-INVOICENO-ONE',400.50,'ISSUED','2026-12-15 05:00:00')
+                VALUES (36323,'KP36321','FP36323',400.50,'ISSUED','2026-12-15 05:00:00')
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_document_order (id,invoice_no,order_no,allocated_amount)
-                VALUES (36324,'QA-INVOICENO-ONE',?,400.50)
+                VALUES (36324,'FP36323',?,400.50)
                 """, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status,activated_at)
@@ -525,7 +525,7 @@ class AdminOrderReadWorkflowTest {
         jdbc.update("""
                 INSERT INTO contract_order_agreement (id,contract_no,order_no,club_code,template_code,template_version_no,contract_amount,
                     credit_days,status,signed_at,signed_pdf)
-                VALUES (36331,'QA-CONTRACT-ONE',?,'QA-CLUB','QA-READ-TPL',1,400.50,30,'SIGNED',
+                VALUES (36331,'HT126160017817604097',?,'QA-CLUB','QA-READ-TPL',1,400.50,30,'SIGNED',
                         '2026-12-15 02:00:00',JSON_OBJECT('file_key','mall/private/contracts/qa.pdf','url',''))
                 """, NEW_ORDER_NO);
     }

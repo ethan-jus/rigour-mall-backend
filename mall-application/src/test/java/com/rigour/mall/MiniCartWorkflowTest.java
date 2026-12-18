@@ -70,6 +70,15 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         call(member, "POST", ITEMS, boxes(2), "add", 409);
         assertThat(get(other).get("items").size()).isZero();
         String id = line.get("itemId").asString();
+        // 加购后规格失效，禁止继续加购、增量及勾选，不能进入估价和赠品计算。
+        jdbc.update("UPDATE catalog_sku SET pieces_per_box=0 WHERE sku_code='CHECK-A'");
+        var unavailable = get(member);
+        assertThat(unavailable.at("/items/0/available").asBoolean()).isFalse();
+        assertThat(unavailable.get("promotionOptions")).isEmpty();
+        money(unavailable, "goodsAmount", "0");
+        call(member, "POST", ITEMS, boxes(2), "invalid-pack", 409);
+        patch(member, List.of(Map.of("itemId", id, "version", "1", "quantity", 4)), 409);
+        jdbc.update("UPDATE catalog_sku SET pieces_per_box=12 WHERE sku_code='CHECK-A'");
         var deselect = Map.of("itemId", id, "version", "1", "selected", false);
         patch(other, List.of(deselect), 404);
         call(other, "DELETE", ITEMS + "/" + id + "?version=1", null, null, 404);
@@ -230,17 +239,17 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
                 """, CASE, PIECE);
         jdbc.update("""
                 INSERT INTO catalog_cash_discount_rule(id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,discount_rate,valid_from)
-                VALUES (39817,'CART-NATIONAL','全国九折',NULL,NULL,0,0.9000,'2025-01-01'),
-                       (39818,'CART-LOCAL','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),0,0.8000,'2025-01-01')
+                VALUES (39817,'CD39817','全国九折',NULL,NULL,0,0.9000,'2025-01-01'),
+                       (39818,'CD39818','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),0,0.8000,'2025-01-01')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_promo_gift_rule(id,rule_no,channel_code,rule_type,rule_name,rule_status,min_order_amount,enabled,activated_time)
-                VALUES (39819,'PR-CART','MINI_PROGRAM','PRODUCT_GIFT','折前满额赠','ACTIVE',250,1,'2025-01-01')
+                VALUES (39819,'PR-9603','MINI_PROGRAM','PRODUCT_GIFT','折前满额赠','ACTIVE',250,1,'2025-01-01')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_promo_gift_rule_item(id,rule_no,item_role,sku_code,quantity,unit_mode,pack_qty)
-                VALUES (39820,'PR-CART','CONDITION','CHECK-A',2,'CASE',12),
-                       (39821,'PR-CART','GIFT','CHECK-B',1,'SINGLE',1)
+                VALUES (39820,'PR-9603','CONDITION','CHECK-A',2,'CASE',12),
+                       (39821,'PR-9603','GIFT','CHECK-B',1,'SINGLE',1)
                 """);
     }
 }

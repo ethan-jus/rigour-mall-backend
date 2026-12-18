@@ -806,11 +806,11 @@ class MiniOrderCheckoutWorkflowTest {
         jdbc.update("""
                 INSERT INTO catalog_cash_discount_rule
                     (id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,discount_rate,valid_from,valid_to)
-                VALUES (39661,'QA-CASH-NATIONAL','全国九折',NULL,NULL,0,0.9000,'2025-01-01',NULL),
-                       (39662,'QA-CASH-HENAN','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),0,0.8000,'2025-01-01',NULL),
-                       (39663,'QA-CASH-OTHER','仅外省五折',JSON_ARRAY('440000'),NULL,0,0.5000,'2025-01-01',NULL),
-                       (39664,'QA-CASH-EXPIRED','已过期折扣',NULL,NULL,0,0.1000,'2025-01-01','2025-02-01'),
-                       (39665,'QA-CASH-OTHER-CITY','同省其他市五折',JSON_ARRAY('410000'),JSON_ARRAY('410100'),0,0.5000,'2025-01-01',NULL)
+                VALUES (39661,'CD39661','全国九折',NULL,NULL,0,0.9000,'2025-01-01',NULL),
+                       (39662,'CD39662','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),0,0.8000,'2025-01-01',NULL),
+                       (39663,'CD39663','仅外省五折',JSON_ARRAY('440000'),NULL,0,0.5000,'2025-01-01',NULL),
+                       (39664,'CD39664','已过期折扣',NULL,NULL,0,0.1000,'2025-01-01','2025-02-01'),
+                       (39665,'CD39665','同省其他市五折',JSON_ARRAY('410000'),JSON_ARRAY('410100'),0,0.5000,'2025-01-01',NULL)
                 """);
         jdbc.update("""
                 INSERT INTO trade_policy_version (id,policy_version,pay_timeout_minutes,effective_at)

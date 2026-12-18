@@ -257,7 +257,7 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
                 """, LINE_ID, ORDER, giftWarehouse);
         jdbc.update("""
                 INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount)
-                VALUES (83204,'AR-QA-WAREHOUSE',?,30)
+                VALUES (83204,'AR83204',?,30)
                 """, ORDER);
         jdbc.update("""
                 INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,

@@ -1,6 +1,8 @@
 package com.rigour.mall.finance.internal.ledger;
 
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.ledger.OrderReceivables;
+import com.rigour.mall.finance.internal.FinanceAmounts;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
@@ -23,11 +25,12 @@ class DatabaseOrderReceivables implements OrderReceivables {
 
     @Override
     public String open(String orderNo, String clubCode, BigDecimal amount, LocalDate dueDate) {
-        if (amount == null || amount.signum() <= 0 || dueDate != null && clubCode == null) {
-            throw BizException.stateConflict("订单应收金额或账期主体无效");
+        FinanceAmounts.requirePositive(amount);
+        if (orderNo == null || orderNo.isBlank() || dueDate != null && (clubCode == null || clubCode.isBlank())) {
+            throw BizException.stateConflict("应收关联订单或账期主体无效");
         }
         long id = ids.nextId();
-        String no = "AR" + id;
+        String no = FinanceNumber.RECEIVABLE.generate(id);
         if (mapper.open(id, no, orderNo, clubCode, amount, dueDate) != 1) {
             throw BizException.stateConflict("无法生成订单应收");
         }
@@ -36,7 +39,7 @@ class DatabaseOrderReceivables implements OrderReceivables {
 
     @Override
     public void reprice(String orderNo, String clubCode, BigDecimal previous, BigDecimal amount, long actorId) {
-        if (amount == null || amount.signum() <= 0) throw BizException.stateConflict("订单调价金额无效");
+        FinanceAmounts.requirePositive(amount);
         change(orderNo, clubCode, previous, amount, actorId);
     }
 

@@ -20,8 +20,6 @@
         <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.listingTables"/>
         <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
         WHERE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.publicListing"/>
-          AND s.sale_uom IN ('PIECE', 'BOX')
-          AND s.pieces_per_box &gt; 0 AND s.min_sale_qty &gt; 0 AND s.base_price &gt;= 0
           AND l.sale_product_no IN
         <foreach collection="offerIds" item="offerId" open="(" separator="," close=")">#{offerId}</foreach>
         ORDER BY l.id

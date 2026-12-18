@@ -17,7 +17,7 @@ import java.util.List;
 /** 后台现金折扣周期规则创建与完整编辑。 */
 public record CashOrderRuleRequest(
         @Schema(description = "编辑时必填的当前并发版本。") @Positive(message = "规则版本号无效，请刷新后重试") Long version,
-        @Schema(description = "创建时可指定业务编号，留空则由服务生成。")
+        @Schema(description = "新增时不传或留空，服务端生成 CD 加规则主键。编辑时不可修改已保存的编号。")
         @Size(max = 64, message = "规则编码不能超过 64 个字符") String ruleCode,
         @Schema(description = "现金折扣规则名称。")
         @NotBlank(message = "请填写折扣规则名称") @Size(max = 120, message = "规则名称不能超过 120 个字符") String ruleName,

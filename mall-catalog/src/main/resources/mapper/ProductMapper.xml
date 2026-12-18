@@ -103,6 +103,7 @@
         LEFT JOIN catalog_category c ON c.code = p.category_code AND c.deleted = 0
         LEFT JOIN supply_supplier sup ON sup.supplier_code = p.supplier_code AND sup.deleted = 0
         LEFT JOIN catalog_sku s ON s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0
+            AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validSaleTerms"/>
         WHERE p.master_status = 'ACTIVE' AND p.enabled = 1 AND p.deleted = 0
         ORDER BY p.updated_at DESC, p.code, s.sku_code
     </select>
