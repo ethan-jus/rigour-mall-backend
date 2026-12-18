@@ -37,9 +37,9 @@ public abstract class MasterWorkbookController<T, F> {
     public record Result(@Schema(description = "整批成功新增的记录数") int created) {}
 
     private final String module;
-    private final String type;
-    private final ImportColumns columns;
-    private final WorkbookImports imports;
+    protected final String type;
+    protected final ImportColumns columns;
+    protected final WorkbookImports imports;
     private final StaffPlatform staff;
 
     protected MasterWorkbookController(String module, String type, List<String> headers,
@@ -55,9 +55,14 @@ public abstract class MasterWorkbookController<T, F> {
 
     protected abstract ExportColumns<T> exportColumns();
 
+    /** 商品库存列按当前操作人的仓库范围取值。 */
+    protected ExportColumns<T> exportColumns(Actor actor) {
+        return exportColumns();
+    }
+
     protected abstract PageResponse<T> page(F filters, int page, int size);
 
-    private void authorize(Actor actor, String action) {
+    protected final void authorize(Actor actor, String action) {
         // 主档无部门过滤能力，不能把局部授权提升为全量导出或导入。
         var permissions = actor.access().permissions();
         if (permissions.get(module) != Scope.ALL || permissions.get(module + "." + action) != Scope.ALL
@@ -110,7 +115,7 @@ public abstract class MasterWorkbookController<T, F> {
     public void export(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @ParameterObject @Valid @ModelAttribute F filters, HttpServletResponse response) throws IOException {
         authorize(actor, "export");
-        var fields = exportColumns();
+        var fields = exportColumns(actor);
         // 写出不占用数据库事务，校验完成后才发送文件，成功后单独记审计。
         try (var book = new ExcelExport(fields.headers())) {
             long count = fields.writePages(p -> page(filters, p, 100), 50000, book::row);

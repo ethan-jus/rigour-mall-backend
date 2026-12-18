@@ -32,8 +32,8 @@
         s.nda_signed AS ndaSigned,
         s.qa_signed AS qaSigned,
         s.remark,
-        (SELECT COUNT(*) FROM supply_supplier_offer o JOIN catalog_spu p ON p.id = o.spu_id
-         WHERE o.supplier_id = s.id AND <include refid="validOffer"/>) AS offerCount,
+        (SELECT COUNT(*) FROM supply_supplier_offer o
+         WHERE o.supplier_id = s.id AND o.deleted = 0) AS offerCount,
         s.version,
         s.created_at AS createdAt,
         s.updated_at AS updatedAt,
@@ -48,15 +48,16 @@
           AND (
               s.name LIKE CONCAT('%', #{keyword}, '%')
               OR COALESCE(s.short_name, '') LIKE CONCAT('%', #{keyword}, '%')
-              OR s.supplier_code LIKE CONCAT('%', #{keyword}, '%')
-              OR COALESCE(s.legal_person, '') LIKE CONCAT('%', #{keyword}, '%')
           )
         </if>
         <if test="supplierType != null and supplierType != ''">
           AND s.supplier_type = #{supplierType}
         </if>
         <if test="cooperationStatus != null and cooperationStatus != ''">
-          AND s.cooperation_status = #{cooperationStatus}
+          <choose>
+            <when test="cooperationStatus == 'PAUSED'">AND s.cooperation_status IN ('PAUSED', 'TERMINATED')</when>
+            <otherwise>AND s.cooperation_status = #{cooperationStatus}</otherwise>
+          </choose>
         </if>
         <if test="supplierLevel != null and supplierLevel != ''">
           AND s.supplier_level = #{supplierLevel}
@@ -87,7 +88,7 @@
 
     <select id="selectSummary" resultType="com.rigour.mall.supply.api.SupplierDirectory$SupplierSummary">
         SELECT COUNT(*) AS total,
-               COALESCE(SUM(CASE WHEN cooperation_status = 'COOPERATING' AND enabled = 1 THEN 1 ELSE 0 END), 0) AS cooperating,
+               COALESCE(SUM(CASE WHEN cooperation_status = 'COOPERATING' THEN 1 ELSE 0 END), 0) AS cooperating,
                COALESCE(SUM(CASE WHEN cooperation_status IN ('PAUSED', 'TERMINATED') THEN 1 ELSE 0 END), 0) AS stopped
         FROM supply_supplier
         WHERE deleted = 0
@@ -161,10 +162,24 @@
         WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
     </update>
 
+    <select id="selectImportTargets" resultType="com.rigour.mall.supply.api.SupplierDirectory$ImportTarget">
+        SELECT id, credit_code AS creditCode, version
+        FROM supply_supplier
+        WHERE deleted = 0 AND UPPER(TRIM(credit_code)) IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+    </select>
+
+    <!-- 仅导入模板中的基础资料。信用代码用于定位，空白地址不清除已有值。 -->
+    <update id="updateImportedBasics">
+        UPDATE supply_supplier
+        SET name = #{name}, short_name = #{shortName}, registered_address = COALESCE(#{address}, registered_address),
+            version = version + 1, updated_by = #{operatorId}
+        WHERE id = #{id} AND credit_code = #{credit} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
     <update id="updateStatusByVersion">
         UPDATE supply_supplier
         SET enabled = #{enabled},
-            cooperation_status = #{cooperationStatus},
             version = version + 1,
             updated_by = #{operatorId}
         WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0

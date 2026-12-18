@@ -68,7 +68,7 @@
     <select id="selectPage" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductItem">
         SELECT <include refid="spuColumns"/>
         <include refid="spuFilter"/>
-        ORDER BY p.updated_at DESC, p.id DESC
+        ORDER BY p.created_at DESC, p.id DESC
         LIMIT #{limit} OFFSET #{offset}
     </select>
 
@@ -79,8 +79,8 @@
 
     <select id="selectSummary" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductSummary">
         SELECT COUNT(*) AS total,
-               COALESCE(SUM(CASE WHEN master_status = 'ACTIVE' AND enabled = 1 THEN 1 ELSE 0 END), 0) AS active,
-               COALESCE(SUM(CASE WHEN master_status != 'ACTIVE' OR enabled = 0 THEN 1 ELSE 0 END), 0) AS inactive
+               COALESCE(SUM(CASE WHEN master_status = 'ACTIVE' THEN 1 ELSE 0 END), 0) AS active,
+               COALESCE(SUM(CASE WHEN master_status != 'ACTIVE' THEN 1 ELSE 0 END), 0) AS inactive
         FROM catalog_spu
         WHERE deleted = 0
     </select>
@@ -133,6 +133,23 @@
 
     <select id="existsByCode" resultType="boolean">
         SELECT COUNT(*) &gt; 0 FROM catalog_spu WHERE code = #{code}
+    </select>
+
+    <!-- 有编码时按唯一编码查重。无编码时按未删除的品类、商品名、规格组合查重。 -->
+    <select id="existingImportRows" resultType="int">
+        SELECT k.line_no FROM (
+            <foreach collection="keys" item="k" separator=" UNION ALL ">
+                SELECT #{k.line} AS line_no, #{k.skuCode} AS sku_code, #{k.categoryCode} AS category_code,
+                       #{k.name} AS product_name, #{k.spec} AS spec
+            </foreach>
+        ) k
+        WHERE (k.sku_code != '' AND EXISTS (
+            SELECT 1 FROM catalog_sku s WHERE s.sku_code = k.sku_code
+        )) OR (k.sku_code = '' AND EXISTS (
+            SELECT 1 FROM catalog_spu p JOIN catalog_sku s ON s.product_code = p.code
+            WHERE p.deleted = 0 AND s.deleted = 0 AND p.category_code = k.category_code
+              AND p.name = k.product_name AND s.spec_summary = k.spec
+        ))
     </select>
 
     <select id="existsSkuCode" resultType="boolean">

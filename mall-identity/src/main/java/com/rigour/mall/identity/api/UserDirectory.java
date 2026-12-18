@@ -133,5 +133,8 @@ public interface UserDirectory {
 
     UserDetail update(long id, long expectedVersion, UserUpdateCommand command, long operatorId);
 
+    /** 从 02 用户档案移除，保留登录身份及历史单据。返回删除前的档案供同一事务记审计。 */
+    UserItem delete(long id, long expectedVersion, long operatorId);
+
     UserItem updateStatus(long id, long expectedVersion, UserStatus status, long operatorId);
 }

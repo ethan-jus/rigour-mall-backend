@@ -8,6 +8,7 @@ import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PageResponse;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -18,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class DatabaseClubDirectory implements ClubDirectory {
     private static final Set<String> VALID_LEVELS = Set.of("NORMAL", "C", "B", "A");
-    private static final Set<String> RULE_LEVELS = Set.of("C", "B", "A");
+    private static final Set<String> RULE_LEVELS = Set.of("C", "B", "A", "D", "E", "F", "G", "H", "I", "J", "K", "Z");
 
     private final ClubMapper mapper;
     private final ClubInvoiceReads invoices;
@@ -69,10 +70,7 @@ class DatabaseClubDirectory implements ClubDirectory {
     public ClubDetail get(long id, int page) {
         if (page < 1) throw BizException.badRequest("页码须大于零");
         long offset = (page - 1L) * 50;
-        var club = mapper.selectById(id);
-        if (club == null) {
-            throw BizException.notFound("俱乐部不存在或已删除");
-        }
+        var club = profile(id);
         return new ClubDetail(
                 club,
                 mapper.selectManagers(id),
@@ -84,10 +82,30 @@ class DatabaseClubDirectory implements ClubDirectory {
     }
 
     @Override
+    public ClubItem profile(long id) {
+        var club = mapper.selectById(id);
+        if (club == null) throw BizException.notFound("俱乐部不存在或已删除");
+        return club;
+    }
+
+    @Override
+    public String regionPrefix(String province, String city, String district) {
+        String prefix = mapper.regionPrefix(province, city, district);
+        if (prefix == null) throw BizException.badRequest("请先选择有效的省市区");
+        return prefix;
+    }
+
+    @Override
+    public List<String> existingCodes(List<String> codes) {
+        return codes.isEmpty() ? List.of() : mapper.existingCodes(codes);
+    }
+
+    @Override
     @Transactional
     public ClubDetail create(ClubSaveCommand cmd, long operatorId) {
         String name = requiredText(cmd.name(), 128, "俱乐部名称");
         validateRegion(cmd);
+        validateManagers(cmd.managers());
         long id = idGenerator.nextId();
         String code = resolveCode(cmd.clubCode(), id);
         if (mapper.existsByCode(code)) {
@@ -127,7 +145,9 @@ class DatabaseClubDirectory implements ClubDirectory {
         }
         String name = requiredText(cmd.name(), 128, "俱乐部名称");
         validateRegion(cmd);
-        String level = normalizeLevel(cmd.levelCode() == null ? existing.levelCode() : cmd.levelCode());
+        validateManagers(cmd.managers());
+        String level = cmd.levelCode() == null || cmd.levelCode().equals(existing.levelCode())
+                ? existing.levelCode() : normalizeLevel(cmd.levelCode());
         ClubStatus status = cmd.status() == null ? existing.status() : cmd.status();
         int updated = mapper.updateClubByVersion(
                 id,
@@ -191,10 +211,10 @@ class DatabaseClubDirectory implements ClubDirectory {
             throw BizException.notFound("俱乐部不存在或已删除");
         }
         if (mapper.hasAssignedUsers(id)) {
-            throw BizException.stateConflict("该俱乐部仍有指定归属的用户，请先变更用户归属或停用俱乐部");
+            throw BizException.stateConflict("该俱乐部仍有指定归属的用户，请先变更用户归属");
         }
         if (mapper.countOrders(existing.clubCode()) > 0) {
-            throw BizException.stateConflict("该俱乐部存在历史交易订单，不允许删除，可先停用");
+            throw BizException.stateConflict("该俱乐部存在历史交易订单，不允许删除");
         }
         int deleted = mapper.softDeleteByVersion(id, expectedVersion, operatorId);
         if (deleted != 1) {
@@ -216,14 +236,19 @@ class DatabaseClubDirectory implements ClubDirectory {
             throw BizException.badRequest("请提供有效的俱乐部等级规则");
         }
         String versionTag = "v" + Instant.now().toEpochMilli();
+        var seen = new HashSet<String>();
+        var amounts = new HashSet<BigDecimal>();
         mapper.retireActiveLevelRules(operatorId);
         for (var r : rules) {
             String code = r.levelCode() == null ? "" : r.levelCode().strip().toUpperCase(Locale.ROOT);
-            if (!RULE_LEVELS.contains(code)) {
-                throw BizException.badRequest("仅支持配置 C / B / A 级规则");
+            if (!RULE_LEVELS.contains(code) || !seen.add(code)) {
+                throw BizException.badRequest("等级编码无效或重复");
             }
             if (r.minCompletedAmount() == null || r.minCompletedAmount().compareTo(BigDecimal.ZERO) < 0) {
                 throw BizException.badRequest(code + " 级升级门槛金额不能为负数");
+            }
+            if (!amounts.add(r.minCompletedAmount().stripTrailingZeros())) {
+                throw BizException.badRequest("累计金额门槛不能重复");
             }
             if (r.discountRate() == null
                     || r.discountRate().compareTo(new BigDecimal("0.1000")) < 0
@@ -250,22 +275,25 @@ class DatabaseClubDirectory implements ClubDirectory {
         }
     }
 
+    private static void validateManagers(List<ManagerInput> managers) {
+        if (managers == null || managers.isEmpty() || managers.stream().anyMatch(java.util.Objects::isNull)) {
+            throw BizException.badRequest("请至少填写一位店长的姓名与电话");
+        }
+    }
+
     private void replaceRoles(
             long clubId, String ownerName, String ownerPhone, List<ManagerInput> managers, long operatorId) {
         var desired = new LinkedHashMap<String, String>();
         String owner = mobile(ownerPhone, "负责人");
         desired.put(owner, requiredText(ownerName, 80, "负责人姓名"));
-        if (managers != null) {
-            for (var m : managers) {
-                String phone = mobile(m.memberPhone(), "店长");
-                if (desired.putIfAbsent(phone, requiredText(m.memberName(), 80, "店长姓名")) != null) {
-                    throw BizException.badRequest("负责人和店长的手机号不能重复");
-                }
+        for (var m : managers) {
+            String phone = mobile(m.memberPhone(), "店长");
+            if (desired.putIfAbsent(phone, requiredText(m.memberName(), 80, "店长姓名")) != null) {
+                throw BizException.badRequest("负责人和店长的手机号不能重复");
             }
         }
         // 修改姓名或俱乐部资料时保留原授权的用户绑定及生效时间。
         for (var row : mapper.activeRoles(clubId)) {
-            if (managers == null && row.roleType().equals("MANAGER")) continue;
             String phone = row.memberPhone();
             String name = desired.remove(phone);
             if (name == null) {
@@ -309,11 +337,11 @@ class DatabaseClubDirectory implements ClubDirectory {
         }
     }
 
-    private static String normalizeLevel(String raw) {
+    private String normalizeLevel(String raw) {
         if (raw == null || raw.isBlank()) return "NORMAL";
         String upper = raw.strip().toUpperCase(Locale.ROOT);
         if ("0".equals(upper)) return "NORMAL";
-        if (!VALID_LEVELS.contains(upper)) {
+        if (!VALID_LEVELS.contains(upper) && mapper.selectActiveLevelRules().stream().noneMatch(r -> upper.equals(r.levelCode()))) {
             throw BizException.badRequest("无效的俱乐部等级：" + raw);
         }
         return upper;

@@ -32,6 +32,7 @@ import com.rigour.mall.identity.api.UserDirectory.UserStatus;
 import com.rigour.mall.supply.api.SupplierDirectory;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.usecase.masterdata.WorkbookImports;
+import com.rigour.mall.web.admin.MasterDataMapper;
 import com.rigour.mall.web.admin.CsvExport;
 import com.rigour.mall.web.admin.identity.AdminUserController;
 import java.io.ByteArrayInputStream;
@@ -105,13 +106,57 @@ class WorkbookControllerTest {
     }
 
     @Test
+    void clubCsvIgnoresExistingAndRepeatedCodesAndDoesNotOverwriteRoles() throws Exception {
+        var actor = actor(Map.of("clubs", ALL, "clubs.create", ALL, "clubs.import", ALL));
+        String header = "俱乐部编码*,俱乐部名称*,负责人姓名*,负责人电话*,省编码*,市编码*,区县编码*,详细地址*,等级编码,店长姓名*,店长电话*";
+        String fields = ",测试俱乐部,负责人,13900000001,410000,410300,410311,测试路,,店长,13900000002";
+        var file = new org.springframework.mock.web.MockMultipartFile("file", "clubs.csv", "text/csv",
+                ("\uFEFF" + header + "\nold" + fields + "\nnew" + fields + "\nNEW" + fields)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        when(clubs.existingCodes(List.of("OLD", "NEW"))).thenReturn(List.of("OLD"), List.of("OLD", "NEW"));
+        when(imports.save(eq(actor), eq("CLUB"), any(), any(), any())).thenAnswer(call -> {
+            List<ImportColumns.Row> rows = call.getArgument(3);
+            assertThat(rows).hasSize(1);
+            assertThat(rows.getFirst().number()).isEqualTo(3);
+            assertThat(rows.getFirst().get("俱乐部编码")).isEqualTo("new");
+            return rows.size();
+        });
+        assertThat(controller.upload(actor, file).created()).isOne();
+        assertThat(controller.upload(actor, file).created()).isZero();
+        verify(imports).save(eq(actor), eq("CLUB"), any(), any(), any());
+    }
+
+    @Test
+    void clubLegacyExcelAcceptsTextAndRejectsFormulasAndCsvOverLimit() throws Exception {
+        var columns = new ImportColumns(List.of("编码*"));
+        try (var book = new org.apache.poi.hssf.usermodel.HSSFWorkbook()) {
+            var sheet = book.createSheet();
+            sheet.createRow(0).createCell(0).setCellValue("编码*");
+            var cell = sheet.createRow(1).createCell(0);
+            cell.setCellValue("00001");
+            var bytes = new ByteArrayOutputStream();
+            book.write(bytes);
+            var file = new org.springframework.mock.web.MockMultipartFile("file", "test.xls", null, bytes.toByteArray());
+            assertThat(ClubImportReader.read(columns, file).rows().getFirst().get("编码")).isEqualTo("00001");
+            cell.setCellFormula("2+3");
+            bytes.reset();
+            book.write(bytes);
+            var formula = new org.springframework.mock.web.MockMultipartFile("file", "test.xls", null, bytes.toByteArray());
+            assertThatThrownBy(() -> ClubImportReader.read(columns, formula)).hasMessageContaining("公式");
+        }
+        var tooMany = new org.springframework.mock.web.MockMultipartFile("file", "test.csv", null,
+                ("编码*\n" + "CLB01\n".repeat(501)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> ClubImportReader.read(columns, tooMany)).hasMessageContaining("500");
+    }
+
+    @Test
     void exportBindsTheConcreteFilterAndDoesNotExposeRawPhoneOrFormula() throws Exception {
         var categories = mock(CategoryDirectory.class);
         var products = mock(ProductDirectory.class);
         var mvc = MockMvcBuilders.standaloneSetup(controller,
                 new CategoryWorkbookController(imports, staff, categories),
                 new SupplierWorkbookController(imports, staff, mock(SupplierDirectory.class), dictionaries),
-                new ProductWorkbookController(imports, staff, products, categories, dictionaries)).build();
+                new ProductWorkbookController(imports, staff, products, categories, dictionaries, mock(MasterDataMapper.class))).build();
         var actor = actor(Map.of("clubs", ALL, "clubs.export", ALL, "products", ALL, "products.export", ALL));
         var item = mock(ClubItem.class);
         when(item.ownerPhone()).thenReturn("13900000001");
@@ -126,10 +171,14 @@ class WorkbookControllerTest {
         verify(clubs).list(new ClubDirectory.ClubFilter("门店", "C", false, "410300", ClubDirectory.ClubStatus.DISABLED, 1, 100));
         try (var book = new XSSFWorkbook(new ByteArrayInputStream(response.getContentAsByteArray()))) {
             var row = book.getSheetAt(0).getRow(1);
-            assertThat(row.getCell(1).getCellType()).isEqualTo(CellType.STRING);
-            assertThat(row.getCell(5).getStringCellValue()).isEqualTo("139****0001");
+            var headers = new ArrayList<String>();
+            book.getSheetAt(0).getRow(0).forEach(cell -> headers.add(cell.getStringCellValue()));
+            assertThat(headers).containsExactly("俱乐部名称", "省市", "负责人", "负责人电话", "等级", "已购商品总数",
+                    "已购金额", "已购订单数", "账期订单数", "账期未付金额", "售后数量", "申请开票数量");
+            assertThat(row.getCell(0).getCellType()).isEqualTo(CellType.STRING);
+            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("139****0001");
         }
-        when(dictionaries.options(List.of("product_unit"), true)).thenReturn(Map.of("product_unit", List.of()));
+        when(dictionaries.options(List.of("product_unit", "product_aux_unit"), true)).thenReturn(Map.of("product_unit", List.of()));
         when(products.list(any())).thenReturn(PageResponse.of(List.of(), 0, 1, 100));
         mvc.perform(get(ROOT + "products/export").requestAttr("actor", actor).param("masterStatus", "DRAFT"))
                 .andExpect(status().isOk());
@@ -195,7 +244,7 @@ class WorkbookControllerTest {
     }
 
     @Test
-    void usersCsvRemainsDefaultAndExcelUsesTheSameFieldsAndFilters() throws Exception {
+    void usersCsvRemainsDefaultAndExcelFollowsUserListWithSameFilters() throws Exception {
         var users = mock(UserDirectory.class);
         var mvc = MockMvcBuilders.standaloneSetup(new AdminUserController(users, staff, dictionaries)).build();
         var item = mock(UserItem.class);
@@ -213,9 +262,13 @@ class WorkbookControllerTest {
                 .andReturn().getResponse().getContentAsByteArray();
         try (var book = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
             var sheet = book.getSheetAt(0);
-            assertThat(sheet.getRow(0).getLastCellNum()).isEqualTo((short) 14);
-            assertThat(sheet.getRow(1).getCell(1).getCellType()).isEqualTo(CellType.STRING);
-            assertThat(sheet.getRow(1).getCell(13).getStringCellValue()).isEqualTo("2026-12-01 01:30");
+            assertThat(sheet.getRow(0).getLastCellNum()).isEqualTo((short) 11);
+            assertThat(java.util.stream.IntStream.range(0, 11)
+                    .mapToObj(i -> sheet.getRow(0).getCell(i).getStringCellValue()).toList())
+                    .containsExactly("用户名字", "手机号", "浏览商品", "下单商品总数", "所属俱乐部", "已购金额",
+                            "已购订单数", "账期订单数", "账期未付金额", "售后数量", "申请开票数量");
+            assertThat(sheet.getRow(1).getCell(0).getCellType()).isEqualTo(CellType.STRING);
+            assertThat(sheet.getRow(1).getCell(0).getStringCellValue()).contains("测试");
         }
         verify(users, org.mockito.Mockito.times(2)).exportAll(
                 new UserDirectory.UserFilter("A", null, UserStatus.ACTIVE, null, null, 1, 5000));

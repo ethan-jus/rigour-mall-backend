@@ -254,12 +254,14 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
             var bytes = new ByteArrayOutputStream();
             book.write(bytes);
             assertThat(upload(token, bytes.toByteArray()).statusCode()).isEqualTo(200);
-            assertThat(upload(token, bytes.toByteArray()).statusCode()).isEqualTo(409);
+            var repeated = upload(token, bytes.toByteArray());
+            assertThat(repeated.statusCode()).isEqualTo(200);
+            assertThat(repeated.body()).contains("\"created\":0");
         }
         try (var out = new XSSFWorkbook(new ByteArrayInputStream(
                 admin.download(base + "export?masterStatus=DRAFT&keyword=%E5%AF%BC%E5%85%A5").body()))) {
             assertThat(out.getSheetAt(0).getLastRowNum()).isEqualTo(2);
-            assertThat(out.getSheetAt(0).getRow(1).getCell(6).getStringCellValue()).isEqualTo("草稿");
+            assertThat(out.getSheetAt(0).getRow(1).getCell(7).getStringCellValue()).isEqualTo("草稿");
         }
     }
 

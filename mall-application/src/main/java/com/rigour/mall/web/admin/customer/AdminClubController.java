@@ -14,6 +14,8 @@ import com.rigour.mall.customer.api.ClubDirectory.LevelRuleInput;
 import com.rigour.mall.customer.api.ClubDirectory.ManagerInput;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.usecase.media.ClubLicenseFiles;
+import com.rigour.mall.integration.club.ClubGeocoder;
+import java.util.Objects;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
@@ -51,7 +53,7 @@ public class AdminClubController {
     public record SaveClubRequest(
             Long version,
             @Size(max = 64) String clubCode,
-            @Size(max = 64) String coordCode,
+            @com.fasterxml.jackson.annotation.JsonIgnore String coordCode,
             @NotBlank(message = "俱乐部名称不能为空") @Size(max = 128) String name,
             ClubStatus status,
             @Size(max = 32) String levelCode,
@@ -64,7 +66,7 @@ public class AdminClubController {
             @Size(max = 128) String invoiceTitle,
             @Size(max = 64) String taxNo,
             @Size(max = 500) String remark,
-            List<@NotNull ManagerInput> managers,
+            @NotEmpty(message = "请至少填写一位店长的姓名与电话") List<@NotNull ManagerInput> managers,
             List<@NotNull AttachmentInput> attachments) {}
 
     public record UpdateClubStatusRequest(
@@ -77,8 +79,23 @@ public class AdminClubController {
     private final StaffPlatform staff;
 
     private final ClubLicenseFiles licenses;
+    private final ClubGeocoder geocoder;
 
-    public AdminClubController(ClubDirectory clubs, StaffPlatform staff, ClubLicenseFiles licenses) {
+    public record Address(@NotBlank @Size(max = 12) String provinceCode,
+                          @NotBlank @Size(max = 12) String cityCode,
+                          @NotBlank @Size(max = 12) String districtCode,
+                          @NotBlank @Size(max = 255) String detailAddress) {}
+
+    @PostMapping("/coordinate")
+    @Operation(summary = "根据俱乐部省市区和详细地址预览坐标")
+    @PreAuthorize("hasAuthority('clubs') and hasAnyAuthority('clubs.create','clubs.edit')")
+    public ClubGeocoder.Result coordinate(@Valid @RequestBody Address address) {
+        String prefix = clubs.regionPrefix(address.provinceCode(), address.cityCode(), address.districtCode());
+        return geocoder.resolve(prefix, address.detailAddress());
+    }
+
+    public AdminClubController(ClubDirectory clubs, StaffPlatform staff, ClubLicenseFiles licenses, ClubGeocoder geocoder) {
+        this.geocoder = geocoder;
         this.licenses = licenses;
         this.clubs = clubs;
         this.staff = staff;
@@ -127,7 +144,7 @@ public class AdminClubController {
             throw BizException.forbidden("没有设置俱乐部状态权限");
         }
         licenses.check(actor, null, req.attachments());
-        var saved = clubs.create(toCommand(req), actor.access().id());
+        var saved = clubs.create(toCommand(req, null), actor.access().id());
         staff.record(actor, "俱乐部列表", "新增俱乐部", saved.club().clubCode() + " · " + saved.club().name(), true);
         return saved;
     }
@@ -140,12 +157,14 @@ public class AdminClubController {
             @PathVariable long id,
             @Valid @RequestBody SaveClubRequest req) {
         long version = req.version() == null ? 0L : req.version();
+        var previous = clubs.profile(id);
+        if (previous.version() != version) throw BizException.versionConflict("俱乐部档案已更新，请刷新后重试");
         if (req.status() != null && !actor.access().permissions().containsKey("clubs.status")
-                && req.status() != clubs.get(id).club().status()) {
+                && req.status() != previous.status()) {
             throw BizException.forbidden("没有调整俱乐部状态权限");
         }
         licenses.check(actor, id, req.attachments());
-        var saved = clubs.update(id, version, toCommand(req), actor.access().id());
+        var saved = clubs.update(id, version, toCommand(req, previous), actor.access().id());
         staff.record(actor, "俱乐部列表", "编辑俱乐部", saved.club().clubCode() + " · " + saved.club().name(), true);
         return saved;
     }
@@ -186,7 +205,7 @@ public class AdminClubController {
         return clubs.levelRules();
     }
 
-    @Operation(summary = "保存俱乐部等级升级规则（C/B/A 门槛与折扣率）")
+    @Operation(summary = "保存俱乐部等级升级规则（累计金额与折扣率）")
     @PutMapping("/level-rules")
     @PreAuthorize("hasAuthority('clubs') and hasAuthority('clubs.levelConfig')")
     public List<ClubLevelRuleItem> saveLevelRules(
@@ -197,10 +216,18 @@ public class AdminClubController {
         return saved;
     }
 
-    private static ClubSaveCommand toCommand(SaveClubRequest req) {
+    private ClubSaveCommand toCommand(SaveClubRequest req, ClubItem previous) {
+        boolean unchanged = previous != null && previous.coordCode() != null && !previous.coordCode().isBlank()
+                && Objects.equals(previous.provinceCode(), req.provinceCode())
+                && Objects.equals(previous.cityCode(), req.cityCode())
+                && Objects.equals(previous.districtCode(), req.districtCode())
+                && Objects.equals(previous.detailAddress(), req.detailAddress().strip());
+        // 事务开始前完成地址解析。地址变化后不能继续使用旧坐标，也不接受客户端指定的值。
+        String code = unchanged ? previous.coordCode() : coordinate(new Address(
+                req.provinceCode(), req.cityCode(), req.districtCode(), req.detailAddress())).coordCode();
         return new ClubSaveCommand(
                 req.clubCode(),
-                req.coordCode(),
+                code,
                 req.name(),
                 req.status(),
                 req.levelCode(),

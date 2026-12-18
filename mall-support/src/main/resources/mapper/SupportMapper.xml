@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.support.internal.SupportMapper">
+    <!-- 02B 只读投影。客户查询同时约束归属、可见消息及公开版本，不返回内部更新痕迹。 -->
+    <sql id="sources">
+        FROM support_ticket t
+        LEFT JOIN identity_user u ON u.id = t.user_id AND u.deleted = 0 AND u.directory_deleted_at IS NULL
+        LEFT JOIN customer_club c ON c.id = t.club_id AND c.deleted = 0
+        LEFT JOIN iam_account a ON a.id = t.assignee_id AND a.deleted = 0
+    </sql>
+    <sql id="visible">
+        WHERE t.deleted = 0 AND t.status IN ('OPEN','IN_PROGRESS','PENDING_CONFIRM','RESOLVED')
+        <if test="owner != null">AND t.user_id = #{owner}</if>
+    </sql>
+    <sql id="filters">
+        <include refid="visible"/>
+        <if test="filter.status != null">AND t.status = #{filter.status}</if>
+        <if test="filter.category != ''">AND t.category = #{filter.category}</if>
+        <choose>
+            <when test="filter.agent == 'unassigned'">AND t.assignee_id IS NULL</when>
+            <when test="filter.agent != ''">AND t.assignee_id = CAST(#{filter.agent} AS UNSIGNED)</when>
+        </choose>
+        <if test="filter.keyword != ''">
+            AND (LOCATE(LOWER(#{filter.keyword}), LOWER(CONCAT_WS(' ', t.id, t.ticket_no, t.subject, u.display_name,
+                 u.verified_phone, c.name, t.order_no, a.display_name))) &gt; 0
+                 OR EXISTS (SELECT 1 FROM trade_order o WHERE o.order_no = t.order_no AND o.deleted = 0
+                            AND LOCATE(#{filter.keyword}, CAST(o.id AS CHAR)) &gt; 0))
+        </if>
+    </sql>
+    <sql id="columns">
+        t.id, t.ticket_no, t.subject, t.category, t.status, t.user_id AS customer_id,
+        COALESCE(NULLIF(u.display_name,''),'客户') AS customer_name, u.verified_phone AS phone, c.name AS club_name,
+        t.order_no, t.assignee_id AS agent_id, a.display_name AS agent_name,
+        (SELECT m.content FROM support_ticket_message m WHERE m.ticket_id = t.id AND m.deleted = 0
+         AND m.visibility = 'PUBLIC' AND m.message_kind != 'NOTE' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview,
+        t.resolution_summary AS result, t.result_at, t.created_at,
+        <choose>
+            <when test="owner != null">t.public_updated_at AS updated_at, t.public_version AS version</when>
+            <otherwise>t.updated_at, t.version</otherwise>
+        </choose>
+    </sql>
+    <select id="counts" resultType="com.rigour.mall.support.api.SupportDesk$Count">
+        SELECT t.status, COUNT(*) AS amount FROM support_ticket t <include refid="visible"/> GROUP BY t.status
+    </select>
+    <select id="total" resultType="long">
+        SELECT COUNT(*) <include refid="sources"/> <include refid="filters"/>
+    </select>
+    <select id="search" resultType="com.rigour.mall.support.api.SupportDesk$Ticket">
+        SELECT <include refid="columns"/> <include refid="sources"/> <include refid="filters"/>
+        ORDER BY t.created_at DESC, t.id DESC LIMIT 10 OFFSET #{offset}
+    </select>
+    <select id="ticket" resultType="com.rigour.mall.support.api.SupportDesk$Ticket">
+        SELECT <include refid="columns"/> <include refid="sources"/> <include refid="visible"/> AND t.id = #{id}
+    </select>
+    <select id="messages" resultType="com.rigour.mall.support.api.SupportDesk$Message">
+        SELECT id, sender_type, sender_name, message_kind AS kind, content AS text, created_at
+        FROM support_ticket_message WHERE ticket_id = #{id} AND deleted = 0
+        <if test="owner != null">
+            AND visibility = 'PUBLIC' AND message_kind != 'NOTE'
+            AND EXISTS (SELECT 1 FROM support_ticket WHERE id = #{id} AND user_id = #{owner} AND deleted = 0)
+        </if>
+        ORDER BY created_at, id
+    </select>
+    <select id="agents" resultType="com.rigour.mall.support.api.SupportDesk$Agent">
+        SELECT a.id, a.display_name AS name, GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR '、') AS role
+        FROM iam_account a JOIN iam_account_role ar ON ar.account_id = a.id AND ar.deleted = 0
+        JOIN iam_role r ON r.id = ar.role_id AND r.enabled = 1 AND r.deleted = 0
+        LEFT JOIN iam_role_grant g ON g.role_id = r.id AND g.deleted = 0 AND g.data_scope = 'ALL'
+        LEFT JOIN iam_permission p ON p.id = g.permission_id AND p.deleted = 0
+            AND p.code IN ('customerService','customerService.reply')
+        WHERE a.deleted = 0 AND a.status = 'ENABLED' AND (a.locked_until IS NULL OR a.locked_until &lt;= UTC_TIMESTAMP(6))
+        <if test="id != null">AND a.id = #{id}</if>
+        GROUP BY a.id, a.display_name HAVING MAX(r.code = 'SUPER_ADMIN') = 1 OR COUNT(DISTINCT p.code) = 2
+        ORDER BY a.display_name, a.id
+    </select>
+    <select id="member" resultType="com.rigour.mall.support.internal.SupportMapper$Member">
+        SELECT COALESCE(NULLIF(u.display_name,''),'客户') AS name,
+        <choose>
+            <when test="orderNo != null">
+                c.id AS club_id, o.order_no FROM identity_user u
+                JOIN trade_order o ON o.user_no = u.user_no AND o.order_no = #{orderNo} AND o.deleted = 0
+                LEFT JOIN customer_club c ON c.club_code = o.club_code AND c.deleted = 0
+            </when>
+            <otherwise>u.primary_club_id AS club_id, NULL AS order_no FROM identity_user u</otherwise>
+        </choose>
+        <!-- 后台移出名录不影响已认证客户提交和回复工单。 -->
+        WHERE u.id = #{id} AND u.status = 'ACTIVE' AND u.deleted = 0
+    </select>
+    <select id="lock" resultType="com.rigour.mall.support.internal.SupportMapper$State">
+        SELECT t.status, t.assignee_id AS agent_id, t.version, t.public_version
+        FROM support_ticket t <include refid="visible"/> AND t.id = #{id} FOR UPDATE
+    </select>
+    <insert id="insertTicket">
+        INSERT INTO support_ticket (id, ticket_no, user_id, club_id, order_no, category, subject,
+                                    created_at, updated_at, public_updated_at)
+        VALUES (#{id}, CONCAT('CS',#{id}), #{owner}, #{member.clubId}, #{member.orderNo}, #{category}, #{subject},
+                UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+    </insert>
+    <insert id="append">
+        INSERT INTO support_ticket_message (id, ticket_id, sender_type, sender_id, sender_name, visibility,
+                                            message_kind, content, created_by, created_at)
+        VALUES (#{id}, #{ticket}, IF(#{staff} IS NULL,'CUSTOMER','STAFF'), #{sender}, #{name},
+                IF(#{kind} = 'NOTE','INTERNAL','PUBLIC'), #{kind}, #{text}, #{staff}, UTC_TIMESTAMP(6))
+    </insert>
+    <update id="update">
+        UPDATE support_ticket SET status = #{status}, assignee_id = #{agent}, updated_by = #{staff},
+        <if test="!internal">public_version = public_version + 1, public_updated_at = UTC_TIMESTAMP(6),</if>
+        <if test="result != null">resolution_summary = #{result}, result_at = UTC_TIMESTAMP(6),</if>
+        resolved_at = IF(#{status} = 'RESOLVED', COALESCE(resolved_at,UTC_TIMESTAMP(6)), NULL),
+        version = version + 1, updated_at = UTC_TIMESTAMP(6) WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
+    <select id="settings" resultType="com.rigour.mall.support.api.SupportDesk$Settings">
+        SELECT nickname, online, RIGHT(TRIM(SUBSTRING_INDEX(service_hours,'-',1)),5) AS work_start,
+               TRIM(SUBSTRING_INDEX(service_hours,'-',-1)) AS work_end, COALESCE(hotline_phone,'') AS hotline,
+               welcome_message AS welcome, response_note, version
+        FROM support_setting WHERE id = 1 AND deleted = 0
+    </select>
+    <update id="configure">
+        UPDATE support_setting SET nickname = #{s.nickname}, online = #{s.online},
+            service_hours = CONCAT(#{s.workStart},' - ',#{s.workEnd}), hotline_phone = #{s.hotline},
+            welcome_message = #{s.welcome}, response_note = #{s.responseNote}, version = version + 1,
+            updated_at = UTC_TIMESTAMP(6), updated_by = #{staff}
+        WHERE id = 1 AND version = #{s.version} AND deleted = 0
+    </update>
+    <insert id="reserve">
+        INSERT INTO support_request (id,actor_type,actor_id,request_key,fingerprint,target_id,action_code,created_by)
+        VALUES (#{id},#{actorType},#{actorId},#{requestKey},#{fingerprint},#{targetId},#{actionCode},
+                IF(#{actorType}='STAFF',#{actorId},NULL)) ON DUPLICATE KEY UPDATE id = id
+    </insert>
+    <select id="receipt" resultType="com.rigour.mall.support.internal.SupportMapper$Receipt">
+        SELECT id,actor_type,actor_id,request_key,fingerprint,target_id,action_code FROM support_request
+        WHERE actor_type = #{actorType} AND actor_id = #{actorId} AND request_key = #{requestKey} FOR UPDATE
+    </select>
+</mapper>

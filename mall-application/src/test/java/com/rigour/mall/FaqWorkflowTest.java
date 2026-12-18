@@ -99,6 +99,21 @@ class FaqWorkflowTest {
         assertThat(json.readTree(conflict.body()).get("code").asString()).isEqualTo("STATE_CONFLICT");
         assertThat(json.readTree(get(PUBLISHED, null).body()).size()).isZero();
 
+        String item = FAQS + "/" + entry.get("id").asString();
+        String quick = PUBLISHED + "?shortcutOnly=true";
+        assertThat(json.readTree(get(quick, null).body()).size()).isZero();
+        String edit = """
+                {"question":"新问题","answer":"新回答","category":"其他问题","enabled":true,"shortcut":true,"version":2}
+                """;
+        var edited = send(item, "PUT", edit, token);
+        assertThat(edited.statusCode()).as(edited.body()).isEqualTo(200);
+        assertThat(json.readTree(edited.body()).get("version").asLong()).isEqualTo(3L);
+        assertThat(json.readTree(get(quick, null).body()).get(0).get("question").asString()).isEqualTo("新问题");
+        assertThat(send(item + "?version=2", "DELETE", "", token).statusCode()).isEqualTo(409);
+        assertThat(send(item + "?version=3", "DELETE", "", token).statusCode()).isEqualTo(204);
+        assertThat(json.readTree(get(FAQS, token).body()).size()).isZero();
+        assertThat(json.readTree(get(PUBLISHED, null).body()).size()).isZero();
+
         assertThat(send(AUTH + "/logout", "POST", "", token).statusCode()).isEqualTo(204);
         var expired = get(FAQS, token);
         assertThat(expired.statusCode()).isEqualTo(401);

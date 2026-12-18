@@ -13,13 +13,15 @@ import java.util.List;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/admin/v1/support/faqs")
 class AdminFaqController {
     record NewFaq(@NotBlank @Size(max = 200) String question, @NotBlank @Size(max = 6000) String answer,
-                  @NotBlank String category) {}
+                  @NotBlank String category, Boolean enabled, Boolean shortcut) {}
+    record EditFaq(@NotBlank @Size(max = 200) String question, @NotBlank @Size(max = 6000) String answer,
+                   @NotBlank String category, @NotNull Boolean enabled, @NotNull Boolean shortcut,
+                   @NotNull @Min(1) Long version) {}
     record Visibility(@NotNull @Min(1) Long version, @NotNull Boolean enabled) {}
 
     private final FaqDirectory directory;
@@ -38,27 +40,43 @@ class AdminFaqController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('customerService.create')")
+    @PreAuthorize("hasAuthority('customerService') and hasAuthority('customerService.create')")
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
     FaqDirectory.Faq create(@RequestAttribute Actor actor, @Valid @RequestBody NewFaq request) {
-        try {
-            var faq = directory.create(request.question(), request.answer(), request.category());
-            staff.record(actor,"客户服务","新增常见问题",faq.question(),true);
-            return faq;
-        } catch (IllegalArgumentException badCategory) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, badCategory.getMessage(), badCategory);
-        }
+        var faq = directory.create(new FaqDirectory.Draft(request.question(), request.answer(), request.category(),
+                !Boolean.FALSE.equals(request.enabled()), Boolean.TRUE.equals(request.shortcut())));
+        staff.record(actor, "客户服务", "新增常见问题", faq.question(), true);
+        return faq;
+    }
+
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('customerService') and hasAuthority('customerService.edit')")
+    @Transactional
+    FaqDirectory.Faq edit(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody EditFaq request) {
+        var draft = new FaqDirectory.Draft(request.question(), request.answer(), request.category(),
+                request.enabled(), request.shortcut());
+        var faq = directory.edit(id, request.version(), draft,
+                actor.access().permissions().containsKey("customerService.visibility"));
+        staff.record(actor, "客户服务", "编辑常见问题", faq.question(), true);
+        return faq;
+    }
+
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('customerService') and hasAuthority('customerService.delete')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    void delete(@RequestAttribute Actor actor, @PathVariable long id, @RequestParam long version) {
+        directory.delete(id, version);
+        staff.record(actor, "客户服务", "删除常见问题", Long.toString(id), true);
     }
 
     @PutMapping("/{id}/visibility")
-    @PreAuthorize("hasAuthority('customerService.visibility')")
+    @PreAuthorize("hasAuthority('customerService') and hasAuthority('customerService.visibility')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     void setVisibility(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody Visibility request) {
-        if (!directory.setEnabled(id, request.version(), request.enabled())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "问题已更新或移除，请刷新后再操作");
-        }
-        staff.record(actor,"客户服务",request.enabled()?"启用常见问题":"停用常见问题",Long.toString(id),true);
+        directory.setEnabled(id, request.version(), request.enabled());
+        staff.record(actor, "客户服务", request.enabled() ? "启用常见问题" : "停用常见问题", Long.toString(id), true);
     }
 }

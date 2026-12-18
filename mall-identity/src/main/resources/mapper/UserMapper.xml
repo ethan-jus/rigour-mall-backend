@@ -59,9 +59,18 @@
         u.updated_at AS updatedAt
     </sql>
 
+    <select id="hasDirectoryDeletedAt" resultType="boolean" useCache="false">
+        SELECT EXISTS (SELECT 1 FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = 'identity_user' AND column_name = 'directory_deleted_at')
+    </select>
+
+    <sql id="visibleProfile">
+        u.deleted = 0 <if test="directoryReady">AND u.directory_deleted_at IS NULL</if>
+    </sql>
+
     <sql id="userFilter">
         FROM identity_user u
-        WHERE u.deleted = 0
+        WHERE <include refid="visibleProfile"/>
         <if test="keyword != null and keyword != ''">
           AND (
               INSTR(COALESCE(u.display_name, ''), #{keyword}) &gt; 0
@@ -96,23 +105,25 @@
     </select>
 
     <select id="selectSummary" resultType="com.rigour.mall.identity.api.UserDirectory$UserSummary">
+        WITH visible_users AS (
+            SELECT u.id, u.user_no FROM identity_user u WHERE <include refid="visibleProfile"/>
+        )
         SELECT
-            (SELECT COUNT(*) FROM identity_user WHERE deleted = 0) AS totalUsers,
-            (SELECT COUNT(*) FROM identity_user u
-             WHERE u.deleted = 0
-               AND (EXISTS (SELECT 1 FROM trade_order o WHERE o.user_no = u.user_no AND <include refid="memberTrade.valid"/> AND o.created_at &gt;= #{since30Days})
+            (SELECT COUNT(*) FROM visible_users) AS totalUsers,
+            (SELECT COUNT(*) FROM visible_users u
+             WHERE (EXISTS (SELECT 1 FROM trade_order o WHERE o.user_no = u.user_no AND <include refid="memberTrade.valid"/> AND o.created_at &gt;= #{since30Days})
                     OR EXISTS (SELECT 1 FROM operations_user_browse_event b WHERE b.user_id = u.id AND b.deleted = 0 AND b.browsed_at &gt;= #{since30Days}))
             ) AS activeLast30Days,
-            <include refid="memberTrade.balance"><property name="subject" value="EXISTS (SELECT 1 FROM identity_user u WHERE u.user_no=o.user_no AND u.deleted=0)"/></include> AS accountUnpaidAmount,
+            <include refid="memberTrade.balance"><property name="subject" value="EXISTS (SELECT 1 FROM visible_users u WHERE u.user_no=o.user_no)"/></include> AS accountUnpaidAmount,
             (SELECT COUNT(*) FROM aftersale_request a
              WHERE a.deleted = 0 AND a.status IN ('PENDING_REVIEW','APPROVED','RETURNING','INSPECTING','PROCESSING','IN_PROGRESS')
-               AND EXISTS (SELECT 1 FROM identity_user u WHERE u.user_no=a.user_no AND u.deleted=0)) AS pendingAfterSales
+               AND EXISTS (SELECT 1 FROM visible_users u WHERE u.user_no=a.user_no)) AS pendingAfterSales
     </select>
 
     <select id="selectById" resultType="com.rigour.mall.identity.api.UserDirectory$UserItem">
         SELECT <include refid="userColumns"/>
         FROM identity_user u
-        WHERE u.id = #{id} AND u.deleted = 0
+        WHERE u.id = #{id} AND <include refid="visibleProfile"/>
     </select>
 
     <select id="enabledClub" resultType="long">
@@ -128,6 +139,14 @@
             version = version + 1,
             updated_by = #{operatorId}
         WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+        <if test="directoryReady">AND directory_deleted_at IS NULL</if>
+    </update>
+
+    <!-- 版本与未删除条件共同防止并发覆盖。version 也用于小程序会话，不因后台移除而变更。 -->
+    <update id="deleteByVersion">
+        UPDATE identity_user
+        SET directory_deleted_at = UTC_TIMESTAMP(6), updated_by = #{operatorId}
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0 AND directory_deleted_at IS NULL
     </update>
 
     <update id="updateStatusByVersion">
@@ -136,6 +155,7 @@
             version = version + 1,
             updated_by = #{operatorId}
         WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+        <if test="directoryReady">AND directory_deleted_at IS NULL</if>
     </update>
 
     <select id="selectBrowseLogs" resultType="com.rigour.mall.identity.api.UserDirectory$UserBrowseLogItem">
