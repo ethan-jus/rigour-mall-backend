@@ -338,6 +338,19 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             assertFace(invoice, correctedNumber, date);
             assertThat(bill.path("invoiceNo").asString()).isEqualTo(correctedNumber);
         }
+        var export = admin.download(BASE + "/export?status=ISSUED&businessType=SUPPLIER_PAYABLE&keyword=AP-INV");
+        assertThat(export.statusCode()).isEqualTo(200);
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(export.body()))) {
+            var sheet = book.getSheetAt(0);
+            assertThat(sheet.getRow(0).getCell(2).getStringCellValue()).isEqualTo("申请 / 登记时间");
+            assertThat(sheet.getRow(0).getCell(13).getStringCellValue()).isEqualTo("开票日期");
+            var row = sheet.getRow(1);
+            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("供应商进项票");
+            assertThat(row.getCell(5).getStringCellValue()).isEqualTo("AP-INV");
+            assertThat(row.getCell(11).getStringCellValue()).isEqualTo(correctedNumber);
+            assertThat(row.getCell(13).getStringCellValue()).isEqualTo(date.toString());
+        }
+        verifyClosedSupplierInvoice(admin, token, invoices);
         jdbc.update("UPDATE finance_supplier_invoice SET supplier_code='SUP-OTHER' WHERE payable_no='AP-INV'");
         assertThat(admin.read(invoices).path("total").asInt()).isZero();
         assertThat(admin.get(BASE + "/AP-INV").statusCode()).isEqualTo(404);
@@ -348,6 +361,26 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(unmatched.at("/items/1/payableNo").asString()).isEqualTo("AP-INV");
         assertThat(unmatched.at("/summary/pendingInvoiceCount").asLong()).isEqualTo(3);
         assertThat(admin.read("finance/payables/AP-INV").at("/account/invoiceNo").isNull()).isTrue();
+    }
+
+    private void verifyClosedSupplierInvoice(Browser admin, String token, String invoices) throws Exception {
+        String path = BASE + "/AP-INV";
+        var before = admin.read(path);
+        assertThat(before.path("actions").toString()).contains("invoiceDone.replace");
+        jdbc.update("UPDATE finance_supplier_payable SET status='CLOSED',version=version+1 WHERE payable_no='AP-INV'");
+        var detail = admin.read(path);
+        for (var row : List.of(admin.read(invoices).at("/items/0"), detail)) {
+            assertThat(row.path("actions").toString()).contains("invoiceDone.preview").doesNotContain("invoiceDone.replace");
+        }
+        assertThat(detail.at("/files/0/url").asString()).isNotBlank();
+        int version = detail.path("version").asInt();
+        for (String endpoint : List.of(path + "/file", BASE + "/supplier/AP-INV")) {
+            assertThat(upload(token, endpoint, version, null, null, 409)).contains("供应商账款已关闭");
+        }
+        var unchanged = admin.read(path);
+        assertThat(unchanged.path("version").asInt()).isEqualTo(version);
+        assertThat(unchanged.path("files").size()).isEqualTo(before.path("files").size());
+        jdbc.update("UPDATE finance_supplier_payable SET status='OPEN',version=version+1 WHERE payable_no='AP-INV'");
     }
 
     private String apply(String key) {
@@ -368,7 +401,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     }
 
     /** null 票号表示只换原件而省略两个参数。空字符串表示用户主动清空两个票面字段。 */
-    private void upload(String token, String path, int version, String number, LocalDate date, int status) throws Exception {
+    private String upload(String token, String path, int version, String number, LocalDate date, int status) throws Exception {
         var png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA5kAAAAASUVORK5CYII=");
         String parameters = number == null ? "" : "&invoiceNo=" + number + "&issuedAt=" + (date == null ? "" : date);
         var req = HttpRequest.newBuilder(uri(path + "?version=" + version + parameters)).header("Authorization", "Bearer " + token)
@@ -378,6 +411,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
                         HttpRequest.BodyPublishers.ofByteArray(png), HttpRequest.BodyPublishers.ofString("\r\n--invoice--\r\n"))).build();
         var result = http.send(req, HttpResponse.BodyHandlers.ofString());
         assertThat(result.statusCode()).as(path + " " + result.body()).isEqualTo(status);
+        return result.body();
     }
 
     private void seed() {

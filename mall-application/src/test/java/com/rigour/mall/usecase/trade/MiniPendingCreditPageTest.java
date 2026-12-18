@@ -41,6 +41,18 @@ class MiniPendingCreditPageTest {
         assertThat(page.rows()).extracting(r -> r.order().id()).containsExactly(1L, 7L, 6L, 5L, 4L, 3L, 2L);
     }
 
+    @Test
+    void outstandingExcludesAdjustmentsAndInvalidBalances() {
+        assertThat(MiniMemberOrders.outstandingAmount(null)).isNull();
+        var stage = OrderPaymentStage.RELEASED;
+        assertThat(MiniMemberOrders.outstandingAmount(row(1, 1, "PARTIAL_PAID", stage,
+                BigDecimal.valueOf(2)).receivable())).isEqualByComparingTo("7");
+        for (String state : java.util.List.of("CLOSED", "PAID")) {
+            assertThat(MiniMemberOrders.outstandingAmount(row(2, 1, state, stage).receivable())).isNull();
+        }
+        assertThat(MiniMemberOrders.outstandingAmount(row(3, 1, "OPEN", stage, BigDecimal.TEN).receivable())).isNull();
+    }
+
     private static OrderPaymentMatch row(long id, int days, String status, OrderPaymentStage stage) {
         return row(id, days, status, stage, BigDecimal.ZERO);
     }
@@ -50,7 +62,7 @@ class MiniPendingCreditPageTest {
                 stage, null, TODAY.atStartOfDay().plusMinutes(id / 2));
         var bill = new OrderReceivableFact(id, "AR" + id, status, BigDecimal.TEN,
                 adjusted,
-                "PARTIAL_PAID".equals(status) ? BigDecimal.ONE : BigDecimal.ZERO, TODAY.plusDays(days));
+                "PARTIAL_PAID".equals(status) ? BigDecimal.ONE : BigDecimal.ZERO, TODAY.plusDays(days), null);
         return new OrderPaymentMatch(order, OrderPaymentStatus.UNPAID, bill);
     }
 }

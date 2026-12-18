@@ -82,6 +82,16 @@ class LedgerPolicyTest {
         assertThat(LedgerPolicy.collectionBlockReason(open("CLUB-B"), order, List.of())).contains("俱乐部");
     }
 
+    @Test
+    void inconsistentPartialReceiptCannotBeCollectedAsUnpaid() {
+        var order = order(OrderSettlementMode.CREDIT, "CLUB-A");
+        when(order.paymentStage()).thenReturn(OrderPaymentStage.RELEASED);
+        var partial = new LedgerBalance(1L, "AR", "DD", "CLUB-A", null, null, AMOUNT, BigDecimal.ZERO, null,
+                LedgerStatus.PARTIAL_PAID, 1L, null, null, null, null, null, null);
+        assertThat(LedgerPolicy.collectionBlockReason(partial, order, List.of())).contains("状态与已收金额不符");
+        assertThat(LedgerPolicy.collectible(partial, order, List.of())).isFalse();
+    }
+
     private static LedgerBalance open(String club) {
         return new LedgerBalance(1L, "AR", "DD", club, null, null, AMOUNT, BigDecimal.ZERO, null,
                 LedgerStatus.OPEN, 1L, null, null, null, null, null, null);

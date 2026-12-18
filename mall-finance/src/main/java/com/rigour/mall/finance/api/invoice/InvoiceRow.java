@@ -24,6 +24,7 @@ import java.time.LocalDateTime;
  * @param issuedAt 票据开具时间（UTC）。
  * @param version 操作版本。
  * @param hasFile 是否有可用原件。
+ * @param payableClosed 关联应付单是否已关闭。销项发票为否。
  */
 public record InvoiceRow(
         String requestNo,
@@ -42,4 +43,5 @@ public record InvoiceRow(
         String printedNo,
         LocalDateTime issuedAt,
         long version,
-        boolean hasFile) {}
+        boolean hasFile,
+        boolean payableClosed) {}

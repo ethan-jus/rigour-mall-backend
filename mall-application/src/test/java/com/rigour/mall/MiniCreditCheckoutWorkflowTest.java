@@ -227,6 +227,11 @@ class MiniCreditCheckoutWorkflowTest {
         post(409, ORDERS, submission, token, ORDER_KEY);
         jdbc.update("UPDATE contract_template_version SET title='验收账期合同' WHERE id=39753");
         submission.put("creditSignature", Map.of("agreementDigest", digest, "signaturePngBase64", testInk()));
+        // 与模板变更一样，在独立的失败验证阶段拦截已更名的成交单位，不让旧授权参与后续真实验证流程。
+        jdbc.update("UPDATE sys_dict_item SET item_label='新单位' WHERE dict_code='product_unit' AND item_code='件'");
+        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("合同或签约信息已变化");
+        jdbc.update("UPDATE sys_dict_item SET item_label='件' WHERE dict_code='product_unit' AND item_code='件'");
+        assertQuoteHasNoSideEffects();
         verifyNoInteractions(files);
         jdbc.update("UPDATE trade_cart_item SET quantity=1 WHERE id=39745");
         assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("code").asString()).isEqualTo("STATE_CONFLICT");
@@ -358,6 +363,9 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(creditSummary.get("orderNo").asString()).isEqualTo(orderNo);
         assertThat(creditSummary.get("termCode").asString()).isEqualTo("QA-NET30");
         assertThat(creditSummary.get("creditDays").asInt()).isEqualTo(30);
+        assertThat(creditSummary.get("creditReleased").asBoolean()).isTrue();
+        assertThat(new BigDecimal(creditSummary.get("outstandingAmount").asString())).isEqualByComparingTo("40.00");
+        assertThat(creditSummary.get("settledAt").isNull()).isTrue();
         assertThat(get(200, managed, owner).at("/items/0")).isEqualTo(creditSummary);
         get(403, managed, token);
         var managedDetail = get(200, ORDERS + "/" + orderNo, owner);
@@ -377,6 +385,9 @@ class MiniCreditCheckoutWorkflowTest {
     private void verifyEachTermAndClubCash(String token) throws Exception {
         jdbc.update("UPDATE customer_club_purchase_role SET deleted=0 WHERE id=39712");
         jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
+        jdbc.update("UPDATE catalog_spu SET unit_name='盒' WHERE id=39721");
+        jdbc.update("UPDATE sys_dict_item SET item_label='小盒' WHERE dict_code='product_unit' AND item_code='盒'");
+        jdbc.update("UPDATE sys_dict_item SET item_label='整箱' WHERE dict_code='product_aux_unit' AND item_code='箱'");
         jdbc.update("""
                 UPDATE contract_template_version SET status='ACTIVE',
                   content_html='合同 {{合同编号}} 订单 {{订单编号}} 应付 {{应付金额}} 期限 {{账期天数}} 到期 {{账期到期日}}'
@@ -386,6 +397,11 @@ class MiniCreditCheckoutWorkflowTest {
         int attempts = 1;
         for (String code : List.of("COD", "NET15", "NET30", "CASH")) {
             boolean cash = code.equals("CASH");
+            if ("NET15".equals(code)) {
+                // 从单盒换成四盒一箱，保持每个销售单位的售价和授信占用不变。
+                jdbc.update("UPDATE catalog_sku SET base_price=5.00,pieces_per_box=4,version=version+1 WHERE id=39731");
+                jdbc.update("UPDATE catalog_listing SET sale_unit_mode='CASE',box_qty=4,case_pack_qty=4,version=version+1 WHERE id=39741");
+            }
             var order = new LinkedHashMap<String,Object>();
             order.put("addressId", "39713");
             order.put("clubId", "39710");
@@ -412,6 +428,12 @@ class MiniCreditCheckoutWorkflowTest {
             order.put("quoteToken", quoteToken);
             if (!cash) {
                 assertThat(quote.at("/contractPreview/signable").asBoolean()).isTrue();
+                boolean single = "COD".equals(code);
+                assertThat(quote.at("/items/0/saleUnitName").asString()).isEqualTo(single ? "小盒" : "整箱");
+                assertThat(quote.at("/items/0/baseUnitQuantity").asInt()).isEqualTo(single ? 1 : 4);
+                assertThat(new BigDecimal(quote.get("payableAmount").asString())).isEqualByComparingTo("20.00");
+                assertThat(quote.at("/contractPreview/content").asString())
+                        .contains(single ? "¥20.00 × 1 小盒" : "¥20.00 × 1 整箱（每整箱 4 小盒）");
                 order.put("creditSignature", Map.of("agreementDigest", quote.at("/contractPreview/agreementDigest").asString(),
                         "signaturePngBase64", testInk()));
             }
@@ -422,6 +444,11 @@ class MiniCreditCheckoutWorkflowTest {
             if (cash) {
                 assertThat(result.get("contractNo").isNull()).isTrue();
             } else {
+                if ("NET30".equals(code)) {
+                    // 已签合同必须保留原单位，不能跟随字典更名。
+                    jdbc.update("UPDATE sys_dict_item SET item_label='盒' WHERE dict_code='product_unit' AND item_code='盒'");
+                    jdbc.update("UPDATE sys_dict_item SET item_label='箱' WHERE dict_code='product_aux_unit' AND item_code='箱'");
+                }
                 var contract = get(200, ORDERS + "/" + result.get("orderNo").asString() + "/contract", token);
                 assertThat(contract.get("status").asString()).isEqualTo("SIGNED");
                 assertThat(contract.get("content")).isEqualTo(quote.at("/contractPreview/content"));
@@ -460,6 +487,13 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(get(200, path, admin).at("/account/canConfirm").asBoolean()).isFalse();
         var detail = get(200, ORDERS + "/" + order, token);
         assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(detail.at("/order/creditReleased").asBoolean()).isTrue();
+        assertThat(new BigDecimal(detail.at("/order/outstandingAmount").asString())).isZero();
+        var settled = jdbc.queryForObject("SELECT MAX(allocated_at) FROM finance_receipt_allocation WHERE receivable_no=?",
+                LocalDateTime.class, ar);
+        assertThat(Instant.parse(detail.at("/order/settledAt").asString())).isEqualTo(settled.toInstant(ZoneOffset.UTC));
+        assertThat(get(200, ORDERS + "?settlementMode=CREDIT&paymentStatus=PAID&keyword=" + order, token)
+                .at("/items/0")).isEqualTo(detail.get("order"));
         assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("PENDING_OUTBOUND");
         assertThat(detail.path("canApplyInvoice").asBoolean()).isFalse();
     }

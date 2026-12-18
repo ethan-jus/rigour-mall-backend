@@ -144,6 +144,7 @@ public class InvoiceQueries {
             var actions = (r.status() == InvoiceStatus.PENDING
                     ? List.of("invoicePending.edit", "invoicePending.delete", "invoicePending.issue")
                     : List.of("invoiceDone.preview", "invoiceDone.replace")).stream()
+                    .filter(code -> !r.payableClosed() || !"invoiceDone.replace".equals(code))
                     .filter(code -> InvoicePolicy.allowed(actor, code)).toList();
             var history = detail && actions.contains("invoiceDone.preview") ? invoices.files(r.invoiceNo()).stream()
                     .map(f -> new InvoiceFileView(f.versionNo(), f.fileName(), files.url(f.fileRef()),

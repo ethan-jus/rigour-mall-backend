@@ -112,18 +112,20 @@ public class AdminInvoiceController {
                 "tax_rate"), true).forEach((group, items) -> labels.put(group,
                         items.stream().collect(Collectors.toMap(DictOption::code, DictOption::label))));
         long count = 0;
-        try (var sheet = new ExcelExport("序号", "发票申请单", "申请时间", "业务类型", "申请方", "关联单号", "发票抬头",
-                "纳税人识别号", "开票金额", "发票类型", "税率", "发票号码", "状态")) {
+        try (var sheet = new ExcelExport("序号", "发票申请单", "申请 / 登记时间", "业务类型", "申请方", "关联单号", "发票抬头",
+                "纳税人识别号", "开票金额", "发票类型", "税率", "发票号码", "状态", "开票日期")) {
             for (int index : List.of(1, 5, 7, 11)) sheet.textColumn(index);
             while (true) {
                 var rows = queries.exportRows(actor, query, count);
                 for (var r : rows) {
-                    sheet.row(Long.toString(++count), r.requestNo(), r.createdAt().atZone(ZoneId.of("Asia/Shanghai"))
+                    sheet.row(Long.toString(++count), r.payableNo() == null ? r.requestNo() : "供应商进项票",
+                            r.createdAt().atZone(ZoneId.of("Asia/Shanghai"))
                             .toLocalDateTime().toString().replace('T', ' '),
                             label(labels, "finance_invoice_business_type", r.businessType()), r.applicant(),
                             r.payableNo() == null ? String.join("、", r.orderNos()) : r.payableNo(), r.title(), r.taxNo(),
                             r.totalAmount().toPlainString(), label(labels, "finance_invoice_type", r.invoiceType()),
-                            label(labels, "tax_rate", r.taxRate()), r.invoiceNo(), label(labels, "finance_invoice_status", r.status().name()));
+                            label(labels, "tax_rate", r.taxRate()), r.invoiceNo(), label(labels, "finance_invoice_status", r.status().name()),
+                            r.issuedAt() == null ? null : r.issuedAt().atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString());
                 }
                 if (rows.size() < 500) break;
             }
