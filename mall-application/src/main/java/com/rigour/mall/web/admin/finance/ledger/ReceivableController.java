@@ -93,7 +93,7 @@ class ReceivableController {
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeReceivableAttachment", summary = "订单收款凭证上传",
-            description = "单张不超过 8 MiB，凭证限当前经办人和当前账款版本，30 分钟内提交。")
+            description = "退货在办时暂停上传。单张不超过 8 MiB，凭证限当前经办人和当前账款版本，30 分钟内提交。")
     @PostMapping(value = "/{receivableNo}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     LedgerAttachment upload(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String receivableNo,
                             @RequestPart("file") MultipartFile file) {
@@ -102,7 +102,7 @@ class ReceivableController {
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeReceivableConfirm", summary = "账期订单全额收款确认",
-            description = "核对渠道流水，账期单全额收款。只做财务核销，不生成渠道支付。")
+            description = "核对渠道流水，账期单全额收款。退货从待审核起暂停核销，等额换货不受影响。只做财务核销，不生成渠道支付。")
     @PostMapping("/{receivableNo}/confirm")
     @PreAuthorize("hasAuthority('receivables') and hasAuthority('receivables.confirm')")
     LedgerResult confirm(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String receivableNo,
@@ -112,7 +112,7 @@ class ReceivableController {
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeReceivableBatchConfirm", summary = "账期订单批量全额收款确认",
-            description = "每批最多 100 笔。任一笔核验失败全部回滚。")
+            description = "每批最多 100 笔。提交时逐单复核在办退货和可收金额，任一笔核验失败全部回滚。")
     @PostMapping("/batch-confirm")
     @PreAuthorize("hasAuthority('receivables') and hasAuthority('receivables.batchConfirm')")
     LedgerResult batch(@Parameter(hidden = true) @RequestAttribute Actor actor,

@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -54,9 +55,10 @@ public class LedgerQueries {
     private final OrderIdentityReads buyers;
     private final StaffPlatform staff;
     private final LedgerEvidence evidence;
+    private final ReceivableReturns returns;
 
     LedgerQueries(FinanceLedgers finance, LedgerSupplyReads supply, TradeOrderReads trade, OrderClubReads clubs,
-                  OrderIdentityReads buyers, StaffPlatform staff, LedgerEvidence evidence) {
+                  OrderIdentityReads buyers, StaffPlatform staff, LedgerEvidence evidence, ReceivableReturns returns) {
         this.finance = finance;
         this.supply = supply;
         this.trade = trade;
@@ -64,6 +66,7 @@ public class LedgerQueries {
         this.buyers = buyers;
         this.staff = staff;
         this.evidence = evidence;
+        this.returns = returns;
     }
 
     /** 应收列表与状态统计在同一只读快照内生成。 */
@@ -223,6 +226,7 @@ public class LedgerQueries {
                 : clubs.clubs(codes).stream().collect(Collectors.toMap(OrderClubIdentity::clubCode, Function.identity()));
         boolean canReceive = LedgerPolicy.granted(actor, "receivables.confirm")
                 || LedgerPolicy.granted(actor, "receivables.batchConfirm");
+        var pendingReturns = canReceive ? returns.pending(rows, orders) : Set.<String>of();
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         return rows.stream().map(row -> {
             OrderHead order = orders.get(row.orderNo());
@@ -232,6 +236,10 @@ public class LedgerQueries {
             var matches = payments.getOrDefault(row.orderNo(), List.of());
             String reason = LedgerPolicy.collectionBlockReason(row, order, matches);
             boolean matched = reason == null || LedgerPolicy.cashMatched(row, order, matches);
+            // 退货暂停人工认领，不抹去可核验的到账流水，也不改变待收余额和账龄。
+            if (reason == null && pendingReturns.contains(row.orderNo())) {
+                reason = ReceivableReturns.BLOCK_REASON;
+            }
             var payment = matched && matches.size() == 1 ? matches.getFirst() : null;
             // 已结清的账期单不再可收款，展示已入账流水不改变任何确认条件。
             String transactionNo = payment == null ? null : payment.transactionNo();

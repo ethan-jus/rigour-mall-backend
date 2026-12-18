@@ -7,6 +7,7 @@ import com.rigour.mall.identity.api.StaffPlatform.Scope;
 /** 后台订单页面与操作授权。 */
 public final class AdminOrderPermissions {
     public static final String ORDERS = "orders";
+    public static final String AFTER_SALE = "orders.afterSale";
     public static final String EXPORT = "orders.export";
     public static final String DELETE = "orders.delete";
     public static final String ADJUST = "orders.priceAdjust";

@@ -17,10 +17,11 @@ import java.time.LocalDate;
  * @param orderDate 按北京时间的下单日期。
  * @param paymentStage 现金支付或账期授权分组。
  * @param collectionGroup 账期订单的应收分组。
+ * @param afterSalePendingReview 只看待审核售后对应的订单。
  * @param page 从 1 开始的页码。
  * @param size 每页 1 至 100 条。
  */
 public record OrderListCriteria(
         String keyword, OrderSettlementMode settlementMode, OrderFulfillmentStatus displayStatus,
         OrderPaymentStatus paymentStatus, LocalDate orderDate, OrderPaymentStage paymentStage,
-        OrderCollectionGroup collectionGroup, int page, int size) {}
+        OrderCollectionGroup collectionGroup, boolean afterSalePendingReview, int page, int size) {}

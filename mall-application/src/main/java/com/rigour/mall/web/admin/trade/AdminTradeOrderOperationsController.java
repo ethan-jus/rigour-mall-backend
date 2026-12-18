@@ -80,9 +80,11 @@ class AdminTradeOrderOperationsController {
                 @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate orderDate,
                 @RequestParam(required = false) OrderPaymentStage paymentStage,
                 @RequestParam(required = false) OrderCollectionGroup collectionGroup,
+                @Parameter(description = "仅返回含待审核售后申请的订单，需订单售后全局查看权限")
+                @RequestParam(defaultValue = "false") boolean afterSalePendingReview,
                 HttpServletRequest request, HttpServletResponse response) throws IOException {
         var filters = new OrderListCriteria(keyword, settlementMode, displayStatus, paymentStatus, orderDate, paymentStage,
-                collectionGroup, 1, 100);
+                collectionGroup, afterSalePendingReview, 1, 100);
         try (var file = exports.prepare(actor, filters, orderNo)) {
             String filename = orderNo == null ? "订单列表-" + LocalDate.now(ZoneId.of("Asia/Shanghai")) : "订单明细-" + orderNo;
             var disposition = ContentDisposition.attachment().filename(filename + ".xlsx", StandardCharsets.UTF_8).build();

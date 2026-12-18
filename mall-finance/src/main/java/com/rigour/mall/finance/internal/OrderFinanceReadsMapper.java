@@ -6,6 +6,7 @@ import com.rigour.mall.finance.api.OrderCollectionsRead;
 import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.finance.api.OrderInvoiceRead;
 import com.rigour.mall.finance.api.OrderReceivableFact;
+import com.rigour.mall.finance.api.OrderRefundHistory;
 import com.rigour.mall.finance.api.OrderRefundRead;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,9 @@ interface OrderFinanceReadsMapper extends OrderFinanceReads {
 
     @Override
     OrderCashPaymentRead cashPayment(@Param("orderNo") String orderNo);
+
+    @Override
+    List<OrderRefundHistory> refunds(@Param("orderNo") String orderNo);
 
     @Override
     OrderRefundRead latestRefund(@Param("orderNo") String orderNo);

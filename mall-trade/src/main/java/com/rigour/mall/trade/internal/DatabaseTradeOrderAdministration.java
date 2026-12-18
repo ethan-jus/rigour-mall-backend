@@ -9,6 +9,9 @@ import com.rigour.mall.trade.api.OrderPriceEvent;
 import com.rigour.mall.trade.api.OrderSalesAdjustment;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.internal.model.AdminOrderPriceVersion;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -119,7 +122,9 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void release(com.rigour.mall.trade.api.OrderHead order, java.time.LocalDateTime releasedAt) {
-        if (mapper.release(order, releasedAt) != 1 || mapper.logRelease(ids.nextId(), order) != 1
+        // 状态事件与后续出库、签收共用应用 UTC 时钟。到账或签约依据时间仍按原值单独校验。
+        var occurredAt = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        if (mapper.release(order, releasedAt) != 1 || mapper.logRelease(ids.nextId(), order, occurredAt) != 1
                 || mapper.enqueueFulfillment(ids.nextId(), order.orderNo()) != 1) {
             throw BizException.stateConflict("订单放行状态、时间或报价已变更");
         }

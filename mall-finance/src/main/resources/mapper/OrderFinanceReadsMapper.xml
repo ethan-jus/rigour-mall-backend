@@ -94,6 +94,13 @@
         JOIN finance_payment_txn p ON p.txn_no = f.payment_txn_no AND p.order_no = f.order_no
             AND p.biz_type = 'SALES_ORDER' AND p.deleted = 0
     </sql>
+    <select id="refunds" resultType="com.rigour.mall.finance.api.OrderRefundHistory">
+        SELECT f.refund_no, f.aftersale_no, f.refund_amount, f.currency, f.status, f.refunded_at
+        FROM finance_refund_txn f
+        <include refid="salesRefund"/>
+        WHERE f.order_no = #{orderNo} AND f.deleted = 0
+        ORDER BY f.created_at DESC, f.id DESC
+    </select>
     <select id="latestRefund" resultType="com.rigour.mall.finance.api.OrderRefundRead">
         SELECT f.refund_no, f.status FROM finance_refund_txn f
         <include refid="salesRefund"/>

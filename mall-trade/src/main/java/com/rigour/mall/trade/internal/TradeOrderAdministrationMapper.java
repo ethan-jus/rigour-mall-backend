@@ -58,5 +58,6 @@ interface TradeOrderAdministrationMapper extends BaseMapper<AdminOrderPriceVersi
     int release(@Param("o") com.rigour.mall.trade.api.OrderHead order,
                 @Param("at") java.time.LocalDateTime releasedAt);
 
-    int logRelease(@Param("id") long id, @Param("o") com.rigour.mall.trade.api.OrderHead order);
+    int logRelease(@Param("id") long id, @Param("o") com.rigour.mall.trade.api.OrderHead order,
+                   @Param("occurredAt") java.time.LocalDateTime occurredAt);
 }
