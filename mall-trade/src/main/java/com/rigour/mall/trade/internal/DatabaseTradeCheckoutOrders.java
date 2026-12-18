@@ -9,6 +9,7 @@ import com.rigour.mall.trade.api.OrderSubmissionClaim;
 import com.rigour.mall.trade.api.OrderSubmissionDraft;
 import com.rigour.mall.trade.api.OrderSubmissionItem;
 import com.rigour.mall.trade.api.OrderSubmissionReceipt;
+import com.rigour.mall.trade.api.SalesOrderNumber;
 import com.rigour.mall.trade.api.TradeCheckoutOrders;
 import com.rigour.mall.trade.api.TradePaymentPolicy;
 import com.rigour.mall.trade.internal.model.CheckoutOrderGiftRow;
@@ -103,10 +104,7 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
             throw BizException.stateConflict("订单编号和结算方式不匹配，请重新预结算");
         }
         long orderId = draft.reservedOrderId() == null ? ids.nextId() : draft.reservedOrderId();
-        if (orderId <= 0) {
-            throw new IllegalStateException("销售订单需要正数雪花 ID");
-        }
-        String orderNo = "DD" + orderId;
+        String orderNo = SalesOrderNumber.fromId(orderId);
         long priceVersionId = ids.nextId();
         String status = draft.settlementMode() == OrderSettlementMode.CASH ? "PENDING_PAY" : "PENDING_SIGN";
         var order = new CheckoutOrderInsert(orderId, orderNo, draft.clubCode() == null ? "PERSONAL" : "CLUB", draft.settlementMode(),

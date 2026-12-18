@@ -190,7 +190,7 @@ class TradeAcceptanceWorkflowTest extends AdminHttpTestSupport {
     }
 
     private String seed(long id) {
-        String order = "QA-ACCEPT-" + id;
+        String order = "DD" + id;
         String user = "QA-BUYER-" + id;
         jdbc.update("INSERT INTO identity_user(id,user_no,display_name) VALUES (?,?,'签收买家')", id, user);
         jdbc.update("INSERT INTO identity_user(id,user_no,display_name) VALUES (?,?,'其他买家')", id + 10000, "OTHER-" + id);

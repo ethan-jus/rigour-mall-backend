@@ -48,7 +48,7 @@ class AdminOrderReadWorkflowTest {
     @Container static final GenericContainer<?> redis = new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
     private static final String ORDERS = "/api/admin/v1/trade/orders";
     private static final String NEW_ORDER_NO = "DD126160017817604097";
-    private static final String HISTORICAL_ORDER_NO = "RG2026111401001";
+    private static final String HISTORICAL_ORDER_NO = "DD36201";
     private static final String PASSWORD = UUID.randomUUID().toString();
 
     @DynamicPropertySource
@@ -101,7 +101,7 @@ class AdminOrderReadWorkflowTest {
         assertThat(first.at("/stats/releasedCreditOrderCount").asLong()).isEqualTo(1);
         var waitingOutbound = body(200, get(ORDERS + "?displayStatus=PENDING_OUTBOUND&paymentStatus=UNPAID", token));
         assertThat(waitingOutbound.get("total").asLong()).isEqualTo(1);
-        assertThat(waitingOutbound.at("/items/0/orderNo").asString()).isEqualTo("QA-ORDER-CREDIT-OPEN");
+        assertThat(waitingOutbound.at("/items/0/orderNo").asString()).isEqualTo("DD36202");
         assertThat(get(ORDERS + "?displayStatus=PENDING_PAYMENT", token).statusCode()).isEqualTo(400);
         var personal = body(200, get(ORDERS + "?keyword=" + HISTORICAL_ORDER_NO, token));
         assertOrderNumber(personal.at("/items/0/orderNo"), HISTORICAL_ORDER_NO);
@@ -118,7 +118,7 @@ class AdminOrderReadWorkflowTest {
         var pendingCredit = body(200, get(ORDERS + "?settlementMode=CREDIT&paymentStage=RELEASED"
                 + "&paymentStatus=UNPAID&collectionGroup=OUTSTANDING", token));
         assertThat(pendingCredit.get("total").asLong()).isEqualTo(1);
-        assertThat(pendingCredit.at("/items/0/orderNo").asString()).isEqualTo("QA-ORDER-CREDIT-OPEN");
+        assertThat(pendingCredit.at("/items/0/orderNo").asString()).isEqualTo("DD36202");
         assertThat(pendingCredit.at("/items/0/paymentStage").asString()).isEqualTo("RELEASED");
         assertThat(pendingCredit.at("/items/0/paymentStatus").asString()).isEqualTo("UNPAID");
         assertThat(pendingCredit.at("/items/0/orderStatus").asString()).isEqualTo("PENDING_OUTBOUND");
@@ -129,8 +129,8 @@ class AdminOrderReadWorkflowTest {
         assertThat(paid.at("/items/1/displayStatus").isNull()).isTrue();
         assertThat(paid.at("/items/1/paymentStatus").asString()).isEqualTo("PAID");
 
-        var waiting = body(200, get(ORDERS + "/QA-ORDER-WAITING", token));
-        assertOrderNumber(waiting.at("/order/orderNo"), "QA-ORDER-WAITING");
+        var waiting = body(200, get(ORDERS + "/DD36204", token));
+        assertOrderNumber(waiting.at("/order/orderNo"), "DD36204");
         assertThat(waiting.at("/order/orderType").asString()).isEqualTo("PERSONAL");
         assertThat(waiting.at("/order/orderTypeName").asString()).isEqualTo("个人订单");
         assertThat(waiting.at("/invoice/businessType").isNull()).isTrue();
@@ -148,7 +148,7 @@ class AdminOrderReadWorkflowTest {
         assertThat(waiting.at("/logs/0/summary").asString()).isEqualTo("创建待付款订单");
         assertThat(waiting.at("/logs/0/status").asString()).isEqualTo("DONE");
         assertThat(waiting.at("/logs/1/summary").asString()).isEqualTo("再次等待付款");
-        assertThat(assertCurrentNode(body(200, get(ORDERS + "/QA-ORDER-CREDIT-OPEN", token)), "待出库")
+        assertThat(assertCurrentNode(body(200, get(ORDERS + "/DD36202", token)), "待出库")
                 .get("occurredAt").isNull()).isTrue();
 
         var response = get(ORDERS + "/" + NEW_ORDER_NO + "?focusAfterSaleNo=QA-AS-ONE", token);
@@ -217,13 +217,13 @@ class AdminOrderReadWorkflowTest {
         assertThat(api.at("/components/schemas/OrderPayment/properties/refunds").isMissingNode()).isFalse();
 
         // 取消退出履约，已收款事实仍然有效。未收款即取消才计入已取消。
-        jdbc.update("UPDATE trade_order SET status='CANCELLED' WHERE order_no IN (?, 'QA-ORDER-WAITING')", HISTORICAL_ORDER_NO);
+        jdbc.update("UPDATE trade_order SET status='CANCELLED' WHERE order_no IN (?, 'DD36204')", HISTORICAL_ORDER_NO);
         var canceledPaid = body(200, get(ORDERS + "/" + HISTORICAL_ORDER_NO, token));
         assertThat(canceledPaid.at("/order/orderStatus").isNull()).isTrue();
         assertThat(canceledPaid.at("/payment/paymentStatus").asString()).isEqualTo("PAID");
         var canceledUnpaid = body(200, get(ORDERS + "?paymentStatus=CANCELED", token));
         assertThat(canceledUnpaid.get("total").asLong()).isEqualTo(1);
-        assertOrderNumber(canceledUnpaid.at("/items/0/orderNo"), "QA-ORDER-WAITING");
+        assertOrderNumber(canceledUnpaid.at("/items/0/orderNo"), "DD36204");
         assertThat(canceledUnpaid.at("/items/0/orderStatus").isNull()).isTrue();
 
         // 仓配赠品行未绑定实购明细，不能根据已发数量或同主键的退货记录推断状态。
@@ -247,21 +247,21 @@ class AdminOrderReadWorkflowTest {
                 INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
                         payable_amount,status,created_at)
                 WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 201)
-                SELECT 37000+n, CONCAT('QA-BATCH-', n), 'PERSONAL','CASH','QA-BUYER',28.00,0,28.00,
+                SELECT 37000+n, CONCAT('DD', 37000+n), 'PERSONAL','CASH','QA-BUYER',28.00,0,28.00,
                        'PENDING_PAY','2026-12-15 03:00:00' FROM seq
                 """);
         jdbc.update("""
                 INSERT INTO finance_payment_txn (id,txn_no,order_no,channel,amount,status,paid_at)
-                VALUES (37999,'QA-BATCH-PAY','QA-BATCH-1','WECHAT',28.00,'SUCCEEDED','2026-12-15 03:00:10')
+                VALUES (37999,'QA-BATCH-PAY','DD37001','WECHAT',28.00,'SUCCEEDED','2026-12-15 03:00:10')
                 """);
-        var finalBatch = body(200, get(ORDERS + "?keyword=QA-BATCH-&paymentStatus=PAID", token));
+        var finalBatch = body(200, get(ORDERS + "?keyword=DD37&paymentStatus=PAID", token));
         assertThat(finalBatch.get("total").asLong()).isEqualTo(1);
-        assertOrderNumber(finalBatch.at("/items/0/orderNo"), "QA-BATCH-1");
-        var lastPage = body(200, get(ORDERS + "?keyword=QA-BATCH-&page=201&size=1", token));
+        assertOrderNumber(finalBatch.at("/items/0/orderNo"), "DD37001");
+        var lastPage = body(200, get(ORDERS + "?keyword=DD37&page=201&size=1", token));
         assertThat(lastPage.get("total").asLong()).isEqualTo(201);
         assertThat(lastPage.at("/stats/pendingPaymentOrderCount").asLong()).isEqualTo(200);
         assertThat(lastPage.at("/stats/releasedCashOrderCount").asLong()).isEqualTo(1);
-        assertOrderNumber(lastPage.at("/items/0/orderNo"), "QA-BATCH-1");
+        assertOrderNumber(lastPage.at("/items/0/orderNo"), "DD37001");
 
         assertAfterSaleQueue(token);
         // 业务编号不匹配时，不能读取其他用户、俱乐部、收货人或应收单的信息。
@@ -287,9 +287,9 @@ class AdminOrderReadWorkflowTest {
         // 第一批游标内没有命中。第二批的一笔订单挂两张待审申请，跨行不能多计。
         jdbc.update("""
                 INSERT INTO aftersale_request (id,aftersale_no,order_no,user_no,aftersale_type,status,reason_code)
-                VALUES (38101,'QA-QUEUE-1','QA-BATCH-1','QA-BUYER','RETURN_REFUND','PENDING_REVIEW','QA'),
-                       (38102,'QA-QUEUE-2','QA-BATCH-1','QA-BUYER','EXCHANGE','PENDING_REVIEW','QA'),
-                       (38103,'QA-QUEUE-3','QA-BATCH-2','QA-BUYER','RETURN_REFUND','INSPECTING','QA')
+                VALUES (38101,'QA-QUEUE-1','DD37001','QA-BUYER','RETURN_REFUND','PENDING_REVIEW','QA'),
+                       (38102,'QA-QUEUE-2','DD37001','QA-BUYER','EXCHANGE','PENDING_REVIEW','QA'),
+                       (38103,'QA-QUEUE-3','DD37002','QA-BUYER','RETURN_REFUND','INSPECTING','QA')
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request_item (id,aftersale_no,order_item_id,shipment_no,sku_code,applied_qty)
@@ -298,13 +298,13 @@ class AdminOrderReadWorkflowTest {
                        (38106,'QA-QUEUE-2',38203,'QA-SHIP-C','QA-3',1),
                        (38107,'QA-QUEUE-3',38204,'QA-SHIP-D','QA-4',1)
                 """);
-        var query = "?keyword=QA-BATCH-&afterSalePendingReview=true";
+        var query = "?keyword=DD37&afterSalePendingReview=true";
         var filtered = body(200, get(ORDERS + query + "&size=1", token));
         assertThat(filtered.get("total").asLong()).isEqualTo(1);
         assertThat(filtered.at("/stats/pendingReviewCount").asLong()).isEqualTo(2);
         assertThat(filtered.at("/stats/pendingReviewOrderCount").asLong()).isOne();
         assertThat(filtered.at("/items/0/pendingReviewCount").asInt()).isEqualTo(2);
-        assertThat(filtered.at("/items/0/orderNo").asString()).isEqualTo("QA-BATCH-1");
+        assertThat(filtered.at("/items/0/orderNo").asString()).isEqualTo("DD37001");
         assertThat(body(200, get(ORDERS + query + "&paymentStatus=UNPAID", token)).get("total").asLong()).isZero();
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + ORDERS + "/export" + query))
                 .header("Authorization", "Bearer " + token).GET().build();
@@ -313,17 +313,17 @@ class AdminOrderReadWorkflowTest {
         try (var book = new XSSFWorkbook(new ByteArrayInputStream(file.body()))) {
             var sheet = book.getSheetAt(0);
             assertThat(sheet.getLastRowNum()).isOne();
-            assertThat(sheet.getRow(1).getCell(0).getStringCellValue()).isEqualTo("QA-BATCH-1");
+            assertThat(sheet.getRow(1).getCell(0).getStringCellValue()).isEqualTo("DD37001");
         }
         jdbc.update("""
                 INSERT INTO finance_refund_txn
                     (id,refund_no,payment_txn_no,order_no,aftersale_no,channel,refund_amount,status,refunded_at,created_at)
-                VALUES (38108,'QA-R-1','QA-BATCH-PAY','QA-BATCH-1','QA-QUEUE-1','WECHAT',8,'SUCCEEDED',
+                VALUES (38108,'QA-R-1','QA-BATCH-PAY','DD37001','QA-QUEUE-1','WECHAT',8,'SUCCEEDED',
                         '2026-12-17 11:00:00','2026-12-17 10:00:00'),
-                       (38109,'QA-R-2','QA-BATCH-PAY','QA-BATCH-1','QA-QUEUE-3','WECHAT',5,'FAILED',
+                       (38109,'QA-R-2','QA-BATCH-PAY','DD37001','QA-QUEUE-3','WECHAT',5,'FAILED',
                         NULL,'2026-12-17 10:00:00')
                 """);
-        var payment = body(200, get(ORDERS + "/QA-BATCH-1", token)).get("payment");
+        var payment = body(200, get(ORDERS + "/DD37001", token)).get("payment");
         assertThat(payment.get("refundStatus").asString()).isEqualTo("FAILED");
         assertThat(payment.get("refundNo").asString()).isEqualTo("QA-R-2");
         assertThat(payment.get("refunds").size()).isEqualTo(2);
@@ -331,8 +331,8 @@ class AdminOrderReadWorkflowTest {
         assertThat(payment.at("/refunds/1/afterSaleNo").asString()).isEqualTo("QA-QUEUE-1");
         assertThat(payment.at("/refunds/1/status").asString()).isEqualTo("SUCCESS");
         assertThat(payment.at("/refunds/1/refundedAt").asString()).isEqualTo("2026-12-17T11:00:00Z");
-        assertThat(queries.detail(reader, "QA-BATCH-1", null).payment().refunds()).isNull();
-        var visible = queries.list(reader, new OrderListCriteria("QA-BATCH-1", null, null, null, null,
+        assertThat(queries.detail(reader, "DD37001", null).payment().refunds()).isNull();
+        var visible = queries.list(reader, new OrderListCriteria("DD37001", null, null, null, null,
                 null, null, false, 1, 10));
         assertThat(visible.stats().pendingReviewCount()).isNull();
         assertThat(visible.items().getFirst().pendingReviewCount()).isNull();
@@ -431,16 +431,16 @@ class AdminOrderReadWorkflowTest {
                 VALUES
                     (36201,?,'PERSONAL','CASH','QA-BUYER',NULL,130.00,0,130.00,'CLOSED',
                      '2026-12-14 15:59:59',NULL,'2026-12-14 16:03:00',NULL),
-                    (36202,'QA-ORDER-CREDIT-OPEN','CLUB','CREDIT','QA-BUYER','QA-CLUB',380.70,0,380.70,'TO_SHIP',
+                    (36202,'DD36202','CLUB','CREDIT','QA-BUYER','QA-CLUB',380.70,0,380.70,'TO_SHIP',
                      '2026-12-14 16:00:00','2026-12-14 16:02:00',NULL,NULL),
-                    (36203,?,'CLUB','CREDIT','QA-BUYER','QA-CLUB',450.50,50.00,400.50,'COMPLETED',
+                    (126160017817604097,?,'CLUB','CREDIT','QA-BUYER','QA-CLUB',450.50,50.00,400.50,'COMPLETED',
                      '2026-12-15 01:00:00','2026-12-15 01:03:00',NULL,'2026-12-15 04:00:00'),
-                    (36204,'QA-ORDER-WAITING','PERSONAL','CASH','QA-BUYER',NULL,50.00,0,50.00,'PENDING_PAY',
+                    (36204,'DD36204','PERSONAL','CASH','QA-BUYER',NULL,50.00,0,50.00,'PENDING_PAY',
                      '2026-12-14 15:57:00',NULL,NULL,NULL)
                 """, HISTORICAL_ORDER_NO, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO finance_receivable (id,receivable_no,order_no,club_code,receivable_amount,received_amount,due_date,status)
-                VALUES (36221,'QA-REC-OPEN','QA-ORDER-CREDIT-OPEN','QA-CLUB',380.70,0,'2026-12-31','OPEN'),
+                VALUES (36221,'QA-REC-OPEN','DD36202','QA-CLUB',380.70,0,'2026-12-31','OPEN'),
                        (36222,'QA-REC-PAID',?,'QA-CLUB',400.50,400.50,'2026-12-31','PAID')
                 """, NEW_ORDER_NO);
         jdbc.update("""
@@ -450,11 +450,11 @@ class AdminOrderReadWorkflowTest {
         // 即使其他业务单号恰好相同，续约退款也不属于商城订单。
         jdbc.update("""
                 INSERT INTO finance_payment_txn (id,txn_no,biz_type,order_no,channel,amount,status)
-                VALUES (36223,'QA-HAWK-PAY','HAWK_RENEWAL','QA-ORDER-WAITING','WECHAT',200,'SUCCEEDED')
+                VALUES (36223,'QA-HAWK-PAY','HAWK_RENEWAL','DD36204','WECHAT',200,'SUCCEEDED')
                 """);
         jdbc.update("""
                 INSERT INTO finance_refund_txn (id,refund_no,payment_txn_no,order_no,channel,refund_amount)
-                VALUES (36224,'QA-HAWK-RETURN','QA-HAWK-PAY','QA-ORDER-WAITING','WECHAT',200)
+                VALUES (36224,'QA-HAWK-RETURN','QA-HAWK-PAY','DD36204','WECHAT',200)
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_address_snapshot
@@ -465,7 +465,7 @@ class AdminOrderReadWorkflowTest {
                 INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,sku_spec_snapshot,
                     ordered_qty,shipped_qty,accepted_qty,unit_price,line_payable_amount)
                 VALUES (36301,?,'SAL36001','QA-SPU-ONE','QA-SKU-ONE','成交台球巧粉','绿色',3,3,3,150.00,400.50),
-                       (36302,'QA-ORDER-CREDIT-OPEN','SAL36002','QA-SPU-TWO','QA-SKU-TWO','成交杆头','蓝色',3,0,0,126.90,380.70)
+                       (36302,'DD36202','SAL36002','QA-SPU-TWO','QA-SKU-TWO','成交杆头','蓝色',3,0,0,126.90,380.70)
                 """, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO supply_warehouse (id,warehouse_code,name,iam_unit_id,status)
@@ -491,8 +491,8 @@ class AdminOrderReadWorkflowTest {
                 INSERT INTO trade_order_status_log (id,order_no,from_status,to_status,operator_type,occurred_at,remark)
                 VALUES (36315,?,'SHIPPED','COMPLETED','SYSTEM','2026-12-15 04:00:00','完成签收'),
                        (36325,?,'TO_SHIP','SHIPPED','SYSTEM','2026-12-15 03:00:00','已出库'),
-                       (36326,'QA-ORDER-WAITING',NULL,'PENDING_PAY','CUSTOMER','2026-12-14 15:57:00','创建待付款订单'),
-                       (36327,'QA-ORDER-WAITING','PENDING_PAY','PENDING_PAY','SYSTEM','2026-12-14 15:58:00','再次等待付款')
+                       (36326,'DD36204',NULL,'PENDING_PAY','CUSTOMER','2026-12-14 15:57:00','创建待付款订单'),
+                       (36327,'DD36204','PENDING_PAY','PENDING_PAY','SYSTEM','2026-12-14 15:58:00','再次等待付款')
                 """, NEW_ORDER_NO, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO aftersale_request (id,aftersale_no,order_no,user_no,club_code,aftersale_type,status,reason_code)

@@ -305,6 +305,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(count("SELECT COUNT(*) FROM supply_fulfillment_task")).isZero();
         long orderId = jdbc.queryForObject("SELECT id FROM trade_order WHERE order_no=?", Long.class, orderNo);
         assertThat(orderNo).isEqualTo("DD" + orderId);
+        assertThat(quote.at("/contractPreview/content").asString()).contains("订单编号 " + orderNo);
         assertThat(created.get("contractNo").asString()).isEqualTo("HT" + orderId);
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isEqualTo(1);
         assertThat(count("""

@@ -178,7 +178,7 @@ class AdminOrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
                     payable_amount,status,created_at,paid_at)
-                VALUES (36201,?,'PERSONAL','CASH','QA-BUYER',450,0,450,'TO_SHIP',
+                VALUES (126160017817604097,?,'PERSONAL','CASH','QA-BUYER',450,0,450,'TO_SHIP',
                         '2026-12-16 01:00:00','2026-12-16 01:01:00')
                 """, ORDER);
         jdbc.update("""

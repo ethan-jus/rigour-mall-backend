@@ -56,13 +56,13 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         seedOrder(3925, "MINI-INV-B");
         recovery.retry();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE created_by IS NULL", Long.class)).isEqualTo(4);
-        assertThat(apply(member, List.of("DD-MI3922", "DD-MI3923"), 409))
+        assertThat(apply(member, List.of("DD3922", "DD3923"), 409))
                 .isEqualTo("订单尚未全部签收，请在全部商品签收后申请开票");
         seedOrder(3926, "MINI-INV-A");
-        jdbc.update("UPDATE trade_order SET pay_mode='CREDIT' WHERE order_no='DD-MI3926'");
-        assertThat(apply(member, List.of("DD-MI3926"), 409))
+        jdbc.update("UPDATE trade_order SET pay_mode='CREDIT' WHERE order_no='DD3926'");
+        assertThat(apply(member, List.of("DD3926"), 409))
                 .isEqualTo("财务尚未确认全额收款，请在收款确认后申请开票");
-        jdbc.update("UPDATE trade_order SET status='COMPLETED', completed_at=UTC_TIMESTAMP(6) WHERE order_no='DD-MI3922'");
+        jdbc.update("UPDATE trade_order SET status='COMPLETED', completed_at=UTC_TIMESTAMP(6) WHERE order_no='DD3922'");
         assertThat(get(null, "", 401).path("detail").asString()).isEqualTo("请先登录小程序");
         assertThat(get(member, "?size=abc", 400).at("/errors/0/field").asString()).isEqualTo("size");
         assertThat(get(member, "?status=INVALID", 400).path("detail").asString()).isEqualTo("状态格式不正确，请核对后重试");
@@ -71,7 +71,7 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         get(member, "?page=0", 400);
         assertThat(get(member, "", 200).path("total").asInt()).isZero();
 
-        String no = apply(member, List.of("DD-MI3922", "DD-MI3923"));
+        String no = apply(member, List.of("DD3922", "DD3923"));
         String path = "/" + no;
         var item = get(member, "?status=PENDING", 200).at("/items/0");
         assertThat(item.path("requestNo").asString()).isEqualTo(no);
@@ -90,8 +90,8 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         transactions.executeWithoutResult(tx -> invoices.issue(invoices.find(no), invoices.allocations(List.of(no)),
                 source("old"), 3901));
         transactions.executeWithoutResult(tx -> invoices.replace(invoices.find(no), source("new"), 3901));
-        String pending = apply(member, List.of("DD-MI3924"));
-        String foreign = apply(other, List.of("DD-MI3925"));
+        String pending = apply(member, List.of("DD3924"));
+        String foreign = apply(other, List.of("DD3925"));
         var second = get(member, "?size=1&page=2", 200);
         assertThat(second.path("total").asInt()).isEqualTo(2);
         assertThat(second.at("/items/0/requestNo").asString()).isEqualTo(no);
@@ -198,7 +198,7 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void seedOrder(int id, String userNo) {
-        String order = "DD-MI" + id;
+        String order = "DD" + id;
         jdbc.update("""
                 INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
                     payable_amount,status,paid_at,pay_expire_at,current_price_version_no,freight_amount,created_at)

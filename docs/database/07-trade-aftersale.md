@@ -309,6 +309,7 @@ erDiagram
 ## 3. 关键索引与删除策略
 
 - `trade_cart_item` 按 `user_no`、`club_code` 和 `sku_code` 判重。个人采购的 `club_code` 为非空字符串字段，默认值是空串。
+- `trade_order` 的 `chk_trade_order_number` 约束要求 `id > 0`，且 `order_no` 按字节等于大写 `DD` 拼接该行主键的十进制表示。适用于所有写入途径及逻辑删除行。
 - `trade_order` 按 `user_no` 关联下单会员，按 `club_code` 关联采购俱乐部，个人订单的俱乐部编码为空。`policy_version` 冻结交易策略版本。`order_no` 与 `current_price_version_no` 共同定位当前报价版本。
 - `aftersale_request` 通过 `order_no` 追溯销售订单。申请明细、附件和事件均以 `aftersale_no` 关联申请。
 - [V202612152060](../../mall-application/src/main/resources/db/migration/V202612152060__trade_price_comment_and_cart_index.sql) 先核对购物车普通索引和唯一索引的列、次序、类型与可见性，再移除重复的普通索引。报价 `original_amount` 保存商品折前总额，不含运费。还原调价前应付金额时按订单号取上一版 `adjusted_amount`。

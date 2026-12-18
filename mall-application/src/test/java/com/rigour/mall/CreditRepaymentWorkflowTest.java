@@ -32,14 +32,14 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
         // 最后一个账户只有 119，第二个账户失败时整批收款与第一个账户都必须回滚。
         post(token, "batch-confirm", "before", request, 409);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt", Integer.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no LIKE 'DD-RC-%'", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no LIKE 'DD7950%'", Integer.class)).isZero();
         assertThat(used(1)).isEqualTo(260);
         jdbc.update("UPDATE credit_account SET used_amount=120 WHERE id=79402");
         // 账款版本没有变化，提交前新增的在办退货仍须拦住整批，不能先释放其他订单的授信。
         jdbc.update("""
                 INSERT INTO aftersale_request(id,aftersale_no,order_no,user_no,club_code,aftersale_type,status,reason_code)
-                VALUES (79910,'SH-RC-1','DD-RC-1','RC-USER','RC-1','EXCHANGE','APPROVED','QA'),
-                       (79911,'SH-RC-4','DD-RC-4','RC-USER','RC-2','RETURN_REFUND','INSPECTING','QA')
+                VALUES (79910,'SH-RC-1','DD79501','RC-USER','RC-1','EXCHANGE','APPROVED','QA'),
+                       (79911,'SH-RC-4','DD79504','RC-USER','RC-2','RETURN_REFUND','INSPECTING','QA')
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request_item(id,aftersale_no,order_item_id,sku_code,applied_qty,progress)
@@ -55,7 +55,7 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
         post(token, "batch-confirm", "other", request, 409);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt", Integer.class)).isEqualTo(4);
         // 第一户另有 50 元占用和 10 元冻结。3 号历史订单未占授信，不生成还款额度流水。
-        var first = new Payment("DD-RC-1", "RC-1", "AR-RC-1", BigDecimal.valueOf(120), BigDecimal.valueOf(120));
+        var first = new Payment("DD79501", "RC-1", "AR-RC-1", BigDecimal.valueOf(120), BigDecimal.valueOf(120));
         transactions.executeWithoutResult(status -> assertThat(repayments.release(List.of(first), 711L)).isZero());
         assertThat(used(1)).isEqualTo(50);
         assertThat(used(2)).isZero();
@@ -64,30 +64,30 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
                     AND frozen_amount=10 AND version=2 AND updated_by IS NOT NULL AND status='FROZEN'
                 """, Integer.class)).isEqualTo(2);
         assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM credit_reservation WHERE order_no LIKE 'DD-RC-%' AND status='RELEASED'
+                SELECT COUNT(*) FROM credit_reservation WHERE order_no LIKE 'DD7950%' AND status='RELEASED'
                     AND released_amount=reserved_amount AND version=2 AND updated_by IS NOT NULL
                 """, Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForList("""
                 SELECT CONCAT(order_no,'/',biz_no,'/',delta_amount,'/',after_used_amount)
                 FROM credit_movement WHERE biz_type='REPAY' AND created_by=updated_by ORDER BY order_no
-                """, String.class)).containsExactly("DD-RC-1/AR-RC-1/-120.00/140.00",
-                "DD-RC-2/AR-RC-2/-90.00/50.00", "DD-RC-4/AR-RC-4/-120.00/0.00");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no LIKE 'DD-RC-%'", Integer.class)).isEqualTo(3);
+                """, String.class)).containsExactly("DD79501/AR-RC-1/-120.00/140.00",
+                "DD79502/AR-RC-2/-90.00/50.00", "DD79504/AR-RC-4/-120.00/0.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no LIKE 'DD7950%'", Integer.class)).isEqualTo(3);
     }
 
     @Test
     void rejectsOrphanedReservationAndWrongClubWithoutChangingCredit() {
         var amount = BigDecimal.valueOf(60);
-        var paid = new Payment("DD-ORPHAN", "RC-A", "AR-ORPHAN", amount, amount);
+        var paid = new Payment("DD79900", "RC-A", "AR-ORPHAN", amount, amount);
         jdbc.update("INSERT INTO credit_account(id,club_code,credit_limit,used_amount) VALUES(79901,'RC-B',200,60)");
         jdbc.update("""
                 INSERT INTO credit_movement(id,account_id,order_no,biz_type,biz_no,delta_amount,after_used_amount)
-                VALUES (79902,79901,'DD-ORPHAN','RESERVE','DD-ORPHAN',60,60)
+                VALUES (79902,79901,'DD79900','RESERVE','DD79900',60,60)
                 """);
         assertConflict(paid);
         jdbc.update("""
                 INSERT INTO credit_reservation(id,account_id,order_no,reserved_amount)
-                VALUES (79903,79901,'DD-ORPHAN',60)
+                VALUES (79903,79901,'DD79900',60)
                 """);
         assertConflict(paid);
         assertThat(jdbc.queryForObject("SELECT used_amount FROM credit_account WHERE id=79901", Integer.class))
@@ -105,13 +105,14 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
                 VALUES(79401,'RC-1',800,260,10,'FROZEN'),(79402,'RC-2',500,119,10,'FROZEN')
                 """);
         for (int i = 1; i <= 4; i++) {
-            String no = "DD-RC-" + i;
+            int orderId = 79500 + i;
+            String no = "DD" + orderId;
             String club = i == 4 ? "RC-2" : "RC-1";
             jdbc.update("""
                     INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
                         payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
                     VALUES (?,?,'CLUB','CREDIT','RC-USER',?,120,0,120,'COMPLETED',UTC_TIMESTAMP(6),1,0)
-                    """, 79500 + i, no, club);
+                    """, orderId, no, club);
             jdbc.update("""
                     INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
                     VALUES (?,?,1,'SYSTEM_QUOTE',120,1,120)

@@ -102,7 +102,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(admin.read(AR + "/AR-CREDIT").at("/account/canConfirm").asBoolean()).isTrue();
         export(admin, AR + "/export?payMode=CASH&status=OPEN", AR_HEADERS, row -> {
             assertThat(row.getCell(0).getStringCellValue()).isEqualTo("AR-CASH");
-            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("DD-QA-CASH");
+            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("DD39611");
             assertThat(row.getCell(4).getStringCellValue()).isEqualTo("现金支付");
             amounts(row, 5, 180, 0, 180);
             assertThat(row.getCell(8).getCellType()).isEqualTo(CellType.BLANK);
@@ -112,23 +112,23 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                VALUES (39650,'QA-TXN','DD-QA-CASH','WECHAT','WX-QA-001',180,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 2 MINUTE,1)
+                VALUES (39650,'QA-TXN','DD39611','WECHAT','WX-QA-001',180,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 2 MINUTE,1)
                 """);
-        assertThatThrownBy(() -> settlement.settle("DD-QA-CASH", "WX-QA-001")).isInstanceOf(BizException.class);
-        jdbc.update("UPDATE trade_order SET paid_at=UTC_TIMESTAMP(6)+INTERVAL 1 DAY WHERE order_no='DD-QA-CASH'");
-        assertThatThrownBy(() -> settlement.settle("DD-QA-CASH", "WX-QA-001")).isInstanceOf(BizException.class);
-        jdbc.update("UPDATE trade_order SET paid_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE order_no='DD-QA-CASH'");
+        assertThatThrownBy(() -> settlement.settle("DD39611", "WX-QA-001")).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE trade_order SET paid_at=UTC_TIMESTAMP(6)+INTERVAL 1 DAY WHERE order_no='DD39611'");
+        assertThatThrownBy(() -> settlement.settle("DD39611", "WX-QA-001")).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE trade_order SET paid_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE order_no='DD39611'");
         assertThat(admin.read(AR + "/AR-CASH").at("/account/canConfirm").asBoolean()).isFalse();
         post(token, AR + "/AR-CASH/confirm", "no-manual", confirmation(1, "WX-QA-001", 180), 409);
         assertThat(admin.read(AR + "/AR-CASH").at("/account/transactionNo").asString()).isEqualTo("WX-QA-001");
         post(token, AR + "/AR-CREDIT/confirm", "partial", confirmation(1, "BK-QA-001", 1), 400);
         post(token, AR + "/AR-CREDIT/confirm", "wrong-channel", confirmation(1, "WX-QA-001", 180), 409);
         upload(token, AR + "/AR-CASH", 409);
-        jdbc.update("UPDATE trade_order SET status='PENDING_SIGN' WHERE order_no='DD-QA-CREDIT'");
+        jdbc.update("UPDATE trade_order SET status='PENDING_SIGN' WHERE order_no='DD39612'");
         assertThat(admin.read(AR + "/AR-CREDIT").at("/account/confirmBlockReason").asString()).contains("待签署");
         upload(token, AR + "/AR-CREDIT", 409);
         verifyNoInteractions(storage);
-        jdbc.update("UPDATE trade_order SET status='COMPLETED' WHERE order_no='DD-QA-CREDIT'");
+        jdbc.update("UPDATE trade_order SET status='COMPLETED' WHERE order_no='DD39612'");
         verifyPendingReturn(admin, token);
         var voucher = upload(token, AR + "/AR-CREDIT");
         var credit = Map.of("receivableNo", "AR-CREDIT", "version", 1, "transactionNo", "BK-QA-001", "amount", 180,
@@ -136,7 +136,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         var wrong = Map.of("receivableNo", "AR-CASH", "version", 1, "transactionNo", "WRONG", "amount", 180);
         post(token, AR + "/batch-confirm", "wrong", Map.of("items", List.of(credit, wrong)), 409);
         assertThat(ledgers.confirmed("AR-CREDIT")).isFalse();
-        var numbers = List.of("DD-QA-CASH", "DD-QA-CREDIT");
+        var numbers = List.of("DD39611", "DD39612");
         transactions.executeWithoutResult(tx -> assertThat(ledgers.lockByOrders(numbers)).isEmpty());
         var cash = Map.of("receivableNo", "AR-CASH", "version", 1, "transactionNo", "WX-QA-001", "amount", 180);
         var mixed = Map.of("items", List.of(credit, cash));
@@ -173,7 +173,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(admin.read(AR + "?status=OPEN").at("/summary/paidCount").asInt()).isEqualTo(2);
         export(admin, AR + "/export?payMode=CREDIT&status=PAID", AR_HEADERS, row -> {
             assertThat(row.getCell(0).getStringCellValue()).isEqualTo("AR-CREDIT");
-            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("DD-QA-CREDIT");
+            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("DD39612");
             assertThat(row.getCell(4).getStringCellValue()).isEqualTo("账期支付");
             amounts(row, 5, 180, 180, 0);
             assertThat(row.getCell(8).getCellStyle().getDataFormatString()).isEqualTo("yyyy-mm-dd");
@@ -205,9 +205,9 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         var path = AR + "/AR-CREDIT";
         jdbc.update("""
                 INSERT INTO aftersale_request (id,aftersale_no,order_no,user_no,club_code,aftersale_type,status,reason_code)
-                VALUES (39670,'SH-EX','DD-QA-CREDIT','QA-LEDGER-USER','CLUB-QA','EXCHANGE','APPROVED','QA'),
-                       (39671,'SH-RE','DD-QA-CREDIT','QA-LEDGER-USER','CLUB-QA','RETURN_REFUND','PENDING_REVIEW','QA'),
-                       (39672,'SH-CS','DD-QA-CASH','QA-LEDGER-USER',NULL,'RETURN_REFUND','PENDING_REVIEW','QA')
+                VALUES (39670,'SH-EX','DD39612','QA-LEDGER-USER','CLUB-QA','EXCHANGE','APPROVED','QA'),
+                       (39671,'SH-RE','DD39612','QA-LEDGER-USER','CLUB-QA','RETURN_REFUND','PENDING_REVIEW','QA'),
+                       (39672,'SH-CS','DD39611','QA-LEDGER-USER',NULL,'RETURN_REFUND','PENDING_REVIEW','QA')
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request_item(id,aftersale_no,order_item_id,sku_code,applied_qty)
@@ -236,10 +236,10 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(payment.transactionNo()).isEqualTo("WX-QA-001");
         assertThat(ledgers.pendingCash(since, payment, 1)).isEmpty();
         assertThatThrownBy(() -> settlement.settle(payment.orderNo(), "WRONG")).isInstanceOf(BizException.class);
-        assertThatThrownBy(() -> settlement.settle("DD-QA-CREDIT", payment.transactionNo())).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> settlement.settle("DD39612", payment.transactionNo())).isInstanceOf(BizException.class);
         jdbc.update("""
                 INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status)
-                VALUES (39651,'RF-QA-001','QA-TXN','DD-QA-CASH','WECHAT',180,'PENDING')
+                VALUES (39651,'RF-QA-001','QA-TXN','DD39611','WECHAT',180,'PENDING')
                 """);
         assertThat(ledgers.pendingCash(since, null, 1)).isEmpty();
         assertThatThrownBy(() -> settlement.settle(payment.orderNo(), payment.transactionNo())).isInstanceOf(BizException.class);
@@ -405,20 +405,20 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
                     payable_amount,status,pay_expire_at,current_price_version_no,freight_amount,created_at)
-                VALUES (39611,'DD-QA-CASH','PERSONAL','CASH','QA-LEDGER-USER',NULL,180,0,180,'COMPLETED',
+                VALUES (39611,'DD39611','PERSONAL','CASH','QA-LEDGER-USER',NULL,180,0,180,'COMPLETED',
                         UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,0,UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE),
-                       (39612,'DD-QA-CREDIT','CLUB','CREDIT','QA-LEDGER-USER','CLUB-QA',180,0,180,'COMPLETED',
+                       (39612,'DD39612','CLUB','CREDIT','QA-LEDGER-USER','CLUB-QA',180,0,180,'COMPLETED',
                         UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,0,UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE)
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_price_version (id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
-                VALUES (39625,'DD-QA-CASH',1,'SYSTEM_QUOTE',180,1,180),
-                       (39626,'DD-QA-CREDIT',1,'SYSTEM_QUOTE',180,1,180)
+                VALUES (39625,'DD39611',1,'SYSTEM_QUOTE',180,1,180),
+                       (39626,'DD39612',1,'SYSTEM_QUOTE',180,1,180)
                 """);
         jdbc.update("""
                 INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,due_date)
-                VALUES (39631,'AR-CASH','DD-QA-CASH',NULL,180,NULL),
-                       (39632,'AR-CREDIT','DD-QA-CREDIT','CLUB-QA',180,UTC_DATE() + INTERVAL 30 DAY)
+                VALUES (39631,'AR-CASH','DD39611',NULL,180,NULL),
+                       (39632,'AR-CREDIT','DD39612','CLUB-QA',180,UTC_DATE() + INTERVAL 30 DAY)
                 """);
         jdbc.update("""
                 INSERT INTO supply_supplier(id,supplier_code,name,short_name,tax_rate,invoice_type,settlement_mode)

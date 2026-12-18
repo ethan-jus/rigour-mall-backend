@@ -57,7 +57,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
                 .hasMessage("该订单已无可开票金额，请查看已有开票申请");
         String path = BASE + "/" + no;
         assertThat(admin.read(BASE + "?status=PENDING&keyword=" + no).at("/stats/orderCount").asInt()).isEqualTo(1);
-        assertThat(admin.read(path).at("/orderNos/0").asString()).isEqualTo("DD-INV-QA");
+        assertThat(admin.read(path).at("/orderNos/0").asString()).isEqualTo("DD3793");
         var edit = Map.of("version", 1, "title", "球台门店", "invoiceType", "VAT_NORMAL", "taxRate", "13%");
         send(token, path, "PUT", edit, 200);
         send(token, path, "PUT", edit, 409);
@@ -87,7 +87,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertBlankFace(history.get(1));
         send(token, path + "?version=4", "DELETE", null, 409);
         verifyExportDictionaries(admin, no);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_invoice_document_order WHERE order_no='DD-INV-QA'",
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_invoice_document_order WHERE order_no='DD3793'",
                 Integer.class)).isOne();
         jdbc.update("INSERT INTO supply_supplier(id,supplier_code,name,tax_rate,invoice_type) VALUES (3791,'SUP-INV','专业台球器材','13%','LOCAL')");
         jdbc.update("INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount) VALUES (3792,'AP-INV','SUP-INV',180)");
@@ -155,11 +155,11 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private void verifyOrderKeyword(Browser admin) throws Exception {
         jdbc.update("""
                 INSERT INTO finance_invoice_order(id,request_no,order_no,applied_amount,deleted)
-                VALUES (37981,'KP-SUPPLEMENT','DD-MULTI-A',80,0),
-                       (37982,'KP-SUPPLEMENT','DD-MULTI-B',100,0),
-                       (37983,'KP-SUPPLEMENT','DD-REMOVED',100,1)
+                VALUES (37981,'KP-SUPPLEMENT','DD37981',80,0),
+                       (37982,'KP-SUPPLEMENT','DD37982',100,0),
+                       (37983,'KP-SUPPLEMENT','DD37991',100,1)
                 """);
-        String query = "?status=PENDING&keyword=DD-MULTI";
+        String query = "?status=PENDING&keyword=DD3798";
         var all = admin.read(BASE + query);
         assertThat(all.path("total").asLong()).isOne();
         assertThat(all.path("items").size()).isOne();
@@ -179,7 +179,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(suppliers.at("/stats/orderCount").asLong()).isOne();
         assertThat(suppliers.at("/stats/supplierCount").asLong()).isZero();
         assertThat(suppliers.at("/stats/totalAmount").asInt()).isZero();
-        assertThat(admin.read(BASE + "?status=PENDING&keyword=DD-REMOVED").path("total").asLong()).isZero();
+        assertThat(admin.read(BASE + "?status=PENDING&keyword=DD37991").path("total").asLong()).isZero();
         var download = admin.download(BASE + "/export" + query);
         assertThat(download.statusCode()).isEqualTo(200);
         try (var book = new XSSFWorkbook(new ByteArrayInputStream(download.body()))) {
@@ -188,7 +188,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             var row = sheet.getRow(1);
             assertInvoiceHeaders(sheet);
             assertThat(row.getCell(0).getStringCellValue()).isEqualTo("KP-SUPPLEMENT");
-            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("DD-MULTI-A、DD-MULTI-B");
+            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("DD37981、DD37982");
             assertThat(row.getCell(3).getCellStyle().getWrapText()).isTrue();
             assertThat(sheet.getColumnWidth(3)).isGreaterThanOrEqualTo(44 * 256);
             assertThat(row.getCell(6).getNumericCellValue()).isEqualTo(180);
@@ -315,7 +315,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertBlankFace(history.get(3));
         assertFileLink(key);
         assertThat(jdbc.queryForObject(
-                "SELECT invoice_no FROM finance_invoice_document_order WHERE order_no='DD-INV-QA'", String.class))
+                "SELECT invoice_no FROM finance_invoice_document_order WHERE order_no='DD3793'", String.class))
                 .isEqualTo(key);
     }
 
@@ -408,7 +408,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     }
 
     private String apply(String key) {
-        return commands.apply(3790, key, List.of("DD-INV-QA"), PROFILE).requestNo();
+        return commands.apply(3790, key, List.of("DD3793"), PROFILE).requestNo();
     }
 
     private void send(String token, String path, String method, Object body, int status) throws Exception {
@@ -443,15 +443,15 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
                     payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
-                VALUES (3793,'DD-INV-QA','PERSONAL','CASH','INV-USER',180,0,180,'COMPLETED',UTC_TIMESTAMP(6),1,0)
+                VALUES (3793,'DD3793','PERSONAL','CASH','INV-USER',180,0,180,'COMPLETED',UTC_TIMESTAMP(6),1,0)
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
-                VALUES (3794,'DD-INV-QA',1,'SYSTEM_QUOTE',180,1,180)
+                VALUES (3794,'DD3793',1,'SYSTEM_QUOTE',180,1,180)
                 """);
         jdbc.update("""
                 INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount,received_amount,status)
-                VALUES (3795,'AR-INV','DD-INV-QA',180,180,'PAID')
+                VALUES (3795,'AR-INV','DD3793',180,180,'PAID')
                 """);
     }
 

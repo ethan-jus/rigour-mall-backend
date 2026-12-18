@@ -667,16 +667,16 @@ class CatalogListingWorkflowTest {
         jdbc.update("""
                 INSERT INTO trade_order
                     (id, order_no, order_type, pay_mode, user_no, goods_amount, payable_amount, status)
-                VALUES (939, 'QA-ORD-DONE', 'PERSONAL', 'CASH', 'QA-MEMBER-01', 276.75, 276.75, 'COMPLETED'),
-                       (940, 'QA-ORD-WAIT', 'PERSONAL', 'CASH', 'QA-MEMBER-01', 92.25, 92.25, 'PENDING_PAY')
+                VALUES (939, 'DD939', 'PERSONAL', 'CASH', 'QA-MEMBER-01', 276.75, 276.75, 'COMPLETED'),
+                       (940, 'DD940', 'PERSONAL', 'CASH', 'QA-MEMBER-01', 92.25, 92.25, 'PENDING_PAY')
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_item (id, order_no, sale_product_no, product_code, sku_code, spu_name_snapshot,
                     sku_spec_snapshot, ordered_qty, unit_price, line_payable_amount)
-                SELECT 941, 'QA-ORD-DONE', sale_product_no, product_code, sku_code, '测试蓝球', '蓝色', 27, 10.25, 276.75
+                SELECT 941, 'DD939', sale_product_no, product_code, sku_code, '测试蓝球', '蓝色', 27, 10.25, 276.75
                 FROM catalog_listing WHERE sale_product_no = ?
                 UNION ALL
-                SELECT 942, 'QA-ORD-WAIT', sale_product_no, product_code, sku_code, '测试蓝球', '蓝色', 9, 10.25, 92.25
+                SELECT 942, 'DD940', sale_product_no, product_code, sku_code, '测试蓝球', '蓝色', 9, 10.25, 92.25
                 FROM catalog_listing WHERE sale_product_no = ?
                 """, saleProductNo, saleProductNo);
     }

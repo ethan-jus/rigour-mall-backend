@@ -40,9 +40,9 @@ import tools.jackson.databind.JsonNode;
 /** 仅替换对象存储。从模拟到账流水开始，核验实际放行、分仓、出库和员工签收。 */
 @TestPropertySource(properties = "mall.trade.fulfillment.cron=-")
 class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
-    private static final String ORDER = "DD126160017817604098";
+    private static final long ORDER_ID = 126160017817604098L;
+    private static final String ORDER = "DD" + ORDER_ID;
     private static final String PAYMENT = "WX-QA-WAREHOUSE";
-    private static final long ORDER_ID = 83201L;
     private static final long LINE_ID = 83202L;
 
     @Autowired OrderFulfillmentRelease releases;

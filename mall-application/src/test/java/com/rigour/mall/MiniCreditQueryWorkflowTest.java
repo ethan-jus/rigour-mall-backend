@@ -23,7 +23,7 @@ import tools.jackson.databind.JsonNode;
 /** 仅使用容器内样本检查可选档位与本人合同权限，查询不签署、不放行、不新增授信或占用。 */
 class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
     private static final String OPTIONS = "/order-credit-options";
-    private static final String CONTRACT = "/orders/DD-QA-CREDIT/contract";
+    private static final String CONTRACT = "/orders/DD48141/contract";
     private static final String PDF = "mall/private/contracts/qa.pdf";
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired StringRedisTemplate tokens;
@@ -77,19 +77,19 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO trade_order (id, order_no, order_type, pay_mode, user_no, club_code, goods_amount,
                     discount_amount, payable_amount, status, credit_term_code, credit_term_days, created_at)
-                VALUES (48141,'DD-QA-CREDIT','CLUB','CREDIT','QA-TERM-A','QA-STORE-A',90,0,90,
+                VALUES (48141,'DD48141','CLUB','CREDIT','QA-TERM-A','QA-STORE-A',90,0,90,
                         'PENDING_SIGN','QA-TERM',7,'2026-12-14 16:30:00')
                 """);
         jdbc.update("""
                 INSERT INTO contract_order_agreement (id, contract_no, order_no, club_code, template_code,
                     template_version_no, contract_amount, credit_days, due_date)
-                VALUES (48142,'HT-QA','DD-QA-CREDIT','QA-STORE-A','QA-TPL',1,90,7,'2026-12-22')
+                VALUES (48142,'HT-QA','DD48141','QA-STORE-A','QA-TPL',1,90,7,'2026-12-22')
                 """);
         get(null, CONTRACT, 401);
         get(owner, CONTRACT, 404);
         get(personal, CONTRACT, 404);
         var preview = get(manager, CONTRACT, 200);
-        var waiting = get(manager, "/orders?keyword=DD-QA-CREDIT", 200).at("/items/0");
+        var waiting = get(manager, "/orders?keyword=DD48141", 200).at("/items/0");
         assertThat(waiting.get("creditReleased").asBoolean()).isFalse();
         assertThat(waiting.get("outstandingAmount").isNull()).isTrue();
         assertThat(waiting.get("settledAt").isNull()).isTrue();
@@ -98,7 +98,7 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         assertThat(preview.path("creditDays").asInt()).isEqualTo(7);
         assertThat(preview.path("dueDate").asString()).isEqualTo("2026-12-22");
         assertThat(preview.path("versionNo").asInt()).isEqualTo(1);
-        assertThat(preview.path("content").asString()).contains("HT-QA", "DD-QA-CREDIT", "¥90.00", "2026-12-22");
+        assertThat(preview.path("content").asString()).contains("HT-QA", "DD48141", "¥90.00", "2026-12-22");
         assertThat(preview.at("/unresolvedVariables/0").asString()).isEqualTo("俱乐部名称");
         assertThat(preview.path("contractFile").isNull()).isTrue();
         assertThat(jdbc.queryForObject("SELECT status FROM trade_order WHERE id=48141", String.class))
