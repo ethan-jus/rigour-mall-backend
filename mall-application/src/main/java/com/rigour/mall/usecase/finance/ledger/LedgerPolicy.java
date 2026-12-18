@@ -51,15 +51,32 @@ final class LedgerPolicy {
 
     /** 仅放行的账期单可人工核销，财务一次确认全额，不允许部分到账。 */
     static boolean collectible(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
-        if (!released(balance, order) || order.settlementMode() != OrderSettlementMode.CREDIT || order.clubCode() == null
-                || !open(balance) || balance.paidAmount().signum() != 0
-                || balance.amount().compareTo(order.payableAmount()) > 0 || payments.size() > 1) {
-            return false;
+        return collectionBlockReason(balance, order, payments) == null;
+    }
+
+    /** 列表、详情、上传凭证及收款提交共用判断，返回空值表示账款本身允许全额确认。 */
+    static String collectionBlockReason(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
+        if (balance.status() == LedgerStatus.CLOSED) return "账款已关闭";
+        if (balance.status() == LedgerStatus.PAID) return "账款已结清";
+        if (order == null || !Objects.equals(balance.orderNo(), order.orderNo())) return "未匹配到销售订单";
+        if (order.workflowStatus() == OrderWorkflowStatus.CANCELLED
+                || order.workflowStatus() == OrderWorkflowStatus.CLOSED) return "订单已取消或关闭";
+        if (order.settlementMode() != OrderSettlementMode.CREDIT) return "现金订单由系统自动核销";
+        if (order.workflowStatus() == OrderWorkflowStatus.PENDING_SIGN) return "合同待签署，订单未放行";
+        if (order.paymentStage() != OrderPaymentStage.RELEASED) return "账期订单尚未放行";
+        if (order.clubCode() == null || !Objects.equals(balance.clubCode(), order.clubCode())) {
+            return "账款与订单所属俱乐部不匹配";
         }
-        if (payments.isEmpty()) return true;
+        if (balance.paidAmount().signum() > 0) return "已有收款记录，请核对收款历史";
+        if (!open(balance) || balance.amount().compareTo(order.payableAmount()) > 0) return "请核对应收余额与订单金额";
+        if (payments.size() > 1) return "存在多笔到账流水，请先核对";
+        if (payments.isEmpty()) return null;
         LedgerTransaction payment = payments.getFirst();
-        return payment.amount().compareTo(balance.amount()) == 0
-                && (payment.pricingVersion() == null || payment.pricingVersion().equals(order.pricingVersion()));
+        if (payment.amount().compareTo(balance.amount()) != 0) return "到账金额与应收余额不一致";
+        if (payment.pricingVersion() != null && !payment.pricingVersion().equals(order.pricingVersion())) {
+            return "到账流水与订单价格版本不一致";
+        }
+        return null;
     }
 
     /** 现金单只认整单实付，锁定支付流水时已排除未成功、非人民币、处理中及已退款的支付。 */

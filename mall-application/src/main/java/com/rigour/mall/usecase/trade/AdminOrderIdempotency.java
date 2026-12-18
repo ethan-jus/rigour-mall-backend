@@ -27,7 +27,7 @@ public class AdminOrderIdempotency {
     /** 调用方开启事务并完成鉴权，按业务动作隔离订单与财务写请求。同键异参拒绝处理。 */
     public <T> T run(long actorId, String action, String key, Object request, Class<T> type, Supplier<T> operation) {
         if (key == null || !REQUEST_KEY.matcher(key).matches()) {
-            throw BizException.badRequest("Idempotency-Key 必须为 1 至 128 个 ASCII 可见字符");
+            throw BizException.badRequest("Idempotency-Key", "提交请求号无效，请刷新页面后重新提交");
         }
         String hash = digest(json.writeValueAsBytes(request));
         var reserved = trade.reserveRequest(actorId, action, key, hash);
@@ -35,7 +35,7 @@ public class AdminOrderIdempotency {
             throw new IllegalStateException("后台业务请求占位失败");
         }
         if (!hash.equals(reserved.requestHash())) {
-            throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于不同操作内容");
+            throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于不同操作内容，请刷新并核对原操作结果");
         }
         if (reserved.resultJson() != null) {
             return json.readValue(reserved.resultJson(), type);

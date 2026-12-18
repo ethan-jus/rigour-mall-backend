@@ -17,7 +17,9 @@ public interface Inventory {
                long version, String sourceItemId) {}
     record Entry(String skuId, String lotId, String bizType, String bizNo, int deltaAvailable,
                  int deltaReserved, int deltaInTransit, int afterAvailable, Integer afterReserved,
-                 Integer afterInTransit, Instant occurredAt, String reason, @JsonIgnore Long operatorId) {}
+                 Integer afterInTransit, Instant occurredAt, String reason, @JsonIgnore Long operatorId,
+                 String sourcePlanNo, @JsonIgnore long ledgerId) {}
+    record LedgerFilter(Long skuId, Long lotId, String bizType, boolean transitOnly, Instant from, Instant before) {}
     record Input(long skuId, String inputUnit, int inputQty, int packQty) {}
     record Dispatch(long lotId, long version, int qty) {}
     record Inspection(@JsonIgnore Long receiptId, String itemId, int qualifiedQty, int damagedQty,
@@ -63,6 +65,9 @@ public interface Inventory {
 
     /** 只查授权启用仓的余额，不加载库存历史。 */
     List<Balance> balances(Set<Long> units, long warehouseId);
+
+    /** 导出逐批校验仓库权限。按发生时间和记录 ID 倒序，以上一批末行为游标。 */
+    List<Entry> ledgerBatch(Set<Long> units, long warehouseId, LedgerFilter filter, Entry cursor, int limit);
 
     /** 指定单据须关联授权启用仓，否则返回 404。未指定时仅查本仓待收行。 */
     List<ChecklistRow> checklist(Set<Long> units, long warehouseId, Long transferId);

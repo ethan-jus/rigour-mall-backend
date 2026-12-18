@@ -74,8 +74,10 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(editable.at("/salesDiscount/options/0/ruleId").asString()).isEqualTo(ruleId);
         assertThat(editable.at("/salesDiscount/options").valueStream().map(o -> o.get("rateBps").asInt()))
                 .containsExactly(9500, 9600, 9700);
-        assertThat(send("POST", SINGLE + "/price-adjustments", token, "outside-sales-brackets",
-                Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9100)).statusCode()).isEqualTo(409);
+        var outside = body(409, send("POST", SINGLE + "/price-adjustments", token, "outside-sales-brackets",
+                Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9100)));
+        assertThat(outside.get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(outside.get("detail").asString()).contains("从可用档位中选择折扣");
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/eligible").asBoolean()).isFalse();
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/receivable/receivableNo").asString())
                 .isEqualTo("QA-ADMIN-REC");
@@ -83,7 +85,9 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(editable.at("/salesDiscount/options/0/minOrderAmount").asInt()).isEqualTo(100);
         assertThat(editable.at("/salesDiscount/history").size()).isZero();
         var apply = Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9500, "reason", "测试销售调整");
-        assertThat(send("POST", BLOCKED + "/price-adjustments", token, "blocked-adjust", apply).statusCode()).isEqualTo(409);
+        var blocked = body(409, send("POST", BLOCKED + "/price-adjustments", token, "blocked-adjust", apply));
+        assertThat(blocked.get("detail").asString()).isNotBlank().isEqualTo(
+                body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/reason").asString());
         assertThat(send("DELETE", BLOCKED + "?version=1", token, "blocked-delete", null).statusCode()).isEqualTo(409);
 
         var adjusted = body(200, send("POST", SINGLE + "/price-adjustments", token, "apply", apply));
@@ -176,7 +180,9 @@ class AdminOrderOperationsWorkflowTest {
         invalid.put("salesMaxRateBps", 10100);
         assertThat(send("POST", RULES, token, "cash-invalid-max", invalid).statusCode()).isEqualTo(400);
         invalid.remove("salesMaxRateBps");
-        assertThat(send("POST", RULES, token, "cash-missing-max", invalid).statusCode()).isEqualTo(400);
+        var missingMax = body(400, send("POST", RULES, token, "cash-missing-max", invalid));
+        assertThat(missingMax.at("/errors/0/field").asString()).isEqualTo("salesMaxRateBps");
+        assertThat(missingMax.get("detail").asString()).contains("最低和最高折扣必须同时填写");
         invalid = new LinkedHashMap<>(ruleDraft);
         invalid.remove("validTo");
         assertThat(send("POST", RULES, token, "cash-no-expiry", invalid).statusCode()).isEqualTo(400);

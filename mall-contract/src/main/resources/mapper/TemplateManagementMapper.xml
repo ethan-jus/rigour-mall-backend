@@ -51,13 +51,13 @@
         WHERE id=#{id} AND template_code=#{code} AND status='DRAFT' AND deleted=0
     </update>
     <select id="agreement" resultType="com.rigour.mall.contract.api.OrderContractView">
-        SELECT #{orderNo} AS order_no,a.contract_no,v.template_code,v.version_no,v.title,v.content_html AS content,
-               a.status,a.credit_days,a.due_date,a.contract_amount AS amount,a.signed_at,
-               a.signed_pdf->>'$.file_key' AS signed_pdf_key, v.seal_image->>'$.file_key' AS seal_file_key
+        SELECT <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.agreementFields"/>,
+               IF(a.signed_snapshot IS NULL, v.seal_image->>'$.file_key', a.signed_seal_image->>'$.file_key') AS seal_file_key,
+               a.signed_snapshot IS NOT NULL AS signed_snapshot
         FROM contract_order_agreement a
-        JOIN contract_template_version v
-          ON (a.template_code = v.template_code AND a.template_version_no = v.version_no)
+        <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.historicalTemplate"/>
         WHERE a.order_no = #{orderNo}
+          AND (a.signed_snapshot IS NOT NULL OR v.id IS NOT NULL)
           AND a.status!='VOID' AND a.deleted=0
     </select>
 </mapper>

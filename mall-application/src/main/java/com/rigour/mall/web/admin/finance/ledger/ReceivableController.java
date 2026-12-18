@@ -15,6 +15,8 @@ import com.rigour.mall.usecase.finance.ledger.ReceivableRow;
 import com.rigour.mall.usecase.finance.ledger.ReceivableBatch;
 import com.rigour.mall.web.admin.ExcelExport;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -57,35 +59,40 @@ class ReceivableController {
         this.exports = exports;
     }
 
-    @Operation(operationId = "financeReceivableList", summary = "筛选订单账款及统计",
-            description = "统计保留业务筛选，忽略状态页签。每页 1 至 100 条。")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "financeReceivableList", summary = "订单应收账款列表",
+            description = "统计保留业务筛选，忽略状态页签。每页 1 至 100 条。confirmBlockReason 说明当前账款的收款限制，操作权限另行校验。")
     @GetMapping
     LedgerPage<ReceivableRow> list(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) LedgerStatus status,
             @RequestParam(required = false) String payMode,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
-        return queries.receivables(actor, new LedgerFilter(keyword, status, payMode, null, page, size));
+        return queries.receivables(actor, new LedgerFilter(keyword, status, payMode, null, null, page, size));
     }
 
-    @Operation(operationId = "financeReceivableDetail", summary = "查看订单账款及凭证历史")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "financeReceivableDetail", summary = "订单应收账款详情")
     @GetMapping("/{receivableNo}")
     LedgerDetail<ReceivableRow> detail(@Parameter(hidden = true) @RequestAttribute Actor actor,
                                     @PathVariable String receivableNo) {
         return queries.receivable(actor, receivableNo);
     }
 
-    @Operation(operationId = "financeReceivableExport", summary = "按筛选条件导出订单账款")
+    @ApiResponse(responseCode = "200", description = "下载成功",
+            content = @Content(mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", schema = @Schema(type = "string", format = "binary")))
+    @Operation(operationId = "financeReceivableExport", summary = "订单应收账款台账导出")
     @GetMapping(value = "/export", produces = ExcelExport.MIME)
     @PreAuthorize("hasAuthority('receivables') and hasAuthority('receivables.export')")
     void export(@Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) LedgerStatus status,
             @RequestParam(required = false) String payMode) throws IOException {
-        exports.receivables(actor, new LedgerFilter(keyword, status, payMode, null, 1, 100), response);
+        exports.receivables(actor, new LedgerFilter(keyword, status, payMode, null, null, 1, 100), response);
     }
 
-    @Operation(operationId = "financeReceivableAttachment", summary = "上传收款凭证图片",
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "financeReceivableAttachment", summary = "订单收款凭证上传",
             description = "单张不超过 8 MiB，凭证限当前经办人和当前账款版本，30 分钟内提交。")
     @PostMapping(value = "/{receivableNo}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     LedgerAttachment upload(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String receivableNo,
@@ -93,7 +100,8 @@ class ReceivableController {
         return evidence.upload(actor, receivableNo, false, file);
     }
 
-    @Operation(operationId = "financeReceivableConfirm", summary = "确认收款",
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "financeReceivableConfirm", summary = "账期订单全额收款确认",
             description = "核对渠道流水，账期单全额收款。只做财务核销，不生成渠道支付。")
     @PostMapping("/{receivableNo}/confirm")
     @PreAuthorize("hasAuthority('receivables') and hasAuthority('receivables.confirm')")
@@ -102,7 +110,8 @@ class ReceivableController {
         return commands.receive(actor, key, receivableNo, input);
     }
 
-    @Operation(operationId = "financeReceivableBatchConfirm", summary = "批量确认订单收款",
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "financeReceivableBatchConfirm", summary = "账期订单批量全额收款确认",
             description = "每批最多 100 笔。任一笔核验失败全部回滚。")
     @PostMapping("/batch-confirm")
     @PreAuthorize("hasAuthority('receivables') and hasAuthority('receivables.batchConfirm')")

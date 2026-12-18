@@ -51,8 +51,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BizException.class)
     public ResponseEntity<ProblemDetail> handleBiz(BizException ex, HttpServletRequest req) {
         recordAuditIfStaff(req, ex.getMessage());
-        var errors = ex instanceof BannerFieldError field
-                ? List.of(new FieldViolation(field.field(), ex.errorCode().name(), ex.getMessage())) : null;
+        String name = switch (ex) {
+            case BannerFieldError field -> field.field();
+            case BizException.InvalidField field -> field.field();
+            default -> null;
+        };
+        var errors = name == null ? null : List.of(new FieldViolation(name, ex.errorCode().name(), ex.getMessage()));
         return problem(ex.httpStatus(), ex.errorCode().name(), ex.getMessage(), errors);
     }
 
@@ -72,7 +76,7 @@ public class GlobalExceptionHandler {
         return problem(
                 HttpStatus.BAD_REQUEST.value(),
                 ErrorCode.VALIDATION_FAILED.name(),
-                "请求参数校验未通过",
+                validationDetail(errors),
                 errors);
     }
 
@@ -82,12 +86,12 @@ public class GlobalExceptionHandler {
                 .map(v -> new FieldViolation(
                         v.getPropertyPath().toString(),
                         ErrorCode.VALIDATION_FAILED.name(),
-                        v.getMessage()))
+                        businessRequest() ? RequestFieldIssue.detail(v.getPropertyPath().toString(), v.getMessage()) : v.getMessage()))
                 .toList();
         return problem(
                 HttpStatus.BAD_REQUEST.value(),
                 ErrorCode.VALIDATION_FAILED.name(),
-                "请求参数校验未通过",
+                validationDetail(errors),
                 errors);
     }
 
@@ -119,7 +123,25 @@ public class GlobalExceptionHandler {
             return problem(400, ErrorCode.INVALID_PARAMETER.name(), detail,
                     List.of(new FieldViolation(field == null ? "config" : field, "INVALID_PARAMETER", detail)));
         }
+        if (businessRequest()) {
+            var issue = RequestFieldIssue.describe(ex);
+            if (issue != null) {
+                return problem(400, ErrorCode.INVALID_PARAMETER.name(), issue.message(), List.of(issue));
+            }
+            if (ex instanceof HttpMessageNotReadableException) {
+                detail = "请填写完整的请求内容，并检查各字段格式";
+            }
+        }
         return problem(400, ErrorCode.INVALID_PARAMETER.name(), detail, null);
+    }
+
+    private static boolean businessRequest() {
+        return MDC.get(OrderRequestLogFilter.TRACE_KEY) != null || MDC.get(CatalogRequestLogFilter.TRACE_KEY) != null;
+    }
+
+    private static String validationDetail(List<FieldViolation> errors) {
+        if (!businessRequest() || errors.isEmpty()) return "请求参数校验未通过";
+        return errors.getFirst().message();
     }
 
     private static boolean bannerRequest(HttpServletRequest req) {
@@ -199,19 +221,21 @@ public class GlobalExceptionHandler {
     private FieldViolation toViolation(FieldError err) {
         String code = err.getCode() != null ? err.getCode().toUpperCase() : "INVALID";
         String msg = err.getDefaultMessage() != null ? err.getDefaultMessage() : "字段不合法";
-        return new FieldViolation(err.getField(), code, msg);
+        return new FieldViolation(err.getField(), code, businessRequest() ? RequestFieldIssue.detail(err.getField(), msg) : msg);
     }
 
     private ResponseEntity<ProblemDetail> problem(
             int status, String code, String detail, List<FieldViolation> errors) {
+        if (businessRequest() && status == 500) detail = "系统繁忙，请稍后重试";
         ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(status), detail);
         body.setProperty("code", code);
         String catalogTraceId = MDC.get(CatalogRequestLogFilter.TRACE_KEY);
         if (MDC.get(OrderRequestLogFilter.TRACE_KEY) != null) {
             String traceId = MDC.get(OrderRequestLogFilter.TRACE_KEY);
-            log.warn("订单请求未完成 traceId={} status={} code={}", traceId, status, code);
+            log.warn("订单或财务请求未完成 traceId={} status={} code={}", traceId, status, code);
             body.setProperty("traceId", traceId);
         } else if (catalogTraceId != null) {
+            log.warn("商品请求未完成 traceId={} status={} code={}", catalogTraceId, status, code);
             body.setProperty("traceId", catalogTraceId);
         }
         if (errors != null && !errors.isEmpty()) {

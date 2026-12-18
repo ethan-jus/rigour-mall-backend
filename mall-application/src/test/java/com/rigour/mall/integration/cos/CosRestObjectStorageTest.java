@@ -15,6 +15,8 @@ import com.rigour.mall.foundation.FileStorage.Owner;
 import com.rigour.mall.foundation.FileStorage.Upload;
 import com.rigour.mall.foundation.FileStorage.Uploader;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -188,6 +190,31 @@ class CosRestObjectStorageTest {
     }
 
     @Test
+    void readsOnlyPrivateContractSealsFromThisDeployment() throws Exception {
+        var http = mock(HttpClient.class);
+        var files = new CosBucketProperties(true, "mall-private-1234567890", "ap-beijing",
+                "private-test-id", "mock-private-secret", null, "dev/files", null);
+        var images = new CosBucketProperties(false, null, null, null, null, null, null, null);
+        var storage = new CosRestObjectStorage(new CosProperties(images, files, null, false, Set.of()), http,
+                Clock.systemUTC());
+        assertThat(storage.privateFilesConfigured()).isTrue();
+        var key = storage.newFileKey(new Upload(Bucket.PRIVATE, new Owner("contract", 1), Uploader.STAFF,
+                2, "seal.png", "image/png", 3));
+        var output = new ByteArrayOutputStream();
+        for (var wrong : Set.of(key.replace("dev/", "prod/"), key.replace("/contract/", "/contract_signed/"),
+                key.replace("/contract/", "/contract/../"), key + "?q=1", key + ".pdf")) {
+            assertThatThrownBy(() -> storage.readContractSeal(wrong, output)).isInstanceOf(BizException.class);
+        }
+        verifyNoInteractions(http);
+        HttpResponse<InputStream> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.body()).thenReturn(new ByteArrayInputStream(new byte[]{1, 2, 3}));
+        when(http.send(any(), any(HttpResponse.BodyHandler.class))).thenReturn(response);
+        storage.readContractSeal(key, output);
+        assertThat(output.toByteArray()).containsExactly(1, 2, 3);
+    }
+
+    @Test
     void disablesUnconfiguredAndSharedBucketsWithoutIssuingHttpRequests() {
         var http = mock(HttpClient.class);
         var disabled = new CosBucketProperties(false, null, null, null, null, null, null, null);
@@ -204,6 +231,8 @@ class CosRestObjectStorageTest {
                 "mock-secret", null, "catalog/listings", "https://media.example.test");
         var sameBucket = new CosRestObjectStorage(
                 new CosProperties(repeated, repeated, "dev/public", false, Set.of()), http, Clock.systemUTC());
+        assertThat(storage.privateFilesConfigured()).isFalse();
+        assertThat(sameBucket.privateFilesConfigured()).isFalse();
         assertThat(sameBucket.publicImageUrl("catalog/listings/example.png")).isEmpty();
         assertThatThrownBy(() -> sameBucket.signPrivateGet("catalog/listings/example.png"))
                 .isInstanceOfSatisfying(BizException.class,

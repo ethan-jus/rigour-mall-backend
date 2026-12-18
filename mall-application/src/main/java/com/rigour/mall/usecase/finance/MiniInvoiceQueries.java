@@ -47,7 +47,7 @@ public class MiniInvoiceQueries {
     public PageResponse<MiniInvoiceSummary> page(long buyerId, InvoiceStatus status, int page, int size) {
         PageResponse.validate(page, size);
         if (status == InvoiceStatus.NOT_APPLIED) {
-            throw BizException.badRequest("申请记录只支持待开票或已开票");
+            throw BizException.badRequest("status", "请选择待开票或已开票");
         }
         String userNo = userNo(buyerId);
         long total = reads.count(userNo, status);

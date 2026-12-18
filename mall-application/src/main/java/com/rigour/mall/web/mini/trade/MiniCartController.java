@@ -2,7 +2,6 @@ package com.rigour.mall.web.mini.trade;
 
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.config.OrderRequestLogFilter;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.usecase.trade.checkout.CartView;
 import com.rigour.mall.usecase.trade.checkout.MiniCart;
 import com.rigour.mall.usecase.trade.checkout.PurchaseLine;
@@ -14,6 +13,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.ArrayList;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,14 +57,16 @@ class MiniCartController {
     }
 
     @GetMapping
-    @Operation(operationId = "shopCart", summary = "查询当前采购单", description = "按当前目录估算已选商品金额，最终按地址及付款方式预结算。")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "shopCart", summary = "采购单明细查询", description = "按当前目录估算已选商品金额，最终按地址及付款方式预结算。")
     CartView get(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
                  HttpServletRequest request) {
         return response(request, cart.get(buyer.userId(), subject(buyer, clubId, 0)));
     }
 
     @PostMapping("/items")
-    @Operation(operationId = "shopCartAdd", summary = "加入采购单",
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "shopCartAdd", summary = "采购单商品新增",
             description = "同规格累加并勾选。每次独立加购提供新的 Idempotency-Key，10 分钟内重放返回 409，请刷新采购单。")
     CartView add(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
                  @RequestHeader("Idempotency-Key") String key, @Valid @RequestBody CheckoutItemRequest item,
@@ -74,27 +76,37 @@ class MiniCartController {
     }
 
     @PatchMapping("/items")
-    @Operation(operationId = "shopCartUpdate", summary = "批量修改购买数量和勾选状态",
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "shopCartUpdate", summary = "采购单数量与选中状态变更",
             description = "传入行版本及绝对数量或勾选状态，最多 100 行。任一行失败时整体不变。")
     CartView update(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
                     @Valid @RequestBody CartChanges body, HttpServletRequest request) {
-        var edits = body.items().stream().map(item -> new MiniCart.Edit(positive(item.itemId()), positive(item.version()),
-                item.quantity(), item.selected())).toList();
+        var edits = new ArrayList<MiniCart.Edit>(body.items().size());
+        for (int i = 0; i < body.items().size(); i++) {
+            var item = body.items().get(i);
+            String path = "items[" + i + "].";
+            edits.add(new MiniCart.Edit(
+                    TradeRequestIds.positive(item.itemId(), path + "itemId", "采购单明细编号无效，请刷新后重试"),
+                    TradeRequestIds.positive(item.version(), path + "version", "采购单明细版本号无效，请刷新后重试"),
+                    item.quantity(), item.selected()));
+        }
         return response(request, cart.change(buyer.userId(), subject(buyer, clubId, edits.size()), edits));
     }
 
     @DeleteMapping("/items/{itemId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(operationId = "shopCartRemove", summary = "移除采购单明细")
+    @Operation(operationId = "shopCartRemove", summary = "采购单商品移除")
     void remove(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
                 @PathVariable String itemId, @RequestParam String version, HttpServletRequest request) {
-        cart.remove(buyer.userId(), subject(buyer, clubId, 1), positive(itemId), positive(version));
+        cart.remove(buyer.userId(), subject(buyer, clubId, 1),
+                TradeRequestIds.positive(itemId, "itemId", "采购单明细编号无效，请刷新后重试"),
+                TradeRequestIds.positive(version, "version", "采购单明细版本号无效，请刷新后重试"));
         OrderRequestLogFilter.result(request, Map.of("移除行ID", itemId));
     }
 
     @DeleteMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(operationId = "shopCartClear", summary = "清空本人当前采购主体的采购单")
+    @Operation(operationId = "shopCartClear", summary = "采购单清空")
     void clear(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
                HttpServletRequest request) {
         int removed = cart.clear(buyer.userId(), subject(buyer, clubId, 0));
@@ -108,20 +120,9 @@ class MiniCartController {
     }
 
     private static Long subject(MiniBuyerPrincipal buyer, String clubId, int size) {
-        Long requested = clubId == null ? null : positive(clubId);
+        Long requested = TradeRequestIds.club(clubId);
         LOG.info("采购单入参 traceId={} 会员ID={} 请求俱乐部ID={} 变更行数={}", MDC.get("orderTraceId"),
                 buyer.userId(), requested, size);
         return requested;
-    }
-
-    private static long positive(String number) {
-        try {
-            if (!number.matches("[1-9][0-9]{0,18}")) {
-                throw new NumberFormatException();
-            }
-            return Long.parseLong(number);
-        } catch (NumberFormatException failure) {
-            throw BizException.badRequest("采购单明细、俱乐部 ID 和版本号必须为有效正整数");
-        }
     }
 }

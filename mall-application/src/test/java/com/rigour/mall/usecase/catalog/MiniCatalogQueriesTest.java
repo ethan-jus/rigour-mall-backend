@@ -15,6 +15,7 @@ import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.checkout.CheckoutCashDiscountRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutPromotionItem;
+import com.rigour.mall.catalog.api.dto.MiniProductDetail;
 import com.rigour.mall.catalog.api.dto.Offer;
 import com.rigour.mall.catalog.api.dto.Product;
 import com.rigour.mall.catalog.api.dto.ProductSearch;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.QueryTimeoutException;
 import tools.jackson.databind.ObjectMapper;
 
 class MiniCatalogQueriesTest {
@@ -89,7 +91,31 @@ class MiniCatalogQueriesTest {
         assertThat(estimate.savedAmount()).isZero();
         assertThat(estimate.promotions()).isEmpty();
         assertThatThrownBy(() -> MiniCatalogQueries.estimate(OFFER, STOCK, 2, UNITS, List.of(), null, List.of()))
-                .isInstanceOf(BizException.class).hasMessageContaining("起订量");
+                .isInstanceOf(BizException.InvalidField.class).hasMessageContaining("起订量为 3整箱");
+    }
+
+    @Test
+    void unavailableDispatchPolicyKeepsPricesAndDoesNotGuessShipment() {
+        var request = new ProductSearch(null, null, CatalogSort.DEFAULT, 1, 10);
+        var number = OFFER.offerId();
+        when(listings.publishedProducts(request, List.of()))
+                .thenReturn(PageResponse.of(List.of(card(number)), 1, 1, 10));
+        when(listings.publishedProduct(number)).thenReturn(new MiniProductDetail(number, "SP001", "赛事绿",
+                "GREEN", "台呢", OFFER.listPrice(), "商品描述", List.of(), List.of(OFFER), true, null));
+        when(mapper.stock(null, 0, List.of(number))).thenReturn(List.of(STOCK));
+        when(dictionaries.productUnits()).thenReturn(UNITS);
+        when(supply.headquartersCategories(any(), eq(false)))
+                .thenThrow(new QueryTimeoutException("策略读取超时"))
+                .thenReturn("[", "[\"TABLE\"]");
+
+        var preview = queries.products(request, null, null).items().getFirst().purchase();
+        assertThat(preview.headquartersOnly()).isNull();
+        assertThat(preview.stockQuantity()).isEqualTo(4L);
+        assertThat(preview.originalAmount()).isEqualByComparingTo("37.71");
+        var detail = queries.product(number, 4, null, null).purchase();
+        assertThat(detail.headquartersOnly()).isNull();
+        assertThat(detail.cashAmount()).isEqualByComparingTo("50.28");
+        assertThat(queries.product(number, 4, null, null).purchase().headquartersOnly()).isTrue();
     }
 
     @Test

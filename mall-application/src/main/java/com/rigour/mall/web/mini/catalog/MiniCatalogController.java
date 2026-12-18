@@ -31,14 +31,14 @@ class MiniCatalogController {
         this.queries = queries;
     }
 
-    @Operation(operationId = "catalogShopListCategories", summary = "查询商城商品分类",
+    @Operation(operationId = "catalogShopListCategories", summary = "商城商品分类目录",
             description = "返回存在有效已发布货架的启用品类。")
     @GetMapping("/categories")
     List<Category> categories() {
         return catalog.publishedCategories();
     }
 
-    @Operation(operationId = "catalogShopListProducts", summary = "查询商城商品列表",
+    @Operation(operationId = "catalogShopListProducts", summary = "商城商品列表",
             description = "搜索已发布在售规格。DEFAULT 按货架顺序，PRICE_ASC 按售卖单价升序，HOT 按可售库存降序。首页可取前六款。")
     @GetMapping("/products")
     PageResponse<Product> products(
@@ -51,13 +51,16 @@ class MiniCatalogController {
             @RequestParam(required = false) String provinceCode,
             @Parameter(description = "收货城市六位编码，提供时须属于所选省份。")
             @RequestParam(required = false) String cityCode) {
-        if ((categoryCode != null && categoryCode.length() > 64) || (keyword != null && keyword.length() > 100)) {
-            throw BizException.badRequest("品类编码或商品搜索关键词过长");
+        if (categoryCode != null && categoryCode.length() > 64) {
+            throw BizException.badRequest("categoryCode", "品类编码不能超过 64 个字符，请重新选择品类");
+        }
+        if (keyword != null && keyword.length() > 100) {
+            throw BizException.badRequest("keyword", "商品搜索关键词不能超过 100 个字符");
         }
         return queries.products(new ProductSearch(categoryCode, keyword, sort, page, size), provinceCode, cityCode);
     }
 
-    @Operation(operationId = "catalogShopGetProduct", summary = "查看商城商品详情",
+    @Operation(operationId = "catalogShopGetProduct", summary = "商城商品详情",
             description = "按在售编号返回图文、规格、库存、公开现金估价及买赠进度。实际优惠、赠品和分仓以预结算及下单复核为准。")
     @GetMapping("/products/{saleProductNo}")
     MiniProductDetail product(
@@ -69,7 +72,7 @@ class MiniCatalogController {
             @Parameter(description = "收货城市六位编码，提供时须属于所选省份。")
             @RequestParam(required = false) String cityCode) {
         if (saleProductNo.length() > 40) {
-            throw BizException.notFound("在售商品不存在或当前不可见");
+            throw BizException.notFound("商品不存在或已下架，请返回商品列表重新选择");
         }
         return queries.product(saleProductNo, quantity, provinceCode, cityCode);
     }

@@ -9,7 +9,6 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
-import com.rigour.mall.integration.cos.CosObjectStorage;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -35,18 +34,16 @@ public final class ListingImports {
     private final ManageListings management;
     private final ListingCatalog catalog;
     private final StaffPlatform staff;
-    private final CosObjectStorage storage;
     private final ObjectMapper json;
     private final TransactionTemplate transactions;
 
     public ListingImports(ListingWorkbook workbook, ManageListings management, ListingCatalog catalog,
-                          StaffPlatform staff, CosObjectStorage storage, ObjectMapper json,
+                          StaffPlatform staff, ObjectMapper json,
                           PlatformTransactionManager transactionManager) {
         this.workbook = workbook;
         this.management = management;
         this.catalog = catalog;
         this.staff = staff;
-        this.storage = storage;
         this.json = json;
         this.transactions = new TransactionTemplate(transactionManager);
     }
@@ -61,7 +58,13 @@ public final class ListingImports {
         management.requireImport(actor, mode, strategy);
         byte[] data = readFile(file);
         String filename = Objects.toString(file.getOriginalFilename(), "").toLowerCase(Locale.ROOT);
-        List<ListingWorkbookRow> rows = workbook.read(filename, data);
+        List<ListingWorkbookRow> rows;
+        try {
+            rows = workbook.read(filename, data);
+        } catch (BizException invalid) {
+            if (invalid.errorCode() != ErrorCode.INVALID_PARAMETER) throw invalid;
+            throw BizException.badRequest("file", invalid.getMessage());
+        }
         String requestHash = digest(data, mode, strategy);
 
         return transactions.execute(transaction -> {
@@ -103,7 +106,7 @@ public final class ListingImports {
             } else {
                 var match = resolved.get(row.productReference());
                 if (match == null || match.ambiguous()) {
-                    String reason = match == null ? "未匹配到启用的商品名称或 SKU 编码"
+                    String reason = match == null ? "未匹配到启用的商品，请在商品名称列填写准确名称或 SKU 编码"
                             : "商品名称对应多个启用规格，请在商品名称列填写准确 SKU 编码";
                     errors.add(new ListingImportRowError(row.rowNumber(), reason));
                     continue;
@@ -140,7 +143,7 @@ public final class ListingImports {
                     action = catalog.importPrototypeRow(staffId, resolved.get(row.productReference()), row.patch(),
                             actions, listingNumber);
                 } else {
-                    row.draft().imageFileKeys().forEach(storage::requirePublicImageReference);
+                    row.draft().imageFileKeys().forEach(management::verifyImage);
                     action = catalog.importRow(staffId, row.draft(), mode, strategy, actions.changeStatus(), listingNumber);
                 }
                 if (action == ListingImportRowAction.CREATED) {
@@ -160,19 +163,19 @@ public final class ListingImports {
 
     private static byte[] readFile(MultipartFile file) {
         if (file.isEmpty()) {
-            throw BizException.badRequest("请上传在售商品 XLSX、XLS 或 CSV 导入文件");
+            throw BizException.badRequest("file", "请上传在售商品 XLSX、XLS 或 CSV 导入文件");
         }
         if (file.getSize() > ListingWorkbook.MAX_FILE_BYTES) {
-            throw new BizException(ErrorCode.PAYLOAD_TOO_LARGE, "导入文件最大为 8 MiB");
+            throw new BizException.InvalidField(ErrorCode.PAYLOAD_TOO_LARGE, "file", "导入文件不能超过 8 MiB，请拆分后再上传");
         }
         try (var input = file.getInputStream()) {
             byte[] data = input.readNBytes(ListingWorkbook.MAX_FILE_BYTES + 1);
             if (data.length > ListingWorkbook.MAX_FILE_BYTES) {
-                throw new BizException(ErrorCode.PAYLOAD_TOO_LARGE, "导入文件最大为 8 MiB");
+                throw new BizException.InvalidField(ErrorCode.PAYLOAD_TOO_LARGE, "file", "导入文件不能超过 8 MiB，请拆分后再上传");
             }
             return data;
         } catch (IOException unreadable) {
-            throw BizException.badRequest("无法读取上传的在售商品导入文件");
+            throw BizException.badRequest("file", "无法读取在售商品导入文件，请重新选择文件");
         }
     }
 

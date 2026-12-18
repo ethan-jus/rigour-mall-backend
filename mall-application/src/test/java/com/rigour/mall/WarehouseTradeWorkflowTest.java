@@ -95,10 +95,30 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
         assertThat(missing.get("reservedQty").asInt()).isOne();
         assertThat(missing.get("shortageQty").asInt()).isOne();
         assertThat(missing.get("urgentPlanNo").asString()).isNotBlank();
+        assertThat(admin.read("stock-plans?source=URGENT&keyword=" + ORDER).at("/items/0/planNo").asString())
+                .isEqualTo(missing.get("urgentPlanNo").asString());
+        assertThat(admin.read("stock-plans?source=MONTHLY&keyword=" + ORDER).get("total").asInt()).isZero();
+
+        String saleTasks = path(sale) + "/fulfillment-tasks?";
+        String giftTasks = path(gift) + "/fulfillment-tasks?";
+        String taskNo = tasks(sale).at("/items/0/taskNo").asString();
+        assertThat(admin.read(saleTasks + "stage=READY_TO_SHIP&taskNo=" + taskNo).get("total").asInt()).isOne();
+        assertThat(admin.read(giftTasks + "stage=READY_TO_SHIP").get("total").asInt()).isZero();
+        assertThat(admin.read(giftTasks + "stage=WAITING_STOCK").get("total").asInt()).isOne();
+        assertThat(admin.read(giftTasks + "taskNo=" + taskNo).get("total").asInt()).isZero();
+        assertThat(admin.get(saleTasks + "stage=UNKNOWN").statusCode()).isEqualTo(400);
 
         String first = ship(sale, "SALE");
+        String unsigned = saleTasks + "stage=PENDING_ACCEPTANCE&shipmentNo=" + first;
+        assertThat(admin.read(unsigned).at("/items/0/taskNo").asString()).isEqualTo(taskNo);
+        assertThat(admin.read(saleTasks + "keyword=TRACK-SA").get("total").asInt()).isOne();
+        assertThat(admin.read(saleTasks + "keyword=" + first).get("total").asInt()).isOne();
+        assertThat(admin.read(saleTasks + "shipmentNo=" + first.substring(0, 6)).get("total").asInt()).isZero();
+        assertThat(admin.read(giftTasks + "shipmentNo=" + first).get("total").asInt()).isZero();
         assertThat(orders.find(ORDER).workflowStatus()).isEqualTo(OrderWorkflowStatus.PARTIAL_SHIPPED);
         accept(sale, first, "SALE", 3, "dev/acceptance/9001.png");
+        assertThat(admin.read(unsigned).get("total").asInt()).isZero();
+        assertThat(admin.read(saleTasks + "stage=SHIPPED&shipmentNo=" + first).get("total").asInt()).isOne();
         assertThat(orders.find(ORDER).workflowStatus()).isEqualTo(OrderWorkflowStatus.PARTIAL_SHIPPED);
         assertThat(orders.find(ORDER).completedAt()).isNull();
         checkLines(0, 0);

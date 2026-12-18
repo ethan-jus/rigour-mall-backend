@@ -2,7 +2,6 @@ package com.rigour.mall.web.mini.trade;
 
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.config.OrderRequestLogFilter;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.usecase.trade.checkout.MiniCheckoutSubjects;
 import com.rigour.mall.usecase.trade.checkout.MiniOrderAddressOptions;
 import com.rigour.mall.usecase.trade.checkout.MiniOrderClubOptions;
@@ -39,7 +38,7 @@ class MiniCheckoutOptionsController {
     }
 
     @GetMapping("/order-club-options")
-    @Operation(operationId = "orderShopClubOptions", summary = "查询下单可选俱乐部",
+    @Operation(operationId = "orderShopClubOptions", summary = "采购主体可选俱乐部查询",
             description = "返回当前会员的有效采购俱乐部。唯一项为默认，多项须选择，空列表时仅能个人现金购买。")
     @ApiResponse(responseCode = "200", description = "当前会员可选采购主体",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = MiniOrderClubOptions.class)))
@@ -54,7 +53,7 @@ class MiniCheckoutOptionsController {
     }
 
     @GetMapping("/order-address-options")
-    @Operation(operationId = "orderShopAddressOptions", summary = "查询采购主体收货地址",
+    @Operation(operationId = "orderShopAddressOptions", summary = "采购主体收货地址查询",
             description = "仅返回所选俱乐部或本人可用地址。唯一俱乐部可省略，多俱乐部必须明确选择。联系电话脱敏。")
     @ApiResponse(responseCode = "200", description = "采购主体及有效地址",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = MiniOrderAddressOptions.class)))
@@ -65,24 +64,10 @@ class MiniCheckoutOptionsController {
     MiniOrderAddressOptions addresses(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
             @Parameter(description = "可采购俱乐部ID，以十进制字符串传输。") @RequestParam(required = false) String clubId,
             HttpServletRequest request) {
-        Long requested = parseClubId(clubId);
+        Long requested = TradeRequestIds.club(clubId);
         LOG.info("地址选项入参 traceId={} 会员ID={} 请求俱乐部ID={}", MDC.get("orderTraceId"), buyer.userId(), requested);
         var result = subjects.addresses(buyer.userId(), requested);
         OrderRequestLogFilter.result(request, Map.of("选项数", result.items().size(), "俱乐部采购", result.clubId() != null));
         return result;
-    }
-
-    private static Long parseClubId(String clubId) {
-        if (clubId == null) {
-            return null;
-        }
-        try {
-            if (!clubId.matches("[1-9][0-9]{0,18}")) {
-                throw new NumberFormatException();
-            }
-            return Long.valueOf(clubId);
-        } catch (NumberFormatException failure) {
-            throw BizException.badRequest("俱乐部编号无效");
-        }
     }
 }

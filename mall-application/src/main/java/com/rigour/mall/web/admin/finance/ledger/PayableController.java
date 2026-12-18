@@ -15,6 +15,8 @@ import com.rigour.mall.usecase.finance.ledger.PayableRow;
 import com.rigour.mall.usecase.finance.ledger.PaymentSupplement;
 import com.rigour.mall.web.admin.ExcelExport;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -57,35 +59,46 @@ class PayableController {
         this.exports = exports;
     }
 
-    @Operation(operationId = "financePayableList", summary = "筛选供应商账款及统计",
-            description = "统计保留业务筛选，忽略状态页签。每页 1 至 100 条。")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "financePayableList", summary = "供应商应付账款列表",
+            description = "统计保留关键词和结算方式，不限付款和进项票状态。每页 1 至 100 条。")
     @GetMapping
     LedgerPage<PayableRow> list(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) LedgerStatus status,
+            @Parameter(description = "进项票状态，未收 PENDING 或已收 ISSUED。",
+                    schema = @Schema(allowableValues = {"PENDING", "ISSUED"}))
+            @RequestParam(required = false) String invoiceStatus,
             @RequestParam(required = false) String settlementMode,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
-        return queries.payables(actor, new LedgerFilter(keyword, status, null, settlementMode, page, size));
+        return queries.payables(actor, new LedgerFilter(keyword, status, null, settlementMode, invoiceStatus, page, size));
     }
 
-    @Operation(operationId = "financePayableDetail", summary = "查看供应商账款及凭证历史")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "financePayableDetail", summary = "供应商应付账款详情")
     @GetMapping("/{payableNo}")
     LedgerDetail<PayableRow> detail(@Parameter(hidden = true) @RequestAttribute Actor actor,
                                     @PathVariable String payableNo) {
         return queries.payable(actor, payableNo);
     }
 
-    @Operation(operationId = "financePayableExport", summary = "按筛选条件导出供应商账款")
+    @ApiResponse(responseCode = "200", description = "下载成功",
+            content = @Content(mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", schema = @Schema(type = "string", format = "binary")))
+    @Operation(operationId = "financePayableExport", summary = "供应商应付账款台账导出")
     @GetMapping(value = "/export", produces = ExcelExport.MIME)
     @PreAuthorize("hasAuthority('payables') and hasAuthority('payables.export')")
     void export(@Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) LedgerStatus status,
+            @Parameter(description = "进项票状态，未收 PENDING 或已收 ISSUED。",
+                    schema = @Schema(allowableValues = {"PENDING", "ISSUED"}))
+            @RequestParam(required = false) String invoiceStatus,
             @RequestParam(required = false) String settlementMode) throws IOException {
-        exports.payables(actor, new LedgerFilter(keyword, status, null, settlementMode, 1, 100), response);
+        exports.payables(actor, new LedgerFilter(keyword, status, null, settlementMode, invoiceStatus, 1, 100), response);
     }
 
-    @Operation(operationId = "financePayableAttachment", summary = "上传付款凭证图片",
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "financePayableAttachment", summary = "供应商付款凭证上传",
             description = "单张不超过 8 MiB，凭证限当前经办人和当前账款版本，30 分钟内提交。")
     @PostMapping(value = "/{payableNo}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     LedgerAttachment upload(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String payableNo,
@@ -93,7 +106,8 @@ class PayableController {
         return evidence.upload(actor, payableNo, true, file);
     }
 
-    @Operation(operationId = "financePayableConfirm", summary = "确认付款",
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "financePayableConfirm", summary = "供应商付款登记",
             description = "按银行流水登记实际付款，支持部分支付，禁止超过余额。")
     @PostMapping("/{payableNo}/confirm")
     @PreAuthorize("hasAuthority('payables') and hasAuthority('payables.confirm')")
@@ -102,8 +116,9 @@ class PayableController {
         return commands.pay(actor, key, payableNo, input);
     }
 
-    @Operation(operationId = "financePayableSupplement", summary = "已结清供应商账款补传付款凭证",
-            description = "本次只追加图片，不重复登记付款。")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "financePayableSupplement", summary = "供应商付款凭证补传",
+            description = "本次只追加图片，不重复登记付款。仅已结清的供应商账款可补传付款凭证。")
     @PostMapping("/{payableNo}/vouchers")
     @PreAuthorize("hasAuthority('payables') and hasAuthority('payables.supplement')")
     LedgerResult supplement(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String payableNo,

@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -11,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.supply.api.OrderFulfillment;
+import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderShipments;
@@ -20,6 +24,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -92,6 +97,7 @@ class MiniOrderCheckoutWorkflowTest {
     @Autowired TradeOrderAcceptances acceptances;
     @Autowired TransactionTemplate tx;
     @MockitoBean OrderFulfillment warehouse;
+    @MockitoSpyBean OrderSupplyReads routing;
     @Autowired ObjectMapper json;
     @Autowired StringRedisTemplate tokens;
     private final HttpClient http = HttpClient.newHttpClient();
@@ -112,7 +118,20 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(addresses.at("/items/0/addressId").asString()).isEqualTo(Long.toString(ADDRESS));
         assertThat(addresses.at("/items/0/receiverPhone").asString()).isEqualTo("138****0053");
         body(401, send("POST", ORDERS + "/quote", purchase, null, null));
-        body(404, send("POST", ORDERS + "/quote", purchase, otherToken, null));
+        var address = body(404, send("POST", ORDERS + "/quote", purchase, otherToken, null));
+        assertThat(address.get("code").asString()).isEqualTo("NOT_FOUND");
+        assertThat(address.get("detail").asString()).isEqualTo("收货地址不存在或不可用，请重新选择收货地址");
+        var invalidAddress = new LinkedHashMap<>(purchase);
+        invalidAddress.put("addressId", "9999999999999999999");
+        var invalidId = body(400, send("POST", ORDERS + "/quote", invalidAddress, buyerToken, null));
+        assertThat(invalidId.at("/errors/0/field").asString()).isEqualTo("addressId");
+        assertThat(invalidId.get("detail").asString()).contains("重新选择地址").doesNotContain("9999999999999999999");
+        var missingTerm = new LinkedHashMap<>(purchase);
+        missingTerm.put("settlementMode", "CREDIT");
+        var invalidTerm = body(400, send("POST", ORDERS + "/quote", missingTerm, buyerToken, null));
+        assertThat(invalidTerm.get("code").asString()).isEqualTo("INVALID_PARAMETER");
+        assertThat(invalidTerm.at("/errors/0/field").asString()).isEqualTo("termCode");
+        assertThat(invalidTerm.get("detail").asString()).isEqualTo("账期支付请选择账期档位");
         var fractional = new LinkedHashMap<>(purchase);
         fractional.put("items", List.of(
                 Map.of("offerId", CASE_OFFER, "skuCode", "QA-SKU-CASE", "quantity", new BigDecimal("2.5"))));
@@ -120,7 +139,10 @@ class MiniOrderCheckoutWorkflowTest {
 
         String removedQuote = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
         assertThat(tokens.delete("rigour:mall:trade:quote:" + removedQuote.substring(0, 43))).isTrue();
-        body(409, send("POST", ORDERS, submission(purchase, removedQuote, null), buyerToken, "qa-expired"));
+        var expired = body(409, send("POST", ORDERS, submission(purchase, removedQuote, null), buyerToken, "qa-expired"));
+        assertThat(expired.get("code").asString()).isEqualTo("QUOTE_CHANGED");
+        assertThat(expired.get("detail").asString()).contains("请重新预结算").doesNotContain(removedQuote);
+        assertThat(expired.get("traceId").asString()).isNotBlank();
 
         String beforeWithdrawal = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
         jdbc.update("UPDATE catalog_category SET published=0, version=version+1 WHERE code='QA-CHECKOUT-PARENT'");
@@ -291,6 +313,8 @@ class MiniOrderCheckoutWorkflowTest {
                 .get("total").asLong()).isZero();
         var mine = body(200, send("GET", path, null, buyerToken, null));
         assertThat(mine.get("canCancel").asBoolean()).isTrue();
+        assertThat(mine.at("/order/termCode").isNull()).isTrue();
+        assertThat(mine.at("/order/creditDays").isNull()).isTrue();
         assertThat(mine.get("items").size()).isEqualTo(3);
         assertThat(mine.at("/address/receiverPhone").asString()).contains("****");
         assertThat(body(200, send("GET", path + "/logistics", null, buyerToken, null)).isEmpty()).isTrue();
@@ -316,6 +340,25 @@ class MiniOrderCheckoutWorkflowTest {
     }
 
     private void verifyWarehouseFallbacks(String buyerToken, Map<String, Object> purchase) throws Exception {
+        // 策略服务异常时不能误派同城仓；候选仓也不可用时，暂缺仓码，实购与赠品一起等待补推。
+        doThrow(new IllegalStateException("模拟仓储策略不可用")).doReturn("{")
+                .when(routing).headquartersCategories(any(), anyBoolean());
+        var fallback = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        assertThat(fallback.get("items").valueStream().map(i -> i.get("defaultWarehouseCode").asString()).toList())
+                .containsExactly("QA-WH-HQ", "QA-WH-HQ");
+        doThrow(new IllegalStateException("模拟仓储查询失败")).when(routing).dispatchCandidates(anyString(), anyBoolean());
+        var deferred = body(201, send("POST", ORDERS, submission(purchase, quoteToken(fallback), null),
+                buyerToken, "qa-route-unavailable"));
+        assertMoney(deferred, "/payableAmount", "152.00");
+        assertThat(deferred.get("defaultWarehouseCodes").isEmpty()).isTrue();
+        String no = deferred.get("orderNo").asString();
+        for (String table : List.of("trade_order_item", "trade_order_gift")) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table +
+                    " WHERE order_no=? AND default_warehouse_code IS NULL", Long.class, no))
+                    .isEqualTo(table.endsWith("item") ? 2L : 1L);
+        }
+        org.mockito.Mockito.reset(routing);
+
         // 报价后同城新增第二座仓，提交按最新候选改派总部，商品、价格和赠品未变，无须重新确认。
         var before = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
         assertThat(before.get("items").valueStream().map(i -> i.get("defaultWarehouseCode").asString()).toList())
@@ -344,6 +387,26 @@ class MiniOrderCheckoutWorkflowTest {
         var api = body(200, send("GET", "/v3/api-docs", null, null, null));
         var quote = api.get("paths").get(ORDERS + "/quote").get("post");
         var create = api.get("paths").get(ORDERS).get("post");
+        var schemas = api.at("/components/schemas");
+        var paths = api.get("paths");
+        var success = "/responses/200/content/application~1json/schema/$ref";
+        assertThat(paths.get(ORDERS + "/submission-result").get("get").at(success).asString()).endsWith("/SubmittedOrder");
+        var approvals = "/api/mini/v1/trade/order-approvals/";
+        assertThat(paths.get(approvals + "send").get("post").at(success).asString()).endsWith("/OrderApprovalChallenge");
+        assertThat(paths.get(approvals + "verify").get("post").at(success).asString()).endsWith("/OrderApprovalGrant");
+        assertThat(schemas.at("/MiniOrderShipment/properties").propertyNames()).containsExactlyInAnyOrder(
+                "shipmentNo", "warehouseName", "deliveryMode", "carrierName", "trackingNo", "status", "shippedAt", "acceptedAt");
+        assertThat(schemas.at("/MiniOrderDetail/properties/logistics/items/$ref").asString())
+                .isEqualTo("#/components/schemas/MiniOrderShipment");
+        assertThat(api.get("paths").get(ORDERS + "/{orderNo}/logistics").at("/get/responses/200").toString())
+                .contains("#/components/schemas/MiniOrderShipment");
+        assertThat(schemas.at("/OrderQuote/properties").has("contractPreview")).isTrue();
+        assertThat(schemas.at("/MiniCreditOptions/properties").has("cashEnabled")).isTrue();
+        assertThat(schemas.at("/MiniCreditOptions/properties").has("signingReady")).isTrue();
+        assertThat(schemas.at("/CreditContractPreview/properties").has("agreementDigest")).isTrue();
+        assertThat(schemas.at("/SubmitOrderRequest/properties").has("creditSignature")).isTrue();
+        assertThat(api.get("paths").get(ORDERS + "/submission-result").at("/get/operationId").asString())
+                .isEqualTo("orderShopSubmissionResult");
         assertThat(quote.get("operationId").asString()).isEqualTo("orderShopQuote");
         assertThat(create.get("operationId").asString()).isEqualTo("orderShopCreate");
         var clubs = api.get("paths").get("/api/mini/v1/trade/order-club-options").get("get");

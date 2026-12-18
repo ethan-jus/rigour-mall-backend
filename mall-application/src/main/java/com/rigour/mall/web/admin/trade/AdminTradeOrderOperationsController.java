@@ -63,7 +63,7 @@ class AdminTradeOrderOperationsController {
         this.operations = operations;
     }
 
-    @Operation(operationId = "orderAdminExport", summary = "导出订单列表或单笔明细",
+    @Operation(operationId = "orderAdminExport", summary = "销售订单台账与明细导出",
             description = "按后台订单列表的同一筛选查询并导出 Excel。指定订单号后仅导出该笔商品明细。")
     @ApiResponse(responseCode = "200", description = "Excel 工作簿", headers = {
             @Header(name = "Content-Disposition", description = "UTF-8 附件名"),
@@ -95,8 +95,8 @@ class AdminTradeOrderOperationsController {
         }
     }
 
-    @Operation(operationId = "orderAdminAdjustPrice", summary = "设置或恢复订单销售折扣",
-            description = "订单编辑仅保存销售设置。订单必须为无关联交易事实且未超过支付期限的待支付现金订单。")
+    @Operation(operationId = "orderAdminAdjustPrice", summary = "销售订单折扣调整",
+            description = "订单编辑仅保存销售设置。订单必须为无关联交易事实且未超过支付期限的待支付现金订单。可设置或恢复订单销售折扣。")
     @ApiResponse(responseCode = "200", description = "当前价格版本及金额", content = @Content(
             mediaType = "application/json", schema = @Schema(implementation = OrderAdjustmentResult.class)))
     @ApiResponse(responseCode = "409", description = "订单、规则或请求状态冲突")
@@ -115,7 +115,7 @@ class AdminTradeOrderOperationsController {
         return result;
     }
 
-    @Operation(operationId = "orderAdminDelete", summary = "删除未成交订单",
+    @Operation(operationId = "orderAdminDelete", summary = "未成交销售订单删除",
             description = "只允许对无支付、账款、合同、履约、发票或售后记录的未成交订单执行软删除。")
     @ApiResponse(responseCode = "204", description = "已删除")
     @ApiResponse(responseCode = "409", description = "当前状态有下游事实或订单版本已经变化")

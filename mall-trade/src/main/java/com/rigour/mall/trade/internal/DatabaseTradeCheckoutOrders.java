@@ -68,7 +68,7 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     public void bindApproval(String orderNo, String userNo, String clubCode, String ownerPhone, String quoteTokenHash,
                              String approvalTokenHash) {
         if (mapper.bindApproval(orderNo, userNo, clubCode, ownerPhone, quoteTokenHash, approvalTokenHash) != 1) {
-            throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "负责人验证已失效或不适用于本次订单");
+            throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "负责人验证已失效或不适用于本次订单，请重新验证");
         }
     }
 
@@ -99,7 +99,10 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
         if (items.isEmpty()) {
             throw new IllegalArgumentException("订单商品不能为空");
         }
-        long orderId = ids.nextId();
+        if ((draft.settlementMode() == OrderSettlementMode.CREDIT) != (draft.reservedOrderId() != null)) {
+            throw BizException.stateConflict("订单编号和结算方式不匹配，请重新预结算");
+        }
+        long orderId = draft.reservedOrderId() == null ? ids.nextId() : draft.reservedOrderId();
         if (orderId <= 0) {
             throw new IllegalStateException("销售订单需要正数雪花 ID");
         }

@@ -46,7 +46,7 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
             throw BizException.badRequest("账期订单的额度预占金额必须大于零");
         }
         if (mapper.reserve(conditions.accountId(), amount) != 1) {
-            throw BizException.stateConflict("俱乐部可用账期额度不足或账户已停用");
+            throw BizException.stateConflict("俱乐部额度不足或账期账户已停用，请更换支付方式或联系管理员");
         }
         var reservation = new CheckoutCreditReservation(ids.nextId(), conditions.accountId(), orderNo, amount);
         if (mapper.insert(reservation) != 1

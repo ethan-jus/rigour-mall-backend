@@ -11,6 +11,14 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.rigour.mall.contract.api.CheckoutContracts;
+import com.rigour.mall.foundation.FileStorage;
+import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.rigour.mall.integration.sms.OrderApprovalSms;
+import java.io.ByteArrayOutputStream;
+import java.awt.image.BufferedImage;
+import java.time.Instant;
+import javax.imageio.ImageIO;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.supply.api.OrderFulfillment;
@@ -72,10 +80,20 @@ class MiniCreditCheckoutWorkflowTest {
     private static final long BUYER = 39701L;
     private static final String OWNER_PHONE = "13800000062";
     private static final String OFFER = "SAL-1780000000201";
+    private static final java.security.KeyPair KEYS = keys();
+    private static java.security.KeyPair keys() {
+        try {
+            return java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        } catch (java.security.NoSuchAlgorithmException error) {
+            throw new IllegalStateException(error);
+        }
+    }
     private static final String ORDER_KEY = "qa-credit-submit";
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry p) {
+        p.add("mall.contract.receipt-private-key", () -> Base64.getEncoder().encodeToString(KEYS.getPrivate().getEncoded()));
+        p.add("mall.contract.receipt-public-key", () -> Base64.getEncoder().encodeToString(KEYS.getPublic().getEncoded()));
         p.add("spring.datasource.url", mysql::getJdbcUrl);
         p.add("spring.datasource.username", mysql::getUsername);
         p.add("spring.datasource.password", mysql::getPassword);
@@ -95,11 +113,27 @@ class MiniCreditCheckoutWorkflowTest {
     @Autowired TradeOrderAdministration orderCommands;
     @Autowired CheckoutContracts checkoutContracts;
     @MockitoBean OrderFulfillment warehouse;
+    @MockitoBean OrderApprovalSms sms;
+    @MockitoBean FileStorage files;
+    @MockitoSpyBean SignedContractArchive archive;
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Test
     void bindsOnlyValidApprovalAndRollsBackCreditAndCartUntilOrderIsCreated() throws Exception {
         seed();
+        when(sms.ready()).thenReturn(true);
+        org.mockito.Mockito.doReturn(true).when(archive).ready();
+        when(files.upload(any(), any())).thenAnswer(call -> {
+            var upload = call.getArgument(0, FileStorage.Upload.class);
+            assertThat(upload.bucket()).isEqualTo(FileStorage.Bucket.PRIVATE);
+            assertThat(upload.uploaderId()).isEqualTo(BUYER);
+            var bytes = call.getArgument(1, java.io.InputStream.class).readAllBytes();
+            assertThat(bytes.length).isEqualTo(upload.size());
+            return new FileStorage.Metadata(10L, upload.bucket(), "private/" + UUID.randomUUID() + "/" + upload.originalName(),
+                    upload.originalName(), upload.mimeType(), bytes.length,
+                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), upload.uploader(),
+                    upload.uploaderId(), Instant.EPOCH);
+        });
         String token = issueMiniToken(BUYER);
         var checkout = Map.of("addressId", "39713", "settlementMode", "CREDIT", "termCode", "QA-NET30",
                 "source", "CART", "items", List.of(Map.of("offerId", OFFER, "skuCode", "QA-CREDIT-SKU", "quantity", 2)));
@@ -118,6 +152,13 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(selectedAddresses.at("/items/0/receiverPhone").asString()).isEqualTo("138****0063");
         get(404, addresses + "?clubId=39799", token);
 
+        jdbc.update("""
+                INSERT INTO contract_signing_authority (id,club_code,signer_user_no,buyer_name,buyer_code,seller_name,
+                      seller_code,signer_name,authorization_no,status,verified_at)
+                VALUES (39780,'QA-CREDIT-CLUB','QA-CREDIT-BUYER','测试采购主体','QA-B','测试销售主体',
+                      'QA-S','测试签约人','QA-A','VERIFIED',UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
+                """);
+        verifyPublishedTermQuotes(token, checkout);
         post(409, ORDERS + "/quote", checkout, token, null);
         jdbc.update("UPDATE credit_payment_term_option SET contract_template_code='QA-CREDIT-TEMPLATE' WHERE id=39751");
         jdbc.update("INSERT INTO customer_club (id,club_code,name) VALUES (39760,'QA-SECOND-CREDIT-CLUB','验收第二俱乐部')");
@@ -130,7 +171,9 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(two.get("defaultClubId").isNull()).isTrue();
         assertThat(two.get("choiceRequired").asBoolean()).isTrue();
         get(400, addresses, token);
-        post(400, ORDERS + "/quote", checkout, token, null);
+        var noClub = post(400, ORDERS + "/quote", checkout, token, null);
+        assertThat(noClub.at("/errors/0/field").asString()).isEqualTo("clubId");
+        assertThat(noClub.get("detail").asString()).contains("请先选择俱乐部");
         assertThat(post(200, ORDERS + "/quote", explicit, token, null).get("clubId").asString()).isEqualTo("39710");
         post(404, ORDERS + "/quote", Map.of("addressId", "39713", "clubId", "39799", "settlementMode", "CREDIT",
                 "termCode", "QA-NET30", "items", checkout.get("items")), token, null);
@@ -168,6 +211,23 @@ class MiniCreditCheckoutWorkflowTest {
                 .isEqualTo("ORDER_APPROVAL_TOKEN_INVALID");
         jdbc.update("UPDATE trade_club_order_verification SET expires_at=UTC_TIMESTAMP(6) + INTERVAL 30 MINUTE WHERE id=39754");
 
+        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("手写签署");
+        var digest = quote.at("/contractPreview/agreementDigest").asString();
+        assertThat(digest).matches("[a-f0-9]{64}");
+        submission.put("creditSignature", Map.of("agreementDigest", "0".repeat(64), "signaturePngBase64", "invalid"));
+        post(409, ORDERS, submission, token, ORDER_KEY);
+        submission.put("creditSignature", Map.of("agreementDigest", digest, "signaturePngBase64", "invalid"));
+        post(400, ORDERS, submission, token, ORDER_KEY);
+        assertQuoteHasNoSideEffects();
+        jdbc.update("UPDATE contract_signing_authority SET status='REVOKED' WHERE id=39780");
+        post(409, ORDERS, submission, token, ORDER_KEY);
+        assertThat(post(200, ORDERS + "/quote", checkout, token, null).at("/contractPreview/signable").asBoolean()).isFalse();
+        jdbc.update("UPDATE contract_signing_authority SET status='VERIFIED' WHERE id=39780");
+        jdbc.update("UPDATE contract_template_version SET title='新合同' WHERE id=39753");
+        post(409, ORDERS, submission, token, ORDER_KEY);
+        jdbc.update("UPDATE contract_template_version SET title='验收账期合同' WHERE id=39753");
+        submission.put("creditSignature", Map.of("agreementDigest", digest, "signaturePngBase64", testInk()));
+        verifyNoInteractions(files);
         jdbc.update("UPDATE trade_cart_item SET quantity=1 WHERE id=39745");
         assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("code").asString()).isEqualTo("STATE_CONFLICT");
         assertNoCommittedOrder();
@@ -175,21 +235,52 @@ class MiniCreditCheckoutWorkflowTest {
 
         jdbc.update("UPDATE trade_cart_item SET quantity=3 WHERE id=39745");
         jdbc.update("UPDATE credit_account SET used_amount=120.00 WHERE id=39752");
-        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("code").asString()).isEqualTo("STATE_CONFLICT");
+        var insufficient = post(409, ORDERS, submission, token, ORDER_KEY);
+        assertThat(insufficient.get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(insufficient.get("detail").asString()).contains("账期额度不足", "更换支付方式");
         assertNoCommittedOrder();
         assertThat(cartQuantity()).isEqualTo(3);
         assertThat(usedCredit()).isEqualByComparingTo("120.00");
 
         jdbc.update("UPDATE credit_account SET used_amount=10.00 WHERE id=39752");
+        // 不使用预置验证码成交。真实 HTTP 发起授权和校验，短信仅发送到进程内替身。
+        String checks = "/api/mini/v1/trade/order-approvals/";
+        var sent = post(200, checks + "send", Map.of("order", checkout, "quoteToken", quoteToken), token, null);
+        var code = ArgumentCaptor.forClass(String.class);
+        var challenge = sent.get("challengeNo").asString();
+        verify(sms).send(org.mockito.ArgumentMatchers.eq(OWNER_PHONE), org.mockito.ArgumentMatchers.eq(challenge), code.capture());
+        var granted = post(200, checks + "verify", Map.of("order", checkout, "quoteToken", quoteToken,
+                "challengeNo", challenge, "code", code.getValue()), token, null);
+        submission.put("approvalToken", granted.get("approvalToken").asString());
+        assertQuoteHasNoSideEffects();
+        resultFor(token, ORDER_KEY, 404);
         // 洛阳无同城仓，总部仓在报价后暂停。允许按已确认的金额下单，不挪用郑州仓。
         jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
+        // 模拟上传期间另一订单占用额度。归档完成后必须重新锁定复核并在事务结束后补偿。
+        org.mockito.Mockito.doAnswer(call -> {
+            var files = call.callRealMethod();
+            jdbc.update("UPDATE credit_account SET used_amount=120.00 WHERE id=39752");
+            return files;
+        }).doCallRealMethod().when(archive).store(any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(),
+                any(), any(), any(), any());
+        post(409, ORDERS, submission, token, ORDER_KEY);
+        verify(archive).discard(any(), any());
+        assertNoCommittedOrder();
+        assertThat(cartQuantity()).isEqualTo(3);
+        jdbc.update("UPDATE credit_account SET used_amount=10 WHERE id=39752");
+        org.mockito.Mockito.clearInvocations(files);
         var created = post(201, ORDERS, submission, token, ORDER_KEY);
         assertThat(created.get("defaultWarehouseCodes").isEmpty()).isTrue();
-        assertThat(created.get("displayStatus").isNull()).isTrue();
+        assertThat(created.get("displayStatus").asString()).isEqualTo("PENDING_OUTBOUND");
         assertThat(created.get("paymentStatus").asString()).isEqualTo("UNPAID");
-        assertThat(created.get("settlementAuthorizationStatus").asString()).isEqualTo("PENDING");
-        assertThat(created.get("nextAction").asString()).isEqualTo("SIGN_CONTRACT");
-        assertThat(created.at("/orderStatus").isNull()).isTrue();
+        assertThat(created.get("settlementAuthorizationStatus").asString()).isEqualTo("RELEASED");
+        assertThat(created.get("nextAction").asString()).isEqualTo("VIEW_ORDER");
+        assertThat(created.at("/orderStatus").asString()).isEqualTo("PENDING_OUTBOUND");
+        assertThat(resultFor(token, ORDER_KEY, 200)).isEqualTo(created);
+        resultFor(issueMiniToken(39702L), ORDER_KEY, 404);
+        var changed = new LinkedHashMap<>(submission);
+        changed.put("creditSignature", Map.of("agreementDigest", digest, "signaturePngBase64", "changed"));
+        post(409, ORDERS, changed, token, ORDER_KEY);
         assertThat(created.at("/paymentDeadlineAt").isNull()).isTrue();
         assertThat(post(200, ORDERS, submission, token, ORDER_KEY)).isEqualTo(created);
         var confirmedClub = new LinkedHashMap<>(submission);
@@ -202,7 +293,8 @@ class MiniCreditCheckoutWorkflowTest {
         post(409, ORDERS, submission, token, "qa-credit-new-key");
 
         String orderNo = created.get("orderNo").asString();
-        // 待签约期间保留未分配状态，重复提交不创建履约记录。
+        // 重复提交不再上传或创建履约记录。
+        verify(files, times(2)).upload(any(), any());
         assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_item WHERE order_no=?",
                 String.class, orderNo)).isNull();
         assertThat(count("SELECT COUNT(*) FROM supply_fulfillment_task")).isZero();
@@ -222,21 +314,39 @@ class MiniCreditCheckoutWorkflowTest {
                 JOIN contract_template_version t ON t.template_code=a.template_code AND t.version_no=a.template_version_no
                 JOIN credit_reservation r ON r.order_no=o.order_no
                 JOIN credit_movement m ON m.order_no=o.order_no
-                WHERE a.signer_user_no IS NULL AND t.id=39753
+                WHERE a.signer_user_no=o.user_no AND t.id=39753 AND a.status='SIGNED' AND a.signed_at<=o.created_at
+                  AND a.signature_image->>'$.file_key' LIKE '%.png' AND a.signed_pdf->>'$.file_key' LIKE '%.pdf'
+                  AND LENGTH(a.signed_snapshot->>'$.document_sha256')=64 AND a.signed_snapshot->>'$.approval_hash'=v.approval_token_hash
                 """)).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM credit_movement")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM contract_order_agreement")).isEqualTo(1);
         assertThat(usedCredit()).isEqualByComparingTo("50.00");
         assertThat(cartQuantity()).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT order_no FROM trade_club_order_verification WHERE id=39754", String.class))
+        assertThat(jdbc.queryForObject("SELECT order_no FROM trade_club_order_verification WHERE order_no=?", String.class, orderNo))
                 .isEqualTo(orderNo);
         assertThat(jdbc.queryForObject("SELECT reserved_amount FROM credit_reservation WHERE order_no=? AND status='RESERVED'",
                 BigDecimal.class, orderNo)).isEqualByComparingTo("40.00");
         assertThat(jdbc.queryForObject("SELECT after_used_amount FROM credit_movement WHERE biz_type='RESERVE' AND biz_no=?",
                 BigDecimal.class, orderNo)).isEqualByComparingTo("50.00");
         assertThat(jdbc.queryForObject("SELECT status FROM contract_order_agreement WHERE order_no=?", String.class, orderNo))
-                .isEqualTo("PENDING_SIGN");
+                .isEqualTo("SIGNED");
+        jdbc.update("UPDATE contract_template_version SET title='修改后的标题',content_html='已改正文',status='RETIRED' WHERE id=39753");
+        var evidence = json.readTree(jdbc.queryForObject("SELECT signed_snapshot FROM contract_order_agreement WHERE order_no=?", String.class, orderNo));
+        var verifyReceipt = java.security.Signature.getInstance("Ed25519");
+        verifyReceipt.initVerify(KEYS.getPublic());
+        var bytes = evidence.get("receipt_message").asString().getBytes(StandardCharsets.UTF_8);
+        verifyReceipt.update(bytes);
+        var proof = Base64.getDecoder().decode(evidence.get("receipt_signature").asString());
+        assertThat(verifyReceipt.verify(proof)).isTrue();
+        bytes[0]++;
+        verifyReceipt.update(bytes);
+        assertThat(verifyReceipt.verify(proof)).isFalse();
+        var signedContract = get(200, ORDERS + "/" + orderNo + "/contract", token);
+        assertThat(signedContract.path("content")).isEqualTo(quote.at("/contractPreview/content"));
+        assertThat(signedContract.path("title").asString()).isEqualTo("验收账期合同");
+        assertThat(signedContract.path("content").asString()).contains(orderNo, "测试采购主体", "测试销售主体", "测试签约人", "QA-CREDIT-SKU");
+        get(404, ORDERS + "/" + orderNo + "/contract", issueMiniToken(39702L));
         var createdAt = jdbc.queryForObject("SELECT created_at FROM trade_order WHERE id=?", LocalDateTime.class, orderId);
         var dueDate = jdbc.queryForObject("SELECT due_date FROM contract_order_agreement WHERE order_no=?", LocalDate.class, orderNo);
         assertThat(dueDate).isEqualTo(createdAt.atOffset(ZoneOffset.UTC)
@@ -244,9 +354,14 @@ class MiniCreditCheckoutWorkflowTest {
         String owner = issueMiniToken(39702L);
         assertThat(get(200, ORDERS, owner).get("total").asLong()).isZero();
         String managed = ORDERS + "?managed=true&clubCode=QA-CREDIT-CLUB";
-        assertThat(get(200, managed, owner).at("/items/0/orderNo").asString()).isEqualTo(orderNo);
+        var creditSummary = get(200, managed + "&settlementMode=CREDIT&paymentStatus=UNPAID", owner).at("/items/0");
+        assertThat(creditSummary.get("orderNo").asString()).isEqualTo(orderNo);
+        assertThat(creditSummary.get("termCode").asString()).isEqualTo("QA-NET30");
+        assertThat(creditSummary.get("creditDays").asInt()).isEqualTo(30);
+        assertThat(get(200, managed, owner).at("/items/0")).isEqualTo(creditSummary);
         get(403, managed, token);
         var managedDetail = get(200, ORDERS + "/" + orderNo, owner);
+        assertThat(managedDetail.get("order")).isEqualTo(creditSummary);
         assertThat(managedDetail.at("/order/mine").asBoolean()).isFalse();
         assertThat(managedDetail.path("address").isNull() || !managedDetail.has("address")).isTrue();
         assertThat(managedDetail.get("canCancel").asBoolean()).isFalse();
@@ -256,38 +371,194 @@ class MiniCreditCheckoutWorkflowTest {
 
         jdbc.update("UPDATE customer_club_purchase_role SET status='ACTIVE', revoked_at=NULL WHERE id=39711");
         verifyCreditRelease(orderNo, created.get("contractNo").asString(), token);
+        verifyEachTermAndClubCash(token);
+    }
+
+    private void verifyEachTermAndClubCash(String token) throws Exception {
+        jdbc.update("UPDATE customer_club_purchase_role SET deleted=0 WHERE id=39712");
+        jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
+        jdbc.update("""
+                UPDATE contract_template_version SET status='ACTIVE',
+                  content_html='合同 {{合同编号}} 订单 {{订单编号}} 应付 {{应付金额}} 期限 {{账期天数}} 到期 {{账期到期日}}'
+                WHERE id IN (39781,39782,39783)
+                """);
+        String checks = "/api/mini/v1/trade/order-approvals/";
+        int attempts = 1;
+        for (String code : List.of("COD", "NET15", "NET30", "CASH")) {
+            boolean cash = code.equals("CASH");
+            var order = new LinkedHashMap<String,Object>();
+            order.put("addressId", "39713");
+            order.put("clubId", "39710");
+            order.put("settlementMode", cash ? "CASH" : "CREDIT");
+            order.put("items", List.of(Map.of("offerId", OFFER, "skuCode", "QA-CREDIT-SKU", "quantity", 1)));
+            if (!cash) order.put("termCode", code);
+            else {
+                jdbc.update("UPDATE contract_signing_authority SET status='REVOKED' WHERE id=39780");
+                org.mockito.Mockito.doReturn(false).when(archive).ready();
+                var options = get(200, "/api/mini/v1/trade/order-credit-options?clubId=39710", token);
+                assertThat(options.path("signingReady").asBoolean()).isFalse();
+                assertThat(options.path("defaultTermCode").asString()).isEqualTo("CASH");
+                assertThat(options.path("cashEnabled").asBoolean()).isTrue();
+            }
+            var quote = post(200, ORDERS + "/quote", order, token, null);
+            assertThat(quote.path("approvalRequired").asBoolean()).isTrue();
+            String quoteToken = quote.path("quoteToken").asString();
+            var challenge = post(200, checks + "send", Map.of("order", order, "quoteToken", quoteToken), token, null);
+            var message = ArgumentCaptor.forClass(String.class);
+            verify(sms, times(++attempts)).send(any(), any(), message.capture());
+            var grant = post(200, checks + "verify", Map.of("order", order, "quoteToken", quoteToken,
+                    "challengeNo", challenge.get("challengeNo").asString(), "code", message.getValue()), token, null);
+            order.put("approvalToken", grant.get("approvalToken").asString());
+            order.put("quoteToken", quoteToken);
+            if (!cash) {
+                assertThat(quote.at("/contractPreview/signable").asBoolean()).isTrue();
+                order.put("creditSignature", Map.of("agreementDigest", quote.at("/contractPreview/agreementDigest").asString(),
+                        "signaturePngBase64", testInk()));
+            }
+            var key = "submit-" + code;
+            var result = post(201, ORDERS, order, token, key);
+            assertThat(resultFor(token, key, 200)).isEqualTo(result);
+            assertThat(result.get("nextAction").asString()).isEqualTo(cash ? "PAY" : "VIEW_ORDER");
+            if (cash) {
+                assertThat(result.get("contractNo").isNull()).isTrue();
+            } else {
+                var contract = get(200, ORDERS + "/" + result.get("orderNo").asString() + "/contract", token);
+                assertThat(contract.get("status").asString()).isEqualTo("SIGNED");
+                assertThat(contract.get("content")).isEqualTo(quote.at("/contractPreview/content"));
+                assertThat(contract.get("dueDate")).isEqualTo(quote.at("/contractPreview/estimatedDueDate"));
+                assertThat(contract.get("creditDays").asInt()).isEqualTo(Map.of("COD", 7, "NET15", 15, "NET30", 30).get(code));
+            }
+        }
+        assertThat(usedCredit()).isEqualByComparingTo("110.00");
+        verifyEarlyCollection(token);
+        assertThat(count("SELECT COUNT(*) FROM contract_order_agreement WHERE status='SIGNED'")).isEqualTo(4);
+        assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='PENDING_SIGN'")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM finance_receivable WHERE status='OPEN' AND received_amount=0")).isEqualTo(4);
+        assertThat(cartQuantity()).isEqualTo(1);
+    }
+
+    /** 未到期、未出库时允许提前全额还款。勿把放行、还款和签收混同。 */
+    private void verifyEarlyCollection(String token) throws Exception {
+        String order = jdbc.queryForObject("SELECT order_no FROM trade_order WHERE credit_term_code='NET30' AND status='TO_SHIP'", String.class);
+        String ar = jdbc.queryForObject("""
+                SELECT receivable_no FROM finance_receivable
+                WHERE order_no=? AND status='OPEN' AND due_date > UTC_DATE()
+                """, String.class, order);
+        var login = post(200, "/api/admin/v1/auth/login", Map.of("username", "qa-credit-checkout", "password", PASSWORD), null, null);
+        var admin = login.get("accessToken").asString();
+        var path = "/api/admin/v1/finance/receivables/" + ar;
+        var account = get(200, path, admin).path("account");
+        assertThat(account.path("canConfirm").asBoolean()).isTrue();
+        var version = account.get("version").asLong();
+        post(400, path + "/confirm", Map.of("version", version, "amount", 10, "transactionNo", "QA-EARLY-PARTIAL"),
+                admin, "early-part");
+        assertThat(usedCredit()).isEqualByComparingTo("110.00");
+        var body = Map.of("version", version, "amount", 20, "transactionNo", "QA-EARLY-FULL");
+        var receipt = post(200, path + "/confirm", body, admin, "early-full");
+        assertThat(post(200, path + "/confirm", body, admin, "early-full")).isEqualTo(receipt);
+        assertThat(usedCredit()).isEqualByComparingTo("90.00");
+        assertThat(get(200, path, admin).at("/account/canConfirm").asBoolean()).isFalse();
+        var detail = get(200, ORDERS + "/" + order, token);
+        assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("PENDING_OUTBOUND");
+        assertThat(detail.path("canApplyInvoice").asBoolean()).isFalse();
+    }
+
+    /** 使用迁移内置的三档和同一购物车，验证选项、预结算对合同版本的判断一致。 */
+    private void verifyPublishedTermQuotes(String token, Map<String, ?> checkout) throws Exception {
+        String options = "/api/mini/v1/trade/order-credit-options?clubId=39710";
+        var request = new LinkedHashMap<String, Object>(checkout);
+        request.put("clubId", "39710");
+        record Term(String code, String template, int days) {}
+        var terms = List.of(new Term("COD", "CT-COD", 7), new Term("NET15", "CT-15", 15),
+                new Term("NET30", "CT-30", 30));
+        assertThat(jdbc.update("""
+                INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status)
+                VALUES (39781,'CT-COD',1,'货到付款','测试七天','DRAFT'),
+                       (39782,'CT-15',1,'十五天','测试十五天','DRAFT'),
+                       (39783,'CT-30',1,'三十天','测试三十天','DRAFT')
+                """)).isEqualTo(3);
+        var drafts = get(200, options, token);
+        assertThat(drafts.get("items").isEmpty()).isTrue();
+        assertThat(drafts.get("defaultTermCode").asString()).isEqualTo("CASH");
+        for (var term : terms) {
+            request.put("termCode", term.code());
+            var blocked = post(409, ORDERS + "/quote", request, token, null);
+            assertThat(blocked.get("detail").asString()).contains("合同尚未生效");
+        }
+
+        assertThat(jdbc.update("""
+                UPDATE contract_template_version SET status='ACTIVE', activated_at=UTC_TIMESTAMP(6) - INTERVAL 1 DAY,
+                    content_html='{{合同编号}} {{订单编号}} {{账期天数}}天 {{账期到期日}} {{应付金额}} {{待确认}}'
+                WHERE id IN (39781,39782,39783)
+                """)).isEqualTo(3);
+        jdbc.update("""
+                INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status)
+                VALUES (39784,'CT-30',2,'三十天修订','未生效修订','DRAFT')
+                """);
+        var active = get(200, options, token);
+        assertThat(active.get("cashEnabled").asBoolean()).isTrue();
+        assertThat(active.get("defaultTermCode").asString()).isEqualTo("NET30");
+        assertThat(active.get("items").size()).isEqualTo(terms.size());
+        for (int i = 0; i < terms.size(); i++) {
+            var term = terms.get(i);
+            var item = active.get("items").get(i);
+            assertThat(item.get("termCode").asString()).isEqualTo(term.code());
+            assertThat(item.get("templateCode").asString()).isEqualTo(term.template());
+            assertThat(item.get("templateVersion").asInt()).isEqualTo(1);
+            assertThat(item.get("creditTermDays").asInt()).isEqualTo(term.days());
+            request.put("termCode", term.code());
+            var startDay = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+            var quote = post(200, ORDERS + "/quote", request, token, null);
+            var preview = quote.get("contractPreview");
+            assertThat(preview.get("templateCode").asString()).isEqualTo(term.template());
+            assertThat(preview.get("templateVersion").asInt()).isEqualTo(1);
+            var due = LocalDate.parse(preview.get("estimatedDueDate").asString());
+            assertThat(due.minusDays(term.days())).isBetween(startDay, LocalDate.now(ZoneId.of("Asia/Shanghai")));
+            assertThat(preview.get("content").asString()).contains("HT", "DD", term.days() + "天",
+                    due.toString(), "¥40.00", "{{待确认}}").doesNotContain("未生效修订");
+            assertThat(preview.get("signable").asBoolean()).isFalse();
+            assertThat(preview.at("/unresolvedVariables/0").asString()).isEqualTo("待确认");
+            assertThat(quote.get("termCode").asString()).isEqualTo(term.code());
+            assertThat(quote.get("creditTermDays").asInt()).isEqualTo(term.days());
+            assertThat(quote.get("quoteToken").asString()).isNotBlank();
+            assertQuoteHasNoSideEffects();
+        }
+
+        // 默认档仅剩新版草稿，另两档仍可选。旧的明确选择必须拒绝，不能静默改成现金。
+        assertThat(jdbc.update("UPDATE contract_template_version SET status='RETIRED' WHERE id=39783")).isOne();
+        var fallback = get(200, options, token);
+        assertThat(fallback.get("defaultTermCode").asString()).isEqualTo("CASH");
+        assertThat(fallback.get("items").size()).isEqualTo(2);
+        assertThat(fallback.at("/items/0/termCode").asString()).isEqualTo("COD");
+        assertThat(fallback.at("/items/1/termCode").asString()).isEqualTo("NET15");
+        request.put("termCode", "NET30");
+        post(409, ORDERS + "/quote", request, token, null);
+        request.remove("termCode");
+        request.put("settlementMode", "CASH");
+        var cash = post(200, ORDERS + "/quote", request, token, null);
+        assertThat(cash.get("contractPreview").isNull()).isTrue();
+        assertThat(cash.get("termCode").isNull()).isTrue();
+        assertThat(cash.get("creditTermDays").isNull()).isTrue();
+        assertQuoteHasNoSideEffects();
+    }
+
+    private void assertQuoteHasNoSideEffects() {
+        assertThat(count("SELECT COUNT(*) FROM trade_order_submission")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM credit_movement")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM contract_order_agreement")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM finance_receivable")).isZero();
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
+        assertThat(cartQuantity()).isEqualTo(3);
     }
 
     private void verifyCreditRelease(String orderNo, String contractNo, String token) throws Exception {
         verifyNoInteractions(warehouse);
-        assertThat(orderCommands.awaitingSignature(null, 50)).containsExactly(orderNo);
-        assertThat(orderCommands.awaitingSignature(orderNo, 50)).isEmpty();
-        assertThat(checkoutContracts.signedOrders(List.of(orderNo))).isEmpty();
-        assertThatThrownBy(() -> release.releaseCredit(orderNo, contractNo)).isInstanceOf(BizException.class);
-
-        // 验签由签约模块负责，此处只在隔离库写入签署事实，缺原件或占额不全均不得交仓。
-        jdbc.update("""
-                UPDATE contract_order_agreement SET status='SIGNED', signed_at=UTC_TIMESTAMP(6),
-                    signer_user_no='QA-CREDIT-BUYER'
-                WHERE order_no=? AND contract_no=?
-                """, orderNo, contractNo);
-        assertThatThrownBy(() -> release.releaseCredit(orderNo, contractNo)).isInstanceOf(BizException.class);
-        jdbc.update("""
-                UPDATE contract_order_agreement SET signed_pdf=JSON_OBJECT('file_key',?,'url','')
-                WHERE order_no=? AND contract_no=?
-                """, "mall/private/contracts/" + contractNo + ".pdf", orderNo, contractNo);
-        assertThatThrownBy(() -> release.releaseCredit(orderNo, "OTHER")).isInstanceOf(BizException.class);
-        jdbc.update("UPDATE contract_order_agreement SET signer_user_no='QA-CREDIT-OWNER' WHERE order_no=?", orderNo);
-        assertThatThrownBy(() -> release.releaseCredit(orderNo, contractNo)).isInstanceOf(BizException.class);
-        jdbc.update("UPDATE contract_order_agreement SET signer_user_no='QA-CREDIT-BUYER' WHERE order_no=?", orderNo);
-        jdbc.update("UPDATE credit_reservation SET reserved_amount=39.99 WHERE order_no=?", orderNo);
-        assertThatThrownBy(() -> release.releaseCredit(orderNo, contractNo)).isInstanceOf(BizException.class);
-        assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='PENDING_SIGN'")).isEqualTo(1);
-        assertThat(count("SELECT COUNT(*) FROM trade_order_admin_request WHERE action_code='CREATE_FULFILLMENT'")).isZero();
-        assertThat(dispatcher.dispatch(orderNo)).isFalse();
-        verifyNoInteractions(warehouse);
-
-        jdbc.update("UPDATE credit_reservation SET reserved_amount=40 WHERE order_no=?", orderNo);
+        assertThat(orderCommands.awaitingSignature(null, 50)).isEmpty();
+        assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='PENDING_SIGN'")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM trade_order_admin_request WHERE action_code='CREATE_FULFILLMENT'")).isOne();
         long item = jdbc.queryForObject("SELECT id FROM trade_order_item WHERE order_no=?", Long.class, orderNo);
         assertThat(checkoutContracts.signedOrders(List.of(orderNo))).containsExactly(new CheckoutContracts.SignedOrder(orderNo, contractNo));
         // 模拟仓库已按请求键建单但首次应答丢失，重试必须复用原键、原明细。缺货也算接单成功。
@@ -299,7 +570,7 @@ class MiniCreditCheckoutWorkflowTest {
             if (previous == null) throw new IllegalStateException("仓库应答超时");
             return previous;
         });
-        assertThat(release.releaseCredit(orderNo, contractNo)).isTrue();
+
         assertThat(orderCommands.awaitingSignature(null, 50)).isEmpty();
         assertThat(release.releaseCredit(orderNo, contractNo)).isFalse();
         assertThatThrownBy(() -> release.releaseCredit(orderNo, "OTHER")).isInstanceOf(BizException.class);
@@ -339,6 +610,25 @@ class MiniCreditCheckoutWorkflowTest {
         verifyNoMoreInteractions(warehouse);
     }
 
+    private static String testInk() throws Exception {
+        var canvas = new BufferedImage(1200, 420, BufferedImage.TYPE_INT_ARGB);
+        var draw = canvas.createGraphics();
+        draw.setColor(java.awt.Color.BLACK);
+        draw.drawPolyline(new int[]{50, 90, 300, 250}, new int[]{200, 60, 190, 70}, 4);
+        draw.dispose();
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(canvas, "png", bytes);
+        return Base64.getEncoder().encodeToString(bytes.toByteArray());
+    }
+
+    private JsonNode resultFor(String token, String key, int expected) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + ORDERS + "/submission-result"))
+                .header("Authorization", "Bearer " + token).header("Idempotency-Key", key).GET().build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(expected);
+        return json.readTree(response.body());
+    }
+
     private String issueMiniToken(long userId) {
         byte[] opaque = new byte[32];
         new SecureRandom().nextBytes(opaque);
@@ -359,8 +649,9 @@ class MiniCreditCheckoutWorkflowTest {
 
     private JsonNode post(int expected, String path, Map<String, ?> body, String token, String key) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .timeout(Duration.ofSeconds(20)).header("Authorization", "Bearer " + token)
+                .timeout(Duration.ofSeconds(20))
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        if (token != null) request.header("Authorization", "Bearer " + token);
         if (key != null) {
             request.header("Idempotency-Key", key);
         }

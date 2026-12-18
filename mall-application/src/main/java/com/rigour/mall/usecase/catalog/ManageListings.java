@@ -63,7 +63,7 @@ public class ManageListings {
         if (edit.status() == ListingStatus.ON_SALE) {
             requireAll(actor, STATUS);
         }
-        edit.imageFileKeys().forEach(storage::requirePublicImageReference);
+        edit.imageFileKeys().forEach(this::verifyImage);
         var result = catalog.create(actor.access().id(), edit, requestKey);
         if (!result.replayed()) {
             staff.record(actor, "在售商品", "新增在售商品", result.result().saleProductNo(), true);
@@ -77,7 +77,7 @@ public class ManageListings {
         requireAll(actor, EDIT);
         boolean mayChangeStatus = actor.access().permissions().get(STATUS) == Scope.ALL;
         var result = catalog.update(actor.access().id(), saleProductNo, version, edit, mayChangeStatus, requestKey,
-                storage::requirePublicImageReference);
+                this::verifyImage);
         if (!result.replayed()) {
             staff.record(actor, "在售商品", "编辑在售商品", result.result().saleProductNo(), true);
         }
@@ -120,18 +120,31 @@ public class ManageListings {
         }
     }
 
+    /** 新增、编辑和导入共用效果图校验。对外只提示可操作的修复办法。 */
+    void verifyImage(String key) {
+        try {
+            storage.requirePublicImageReference(key);
+        } catch (BizException invalid) {
+            throw switch (invalid.errorCode()) {
+                case INVALID_PARAMETER -> BizException.badRequest("imageFileKeys", "商品效果图无效，请重新上传");
+                case OBJECT_STORAGE_UNAVAILABLE -> new BizException(invalid.errorCode(), "商品图片服务暂不可用，请稍后重试", invalid);
+                default -> invalid;
+            };
+        }
+    }
+
     void requireImageUpload(Actor actor) {
         requireAll(actor, PAGE);
         var permissions = actor.access().permissions();
         if (permissions.get(CREATE) != Scope.ALL && permissions.get(EDIT) != Scope.ALL) {
-            throw BizException.forbidden("缺少上传在售商品效果图的权限");
+            throw BizException.forbidden("没有上传商品效果图的权限，请联系管理员授权");
         }
     }
 
     private static void requireAll(Actor actor, String permission) {
         // 小程序渠道为全局资源，不能使用个人或仓库范围操作全局货架。
         if (actor.access().permissions().get(permission) != Scope.ALL) {
-            throw BizException.forbidden("缺少在售商品对应的全局操作权限");
+            throw BizException.forbidden("没有对全部在售商品执行此操作的权限，请联系管理员授权");
         }
     }
 }

@@ -9,6 +9,7 @@ import com.rigour.mall.supply.api.WarehouseFulfillment.AcceptanceForm;
 import com.rigour.mall.supply.api.WarehouseFulfillment.Access;
 import com.rigour.mall.supply.api.WarehouseFulfillment.Dispatch;
 import com.rigour.mall.supply.api.WarehouseFulfillment.FulfillmentTask;
+import com.rigour.mall.supply.api.WarehouseFulfillment.TaskFilter;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.Acceptance;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.AcceptedLine;
@@ -47,12 +48,12 @@ public class CustomerShipments {
         this.files = files;
     }
 
-    public PageResponse<FulfillmentTask> tasks(Actor actor, long id, String keyword, int page, int size) {
+    public PageResponse<FulfillmentTask> tasks(Actor actor, long id, TaskFilter filter, int page, int size) {
         var access = new Access(SupplyAccess.units(actor, "warehouseDetail"),
                 SupplyAccess.optionalUnits(actor, "warehouseDetail", "warehouseDetail.ship"),
                 SupplyAccess.optionalUnits(actor, "warehouseDetail", "warehouseDetail.accept"),
                 trade.isPresent(), acceptances.isPresent());
-        var result = warehouse.tasks(access, id, keyword, page, size);
+        var result = warehouse.tasks(access, id, filter, page, size);
         var candidates = result.items().stream().filter(FulfillmentTask::canAccept)
                 .map(FulfillmentTask::orderNo).distinct().toList();
         if (candidates.isEmpty()) {

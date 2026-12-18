@@ -29,7 +29,9 @@ import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -81,8 +83,11 @@ public class MiniMemberOrders {
     public PageResponse<MiniOrderSummary> page(long buyerId, boolean managed, String clubCode, String keyword,
             OrderSettlementMode mode, OrderPaymentStatus payment, OrderFulfillmentStatus status, int page, int size) {
         PageResponse.validate(page, size);
-        if (keyword != null && keyword.length() > 100 || clubCode != null && (clubCode.isBlank() || clubCode.length() > 64)) {
-            throw BizException.badRequest("订单号关键字或俱乐部编码无效");
+        if (keyword != null && keyword.length() > 100) {
+            throw BizException.badRequest("keyword", "订单号关键字不能超过 100 个字符");
+        }
+        if (clubCode != null && (clubCode.isBlank() || clubCode.length() > 64)) {
+            throw BizException.badRequest("clubCode", "俱乐部编码不能为空且不能超过 64 个字符");
         }
         var buyer = buyer(buyerId);
         var codes = managed ? managedClubs(buyer) : List.<String>of();
@@ -95,16 +100,21 @@ public class MiniMemberOrders {
         long offset = (long) (page - 1) * size;
         long count = 0;
         var matches = new ArrayList<OrderPaymentMatch>(size);
+        var pending = mode == OrderSettlementMode.CREDIT && payment == OrderPaymentStatus.UNPAID
+                ? new MiniPendingCreditPage(offset, size, LocalDate.now(ZoneId.of("Asia/Shanghai"))) : null;
         OrderPaymentCandidate cursor = null;
         while (true) {
             var batch = members.candidates(managed ? null : buyer.userNo(), codes, filters,
                     cursor == null ? null : cursor.createdAt(), cursor == null ? 0 : cursor.id(), BATCH);
             for (var row : OrderPaymentMatch.matches(finance, filters, batch)) {
-                if (count++ >= offset && matches.size() < size) matches.add(row);
+                if (pending != null) pending.add(row);
+                else if (count >= offset && matches.size() < size) matches.add(row);
+                count++;
             }
             if (batch.size() < BATCH) break;
             cursor = batch.getLast();
         }
+        if (pending != null) matches.addAll(pending.rows());
         if (matches.isEmpty()) return PageResponse.of(List.of(), count, page, size);
         var numbers = matches.stream().collect(Collectors.toMap(m -> m.order().id(), m -> m.order().orderNo()));
         var goods = orders.goods(List.copyOf(numbers.keySet())).stream()
@@ -123,7 +133,8 @@ public class MiniMemberOrders {
                 utc(head.createdAt()), head.settlementMode(), payment, head.displayStatus(),
                 invoice == null ? InvoiceStatus.NOT_APPLIED : invoice.status(), head.payableAmount(),
                 bill == null ? null : bill.dueDate(), utc(head.payExpireAt()), goods == null ? null : goods.productName(),
-                goods == null ? 0 : goods.quantity(), goods == null ? 0 : goods.lineCount());
+                goods == null ? 0 : goods.quantity(), goods == null ? 0 : goods.lineCount(),
+                head.termCode(), head.creditDays());
     }
 
     /** 只使用成交时的商品行、默认仓和地址。负责人代查不下发他人收货地址或发票原件。 */
@@ -182,19 +193,19 @@ public class MiniMemberOrders {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void act(long buyerId, String no, long version, String key, boolean cancel) {
         ManageOrderOperations.requireOrderNumber(no);
-        if (version < 1) throw BizException.badRequest("请提供有效的订单版本");
+        if (version < 1) throw BizException.badRequest("version", "订单版本号无效，请刷新订单后重试");
         var buyer = buyer(buyerId);
         retries.run(buyerId, cancel ? "MINI_CANCEL" : "MINI_REMIND", key,
                 List.of(no, version, buyer.userNo()), Boolean.class, () -> {
                     if (writes.lockOrder(no) == null) throw unavailable();
                     var head = orders.find(no);
                     if (head == null || !buyer.userNo().equals(head.userNo())) throw unavailable();
-                    if (head.version() != version) throw BizException.stateConflict("订单已变更，请刷新");
+                    if (head.version() != version) throw BizException.stateConflict("订单已变更，请刷新后重试");
                     if (cancel) {
-                        if (!cancellable(head)) throw BizException.stateConflict("仅未发起支付和履约的待付款现金单可取消");
+                        if (!cancellable(head)) throw BizException.stateConflict("仅未发起支付、履约或售后的待支付现金订单可取消");
                         receivables.close(no, head.clubCode(), head.payableAmount(), null);
                     } else if (!canRemind(head)) {
-                        throw BizException.stateConflict("当前订单无需提醒发货");
+                        throw BizException.stateConflict("仅待出库或部分出库的订单可以提醒发货");
                     }
                     members.record(no, version, buyer.userNo(), buyerId, head.workflowStatus(), cancel);
                     return true;
@@ -227,7 +238,7 @@ public class MiniMemberOrders {
 
     private CheckoutBuyer buyer(long id) {
         var buyer = buyers.findActiveBuyer(id);
-        if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()) throw BizException.forbidden("会员不可用");
+        if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()) throw BizException.forbidden("会员信息不可用，请重新登录或联系客服");
         return buyer;
     }
 

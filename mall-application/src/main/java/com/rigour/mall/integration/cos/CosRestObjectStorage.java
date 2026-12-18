@@ -198,6 +198,10 @@ final class CosRestObjectStorage implements CosObjectStorage {
 
     // 数据库只存相对键。目录须互不冲突，避免配置错误时把私有文件识别为公有文件。
     private String directory(Bucket bucket, Owner owner) {
+        return directory(bucket, owner.domain());
+    }
+
+    private String directory(Bucket bucket, String domain) {
         String open = properties.publicFilePrefix();
         String restricted = properties.privateBucket().keyPrefix();
         String root = bucket == Bucket.PUBLIC ? open : restricted;
@@ -205,7 +209,25 @@ final class CosRestObjectStorage implements CosObjectStorage {
                 || root.strip().equals(properties.publicBucket().keyPrefix())) {
             return null;
         }
-        return root.strip() + "/" + owner.domain() + "/";
+        return root.strip() + "/" + domain + "/";
+    }
+
+    @Override
+    public boolean privateFilesConfigured() {
+        return privateEndpoint != null && directory(Bucket.PRIVATE, "contract") != null;
+    }
+
+    @Override
+    public void readContractSeal(String objectKey, OutputStream target) {
+        if (!privateFilesConfigured()) {
+            throw unavailable();
+        }
+        var prefix = directory(Bucket.PRIVATE, "contract");
+        if (objectKey == null || !objectKey.startsWith(prefix) || !objectKey.endsWith(".png")
+                || !FILE_NAME.matcher(objectKey.substring(prefix.length())).matches()) {
+            throw BizException.stateConflict("合同电子章引用无效，请联系管理员");
+        }
+        getFile(Bucket.PRIVATE, objectKey, target);
     }
 
     String fileUrl(Bucket bucket, String key) {

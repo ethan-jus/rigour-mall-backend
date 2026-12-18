@@ -90,7 +90,7 @@ public class AdminCatalogController {
         this.operations = operations;
     }
 
-    @Operation(operationId = "catalogAdminListListings", summary = "查询在售商品",
+    @Operation(operationId = "catalogAdminListListings", summary = "在售商品列表",
             description = "按商品名称、品类、状态和默认供应商分页筛选，返回当前渠道的货架统计和运营数据。")
     @GetMapping("/listings")
     CatalogListingPageResponse list(
@@ -101,9 +101,9 @@ public class AdminCatalogController {
             @RequestParam(required = false) String supplierCode,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
-        limit(productName, 100, "商品名称");
-        limit(categoryCode, 64, "品类编码");
-        limit(supplierCode, 64, "供应商编码");
+        limit(productName, 100, "productName", "商品名称");
+        limit(categoryCode, 64, "categoryCode", "品类编码");
+        limit(supplierCode, 64, "supplierCode", "供应商编码");
         var action = manage.actions(actor);
         var filters = new Filters(productName, categoryCode, status, supplierCode,
                 operations.supplierMissing(supplierCode), page, size);
@@ -114,23 +114,23 @@ public class AdminCatalogController {
                 result.total(), result.page(), result.size(), result.stats());
     }
 
-    @Operation(operationId = "catalogAdminListingSupplierOptions", summary = "在售商品供应商选项")
+    @Operation(operationId = "catalogAdminListingSupplierOptions", summary = "在售商品供应商查询")
     @GetMapping("/listings/supplier-options")
     ListingSupplierOptions supplierOptions(@RequestAttribute Actor actor) {
         manage.actions(actor);
         return new ListingSupplierOptions(operations.suppliers());
     }
 
-    @Operation(operationId = "catalogAdminGetListing", summary = "查看在售商品",
+    @Operation(operationId = "catalogAdminGetListing", summary = "在售商品详情",
             description = "按在售商品编号查询货架、当前版本和可执行操作。")
     @GetMapping("/listings/{saleProductNo}")
     CatalogListingResponse detail(@RequestAttribute Actor actor, @PathVariable String saleProductNo) {
-        limit(saleProductNo, 40, "在售商品编号");
+        limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         var row = imageLinks.attach(catalog.detail(saleProductNo, manage.actions(actor)));
         return CatalogListingResponse.from(row, operations.metrics(List.of(row)).get(row.skuCode()));
     }
 
-    @Operation(operationId = "catalogAdminCreateListing", summary = "新增在售商品",
+    @Operation(operationId = "catalogAdminCreateListing", summary = "在售商品新增",
             description = "从有效商品中选择一个 SKU，保存货架配置和图片键。")
     @PostMapping("/listings")
     @ResponseStatus(HttpStatus.CREATED)
@@ -146,7 +146,7 @@ public class AdminCatalogController {
         return manage.create(actor, input.edit(), requestKey);
     }
 
-    @Operation(operationId = "catalogAdminUpdateListing", summary = "编辑在售商品",
+    @Operation(operationId = "catalogAdminUpdateListing", summary = "在售商品资料变更",
             description = "按当前版本更新售卖单位、箱规、描述和图集，有状态操作权限时可以一并保存目标状态。")
     @PutMapping("/listings/{saleProductNo}")
     Saved update(
@@ -159,12 +159,12 @@ public class AdminCatalogController {
                 "version", input.version(), "saleUnitMode", input.saleUnitMode(), "boxQty", input.boxQty(),
                 "casePackQty", input.casePackQty() == null ? "UNCHANGED" : input.casePackQty(), "imageCount", input.imageFileKeys().size(), "status", input.status() == null ? "UNCHANGED" : input.status()),
                 input.productCode(), input.skuCode());
-        limit(saleProductNo, 40, "在售商品编号");
+        limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         return manage.update(actor, saleProductNo, input.version(), input.edit(), requestKey);
     }
 
-    @Operation(operationId = "catalogAdminChangeListingStatus", summary = "发布、取消发布或停售",
-            description = "按当前版本流转在售状态，并返回更新后的版本。")
+    @Operation(operationId = "catalogAdminChangeListingStatus", summary = "在售商品发布状态变更",
+            description = "按当前版本流转在售状态，并返回更新后的版本。支持发布、取消发布和停售。")
     @PatchMapping("/listings/{saleProductNo}/status")
     StatusChange changeStatus(
             @RequestAttribute Actor actor,
@@ -174,22 +174,22 @@ public class AdminCatalogController {
             HttpServletRequest request) {
         CatalogRequestLogFilter.recordWriteDetails(request, Map.of(
                 "status", input.status(), "version", input.version()), null, null);
-        limit(saleProductNo, 40, "在售商品编号");
+        limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         return manage.changeStatus(actor, saleProductNo, input.version(), input.status(), requestKey);
     }
 
-    @Operation(operationId = "catalogAdminDeleteListing", summary = "删除未发布的在售商品草稿",
+    @Operation(operationId = "catalogAdminDeleteListing", summary = "在售商品草稿删除",
             description = "按货架版本软删除从未发布的待发布草稿及图集。相同幂等请求可以安全重试。")
     @DeleteMapping("/listings/{saleProductNo}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@RequestAttribute Actor actor, @PathVariable String saleProductNo, @RequestParam long version,
                 @RequestHeader(IDEMPOTENCY_KEY) String requestKey, HttpServletRequest request) {
-        limit(saleProductNo, 40, "在售商品编号");
+        limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         CatalogRequestLogFilter.recordWriteDetails(request, Map.of("version", version), null, null);
         manage.delete(actor, saleProductNo, version, requestKey);
     }
 
-    @Operation(operationId = "catalogAdminDownloadListingTemplate", summary = "下载在售商品导入模板",
+    @Operation(operationId = "catalogAdminDownloadListingTemplate", summary = "在售商品导入模板下载",
             description = "下载原型十列 XLS 模板。示例行不会导入。商品名称列可填写准确的主档名称或 SKU 编码。")
     @ApiResponse(responseCode = "200", description = "在售商品-导入模板.xls",
             headers = @Header(name = "Content-Disposition", description = "UTF-8 下载文件名"),
@@ -204,7 +204,7 @@ public class AdminCatalogController {
                 .contentType(MediaType.parseMediaType(XLS)).contentLength(file.length).body(file);
     }
 
-    @Operation(operationId = "catalogAdminSubmitListingImport", summary = "批量导入在售商品",
+    @Operation(operationId = "catalogAdminSubmitListingImport", summary = "在售商品批量导入",
             description = "支持十列 XLSX、XLS、CSV（UTF-8 或 GB18030）和原 SKU 编码工作簿。最多处理 500 个非空数据行，文件最大 8 MiB。"
                     + "同文件重复 SKU 跳过保留首行，覆盖保留末行。仅 CREATE_OR_UPDATE + OVERWRITE 且具备 onSale.edit 才更新已有货架。"
                     + "十列模板按商品名称或 SKU 匹配，新增只建待发布草稿。已有货架仅更新显式填写的单个/整箱和商品或发布状态。"
@@ -222,9 +222,13 @@ public class AdminCatalogController {
         ListingDuplicateStrategy strategy;
         try {
             mode = ListingImportMode.valueOf(importMode.strip());
+        } catch (IllegalArgumentException invalid) {
+            throw BizException.badRequest("importMode", "请选择导入方式，仅新增或新增并更新已有数据");
+        }
+        try {
             strategy = ListingDuplicateStrategy.valueOf(duplicateStrategy.strip());
         } catch (IllegalArgumentException invalid) {
-            throw BizException.badRequest("导入方式或重复处理策略无效");
+            throw BizException.badRequest("duplicateStrategy", "请选择重复数据处理方式，跳过或覆盖");
         }
         // 只记录允许的扩展名，不把可能包含个人信息的原文件名或文件内容写入日志。
         String name = file.getOriginalFilename();
@@ -242,7 +246,7 @@ public class AdminCatalogController {
                         .map(error -> new CatalogListingImportError(error.rowNumber(), error.message())).toList());
     }
 
-    @Operation(operationId = "catalogAdminUploadImages", summary = "上传在售商品效果图",
+    @Operation(operationId = "catalogAdminUploadImages", summary = "在售商品效果图上传",
             description = "上传 1 至 10 张 JPEG、PNG 或 WebP 图片，每张最多 8 MiB。返回公开对象键和预览地址。")
     @PostMapping(path = "/listing-images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     List<CatalogListingImageUploadResponse> uploadImages(
@@ -255,7 +259,7 @@ public class AdminCatalogController {
                 image.fileName(), image.objectKey(), image.publicUrl(), image.contentType(), image.sizeBytes())).toList();
     }
 
-    @Operation(operationId = "catalogAdminListListingCandidates", summary = "搜索可用于货架的商品规格",
+    @Operation(operationId = "catalogAdminListListingCandidates", summary = "上架候选商品规格查询",
             description = "查询有效商品 SKU。LISTING 排除其他货架已使用的 SKU；PROMOTION 允许选择已上架或未上架的有效 SKU。")
     @GetMapping("/products/options")
     PageResponse<CatalogSkuOptionResponse> options(
@@ -267,15 +271,15 @@ public class AdminCatalogController {
             @RequestParam(defaultValue = "20") int size) {
         manage.actions(actor);
         if (!"LISTING".equals(scene) && !"PROMOTION".equals(scene)) {
-            throw BizException.badRequest("选品场景须为 LISTING 或 PROMOTION");
+            throw BizException.badRequest("scene", "请选择在售商品或促销规则选品场景");
         }
-        limit(keyword, 100, "选品关键词");
+        limit(keyword, 100, "keyword", "选品关键词");
         boolean promotion = "PROMOTION".equals(scene);
         if (promotion && actor.access().permissions().get("onSale.promotions") != Scope.ALL) {
-            throw BizException.forbidden("没有促销选品权限");
+            throw BizException.forbidden("没有促销选品权限，请联系管理员授权");
         }
         if (!promotion) {
-            limit(saleProductNo, 40, "在售商品编号");
+            limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         }
         var candidates = catalog.skuOptions(keyword, promotion ? null : saleProductNo, promotion, page, size);
         Map<String, String> supplierNames = promotion ? Map.of() : operations.supplierNames(
@@ -285,7 +289,7 @@ public class AdminCatalogController {
                 candidates.total(), candidates.page(), candidates.size());
     }
 
-    @Operation(operationId = "catalogAdminCategoryOptions", summary = "查询品类筛选选项",
+    @Operation(operationId = "catalogAdminCategoryOptions", summary = "在售商品品类查询",
             description = "返回未删除的品类编码和名称，可指定仅显示已启用品类。")
     @GetMapping("/categories/options")
     CategoryOptions categoryOptions(@RequestAttribute Actor actor,
@@ -296,9 +300,9 @@ public class AdminCatalogController {
                 .toList());
     }
 
-    private static void limit(String value, int maxLength, String label) {
+    private static void limit(String value, int maxLength, String field, String label) {
         if (value != null && value.length() > maxLength) {
-            throw BizException.badRequest(label + "不能超过 " + maxLength + " 个字符");
+            throw BizException.badRequest(field, label + "不能超过 " + maxLength + " 个字符");
         }
     }
 }

@@ -47,13 +47,13 @@ public final class CheckoutCalculator {
         var lines = requested.stream().map(item -> price(item, offers.get(item.offerId()), lock)).toList();
         BigDecimal goods = lines.stream().map(OfferAmount::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
         if (goods.precision() > 18 || goods.signum() <= 0) {
-            throw BizException.badRequest("商品总金额超出允许范围");
+            throw BizException.badRequest("items", "商品总金额超出允许范围，请调整购买数量");
         }
         BigDecimal rate = intent.settlementMode() == OrderSettlementMode.CASH
                 ? bestRate(goods, levelRate, catalog.cashDiscountRules(province, city, now, lock)) : BigDecimal.ONE;
         BigDecimal payable = money(goods.multiply(rate));
         if (payable.signum() <= 0) {
-            throw BizException.stateConflict("优惠后金额不足一分，请核对折扣规则");
+            throw BizException.stateConflict("优惠后应付金额不足一分，请调整购买数量或联系客服");
         }
         var quantities = lines.stream().collect(Collectors.toMap(line -> line.offer().skuCode(), OfferAmount::baseQty));
         var rules = catalog.giftRules(requested.stream().map(PurchaseLine::skuCode).toList(), now, lock);
@@ -61,7 +61,7 @@ public final class CheckoutCalculator {
         var picked = rules.stream().filter(rule -> choice == null || rule.ruleNo().equals(choice))
                 .filter(rule -> eligible(rule, goods, quantities)).findFirst().orElse(null);
         if (choice != null && picked == null) {
-            throw unavailable(lock, "所选赠品已失效或未满足门槛");
+            throw unavailable(lock, "所选赠品已失效或未满足赠送条件，请重新选择赠品");
         }
         var options = rules.stream().map(rule -> option(rule, goods, quantities, picked, units)).toList();
         var warehouses = CheckoutWarehouses.resolve(supply, json, city, now, lock);
@@ -72,14 +72,22 @@ public final class CheckoutCalculator {
 
     // 采购单与预结算共用销售单位换算、起订量和价格校验，避免加购后出现不同口径。
     static OfferAmount price(PurchaseLine line, CheckoutOffer offer, boolean lock) {
-        if (offer == null || !line.skuCode().equals(offer.skuCode()) || offer.packQty() < 1
-                || offer.baseUnitPrice().signum() <= 0) {
-            throw unavailable(lock, "商品已停售、规格不匹配或价格无效");
+        if (offer == null) {
+            throw unavailable(lock, "商品已停售或暂不可售，请重新选择商品");
+        }
+        if (!line.skuCode().equals(offer.skuCode())) {
+            throw unavailable(lock, "所选规格与在售商品不符，请重新选择规格");
+        }
+        if (offer.packQty() < 1 || offer.baseUnitPrice().signum() <= 0) {
+            throw unavailable(lock, "商品的包装数量或售价异常，请联系客服");
         }
         long units = (long) line.quantity() * offer.packQty();
         long minimum = (long) offer.minSaleQty() * ("BOX".equals(offer.skuSaleUom()) ? offer.skuPackQty() : 1);
-        if (units < minimum || units > Integer.MAX_VALUE) {
-            throw unavailable(lock, "未满足起订量或购买数量过大");
+        if (units < minimum) {
+            throw unavailable(lock, "购买数量未达到起订量，请增加购买数量");
+        }
+        if (units > Integer.MAX_VALUE) {
+            throw unavailable(lock, "商品换算后的件数过多，请减少购买数量");
         }
         BigDecimal price = money(offer.baseUnitPrice().multiply(BigDecimal.valueOf(offer.packQty())));
         return new OfferAmount(offer, line.quantity(), (int) units, price, price.multiply(BigDecimal.valueOf(line.quantity())));
@@ -94,7 +102,7 @@ public final class CheckoutCalculator {
             }
         }
         if (best.signum() <= 0 || best.compareTo(BigDecimal.ONE) > 0) {
-            throw BizException.stateConflict("现金折扣配置无效");
+            throw BizException.stateConflict("现金折扣配置异常，请联系客服核对");
         }
         return best;
     }
@@ -155,7 +163,7 @@ public final class CheckoutCalculator {
         var item = rule.gift();
         long units = (long) item.quantity() * item.packQty();
         if (units <= 0 || units > Integer.MAX_VALUE) {
-            throw BizException.stateConflict("赠品数量配置无效");
+            throw BizException.stateConflict("赠品数量配置异常，请联系客服核对");
         }
         return new OrderSubmissionGift(rule.ruleId(), item.skuId(), rule.ruleNo(), item.skuCode(),
                 item.productName(), (int) units,

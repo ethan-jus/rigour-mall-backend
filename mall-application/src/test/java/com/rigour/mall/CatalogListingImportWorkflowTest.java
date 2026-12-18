@@ -184,7 +184,15 @@ class CatalogListingImportWorkflowTest {
         String header = "\uFEFF商品名称,品类,售卖价格,成本价,单位,供应商名称,库存,累计销量,商品状态,发布状态\r\n";
         String row = "PROTOTYPE-SKU-C,台呢,999,299,卷,\"瑞森,纺织\",88,99,待发布,FALSE\r\n";
         byte[] csv = (header + row + row + "未知商品\r\n").getBytes(StandardCharsets.UTF_8);
-        response(400, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-bad-extension", "test.xls", XLS));
+        var wrongType = response(400, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-bad-extension", "test.xls", XLS));
+        assertThat(wrongType.at("/errors/0/field").asString()).isEqualTo("file");
+        assertThat(wrongType.get("detail").asString()).contains("在售商品模板");
+        var wrongMode = response(400, upload(token, csv, "UNKNOWN", "SKIP", "csv-bad-mode", "test.csv", "text/csv"));
+        assertThat(wrongMode.at("/errors/0/field").asString()).isEqualTo("importMode");
+        assertThat(wrongMode.get("detail").asString()).contains("仅新增", "新增并更新");
+        var wrongStrategy = response(400, upload(token, csv, "CREATE_ONLY", "UNKNOWN", "csv-bad-strategy", "test.csv", "text/csv"));
+        assertThat(wrongStrategy.at("/errors/0/field").asString()).isEqualTo("duplicateStrategy");
+        assertThat(wrongStrategy.get("detail").asString()).contains("跳过", "覆盖");
         var result = response(200, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-import", "test.csv", "text/csv"));
         assertThat(result.get("createdCount").asInt()).isOne();
         assertThat(result.get("skippedCount").asInt()).isOne();

@@ -32,6 +32,7 @@ interface InventoryMapper {
     List<Inventory.ChecklistRow> checklist(long warehouse, Long transferId);
     List<Lot> lots(long warehouse);
     List<Entry> ledger(long warehouse);
+    List<Entry> ledgerBatch(long warehouse, Inventory.LedgerFilter filter, Entry cursor, int limit);
     Lot lockLot(long warehouse, long id);
     Integer available(long warehouse, long sku);
     List<Lot> availableLots(long warehouse, long sku);

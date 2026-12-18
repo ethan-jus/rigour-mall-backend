@@ -38,7 +38,7 @@ public class AdminListingExportController {
         this.manage = manage;
     }
 
-    @Operation(operationId = "catalogAdminExportListings", summary = "导出在售商品列表",
+    @Operation(operationId = "catalogAdminExportListings", summary = "在售商品台账导出",
             description = "导出当前小程序渠道的全部未删除货架。不使用页面筛选。"
                     + "最后两列为商品状态、发布状态，取各自的在售商品字典名称。多规格回导请在商品名称列填写 SKU 编码。")
     @ApiResponse(responseCode = "200", description = "Excel 工作簿", headers = {

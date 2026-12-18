@@ -41,7 +41,7 @@ class DatabaseTemplateManagement implements TemplateManagement {
         var rows = titles.entrySet().stream().filter(e -> !existing.contains(e.getKey()))
                 .map(e -> new TemplateManagementMapper.NewProfile(ids.nextId(), e.getKey(), e.getValue())).toList();
         if (!rows.isEmpty() && mapper.insertProfiles(rows, actorId) != rows.size()) {
-            throw BizException.stateConflict("合同模板主档创建失败");
+            throw BizException.stateConflict("合同模板创建失败，请刷新后重试");
         }
     }
 
@@ -94,7 +94,7 @@ class DatabaseTemplateManagement implements TemplateManagement {
         var draft = new TemplateDraft(ids.nextId(), code, mapper.nextVersion(code), current.title(), body,
                 sealImage, TemplateState.DRAFT.name(), actor);
         if (mapper.insert(draft) != 1) {
-            throw BizException.stateConflict("合同待生效版本保存失败");
+            throw BizException.stateConflict("合同待生效版本保存失败，请刷新后重试");
         }
         return profile(code);
     }
@@ -128,17 +128,17 @@ class DatabaseTemplateManagement implements TemplateManagement {
 
     private static String normalize(String content) {
         if (content == null || content.isBlank() || content.length() > 50000) {
-            throw BizException.badRequest("请填写 1 至 50000 字的合同正文");
+            throw BizException.badRequest("content", "请填写 1 至 50000 字的合同正文");
         }
         var matcher = PLACEHOLDER.matcher(content);
         while (matcher.find()) {
             if (!VARIABLES.contains(matcher.group(1))) {
-                throw BizException.badRequest("正文包含不支持的合同变量");
+                throw BizException.badRequest("content", "合同正文含不支持的变量，请从可用变量中重新选择");
             }
         }
         var plain = matcher.replaceAll("");
         if (plain.contains("{{") || plain.contains("}}")) {
-            throw BizException.badRequest("请检查合同变量的双花括号");
+            throw BizException.badRequest("content", "合同变量格式错误，请使用成对的双花括号");
         }
         return content.strip();
     }

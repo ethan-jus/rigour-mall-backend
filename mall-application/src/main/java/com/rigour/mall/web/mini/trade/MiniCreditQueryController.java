@@ -44,14 +44,15 @@ class MiniCreditQueryController {
     }
 
     @GetMapping("/order-credit-options")
-    @Operation(operationId = "orderShopCreditOptions", summary = "查询当前采购主体可选的账期档位",
-            description = "仅返回可用额度大于零且已绑定生效合同的档位。报价与下单重新核对金额及实际额度。")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "orderShopCreditOptions", summary = "采购主体可用账期查询",
+            description = "仅返回可用额度大于零且已绑定生效合同的档位。报价与下单重新核对金额及实际额度。cashEnabled 表示现金支付开关，items 仅列可选的生效账期。切换后须重新报价。")
     MiniCreditOptions options(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                               @Parameter(description = "唯一俱乐部时可省略，多俱乐部必须指定。")
                               @RequestParam(required = false) String clubId,
                               HttpServletRequest request, HttpServletResponse response) {
         response.setHeader("Cache-Control", "private, no-store");
-        var selected = parseClubId(clubId);
+        var selected = TradeRequestIds.club(clubId);
         LOG.info("小程序查询账期档位 会员={} 指定俱乐部={}", buyer.userId(), selected);
         var view = terms.options(buyer.userId(), selected);
         OrderRequestLogFilter.result(request, Map.of("档位数", view.items().size(), "俱乐部采购", view.clubId() != null));
@@ -59,13 +60,14 @@ class MiniCreditQueryController {
     }
 
     @GetMapping("/orders/{orderNo}/contract")
-    @Operation(operationId = "orderShopContract", summary = "查询本人账期订单的待签预览或已签合同",
-            description = "按下单冻结的版本和日期读取。仅返回本人签署的原件，每次重新签发临时地址。")
+    @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
+    @Operation(operationId = "orderShopContract", summary = "会员订单账期合同查询",
+            description = "按下单冻结的版本和日期读取。仅返回本人签署的原件，每次重新签发临时地址。仅限本人待签预览或已签合同。")
     @ApiResponse(responseCode = "409", description = "订单和合同的成交金额或天数不一致")
     MiniOrderContract contract(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                                @PathVariable String orderNo, HttpServletRequest request, HttpServletResponse response) {
         if (!orderNo.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
-            throw BizException.badRequest("订单编号无效");
+            throw BizException.badRequest("orderNo", "订单编号无效，请从订单列表重新选择");
         }
         response.setHeader("Cache-Control", "private, no-store");
         LOG.info("小程序查询订单合同 会员={} 订单={}", buyer.userId(), orderNo);
@@ -73,19 +75,5 @@ class MiniCreditQueryController {
         OrderRequestLogFilter.result(request, Map.of("合同状态", view.status(), "模板版本", view.versionNo(),
                 "有签后原件", view.contractFile() != null, "缺失变量数", view.unresolvedVariables().size()));
         return view;
-    }
-
-    private static Long parseClubId(String id) {
-        if (id == null) {
-            return null;
-        }
-        if (id.matches("[1-9][0-9]{0,18}")) {
-            try {
-                return Long.valueOf(id);
-            } catch (NumberFormatException ex) {
-                throw BizException.badRequest("俱乐部编号超出范围");
-            }
-        }
-        throw BizException.badRequest("俱乐部编号无效");
     }
 }

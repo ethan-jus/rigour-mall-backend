@@ -17,9 +17,16 @@ public class MiniCreditOptionQueries {
     private final MiniCheckoutSubjects subjects;
     private final CheckoutCredit credit;
     private final CheckoutContracts contracts;
+    private final MiniOrderApprovals approvals;
+    private final SignedContractArchive archive;
+    private final ContractReceipts receipts;
 
     MiniCreditOptionQueries(CheckoutBuyerReads buyers, MiniCheckoutSubjects subjects,
-                            CheckoutCredit credit, CheckoutContracts contracts) {
+                            CheckoutCredit credit, CheckoutContracts contracts, MiniOrderApprovals approvals,
+                            SignedContractArchive archive, ContractReceipts receipts) {
+        this.approvals = approvals;
+        this.archive = archive;
+        this.receipts = receipts;
         this.buyers = buyers;
         this.subjects = subjects;
         this.credit = credit;
@@ -30,21 +37,22 @@ public class MiniCreditOptionQueries {
     public MiniCreditOptions options(long userId, Long clubId) {
         var buyer = buyers.findActiveBuyer(userId);
         var club = subjects.select(buyer, clubId, false);
-        String fallback = subjects.cashEnabled(false) ? "CASH" : null;
+        boolean cashEnabled = subjects.cashEnabled(false);
+        String fallback = cashEnabled ? "CASH" : null;
         if (club == null) {
-            return new MiniCreditOptions(null, null, null, fallback, List.of());
+            return new MiniCreditOptions(null, null, null, cashEnabled, fallback, false, null, List.of());
         }
         String id = Long.toString(club.clubId());
         if (!club.creditAllowed() || !MiniCheckoutSubjects.creditRole(club.purchaseRole()) || club.ownerPhone() == null || club.ownerPhone().isBlank()) {
-            return new MiniCreditOptions(id, club.clubCode(), null, fallback, List.of());
+            return new MiniCreditOptions(id, club.clubCode(), null, cashEnabled, fallback, false, null, List.of());
         }
         var terms = credit.options(club.clubCode());
         if (terms.isEmpty()) {
-            return new MiniCreditOptions(id, club.clubCode(), null, fallback, List.of());
+            return new MiniCreditOptions(id, club.clubCode(), null, cashEnabled, fallback, false, null, List.of());
         }
         var available = terms.getFirst().availableAmount();
         if (available.signum() <= 0) {
-            return new MiniCreditOptions(id, club.clubCode(), available, fallback, List.of());
+            return new MiniCreditOptions(id, club.clubCode(), available, cashEnabled, fallback, false, null, List.of());
         }
         var codes = terms.stream().map(CreditConditions::templateCode).distinct().toList();
         var versions = contracts.activeTemplates(codes).stream()
@@ -52,9 +60,14 @@ public class MiniCreditOptionQueries {
         var items = terms.stream().filter(term -> versions.containsKey(term.templateCode()))
                 .map(term -> new MiniCreditOptions.Term(term.termCode(), term.termName(), term.days(),
                         term.templateCode(), versions.get(term.templateCode()))).toList();
+        String unavailable = items.isEmpty() ? "当前暂无生效的账期合同"
+                : contracts.authority(club.clubCode(), buyer.userNo(), false) == null ? "本人的签约授权或签约主体尚未核实"
+                : !approvals.ready() ? "负责人短信验证尚未开通"
+                : !archive.ready() || !receipts.ready() ? "合同签署服务尚未就绪" : null;
         String configured = subjects.defaultCode();
         String preferred = items.stream().anyMatch(item -> item.termCode().equals(configured)) ? configured : fallback;
         if (preferred == null && !items.isEmpty()) preferred = items.getFirst().termCode();
-        return new MiniCreditOptions(id, club.clubCode(), available, preferred, items);
+        return new MiniCreditOptions(id, club.clubCode(), available, cashEnabled,
+                unavailable == null ? preferred : fallback, unavailable == null, unavailable, items);
     }
 }

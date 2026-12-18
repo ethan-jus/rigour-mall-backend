@@ -8,6 +8,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -76,13 +78,17 @@ public final class AdminBearerTokenFilter extends OncePerRequestFilter {
     static void writeProblem(HttpServletResponse res, int status, String code, String detail)
             throws IOException {
         String title = status == 401 ? "Unauthorized" : "Forbidden";
-        String body = "{\"title\":\"" + title
-                + "\",\"status\":" + status
-                + ",\"detail\":\"" + detail
-                + "\",\"code\":\"" + code + "\"}";
+        var body = new LinkedHashMap<String, Object>();
+        body.put("title", title);
+        body.put("status", status);
+        body.put("detail", detail);
+        body.put("code", code);
+        // 鉴权在控制器之前结束，复用业务日志过滤器生成的追踪编号。
+        String traceId = res.getHeader("X-Trace-Id");
+        if (traceId != null) body.put("traceId", traceId);
         res.setStatus(status);
         res.setCharacterEncoding(StandardCharsets.UTF_8.name());
         res.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        res.getWriter().write(body);
+        res.getWriter().write(JsonMapper.shared().writeValueAsString(body));
     }
 }

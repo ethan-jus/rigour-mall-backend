@@ -66,6 +66,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         var reader = new Browser();
         reader.login("ar-view", EMPLOYEE_PASSWORD, 200);
         assertThat(reader.read(AR + "/AR-CREDIT").at("/account/canConfirm").asBoolean()).isFalse();
+        assertThat(reader.read(AR + "/AR-CREDIT").at("/account/confirmBlockReason").asString()).contains("权限");
         assertThat(reader.get(AP).statusCode()).isEqualTo(403);
         assertThat(reader.get(AR + "/export").statusCode()).isEqualTo(403);
         post(login("ar-view", EMPLOYEE_PASSWORD), AR + "/AR-CREDIT/confirm", "reader",
@@ -73,6 +74,10 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void collect(Browser admin, String token) throws Exception {
+        assertThat(admin.read(AR + "?keyword=" + "%C4%B0".repeat(51)).get("total").asLong()).isZero();
+        var tooLong = admin.write("GET", AR + "?keyword=" + "x".repeat(101), null, 400);
+        assertThat(tooLong.at("/errors/0/field").asString()).isEqualTo("keyword");
+        assertThat(tooLong.path("detail").asString()).isEqualTo("搜索关键词不能超过 100 个字符");
         var accounts = admin.read(AR + "?keyword=AR-&size=1");
         assertThat(accounts.get("total").asInt()).isEqualTo(2);
         assertThat(accounts.at("/summary/unpaidAmount").asDouble()).isEqualTo(180);
@@ -84,6 +89,8 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(second.at("/items/0/receivableNo")).isNotEqualTo(first.at("/items/0/receivableNo"));
         assertThat(admin.read(AR + "?page=3&size=1").path("items").isEmpty()).isTrue();
         assertThat(admin.read(AR + "/AR-CASH").at("/account/canConfirm").asBoolean()).isFalse();
+        assertThat(admin.read(AR + "/AR-CASH").at("/account/confirmBlockReason").asString()).contains("自动核销");
+        assertThat(admin.read(AR + "/AR-CREDIT").at("/account/canConfirm").asBoolean()).isTrue();
         post(token, AR + "/AR-CASH/confirm", "no-channel", confirmation(1, "WX-QA-001", 180), 409);
         jdbc.update("""
                 INSERT INTO finance_payment_txn
@@ -101,6 +108,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         post(token, AR + "/AR-CREDIT/confirm", "wrong-channel", confirmation(1, "WX-QA-001", 180), 409);
         upload(token, AR + "/AR-CASH", 409);
         jdbc.update("UPDATE trade_order SET status='PENDING_SIGN' WHERE order_no='DD-QA-CREDIT'");
+        assertThat(admin.read(AR + "/AR-CREDIT").at("/account/confirmBlockReason").asString()).contains("待签署");
         upload(token, AR + "/AR-CREDIT", 409);
         verifyNoInteractions(storage);
         jdbc.update("UPDATE trade_order SET status='COMPLETED' WHERE order_no='DD-QA-CREDIT'");
@@ -139,10 +147,26 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         var received = admin.read(AR + "/AR-CREDIT");
         assertThat(received.at("/history/0/attachments/0/file_key").asString()).isEqualTo(voucher);
         assertThat(received.at("/history/0/transactionNo").asString()).isEqualTo("BK-QA-001");
-        assertThat(admin.read(AR + "?keyword=AR-CREDIT").at("/items/0/confirmedAt"))
-                .isEqualTo(received.at("/history/0/confirmedAt"));
+        assertThat(received.at("/account/transactionNo")).isEqualTo(received.at("/history/0/transactionNo"));
+        assertThat(received.at("/account/transactionAmount").asInt()).isEqualTo(180);
+        assertThat(received.at("/account/canConfirm").asBoolean()).isFalse();
+        assertThat(admin.read(AR + "?keyword=AR-CREDIT").at("/items/0")).isEqualTo(received.get("account"));
+        assertThat(received.at("/account/confirmedAt")).isEqualTo(received.at("/history/0/confirmedAt"));
         assertThat(admin.read(AR + "?status=OPEN").at("/summary/paidCount").asInt()).isEqualTo(2);
         export(admin, AR + "/export?payMode=CREDIT&status=PAID");
+        // 旧记录可能只留已收状态，不能由它推定存在唯一有效流水。
+        jdbc.update("UPDATE finance_receipt_allocation SET allocated_amount=179 WHERE receivable_no='AR-CREDIT'");
+        assertThat(admin.read(AR + "/AR-CREDIT").at("/account/transactionNo").isNull()).isTrue();
+        jdbc.update("UPDATE finance_receipt_allocation SET allocated_amount=180 WHERE receivable_no='AR-CREDIT'");
+        jdbc.update("""
+                INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type,reversed_from_id)
+                SELECT 39666,receipt_no,receivable_no,-180,'REVERSE',id FROM finance_receipt_allocation
+                WHERE receivable_no='AR-CREDIT'
+                """);
+        var reversed = admin.read(AR + "/AR-CREDIT");
+        assertThat(reversed.at("/account/transactionNo").isNull()).isTrue();
+        assertThat(reversed.at("/account/transactionAmount").isNull()).isTrue();
+        assertThat(reversed.path("history").isEmpty()).isTrue();
     }
 
     private void verifyCash(Browser admin) throws Exception {

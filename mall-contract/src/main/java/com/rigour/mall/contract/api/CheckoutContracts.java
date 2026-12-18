@@ -4,10 +4,23 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
-/** 供下单用例核验当前合同模板并创建待签合同。 */
+/** 供下单用例核验当前合同模板并冻结订单合同。 */
 public interface CheckoutContracts {
     /** 按已启用档位绑定的模板编码批量返回各自当前生效的最新版本，未生效编码不返回。 */
     List<ContractTemplate> activeTemplates(List<String> codes);
+
+    /** 仅查询本次预结算已核验的生效版本，不提供草稿或历史版本。 */
+    TemplateText preview(ContractTemplate template);
+
+    /** 标题和纯文本用于展示，私桶电子章键仅供服务端签后归档，不向下单人单独提供。 */
+    record TemplateText(String title, String content, String sealFileKey) {}
+
+    /** 仅查已核验且当前有效的本人签约授权。提交时在订单事务中锁定，不以会员昵称或俱乐部简称补齐。 */
+    SigningAuthority authority(String clubCode, String userNo, boolean lock);
+
+    /** 签约双方主体全称和登记编号、实际签署人姓名、可追溯的授权凭证编号。 */
+    record SigningAuthority(String buyerName, String buyerCode, String sellerName, String sellerCode,
+                            String signerName, String authorizationNo) {}
 
     /** 仅用于本人订单。按订单与俱乐部核对冻结合同，已签时须签署人也是该会员，不可见时返回空。 */
     OrderContractView forBuyer(String orderNo, String clubCode, String userNo);
@@ -34,6 +47,10 @@ public interface CheckoutContracts {
      */
     void createPending(ContractTemplate template, String orderNo, String contractNo,
                        String clubCode, BigDecimal amount, int days, LocalDate dueDate);
+
+    /** 在建单事务内按锁定的生效版本写入已签合同与签后文件引用，不修改任何历史合同。 */
+    void createSigned(ContractTemplate template, String orderNo, String contractNo, String clubCode,
+                      BigDecimal amount, int days, LocalDate dueDate, SignedCheckoutAgreement evidence);
 
     /** 锁定下单时的本人合同及签署依据，供签约放行事务核验。 */
     OrderContractView lockForRelease(String orderNo, String clubCode, String userNo);

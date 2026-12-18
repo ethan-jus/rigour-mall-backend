@@ -63,7 +63,7 @@ public class LedgerEvidence {
         String name = image.getOriginalFilename();
         if (name == null || name.isBlank() || name.length() > 200 || name.contains("/") || name.contains("\\")
                 || name.chars().anyMatch(Character::isISOControl) || image.isEmpty() || image.getSize() > 8L * 1024 * 1024) {
-            throw BizException.badRequest("请上传文件名有效、大小不超过 8 MiB 的凭证图片");
+            throw BizException.badRequest("file", "请上传文件名有效、大小不超过 8 MiB 的凭证图片");
         }
         LOG.info("上传财务凭证，菜单={}，员工={}，文件字节数={}", menu, actor.access().id(), image.getSize());
         String ref = storage.upload(supplier ? "payable" : "receivable", image);
@@ -92,7 +92,7 @@ public class LedgerEvidence {
         }
         if (keys.size() > 10 || keys.stream().anyMatch(k -> k == null || k.isBlank() || k.length() > 512)
                 || new HashSet<>(keys).size() != keys.size()) {
-            throw BizException.badRequest("凭证照片最多十张，不得为空或重复");
+            throw BizException.badRequest("fileKeys", "凭证照片最多十张，不得为空或重复");
         }
         var tickets = keys.stream().map(key -> ticket(actor, row, key)).toList();
         var data = redis.opsForValue().multiGet(tickets);

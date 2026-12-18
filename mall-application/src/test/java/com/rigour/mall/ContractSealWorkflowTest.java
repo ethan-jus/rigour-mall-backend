@@ -44,6 +44,10 @@ class ContractSealWorkflowTest extends AdminHttpTestSupport {
             return new FileStorage.Metadata(10L, upload.bucket(), KEY, "seal.png", "image/png",
                     png.length, "digest", upload.uploader(), upload.uploaderId(), Instant.EPOCH);
         });
+        var invalid = json.readTree(upload(token, version, new byte[] {1, 2, 3}, "测试合同", 400));
+        assertThat(invalid.at("/errors/0/field").asString()).isEqualTo("file");
+        assertThat(invalid.get("code").asString()).isEqualTo("INVALID_IMAGE");
+        assertThat(invalid.get("detail").asString()).contains("PNG").doesNotContain("JPEG", "WebP");
         upload(token, version, png, "{{未定义变量}}", 400);
         verify(files).delete(any(), eq(10L));
         assertThat(client.read(TEMPLATE)).isEqualTo(base);
@@ -62,7 +66,7 @@ class ContractSealWorkflowTest extends AdminHttpTestSupport {
         upload(token, version, png, "版本冲突", 409);
     }
 
-    private void upload(String token, int version, byte[] png, String content, int expected) throws Exception {
+    private String upload(String token, int version, byte[] png, String content, int expected) throws Exception {
         var body = HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(
                 "--seal\r\nContent-Disposition: form-data; name=\"version\"\r\n\r\n" + version
                 + "\r\n--seal\r\nContent-Disposition: form-data; name=\"content\"\r\n\r\n" + content
@@ -73,5 +77,6 @@ class ContractSealWorkflowTest extends AdminHttpTestSupport {
                 .header("Content-Type", "multipart/form-data; boundary=seal").POST(body).build();
         var result = HttpClient.newHttpClient().send(req, HttpResponse.BodyHandlers.ofString());
         assertThat(result.statusCode()).as(result.body()).isEqualTo(expected);
+        return result.body();
     }
 }

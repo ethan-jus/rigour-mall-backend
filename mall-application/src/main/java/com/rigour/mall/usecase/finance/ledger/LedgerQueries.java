@@ -92,11 +92,22 @@ public class LedgerQueries {
             BiFunction<Long, Integer, List<LedgerBalance>> source, Function<List<LedgerBalance>, List<T>> project,
             Consumer<T> sink) {
         LedgerPolicy.require(actor, menu, sink == null ? null : "export");
-        String keyword = filter.keyword() == null ? "" : filter.keyword().strip().toLowerCase(Locale.ROOT);
-        if (keyword.length() > 100 || filter.page() < 1 || filter.size() < 1 || filter.size() > 100
-                || (filter.payMode() != null && !List.of("", "CASH", "CREDIT").contains(filter.payMode()))
-                || (filter.settlementMode() != null && filter.settlementMode().length() > 100)) {
-            throw BizException.badRequest("账款查询条件或分页范围不正确");
+        String input = filter.keyword() == null ? "" : filter.keyword().strip();
+        if (input.length() > 100) throw BizException.badRequest("keyword", "搜索关键词不能超过 100 个字符");
+        // 先核对用户输入长度，避免大小写转换展开字符后误报超长。
+        String keyword = input.toLowerCase(Locale.ROOT);
+        if (filter.page() < 1) throw BizException.badRequest("page", "页码从 1 开始");
+        if (filter.size() < 1 || filter.size() > 100) throw BizException.badRequest("size", "每页条数应为 1 至 100 条");
+        if (filter.payMode() != null && !List.of("", "CASH", "CREDIT").contains(filter.payMode())) {
+            throw BizException.badRequest("payMode", "请选择现金支付或账期支付");
+        }
+        if (filter.settlementMode() != null && filter.settlementMode().length() > 100) {
+            throw BizException.badRequest("settlementMode", "供应商结算方式不能超过 100 个字符");
+        }
+        String invoiceStatus = filter.invoiceStatus();
+        boolean byInvoice = invoiceStatus != null && !invoiceStatus.isBlank();
+        if (byInvoice && !List.of("PENDING", "ISSUED").contains(invoiceStatus)) {
+            throw BizException.badRequest("invoiceStatus", "请选择未收进项票或已收进项票");
         }
         LOG.info("查询账款，员工={}，菜单={}，状态={}，关键字长度={}，页码={}，每页={}，导出={}",
                 actor.access().id(), menu, filter.status(), keyword.length(), filter.page(), filter.size(), sink != null);
@@ -106,11 +117,22 @@ public class LedgerQueries {
         if (sink == null && keyword.isEmpty() && (filter.payMode() == null || filter.payMode().isBlank())
                 && (filter.settlementMode() == null || filter.settlementMode().isBlank())) {
             boolean receivable = "receivables".equals(menu);
-            finance.groups(receivable).forEach(group -> totals.addGroup(group, receivable));
-            if (receivable) addOutstandingCredit(totals);
+            var groups = finance.groups(receivable);
+            groups.forEach(group -> totals.addGroup(group, receivable));
+            if (receivable) {
+                addOutstandingCredit(totals);
+            }
             long count = totals.count(filter.status());
+            Boolean pendingInvoice = byInvoice ? "PENDING".equals(invoiceStatus) : null;
+            if (pendingInvoice != null) {
+                // 沿用与卡片相同的进项票判定，先在库内分页，仅对本页查询供应商与采购明细。
+                long pending = groups.stream()
+                        .filter(g -> filter.status() == null || g.status() == filter.status())
+                        .mapToLong(g -> g.pending()).sum();
+                count = pendingInvoice ? pending : count - pending;
+            }
             List<T> items = offset >= count ? List.of()
-                    : project.apply(finance.page(receivable, filter.status(), offset, filter.size()));
+                    : project.apply(finance.page(receivable, filter.status(), pendingInvoice, offset, filter.size()));
             LOG.info("账款分页结果，菜单={}，匹配笔数={}，当前页笔数={}", menu, count, items.size());
             return new LedgerPage<>(items, count, filter.page(), filter.size(), totals.summary());
         }
@@ -126,7 +148,11 @@ public class LedgerQueries {
                 if (!matches(row, filter, keyword)) {
                     continue;
                 }
+                // 统计卡片保留原账款范围，列表和导出再按付款与进项票状态筛选。
                 totals.accept(row);
+                if (byInvoice && row instanceof PayableRow payable && !invoiceStatus.equals(payable.invoiceStatus().name())) {
+                    continue;
+                }
                 if (filter.status() != null && row.status() != filter.status()) {
                     continue;
                 }
@@ -204,15 +230,23 @@ public class LedgerQueries {
             var club = order == null || order.clubCode() == null ? null : clubsByCode.get(order.clubCode());
             var mode = order == null ? null : order.settlementMode().name();
             var matches = payments.getOrDefault(row.orderNo(), List.of());
-            boolean collectible = LedgerPolicy.collectible(row, order, matches);
-            boolean matched = collectible || LedgerPolicy.cashMatched(row, order, matches);
+            String reason = LedgerPolicy.collectionBlockReason(row, order, matches);
+            boolean matched = reason == null || LedgerPolicy.cashMatched(row, order, matches);
             var payment = matched && matches.size() == 1 ? matches.getFirst() : null;
+            // 已结清的账期单不再可收款，展示已入账流水不改变任何确认条件。
+            String transactionNo = payment == null ? null : payment.transactionNo();
+            var transactionAmount = payment == null ? null : payment.amount();
+            if ("CREDIT".equals(mode) && row.receiptTransactionNo() != null) {
+                transactionNo = row.receiptTransactionNo();
+                transactionAmount = row.paidAmount();
+            }
             int days = "CREDIT".equals(mode) && row.dueDate() != null && LedgerPolicy.open(row)
                     ? (int) Math.max(0, ChronoUnit.DAYS.between(row.dueDate(), today)) : 0;
             return new ReceivableRow(row.accountNo(), row.orderNo(), club == null ? null : club.name(),
-                    user == null ? null : user.displayName(), mode, days, payment == null ? null : payment.transactionNo(),
-                    payment == null ? null : payment.amount(), row.amount(), row.paidAmount(), LedgerPolicy.unpaid(row),
-                    row.dueDate(), row.status(), utc(row.confirmedAt()), row.version(), canReceive && collectible);
+                    user == null ? null : user.displayName(), mode, days, transactionNo,
+                    transactionAmount, row.amount(), row.paidAmount(), LedgerPolicy.unpaid(row),
+                    row.dueDate(), row.status(), utc(row.confirmedAt()), row.version(), canReceive && reason == null,
+                    canReceive ? reason : "无订单账款收款权限");
         }).toList();
     }
 

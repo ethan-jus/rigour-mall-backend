@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -36,16 +37,28 @@ final class QuoteTickets {
         this.json = json;
     }
 
-    QuoteTicket issue(OrderIntention intent, CheckoutFacts facts) {
+    /** 账期预览的到期日与报价日绑定，跨北京自然日须重新报价，现金保持原时长。 */
+    static Instant expiresAt(Instant issuedAt, Instant quotedAt, boolean credit) {
+        Instant expiry = issuedAt.truncatedTo(ChronoUnit.SECONDS).plus(TTL);
+        if (!credit) return expiry;
+        var beijing = ZoneId.of("Asia/Shanghai");
+        var midnight = quotedAt.atZone(beijing).toLocalDate().plusDays(1).atStartOfDay(beijing).toInstant();
+        if (!issuedAt.isBefore(midnight)) throw changed();
+        return expiry.isBefore(midnight) ? expiry : midnight;
+    }
+
+    QuoteTicket issue(OrderIntention intent, CheckoutFacts facts, Instant quotedAt, Long orderId, String agreementDigest) {
         String nonce = randomValue();
         String key = randomValue();
-        Instant expiry = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(TTL);
+        Instant expiry = expiresAt(Instant.now(), quotedAt, facts.credit() != null);
         String gift = facts.pricing().selected() == null ? "" : facts.pricing().selected().ruleNo();
         String terms = terms(facts, false);
-        String state = expiry.getEpochSecond() + ":" + digest(intent) + ":" + terms + ":" + gift;
+        // 只在服务端保存签署编号与正文摘要，随报价一起验签，禁止客户端指定订单编号。
+        String bound = orderId == null ? terms : terms + "." + orderId + "." + agreementDigest;
+        String state = expiry.getEpochSecond() + ":" + digest(intent) + ":" + bound + ":" + gift;
         String token = nonce + "." + sign(key, nonce, state);
         redis.opsForValue().set(PREFIX + nonce, key + ":" + state, TTL);
-        return new QuoteTicket(token, expiry, gift.isEmpty() ? null : gift, terms);
+        return new QuoteTicket(token, expiry, gift.isEmpty() ? null : gift, terms, orderId, agreementDigest);
     }
 
     QuoteTicket read(String token, OrderIntention intent) {
@@ -70,7 +83,9 @@ final class QuoteTickets {
         if (!digest(intent).equals(parts[1])) {
             throw new BizException(ErrorCode.QUOTE_SCOPE_MISMATCH, "下单信息与预结算不一致，请重新确认");
         }
-        return new QuoteTicket(token, expiry, parts[3].isEmpty() ? null : parts[3], parts[2]);
+        String[] bound = parts[2].split("[.]", 3);
+        return new QuoteTicket(token, expiry, parts[3].isEmpty() ? null : parts[3], bound[0],
+                bound.length == 3 ? Long.valueOf(bound[1]) : null, bound.length == 3 ? bound[2] : null);
     }
 
     void verify(QuoteTicket ticket, CheckoutFacts current) {

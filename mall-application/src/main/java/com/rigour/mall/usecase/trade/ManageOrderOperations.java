@@ -55,14 +55,14 @@ public class ManageOrderOperations {
         AdminOrderPermissions.require(actor, AdminOrderPermissions.DELETE);
         requireOrderNumber(orderNo);
         if (version <= 0) {
-            throw BizException.badRequest("订单版本必须大于 0");
+            throw BizException.badRequest("version", "订单版本号无效，请刷新订单后重试");
         }
         idempotency.run(actor.access().id(), "ORDER_DELETE", key, List.of(orderNo, version),
                 Boolean.class, () -> {
                     var order = lock(orderNo, version);
                     boolean related = policy.blocked(actor, Map.of(order.id(), order.orderNo())).contains(order.id());
                     if (!policy.mayDelete(actor, order, related)) {
-                        throw BizException.stateConflict("该订单已有成交或关联业务记录，不能删除");
+                        throw BizException.stateConflict("仅未成交且没有关联业务记录的现金订单可以删除");
                     }
                     receivables.close(orderNo, order.clubCode(), order.payableAmount(), actor.access().id());
                     trade.delete(order.id(), version, actor.access().id());
@@ -84,21 +84,26 @@ public class ManageOrderOperations {
         String ruleName = null;
         if (restore) {
             if (command.ruleId() != null || command.rateBps() != null) {
-                throw BizException.badRequest("恢复原折扣时请省略手动折扣及规则");
+                throw BizException.badRequest(command.ruleId() != null ? "ruleId" : "rateBps",
+                        "恢复原折扣时请省略手动折扣及规则");
             }
             var original = trade.initialPrice(order.id());
             if (!capability.canRestore() || original == null) {
-                throw BizException.stateConflict("当前订单无法恢复原折扣");
+                throw BizException.stateConflict("当前订单无法恢复原折扣，请核对订单状态和调价记录");
             }
             amount = original.payableAmount();
             rate = original.rate();
         } else {
             if (command.ruleId() == null || command.rateBps() == null) {
-                throw BizException.badRequest("请填写授权规则和销售折扣");
+                throw BizException.badRequest(command.ruleId() == null ? "ruleId" : "rateBps",
+                        command.ruleId() == null ? "请选择授权的销售折扣规则" : "请选择销售折扣");
             }
             var rule = policy.selectedRule(order, rules, command.ruleId(), command.rateBps());
-            if (!capability.eligible() || rule == null) {
-                throw BizException.stateConflict("当前订单及折扣不满足有效销售规则");
+            if (!capability.eligible()) {
+                throw BizException.stateConflict(capability.reason());
+            }
+            if (rule == null) {
+                throw BizException.stateConflict("所选规则或折扣不适用，请刷新订单后从可用档位中选择折扣");
             }
             ruleId = Long.valueOf(rule.id());
             ruleName = rule.ruleName();
@@ -109,7 +114,7 @@ public class ManageOrderOperations {
         BigDecimal netGoods = amount.subtract(OrderOperatingPolicy.freight(order));
         BigDecimal discount = order.goodsAmount().subtract(netGoods);
         if (netGoods.signum() <= 0 || discount.signum() < 0) {
-            throw BizException.stateConflict("订单原始报价金额不可核对");
+            throw BizException.stateConflict("原始报价金额异常，无法调价，请核对订单金额和运费");
         }
         int nextPriceVersion = Math.addExact(order.pricingVersion(), 1);
         var adjustment = new OrderSalesAdjustment(order.id(), order.orderNo(), order.version(), nextPriceVersion, actor.access().id(),
@@ -155,7 +160,7 @@ public class ManageOrderOperations {
 
     static void requireOrderNumber(String number) {
         if (number == null || !ORDER_NUMBER.matcher(number).matches()) {
-            throw BizException.badRequest("订单号格式无效");
+            throw BizException.badRequest("orderNo", "订单编号无效，请从订单列表重新选择");
         }
     }
 }

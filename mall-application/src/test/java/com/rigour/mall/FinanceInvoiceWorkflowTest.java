@@ -48,11 +48,13 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         admin.login("developer", BOOTSTRAP, 200);
         admin.write("GET", BASE + "?status=NOT_APPLIED", null, 400);
         admin.write("GET", BASE + "?status=PENDING&size=101", null, 400);
-        assertThatThrownBy(() -> apply("early")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> apply("early")).isInstanceOf(BizException.class)
+                .hasMessage("微信支付结果尚未确认，请稍后再申请开票");
         collect();
         var no = apply("accepted");
         assertThat(apply("accepted")).isEqualTo(no);
-        assertThatThrownBy(() -> apply("again")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> apply("again")).isInstanceOf(BizException.class)
+                .hasMessage("该订单已无可开票金额，请查看已有开票申请");
         String path = BASE + "/" + no;
         assertThat(admin.read(BASE + "?status=PENDING&keyword=" + no).at("/stats/orderCount").asInt()).isEqualTo(1);
         assertThat(admin.read(path).at("/orderNos/0").asString()).isEqualTo("DD-INV-QA");
@@ -98,8 +100,117 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
                 """);
         verifySupplierReplacements(admin, token, date, salesKey);
         verifySalesReplacements(admin, token, path, date, salesKey);
+        verifyPayableInvoiceFilter(admin);
+        verifyTabCounts(admin);
         verifySupplierInvoiceViews(admin, token, date);
         verifyRedExclusion(admin, no, salesKey);
+        verifyOrderKeyword(admin);
+    }
+
+    /** 未收进项票按应付单筛选，不能据此生成商户开票申请。 */
+    private void verifyPayableInvoiceFilter(Browser admin) throws Exception {
+        String list = "finance/payables";
+        jdbc.update("""
+                INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount,status)
+                VALUES (37921,'AP-NOFILE-A','SUP-INV',115,'OPEN'),(37922,'AP-NOFILE-B','SUP-INV',155,'CLOSED')
+                """);
+        assertThat(admin.read(list).at("/summary/pendingInvoiceCount").asLong()).isEqualTo(2);
+        var pending = admin.read(list + "?invoiceStatus=PENDING&size=1&page=2");
+        assertThat(pending.path("total").asLong()).isEqualTo(2);
+        assertThat(pending.at("/items/0/payableNo").asString()).isEqualTo("AP-NOFILE-A");
+        var issued = admin.read(list + "?invoiceStatus=ISSUED");
+        assertThat(issued.path("total").asLong()).isOne();
+        assertThat(issued.at("/items/0/payableNo").asString()).isEqualTo("AP-INV");
+        assertThat(issued.at("/summary/pendingInvoiceCount").asLong()).isEqualTo(2);
+        // 仅组合付款与收票状态时走库内分页，卡片仍统计全部应付。
+        var open = admin.read(list + "?invoiceStatus=PENDING&status=OPEN");
+        assertThat(open.path("total").asLong()).isOne();
+        assertThat(open.at("/items/0/payableNo").asString()).isEqualTo("AP-NOFILE-A");
+        assertThat(open.path("summary")).isEqualTo(issued.path("summary"));
+        var registered = admin.read(list + "?invoiceStatus=ISSUED&status=OPEN");
+        assertThat(registered.path("total").asLong()).isOne();
+        assertThat(registered.at("/items/0/payableNo").asString()).isEqualTo("AP-INV");
+        var closed = admin.read(list + "?invoiceStatus=PENDING&status=CLOSED");
+        assertThat(closed.path("total").asLong()).isOne();
+        assertThat(closed.at("/items/0/payableNo").asString()).isEqualTo("AP-NOFILE-B");
+        var empty = admin.read(list + "?invoiceStatus=ISSUED&status=CLOSED");
+        assertThat(empty.path("total").asLong()).isZero();
+        assertThat(empty.path("items").isEmpty()).isTrue();
+        assertThat(empty.path("summary")).isEqualTo(issued.path("summary"));
+        String query = "?invoiceStatus=PENDING&status=CLOSED&keyword=AP-NOFILE";
+        var filtered = admin.read(list + query);
+        assertThat(filtered.path("total").asLong()).isOne();
+        assertThat(filtered.path("items")).isEqualTo(closed.path("items"));
+        var download = admin.download(list + "/export" + query);
+        assertThat(download.statusCode()).isEqualTo(200);
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(download.body()))) {
+            assertThat(book.getSheetAt(0).getLastRowNum()).isOne();
+            assertThat(book.getSheetAt(0).getRow(1).getCell(0).getStringCellValue()).isEqualTo("AP-NOFILE-B");
+        }
+        var invalid = admin.write("GET", list + "?invoiceStatus=NOT_APPLIED", null, 400);
+        assertThat(invalid.at("/errors/0/field").asString()).isEqualTo("invoiceStatus");
+    }
+
+    /** 同一申请命中多笔订单，列表、金额、各业务页签和导出均只算一次。 */
+    private void verifyOrderKeyword(Browser admin) throws Exception {
+        jdbc.update("""
+                INSERT INTO finance_invoice_order(id,request_no,order_no,applied_amount,deleted)
+                VALUES (37981,'KP-SUPPLEMENT','DD-MULTI-A',80,0),
+                       (37982,'KP-SUPPLEMENT','DD-MULTI-B',100,0),
+                       (37983,'KP-SUPPLEMENT','DD-REMOVED',100,1)
+                """);
+        String query = "?status=PENDING&keyword=DD-MULTI";
+        var all = admin.read(BASE + query);
+        assertThat(all.path("total").asLong()).isOne();
+        assertThat(all.path("items").size()).isOne();
+        assertThat(all.at("/items/0/requestNo").asString()).isEqualTo("KP-SUPPLEMENT");
+        assertThat(all.at("/items/0/orderNos").size()).isEqualTo(2);
+        assertThat(all.at("/stats/orderCount").asLong()).isOne();
+        assertThat(all.at("/stats/supplierCount").asLong()).isZero();
+        assertThat(all.at("/stats/totalAmount").asInt()).isEqualTo(180);
+        assertThat(all.at("/stats/taxRates/0/count").asLong()).isOne();
+        var orders = admin.read(BASE + query + "&businessType=MERCHANT_ORDER");
+        assertThat(orders.path("items")).isEqualTo(all.path("items"));
+        assertThat(orders.path("stats")).isEqualTo(all.path("stats"));
+        var suppliers = admin.read(BASE + query + "&businessType=SUPPLIER_PAYABLE");
+        assertThat(suppliers.path("total").asLong()).isZero();
+        assertThat(suppliers.at("/stats/orderCount").asLong()).isOne();
+        assertThat(suppliers.at("/stats/supplierCount").asLong()).isZero();
+        assertThat(suppliers.at("/stats/totalAmount").asInt()).isZero();
+        assertThat(admin.read(BASE + "?status=PENDING&keyword=DD-REMOVED").path("total").asLong()).isZero();
+        var download = admin.download(BASE + "/export" + query);
+        assertThat(download.statusCode()).isEqualTo(200);
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(download.body()))) {
+            assertThat(book.getSheetAt(0).getLastRowNum()).isOne();
+            assertThat(book.getSheetAt(0).getRow(1).getCell(5).getStringCellValue()).isEqualTo("DD-MULTI-A、DD-MULTI-B");
+        }
+    }
+
+    /** 页签共用关键词、票种和开票状态。列表、金额、税率和导出只覆盖选中业务。 */
+    private void verifyTabCounts(Browser admin) throws Exception {
+        String base = BASE + "?status=ISSUED&invoiceType=VAT_NORMAL";
+        var all = admin.read(base + "&size=1");
+        assertThat(all.path("total").asLong()).isEqualTo(2);
+        assertThat(all.at("/stats/totalAmount").asInt()).isEqualTo(360);
+        for (var type : List.of("MERCHANT_ORDER", "SUPPLIER_PAYABLE")) {
+            var filtered = admin.read(base + "&businessType=" + type);
+            assertThat(filtered.path("total").asLong()).isOne();
+            assertThat(filtered.at("/items/0/businessType").asString()).isEqualTo(type);
+            assertThat(filtered.at("/stats/orderCount").asLong()).isOne();
+            assertThat(filtered.at("/stats/supplierCount").asLong()).isOne();
+            assertThat(filtered.at("/stats/totalAmount").asInt()).isEqualTo(180);
+            assertThat(filtered.path("stats").path("taxRates").size()).isOne();
+            assertThat(filtered.at("/stats/taxRates/0/count").asLong()).isOne();
+        }
+        var empty = admin.read(base + "&keyword=AP-INV&businessType=MERCHANT_ORDER");
+        assertThat(empty.path("total").asLong()).isZero();
+        assertThat(empty.path("items").isEmpty()).isTrue();
+        assertThat(empty.at("/stats/totalAmount").asInt()).isZero();
+        assertThat(empty.at("/stats/orderCount").asLong()).isZero();
+        assertThat(empty.at("/stats/supplierCount").asLong()).isOne();
+        assertThat(empty.path("stats").path("taxRates").isEmpty()).isTrue();
+        assertThat(admin.read(BASE + "?status=ISSUED&invoiceType=VAT_SPECIAL")
+                .at("/stats/supplierCount").asLong()).isZero();
     }
 
     /** 停用税率与票种编码相同，导出各列仍须读取各自字典中的历史名称。 */
@@ -231,6 +342,11 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(admin.read(invoices).path("total").asInt()).isZero();
         assertThat(admin.get(BASE + "/AP-INV").statusCode()).isEqualTo(404);
         assertThat(admin.read(payables).at("/items/0/invoiceStatus").asString()).isEqualTo("PENDING");
+        assertThat(admin.read("finance/payables?invoiceStatus=ISSUED").path("total").asLong()).isZero();
+        var unmatched = admin.read("finance/payables?invoiceStatus=PENDING&status=OPEN");
+        assertThat(unmatched.path("total").asLong()).isEqualTo(2);
+        assertThat(unmatched.at("/items/1/payableNo").asString()).isEqualTo("AP-INV");
+        assertThat(unmatched.at("/summary/pendingInvoiceCount").asLong()).isEqualTo(3);
         assertThat(admin.read("finance/payables/AP-INV").at("/account/invoiceNo").isNull()).isTrue();
     }
 

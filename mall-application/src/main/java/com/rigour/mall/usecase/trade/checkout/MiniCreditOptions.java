@@ -9,7 +9,10 @@ public record MiniCreditOptions(
         @Schema(description = "选中的俱乐部主键，以十进制字符串传输。个人采购为空。") String clubId,
         @Schema(description = "俱乐部业务编号，个人采购为空。") String clubCode,
         @Schema(description = "扣除已用及冻结金额后的可用授信（元），无有效配置时为空。") BigDecimal availableAmount,
+        @Schema(description = "当前现金支付是否启用，独立于账期档位和首选方式。") boolean cashEnabled,
         @Schema(description = "当前主体可用的首选档位，CASH表示现金。无可用方式时为空。") String defaultTermCode,
+        @Schema(description = "当前会员是否具备签约资料且短信与签约服务已配置。以本次报价的 signable 为准。") boolean signingReady,
+        @Schema(description = "账期签署不可用原因，不能代替现金开关或负责人审批校验。") String signBlockReason,
         @Schema(description = "有效档位列表。个人、额度不足或无生效合同时为空。") List<Term> items) {
 
     /** 当前可选档位及最新生效模板，不包含授信账户内部主键。 */

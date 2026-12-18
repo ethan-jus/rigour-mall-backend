@@ -20,7 +20,7 @@ final class InvoicePolicy {
     static String menu(InvoiceStatus stage) {
         if (stage == InvoiceStatus.ISSUED) return "invoiceDone";
         if (stage == InvoiceStatus.PENDING) return "invoicePending";
-        throw BizException.badRequest("请选择待开票或已开票");
+        throw BizException.badRequest("status", "请选择待开票或已开票");
     }
 
     static boolean allowed(Actor actor, String code) {
@@ -33,24 +33,26 @@ final class InvoicePolicy {
         }
     }
 
-    static String clean(String raw, int max) {
+    static String clean(String raw, int max, String field, String name) {
         if (raw == null || raw.isBlank()) return null;
         String value = raw.strip();
         if (value.length() > max || value.codePoints().anyMatch(Character::isISOControl)) {
-            throw BizException.badRequest("开票字段过长或含控制字符");
+            throw BizException.badRequest(field, name + "最多 " + max + " 个字符，不能包含换行或控制字符");
         }
         return value;
     }
 
     static InvoiceQuery filter(InvoiceStatus status, String keyword, String businessType, String invoiceType) {
         menu(status);
-        var type = clean(invoiceType, 24);
-        var business = clean(businessType, 32);
-        if (type != null && !TYPES.contains(type)
-                || business != null && !Set.of("MERCHANT_ORDER", "SUPPLIER_PAYABLE").contains(business)) {
-            throw BizException.badRequest("业务类型或票种无效");
+        var type = clean(invoiceType, 24, "invoiceType", "发票类型");
+        var business = clean(businessType, 32, "businessType", "业务类型");
+        if (type != null && !TYPES.contains(type)) {
+            throw BizException.badRequest("invoiceType", "请选择有效的发票类型");
         }
-        return new InvoiceQuery(status, clean(keyword, 128), business, type);
+        if (business != null && !Set.of("MERCHANT_ORDER", "SUPPLIER_PAYABLE").contains(business)) {
+            throw BizException.badRequest("businessType", "请选择有效的开票业务类型");
+        }
+        return new InvoiceQuery(status, clean(keyword, 128, "keyword", "搜索关键词"), business, type);
     }
 
     /** 供应商主档存本组编码。兼容直接存财务编码的旧档案，其他编码须在两组启用项间唯一匹配。 */
@@ -68,19 +70,22 @@ final class InvoicePolicy {
     }
 
     static InvoiceProfile validate(InvoiceProfile p) {
-        var title = clean(p.title(), 128);
-        var tax = clean(p.taxNo(), 64);
-        var mail = clean(p.receiveEmail(), 128);
-        if (title == null || p.invoiceType() == null || !TYPES.contains(p.invoiceType())) {
-            throw BizException.badRequest("请填写抬头并选择有效票种");
+        var title = clean(p.title(), 128, "title", "发票抬头");
+        var tax = clean(p.taxNo(), 64, "taxNo", "纳税人识别号");
+        var mail = clean(p.receiveEmail(), 128, "receiveEmail", "收票邮箱");
+        if (title == null) throw BizException.badRequest("title", "请填写发票抬头");
+        if (p.invoiceType() == null || !TYPES.contains(p.invoiceType())) {
+            throw BizException.badRequest("invoiceType", "请选择有效的发票类型");
         }
-        if ("VAT_SPECIAL".equals(p.invoiceType()) && tax == null
-                || tax != null && !tax.matches("[a-zA-Z0-9]{8,32}")) {
-            throw BizException.badRequest("请核对纳税人识别号，专票不能为空");
+        if ("VAT_SPECIAL".equals(p.invoiceType()) && tax == null) {
+            throw BizException.badRequest("taxNo", "申请增值税专用发票时，请填写纳税人识别号");
+        }
+        if (tax != null && !tax.matches("[a-zA-Z0-9]{8,32}")) {
+            throw BizException.badRequest("taxNo", "纳税人识别号应为 8 至 32 位字母或数字");
         }
         if (mail != null && !mail.matches("[^\\s@]+@[^\\s@]+[.][^\\s@]+")) {
-            throw BizException.badRequest("电子票接收邮箱格式错误");
+            throw BizException.badRequest("receiveEmail", "收票邮箱格式不正确，请检查后重新填写");
         }
-        return new InvoiceProfile(title, tax, mail, p.invoiceType(), clean(p.taxRate(), 32));
+        return new InvoiceProfile(title, tax, mail, p.invoiceType(), clean(p.taxRate(), 32, "taxRate", "税率"));
     }
 }

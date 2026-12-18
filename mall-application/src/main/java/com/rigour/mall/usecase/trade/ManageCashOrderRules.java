@@ -83,13 +83,13 @@ public class ManageCashOrderRules {
         for (String province : provinces) {
             var region = enabled.get(province);
             if (region == null || region.level() != 1) {
-                throw BizException.badRequest("选择的省级区划不存在或已停用");
+                throw BizException.badRequest("provinceCodes", "所选省份不存在或已停用，请重新选择生效地区");
             }
         }
         for (String city : cities) {
             var region = enabled.get(city);
             if (region == null || region.level() != 2 || !provinces.contains(region.parentCode())) {
-                throw BizException.badRequest("选择的城市不存在、已停用或不属于已选省份");
+                throw BizException.badRequest("cityCodes", "所选城市不可用或不属于已选省份，请重新选择生效地区");
             }
         }
     }
