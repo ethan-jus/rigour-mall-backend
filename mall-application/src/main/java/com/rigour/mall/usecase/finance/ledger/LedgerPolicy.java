@@ -95,9 +95,12 @@ public final class LedgerPolicy {
 
     /** 原始应收必须等于成交金额，售后调减仅能影响净额。 */
     public static boolean matchesAmount(LedgerBalance balance, OrderHead order) {
-        return balance.originalAmount() != null && order.payableAmount() != null
-                && balance.originalAmount().compareTo(order.payableAmount()) == 0
-                && balance.amount().signum() >= 0 && balance.amount().compareTo(balance.originalAmount()) <= 0;
+        return matchesAmount(order, balance.originalAmount(), balance.amount());
+    }
+
+    static boolean matchesAmount(OrderHead order, BigDecimal original, BigDecimal net) {
+        return original != null && order.payableAmount() != null && original.compareTo(order.payableAmount()) == 0
+                && net != null && net.signum() >= 0 && net.compareTo(original) <= 0;
     }
 
     /** 现金单只认整单实付，锁定支付流水时已排除未成功、非人民币、处理中及已退款的支付。 */

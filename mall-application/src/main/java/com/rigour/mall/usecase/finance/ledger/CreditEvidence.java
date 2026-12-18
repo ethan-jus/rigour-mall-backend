@@ -8,13 +8,13 @@ import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
@@ -37,6 +37,12 @@ public class CreditEvidence {
         return facts.stream().collect(Collectors.toMap(OrderAgreementFact::orderId, Function.identity(), (a, b) -> {
             throw BizException.stateConflict("同一订单关联多份合同，请核对原单");
         }));
+    }
+
+    /** 提醒、列表和汇总均以订单对应的原始账款为准。退货调减不改变原始应收。 */
+    public static boolean matchesBill(OrderHead order, String clubCode, BigDecimal original, BigDecimal net) {
+        return order.clubCode() != null && order.clubCode().equals(clubCode)
+                && LedgerPolicy.matchesAmount(order, original, net);
     }
 
     static boolean releasedCredit(OrderHead order) {
@@ -68,8 +74,8 @@ public class CreditEvidence {
     /** 仅账期单需核对已签合同，现金单继续走支付凭据校验。 */
     public void check(OrderHead order, LedgerBalance balance, boolean lock) {
         if (order.settlementMode() != OrderSettlementMode.CREDIT) return;
-        if (!releasedCredit(order) || !Objects.equals(order.clubCode(), balance.clubCode())) {
-            throw BizException.stateConflict("账期订单未放行或所属俱乐部不一致");
+        if (!releasedCredit(order) || !matchesBill(order, balance.clubCode(), balance.originalAmount(), balance.amount())) {
+            throw BizException.stateConflict("账期订单未放行或应收记录不一致");
         }
         var reason = warning(order, balance.dueDate(), load(List.of(order), lock));
         if (reason != null) throw BizException.stateConflict(reason);

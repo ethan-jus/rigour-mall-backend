@@ -402,6 +402,15 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(creditSummary.get("remindDays").asInt()).isEqualTo(30);
         assertThat(creditSummary.get("remindDate").asString()).isEqualTo(dueDate.minusDays(30).toString());
         assertThat(creditSummary.get("reminderDue").asBoolean()).isTrue();
+        for (int wrong : List.of(39, 41)) {
+            jdbc.update("UPDATE finance_receivable SET receivable_amount=? WHERE order_no=?", wrong, orderNo);
+            var inconsistent = get(200, managed, owner).at("/items/0");
+            assertThat(inconsistent.get("outstandingAmount").isNull()).isTrue();
+            assertThat(inconsistent.get("reminderDue").asBoolean()).isFalse();
+            assertThat(inconsistent.get("remindDate").isNull()).isTrue();
+            assertThat(get(200, ORDERS + "/" + orderNo, owner).get("order")).isEqualTo(inconsistent);
+        }
+        jdbc.update("UPDATE finance_receivable SET receivable_amount=40 WHERE order_no=?", orderNo);
         // 模拟遗留记录缺少已签合同。原始欠款及到期日保留，不能触发会员催收。
         jdbc.update("UPDATE contract_order_agreement SET deleted=1 WHERE order_no=?", orderNo);
         var unverified = get(200, managed, owner).at("/items/0");

@@ -192,6 +192,7 @@ public class LedgerQueries {
                 var order = heads.get(row.orderNo());
                 if (order != null && order.settlementMode() == OrderSettlementMode.CREDIT) {
                     totals.addCredit(row, today, CreditEvidence.releasedCredit(order)
+                            && CreditEvidence.matchesBill(order, row.clubCode(), row.originalAmount(), row.amount())
                             && CreditEvidence.warning(order, row.dueDate(), signed) == null);
                 }
             }
@@ -284,7 +285,11 @@ public class LedgerQueries {
                     payment = null;
                 }
             }
-            int days = contractWarning == null && CreditEvidence.releasedCredit(order) && row.dueDate() != null && LedgerPolicy.open(row)
+            if (warning == null && CreditEvidence.releasedCredit(order)
+                    && !CreditEvidence.matchesBill(order, row.clubCode(), row.originalAmount(), row.amount())) {
+                warning = "应收记录与原订单不一致";
+            }
+            int days = warning == null && CreditEvidence.releasedCredit(order) && row.dueDate() != null && LedgerPolicy.open(row)
                     ? (int) Math.max(0, ChronoUnit.DAYS.between(row.dueDate(), today)) : 0;
             return new ReceivableRow(row.accountNo(), row.orderNo(), club == null ? null : club.name(),
                     user == null ? null : user.displayName(), mode, days, transactionNo,

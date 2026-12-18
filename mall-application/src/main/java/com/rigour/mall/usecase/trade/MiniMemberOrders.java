@@ -31,6 +31,7 @@ import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.finance.ledger.CreditEvidence;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -162,7 +163,9 @@ public class MiniMemberOrders {
                                          Integer remindDays, LocalDate today) {
         Boolean released = head.settlementMode() == OrderSettlementMode.CREDIT
                 ? head.paymentStage() == OrderPaymentStage.RELEASED : null;
-        BigDecimal outstanding = Boolean.TRUE.equals(released) ? outstandingAmount(bill) : null;
+        BigDecimal outstanding = Boolean.TRUE.equals(released) && bill != null
+                && CreditEvidence.matchesBill(head, bill.clubCode(), bill.receivableAmount(),
+                        bill.receivableAmount().subtract(bill.adjustedAmount())) ? outstandingAmount(bill) : null;
         // 已放行、有明确剩余应收的账期单才展示提醒。已过期的订单交由逾期预警处理。
         LocalDate remindDate = null;
         if (remindDays != null && outstanding != null && outstanding.signum() > 0 && bill.dueDate() != null

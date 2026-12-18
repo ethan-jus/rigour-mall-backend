@@ -87,7 +87,8 @@
     </select>
     <select id="outstanding" resultType="com.rigour.mall.finance.api.ledger.OpenReceivable">
         SELECT id, order_no, receivable_amount - adjusted_amount - received_amount AS unpaid, due_date,
-               status IN ('OPEN','PARTIAL_PAID') AND received_amount >= 0 AS open
+               status IN ('OPEN','PARTIAL_PAID') AND received_amount >= 0 AS open,
+               club_code, receivable_amount AS original_amount, receivable_amount - adjusted_amount AS amount
         FROM finance_receivable WHERE deleted = 0 AND status != 'CLOSED'
           AND receivable_amount - adjusted_amount != received_amount
         <if test="before != null">AND id &lt; #{before}</if>

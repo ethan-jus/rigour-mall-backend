@@ -66,6 +66,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         permissions(admin);
         verifyMissingAgreement(admin, token);
         verifyOriginalReceivable(admin, token);
+        verifyOverdueAmount(admin);
         collect(admin, token);
         pay(admin, token);
     }
@@ -543,5 +544,28 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                 INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount,due_date)
                 VALUES (39642,'AP39642','SUP-QA',180,UTC_DATE() + INTERVAL 30 DAY)
                 """);
+    }
+
+    /** 同一笔账款在未筛选汇总、按单号筛选、详情中必须使用同一逾期条件。 */
+    private void verifyOverdueAmount(Browser admin) throws Exception {
+        jdbc.update("UPDATE trade_order SET created_at=created_at-INTERVAL 35 DAY WHERE id=39612");
+        jdbc.update("UPDATE contract_order_agreement SET signed_at=signed_at-INTERVAL 35 DAY,"
+                + "due_date=due_date-INTERVAL 35 DAY WHERE id=39635");
+        jdbc.update("UPDATE finance_receivable SET due_date=due_date-INTERVAL 35 DAY WHERE id=39632");
+        for (int amount : List.of(179, 181, 180)) {
+            jdbc.update("UPDATE finance_receivable SET receivable_amount=? WHERE id=39632", amount);
+            boolean eligible = amount == 180;
+            var account = admin.read(AR + "/AR39632").get("account");
+            var filtered = admin.read(AR + "?keyword=AR39632");
+            assertThat(account.get("receiptWarning").isNull()).isEqualTo(eligible);
+            assertThat(account.get("overdueDays").asInt()).isEqualTo(eligible ? 5 : 0);
+            assertThat(filtered.at("/items/0")).isEqualTo(account);
+            assertThat(filtered.at("/summary/overdueCount").asInt()).isEqualTo(eligible ? 1 : 0);
+            assertThat(admin.read(AR).at("/summary/overdueCount")).isEqualTo(filtered.at("/summary/overdueCount"));
+        }
+        jdbc.update("UPDATE trade_order SET created_at=created_at+INTERVAL 35 DAY WHERE id=39612");
+        jdbc.update("UPDATE contract_order_agreement SET signed_at=signed_at+INTERVAL 35 DAY,"
+                + "due_date=due_date+INTERVAL 35 DAY WHERE id=39635");
+        jdbc.update("UPDATE finance_receivable SET due_date=due_date+INTERVAL 35 DAY WHERE id=39632");
     }
 }

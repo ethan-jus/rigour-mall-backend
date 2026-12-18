@@ -37,9 +37,8 @@ record OrderPaymentWarnings(Map<Long, OrderRefundSummary> refunds, Map<String, L
         boolean paid = "PAID".equals(paymentStatus);
         var warning = CreditEvidence.warning(order, bill == null ? null : bill.dueDate(), agreements);
         if (warning != null) notes.add(warning);
-        if (credit && bill != null && (!Objects.equals(order.clubCode(), bill.clubCode())
-                || bill.receivableAmount().compareTo(order.payableAmount()) != 0
-                || bill.adjustedAmount().signum() < 0 || bill.adjustedAmount().compareTo(bill.receivableAmount()) > 0)) {
+        if (credit && bill != null && !CreditEvidence.matchesBill(order, bill.clubCode(), bill.receivableAmount(),
+                bill.receivableAmount().subtract(bill.adjustedAmount()))) {
             notes.add("应收记录与原订单不一致");
         }
         // 全额冲减应收的账期单无需现金收款。其他已付单均需可追溯的足额核销记录。
