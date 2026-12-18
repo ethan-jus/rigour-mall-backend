@@ -99,7 +99,10 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
         if (items.isEmpty()) {
             throw new IllegalArgumentException("订单商品不能为空");
         }
-        long orderId = ids.nextId();
+        if ((draft.settlementMode() == OrderSettlementMode.CREDIT) != (draft.reservedOrderId() != null)) {
+            throw BizException.stateConflict("订单编号和结算方式不匹配，请重新预结算");
+        }
+        long orderId = draft.reservedOrderId() == null ? ids.nextId() : draft.reservedOrderId();
         if (orderId <= 0) {
             throw new IllegalStateException("销售订单需要正数雪花 ID");
         }

@@ -12,7 +12,7 @@ import java.time.LocalDate;
  * @param templateCode 成交时的模板编码。
  * @param versionNo 合同引用的模板版本。
  * @param title 合同标题。
- * @param content 该版本的原始模板正文，并非签署文件。
+ * @param content 签署时已展开的正文，历史无快照时为当时版本的模板正文。
  * @param status 合同履行状态。
  * @param creditDays 成交时锁定的账期自然日数。
  * @param dueDate 北京时间口径的到期日期。
@@ -20,6 +20,7 @@ import java.time.LocalDate;
  * @param signedPdfKey 私桶已签合同的对象键，仅供授权后的应用服务签名。
  * @param sealFileKey 订单冻结版本的印章对象键。
  * @param signedAt 签署时间，未签署时为空。
+ * @param signedSnapshot 已冻结签署原文时为真，不可再次展开变量。
  */
 public record OrderContractView(
         String orderNo,
@@ -34,4 +35,5 @@ public record OrderContractView(
         BigDecimal amount,
         Instant signedAt,
         String signedPdfKey,
-        String sealFileKey) {}
+        String sealFileKey,
+        boolean signedSnapshot) {}

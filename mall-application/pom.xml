@@ -11,6 +11,11 @@
     <description>商城唯一启动入口及应用编排</description>
 
     <dependencies>
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.8</version>
+        </dependency>
         <!-- JDK ImageIO 原生不支持 WebP，保存前与 PNG/JPEG 一样做完整解码。 -->
         <dependency>
             <groupId>com.twelvemonkeys.imageio</groupId>
@@ -150,6 +155,31 @@
     <build>
         <finalName>mall-application</finalName>
         <plugins>
+            <!-- 签后原件仅需嵌入简体中文常规字形，随包带上字体许可，避免依赖主机字体。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>signed-contract-font</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>unpack</goal>
+                        </goals>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>com.helger.font</groupId>
+                                    <artifactId>ph-fonts-noto-sans-sc</artifactId>
+                                    <version>6.1.1</version>
+                                    <includes>fonts/ttf/NotoSansSC/NotoSansSC-Regular.ttf,fonts/ttf/NotoSansSC/OFL.txt</includes>
+                                    <outputDirectory>${project.build.outputDirectory}</outputDirectory>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

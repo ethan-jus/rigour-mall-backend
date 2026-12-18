@@ -131,6 +131,15 @@ public class OrderFulfillmentRelease {
         if (!credit.lockReservation(no, order.clubCode(), order.payableAmount())) {
             throw BizException.stateConflict("该订单未在有效俱乐部账户足额预占授信");
         }
-        return LocalDateTime.ofInstant(signed.signedAt(), ZoneOffset.UTC);
+        // 本人手签可以早于订单。新单最早在建单事务中放行，合同保留真实签署时刻。
+        var signedAt = LocalDateTime.ofInstant(signed.signedAt(), ZoneOffset.UTC);
+        if (signed.signedSnapshot()) {
+            if (signedAt.isAfter(order.createdAt()) || !signed.signedAt().atZone(ZoneId.of("Asia/Shanghai"))
+                    .toLocalDate().plusDays(signed.creditDays()).equals(due)) {
+                throw BizException.stateConflict("本单签署已跨日或时间不一致，请重新确认");
+            }
+            return order.createdAt();
+        }
+        return signedAt;
     }
 }

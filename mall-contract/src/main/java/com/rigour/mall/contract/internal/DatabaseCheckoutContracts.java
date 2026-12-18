@@ -3,7 +3,9 @@ package com.rigour.mall.contract.internal;
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.ContractTemplate;
 import com.rigour.mall.contract.api.OrderContractView;
+import com.rigour.mall.contract.api.SignedCheckoutAgreement;
 import com.rigour.mall.contract.internal.model.PendingCheckoutAgreement;
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -13,7 +15,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/** 下单触发的待签约合同及模板读取。 */
+/** 签署授权、合同模板与订单签约依据的读取和冻结。 */
 @Service
 class DatabaseCheckoutContracts implements CheckoutContracts {
     private final CheckoutContractMapper mapper;
@@ -32,6 +34,29 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
     @Override
     public TemplateText preview(ContractTemplate template) {
         return mapper.preview(template);
+    }
+
+    @Override
+    public SigningAuthority authority(String clubCode, String userNo, boolean lock) {
+        if (blank(clubCode) || blank(userNo)) {
+            return null;
+        }
+        if (lock && !TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("锁定签约授权前需要下单事务");
+        }
+        var authorization = mapper.authority(clubCode, userNo, lock);
+        if (authorization == null || blank(authorization.buyerName()) || blank(authorization.buyerCode())
+                || blank(authorization.sellerName()) || blank(authorization.sellerCode())
+                || blank(authorization.signerName()) || blank(authorization.authorizationNo())) {
+            return null;
+        }
+        return authorization;
+    }
+
+    /** 全角空格、不换行空格和零宽格式字符都不能代替签约资料。 */
+    private static boolean blank(String value) {
+        return value == null || value.codePoints().allMatch(c -> Character.isWhitespace(c)
+                || Character.isSpaceChar(c) || Character.getType(c) == Character.FORMAT);
     }
 
     @Override
@@ -58,6 +83,17 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
                 template.templateCode(), template.versionNo(), amount, days, dueDate, "PENDING_SIGN");
         if (mapper.insert(agreement) != 1) {
             throw new IllegalStateException("待签约合同写入失败");
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void createSigned(ContractTemplate template, String orderNo, String contractNo, String clubCode,
+                             BigDecimal amount, int days, LocalDate dueDate, SignedCheckoutAgreement evidence) {
+        if (evidence == null || authority(clubCode, evidence.signerUserNo(), true) == null
+                || mapper.insertSigned(ids.nextId(), template, orderNo, contractNo, clubCode, amount, days, dueDate,
+                        evidence) != 1) {
+            throw BizException.stateConflict("签约授权或合同版本已失效，请重新确认订单");
         }
     }
 

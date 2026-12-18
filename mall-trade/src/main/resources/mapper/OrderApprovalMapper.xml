@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.trade.internal.OrderApprovalMapper">
+    <sql id="scope">
+        buyer_no = #{scope.userNo} AND club_code = #{scope.clubCode} AND target_phone = #{scope.ownerPhone}
+        AND checkout_token_hash = #{scope.quoteTokenHash} AND deleted = 0 AND order_no IS NULL
+    </sql>
+
+    <update id="expire">
+        UPDATE trade_club_order_verification
+        SET status = 'EXPIRED', version = version + 1
+        WHERE buyer_no = #{scope.userNo} AND checkout_token_hash = #{scope.quoteTokenHash}
+          AND deleted = 0 AND order_no IS NULL AND status IN ('PENDING','VERIFIED')
+    </update>
+
+    <insert id="insertChallenge">
+        INSERT INTO trade_club_order_verification
+            (id, club_code, target_phone, challenge_no, code_hash, status, expires_at, buyer_no, checkout_token_hash)
+        SELECT #{id}, #{scope.clubCode}, #{scope.ownerPhone}, #{challenge}, #{code}, 'PENDING',
+               #{expiresAt}, #{scope.userNo}, #{scope.quoteTokenHash}
+        FROM DUAL
+        WHERE #{expiresAt} &gt; UTC_TIMESTAMP(6)
+          AND NOT EXISTS (SELECT 1 FROM trade_order_submission WHERE quote_hash = #{scope.quoteTokenHash})
+    </insert>
+
+    <update id="approve">
+        UPDATE trade_club_order_verification
+        SET status = 'VERIFIED', verified_at = UTC_TIMESTAMP(6), approval_token_hash = #{approval}, version = version + 1
+        WHERE <include refid="scope"/>
+          AND challenge_no = #{challenge} AND code_hash = #{code}
+          AND status = 'PENDING' AND expires_at &gt; UTC_TIMESTAMP(6)
+    </update>
+
+    <select id="verified" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM trade_club_order_verification
+            WHERE <include refid="scope"/>
+              AND approval_token_hash = #{approval} AND status = 'VERIFIED'
+              AND verified_at &lt;= UTC_TIMESTAMP(6) AND expires_at &gt; UTC_TIMESTAMP(6)
+        )
+    </select>
+</mapper>

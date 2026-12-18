@@ -29,6 +29,7 @@ import org.slf4j.MDC;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -78,7 +79,7 @@ class MiniTradeOrderController {
 
     @PostMapping
     @Operation(operationId = "orderShopCreate", summary = "商城订单提交",
-            description = "按报价原始购买范围提交，服务端复核并生成 DD 加正雪花 ID。相同请求号及内容返回原单，换号消费相同报价返回 409。")
+            description = "按报价原始范围提交。账期先核对本人手签、授权、合同并归档，成功才建单放行。现金沿用原流程。相同请求号及内容返回原单，换号消费相同报价返回 409。")
     @ApiResponse(responseCode = "201", description = "首次建单成功",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = SubmittedOrder.class)))
     @ApiResponse(responseCode = "200", description = "已成交的同一请求重试，复用原单",
@@ -87,16 +88,32 @@ class MiniTradeOrderController {
             @Parameter(description = "同买家重试复用相同请求号，1 至 128 个可打印 ASCII 字符，不含空格和逗号。")
             @RequestHeader("Idempotency-Key") String key, @Valid @RequestBody SubmitOrderRequest body,
             HttpServletRequest request) {
-        if (key.indexOf(',') >= 0 || !key.matches("[!-~]{1,128}")) {
-            throw BizException.badRequest("Idempotency-Key", "下单请求号无效，请刷新后重新提交");
-        }
+        validateKey(key);
         var scope = intent(buyer, body.clubId(), body.addressId(), body.settlementMode(), body.termCode(),
                 body.source(), body.items());
-        var result = checkout.submit(scope, key, body.quoteToken(), body.buyerNote(), body.approvalToken());
+        var result = checkout.submit(scope, key, body.quoteToken(), body.buyerNote(), body.approvalToken(),
+                body.creditSignature());
         var order = result.order();
         OrderRequestLogFilter.result(request, Map.of("订单号", order.orderNo(), "应付", order.payableAmount(),
                 "支付状态", order.paymentStatus(), "幂等重放", result.replayed(), "下一步", order.nextAction()));
         return ResponseEntity.status(result.replayed() ? 200 : 201).body(order);
+    }
+
+    @GetMapping(value = "/submission-result", produces = "application/json")
+    @Operation(operationId = "orderShopSubmissionResult", summary = "商城订单提交结果查询",
+            description = "仅查本人原请求号。返回首次提交回执，当前状态以订单详情为准。404 表示暂未查到，可能仍在处理，禁止换号重复下单。")
+    @ApiResponse(responseCode = "200", description = "本人本次请求的首次成功回执", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "404", description = "暂未查到本人该次提交记录，可能处理中")
+    SubmittedOrder submissionResult(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
+            @Parameter(description = "本次提交所用原请求号。") @RequestHeader("Idempotency-Key") String key) {
+        validateKey(key);
+        return checkout.submissionResult(buyer.userId(), key);
+    }
+
+    private static void validateKey(String key) {
+        if (key.indexOf(',') >= 0 || !key.matches("[!-~]{1,128}")) {
+            throw BizException.badRequest("Idempotency-Key", "下单请求号无效，请核对原请求号");
+        }
     }
 
     private OrderIntention intent(MiniBuyerPrincipal buyer, String clubId, String addressId,

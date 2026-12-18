@@ -2,6 +2,7 @@ package com.rigour.mall.integration.cos;
 
 import com.rigour.mall.foundation.PublicImageUrls;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -57,4 +58,10 @@ public interface CosObjectStorage extends PublicImageUrls {
      * @return 本次读取可用的临时 HTTPS 访问地址
      */
     String signPrivateGet(String objectKey);
+
+    /** 只检查私桶和目录配置，不做网络探测。 */
+    boolean privateFilesConfigured();
+
+    /** 只接受已授权生效模板的私桶合同章键，在数据库事务外传输。 */
+    void readContractSeal(String objectKey, OutputStream target);
 }

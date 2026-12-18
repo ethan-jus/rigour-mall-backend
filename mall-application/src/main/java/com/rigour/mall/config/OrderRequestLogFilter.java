@@ -29,6 +29,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     private static final String CREDIT = "/api/admin/v1/credit/account-rules";
     private static final String TEMPLATES = "/api/admin/v1/contract/templates";
     private static final String MINI = "/api/mini/v1/trade/orders";
+    private static final String APPROVALS = "/api/mini/v1/trade/order-approvals";
     private static final String CLUBS = "/api/mini/v1/trade/order-club-options";
     private static final String ADDRESSES = "/api/mini/v1/trade/order-address-options";
     private static final Pattern BUSINESS_NUMBER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,31}");
@@ -40,7 +41,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
         String path = request.getServletPath();
         return !(resource(path, "/api/admin/v1/finance") || resource(path, "/api/mini/v1/finance")
                 || resource(path, "/api/mini/v1/trade/cart")
-                || resource(path, MINI) || path.equals("/api/mini/v1/trade/order-credit-options") || resource(path, CREDIT)
+                || resource(path, APPROVALS) || resource(path, MINI) || path.equals("/api/mini/v1/trade/order-credit-options") || resource(path, CREDIT)
                 || path.equals(CLUBS) || path.equals(ADDRESSES)
                 || resource(path, BASE) || resource(path, RULES) || resource(path, TEMPLATES));
     }
@@ -77,6 +78,9 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             case ADDRESSES -> "查询可用收货地址";
             case MINI -> "GET".equals(method) ? "查询会员订单" : "提交订单";
             case "/api/mini/v1/trade/order-credit-options" -> "查询账期档位";
+            case APPROVALS + "/send" -> "发送负责人验证码";
+            case APPROVALS + "/verify" -> "核验负责人验证码";
+            case MINI + "/submission-result" -> "查询订单提交结果";
             case MINI + "/quote" -> "订单预结算";
             case CREDIT + "/risk" -> "保存内部风控";
             case CREDIT -> "PUT".equals(method) ? "保存账期预警" : "查询账期预警";
@@ -129,7 +133,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     private static Map<String, Object> input(HttpServletRequest request) {
         var fields = new LinkedHashMap<String, Object>();
         String path = request.getServletPath();
-        if (path.startsWith(MINI)) {
+        if (path.startsWith(MINI) || resource(path, APPROVALS)) {
             return Map.of("提供请求号", request.getHeader("Idempotency-Key") != null);
         }
         fields.put("请求方法", request.getMethod());
