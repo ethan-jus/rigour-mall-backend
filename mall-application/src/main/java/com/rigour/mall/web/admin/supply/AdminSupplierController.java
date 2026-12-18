@@ -141,7 +141,7 @@ public class AdminSupplierController {
     public SupplierDetail create(
             @RequestAttribute Actor actor,
             @Valid @RequestBody SaveSupplierRequest req) {
-        if ((Boolean.TRUE.equals(req.enabled()) || req.cooperationStatus() != null && req.cooperationStatus() != CooperationStatus.PENDING_REVIEW)
+        if ((Boolean.TRUE.equals(req.enabled()) || req.cooperationStatus() != null && req.cooperationStatus() != CooperationStatus.PAUSED)
                 && !actor.access().permissions().containsKey("suppliers.status")) {
             throw BizException.forbidden("没有设置供应商状态权限");
         }
@@ -226,7 +226,7 @@ public class AdminSupplierController {
     }
 
     private static SupplierSaveCommand toCommand(SaveSupplierRequest req) {
-        // 完整表单（包括待审核）必须包含供货明细。兼容未提交明细的基础资料接口。
+        // 完整表单必须包含供货明细。兼容未提交明细的基础资料接口。
         if (req.offers() != null) {
             if (req.shortName() == null || req.shortName().isBlank()) throw BizException.badRequest("请填写供应商简称");
             if (req.creditCode() == null || req.creditCode().isBlank()) throw BizException.badRequest("请填写统一社会信用代码");

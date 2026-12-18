@@ -200,7 +200,7 @@ WHERE s.deleted = 0 AND s.main_category_code IS NULL AND TRIM(s.main_category_na
 GROUP BY s.supplier_code, s.name, s.main_category_name;
 ```
 
-- 普通保存也检查状态和版本。供应商完整表单要求简称、18 位信用代码和供货明细。启停独立于合作状态，正式合作要求有效报价。导入新增默认为待审核、停用，覆盖只改基础资料。前端回传报价 id、spuId、skuId，保留已有报价范围。历史空到期日按长期处理，新增或改写报价须填晚于上海当天的到期日。
+- 普通保存也检查状态和版本。供应商完整表单要求简称、18 位信用代码和供货明细。启停独立于合作状态，正式合作要求有效报价。导入新增默认为停止合作、停用，覆盖只改基础资料。前端回传报价 id、spuId、skuId，保留已有报价范围。历史空到期日按长期处理，新增或改写报价须填晚于上海当天的到期日。
 - 品类和商品默认为草稿。新建商品、启用及上架选品校验启用和已发布的品类，可售且启用的商品至少有一个启用规格。已有上架记录不做批量下架。品类、供应商筛选分别保留原参数和新增的 mainCategoryCode 精确筛选。
 - 管理端前缀 `/api/admin/v1`。GET `/catalog/products/supplier-matches` 按 productId 或新增时的 name 匹配合作供货商。GET `/catalog/products/stock` 仅按 warehouseDetail 的授权仓库汇总可用库存，无仓库范围时 available 为 false。
 - `/master-data/{module}` 支持 suppliers、categories、products、clubs。参见[导入导出接入指南](docs/development/import-export.md)。俱乐部专项权限由 V202612171518 登记，导入额外支持 .xls 和 UTF-8 CSV。GET /template 和 POST /import 需要页面、.create 与 .import，GET /export 需要页面与 .export。迁移不自动给普通角色授权。POST 使用 multipart 的 file 字段，一份 xlsx 单表最多 2 MB、500 行，整批事务新增，失败返回出错行。GET /export 沿用列表筛选，最多 5 万条，排除银行账号、证照、信用代码、供应商联系人和成本价，俱乐部负责人电话脱敏。

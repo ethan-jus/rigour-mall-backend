@@ -51,8 +51,8 @@
     </select>
 
     <insert id="insertAccount">
-        INSERT INTO iam_account (id, username, display_name, phone, password_hash, status)
-        VALUES (#{id}, #{username}, #{name}, #{phone}, #{hash}, #{status})
+        INSERT INTO iam_account (id, username, display_name, phone, password_hash, status, created_by, updated_by)
+        VALUES (#{id}, #{username}, #{name}, #{phone}, #{hash}, #{status}, #{operatorId}, #{operatorId})
     </insert>
 
     <update id="editAccount">
@@ -64,6 +64,7 @@
             <if test="username != null or status != null">
                 credential_version = credential_version + 1,
             </if>
+            updated_by = #{operatorId},
             version = version + 1
         WHERE id = #{id} AND version = #{version} AND deleted = 0
     </update>
@@ -72,6 +73,7 @@
         UPDATE iam_account
         SET status = #{status},
             credential_version = credential_version + 1,
+            updated_by = #{operatorId},
             version = version + 1
         WHERE id = #{id} AND version = #{version} AND deleted = 0
     </update>
@@ -81,6 +83,7 @@
         SET deleted = 1,
             status = 'DISABLED',
             credential_version = credential_version + 1,
+            updated_by = #{operatorId},
             version = version + 1
         WHERE id = #{id} AND version = #{version} AND deleted = 0
     </update>
@@ -91,6 +94,7 @@
             credential_version = credential_version + 1,
             failed_attempts = 0,
             locked_until = NULL,
+            updated_by = #{operatorId},
             version = version + 1
         WHERE id = #{id} AND version = #{version} AND deleted = 0
     </update>
@@ -114,15 +118,15 @@
     </update>
 
     <insert id="bindRole">
-        INSERT INTO iam_account_role (account_id, role_id)
-        SELECT #{accountId}, id
+        INSERT INTO iam_account_role (account_id, role_id, created_by, updated_by)
+        SELECT #{accountId}, id, #{operatorId}, #{operatorId}
         FROM iam_role
         WHERE code = #{roleCode} AND deleted = 0
     </insert>
 
     <insert id="bindUnit">
-        INSERT INTO iam_account_unit (account_id, unit_id)
-        VALUES (#{accountId}, #{unitId})
+        INSERT INTO iam_account_unit (account_id, unit_id, created_by, updated_by)
+        VALUES (#{accountId}, #{unitId}, #{operatorId}, #{operatorId})
     </insert>
 
     <delete id="clearRoles">
@@ -250,6 +254,11 @@
         VALUES (#{id}, #{code}, #{name}, #{kind}, 1)
     </insert>
 
+    <insert id="insertStaffUnit">
+        INSERT INTO iam_unit (id, code, name, kind, enabled, created_by, updated_by)
+        VALUES (#{unit.id}, #{unit.code}, #{unit.name}, #{unit.kind}, 1, #{operatorId}, #{operatorId})
+    </insert>
+
     <select id="roles" resultType="com.rigour.mall.identity.internal.IdentityMapper$RoleRow">
         SELECT code, name, builtin, enabled, version, description
         FROM iam_role
@@ -274,14 +283,15 @@
     </select>
 
     <insert id="insertRole">
-        INSERT INTO iam_role (id, code, name, builtin, enabled, description)
-        VALUES (#{id}, #{code}, #{name}, 0, #{enabled}, #{description})
+        INSERT INTO iam_role (id, code, name, builtin, enabled, description, created_by, updated_by)
+        VALUES (#{id}, #{code}, #{name}, 0, #{enabled}, #{description}, #{operatorId}, #{operatorId})
     </insert>
 
     <update id="editRole">
         UPDATE iam_role
         SET name = #{name},
             enabled = #{enabled},
+            updated_by = #{operatorId},
             version = version + 1
         WHERE code = #{code} AND version = #{version} AND deleted = 0
     </update>
@@ -290,6 +300,7 @@
         UPDATE iam_role
         SET deleted = 1,
             enabled = 0,
+            updated_by = #{operatorId},
             version = version + 1
         WHERE code = #{code} AND builtin = 0 AND version = #{version} AND deleted = 0
     </update>
@@ -302,8 +313,8 @@
     </delete>
 
     <insert id="grant">
-        INSERT INTO iam_role_grant (role_id, permission_id, data_scope)
-        SELECT r.id, p.id, #{scope}
+        INSERT INTO iam_role_grant (role_id, permission_id, data_scope, created_by, updated_by)
+        SELECT r.id, p.id, #{scope}, #{operatorId}, #{operatorId}
         FROM iam_role r
         JOIN iam_permission p ON p.code = #{code}
         WHERE r.code = #{role} AND r.deleted = 0
