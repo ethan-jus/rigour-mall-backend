@@ -173,6 +173,13 @@ public interface ClubDirectory {
 
     ClubDetail get(long id, int page);
 
+    ClubItem profile(long id);
+
+    String regionPrefix(String province, String city, String district);
+
+    /** 供导入按唯一编码跳过存量档案，包含已经移除的档案。 */
+    List<String> existingCodes(List<String> codes);
+
     ClubDetail create(ClubSaveCommand command, long operatorId);
 
     ClubDetail update(long id, long expectedVersion, ClubSaveCommand command, long operatorId);

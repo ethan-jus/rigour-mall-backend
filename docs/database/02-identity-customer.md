@@ -10,7 +10,7 @@
 - **无跨模块物理外键**：`customer_*` 表中的 `user_id`、`owner_sales_id` 均为 `BIGINT UNSIGNED` 逻辑引用（分别指向 `identity_user.id` 和 `iam_account.id`），由应用层编排校验。
 - **核心业务规则对齐**：
   - 同一用户可在 A 俱乐部任负责人、在 B 俱乐部任店长，下单时按所选 `club_id` 核验有效采购角色与短信挑战；
-  - 俱乐部累计消费净额按已完成订单归集，负责人/店长变动不重置俱乐部累计消费；
+  - 俱乐部累计已购金额按已结清订单归集，负责人或店长变动不重置金额。
   - 停用用户或撤权角色后，历史订单归属和授权依据仍可完整反查。
 
 ## 2. 分域 ER 图（10 张表）
@@ -36,6 +36,7 @@ erDiagram
         varchar verified_phone UK
         varchar status
         datetime last_login_at
+        datetime directory_deleted_at
         bigint version
     }
 
@@ -160,7 +161,7 @@ erDiagram
 
 ## 3. 核心表设计字典
 
-### 3.1 `identity_user`（商城用户 · 策略 A：禁删仅冻结）
+### 3.1 `identity_user`（商城用户 · 策略 A，保留登录身份）
 
 | 字段 | 类型 | 必填 | 约束 / 说明 |
 |---|---|---|---|
@@ -171,10 +172,18 @@ erDiagram
 | `verified_phone` | `VARCHAR(24)` | 否 | `UK (verified_phone)`，已核验手机号（可空，非空唯一） |
 | `status` | `VARCHAR(32)` | 是 | `ACTIVE`（正常）/ `FROZEN`（冻结） |
 | `last_login_at` | `DATETIME(6)` | 否 | 最近登录时间（UTC） |
+| `directory_deleted_at` | `DATETIME(6)` | 否 | 02 用户管理移除时间（UTC），为空时档案可见 |
 | `remark` | `VARCHAR(500)` | 否 | 后台运营备注 |
 | 公共列 | — | 是 | `version`、`created_by`、`updated_by`、`created_at`、`updated_at` |
 
-- **索引**：`uk_identity_user_no (user_no)`、`uk_identity_user_phone (verified_phone)`、`idx_identity_user_status (status, created_at, id)`。
+- **索引**：`uk_identity_user_no (user_no)`、`uk_identity_user_phone (verified_phone)`、`idx_identity_user_status (status, created_at, id)`、`idx_identity_user_directory (deleted, directory_deleted_at, created_at, id)`。
+
+**02 用户管理删除档案**
+
+- 先执行 Flyway 迁移 `V202612171455`，再更新后端和管理端。删除功能须在后端节点全部升级后使用，旧版查询无法识别已移除档案。
+- `DELETE /api/admin/v1/identity/users/{id}?version={version}` 同时要求 `users` 和 `users.delete`。新权限挂在用户列表下，普通角色须单独授权。成功返回 204，版本无效返回 400，权限不足返回 403，目标不存在或已移除返回 404，版本冲突返回 409。
+- 校验当前版本和未移除条件后写入移除时间及操作人，同一事务记录审计。列表、统计、导出、详情及编辑均排除已移除档案，后台不提供恢复入口。
+- 保留账号的 `deleted`、`status` 和小程序会话使用的 `version`。不释放手机号或微信绑定，不撤销采购身份，不修改历史单据。
 
 ### 3.2 `identity_wechat_binding`（微信绑定 · 策略 A）
 
@@ -195,10 +204,11 @@ erDiagram
 |---|---|---|---|
 | `id` | `BIGINT UNSIGNED` | 是 | `PK` |
 | `club_code` | `VARCHAR(64)` | 是 | `UK (club_code)`，俱乐部业务编号 |
+| `coord_code` | `VARCHAR(64)` | 否 | 后台根据地址生成，格式为 `GEO-经度,纬度@服务商`，页面隐藏来源后缀 |
 | `name` | `VARCHAR(128)` | 是 | 俱乐部名称 |
 | `status` | `VARCHAR(32)` | 是 | `ENABLED` / `DISABLED` |
 | `level_code` | `VARCHAR(32)` | 是 | 当前等级编码（如 `NORMAL`/`C`/`B`/`A`） |
-| `total_completed_amount` | `DECIMAL(18,2)` | 是 | 默认 `0.00`，俱乐部累计已完成商品净成交额（冗余汇总，以订单净额对账） |
+| `total_completed_amount` | `DECIMAL(18,2)` | 是 | 默认 `0.00`，俱乐部列表已购金额的最近一次对账快照 |
 | `province_code` / `city_code` / `district_code` | `VARCHAR(12)` | 否 | 行政区划国标码（支撑地区数据中心统计） |
 | `detail_address` | `VARCHAR(255)` | 否 | 俱乐部经营地址 |
 | `invoice_title` / `tax_no` | `VARCHAR(128)` / `VARCHAR(64)` | 否 | 默认开票抬头与税号 |
@@ -207,6 +217,10 @@ erDiagram
 | 公共列 | — | 是 | `version`、`created_by`、`updated_by`、`created_at`、`updated_at` |
 
 - **索引**：`uk_customer_club_code (club_code)`、`idx_customer_club_sales (owner_sales_id, status, id)`、`idx_customer_club_region (province_code, city_code, id)`、`idx_customer_club_name (name)`。
+
+V202612171519 只修正未修改的初始化规则。原型 C、B、A 分别为满 1,000 元享 9.5 折、满 5,000 元享 8 折、满 10,000 元享 7 折。人工保存的规则继续生效。
+
+每分钟对账一次，每次最多处理 100 家累计金额变化的启用俱乐部。复用列表的 `memberTrade.paid` 条件，按俱乐部编码累计已付款现款订单和已结清账期订单的 `payable_amount`，排除已删除、已取消和已关闭订单。账期订单即使已完结，未结清也不计入。累计金额增长且达到更高门槛时，升至满足条件的最高等级，记录规则 ID 和金额快照。其余情况保留当前等级，包含人工设置的等级。通过档案版本防止多节点重复升级。
 
 ### 3.4 `customer_club_purchase_role`（俱乐部采购角色 · 策略 A）
 

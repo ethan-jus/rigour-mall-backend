@@ -12,6 +12,8 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface UserMapper {
+    boolean hasDirectoryDeletedAt();
+
     List<UserItem> selectPage(
             @Param("keyword") String keyword,
             @Param("clubId") Long clubId,
@@ -19,18 +21,22 @@ interface UserMapper {
             @Param("regStart") LocalDateTime regStart,
             @Param("regEnd") LocalDateTime regEnd,
             @Param("limit") int limit,
-            @Param("offset") long offset);
+            @Param("offset") long offset,
+            @Param("directoryReady") boolean directoryReady);
 
     long countPage(
             @Param("keyword") String keyword,
             @Param("clubId") Long clubId,
             @Param("status") String status,
             @Param("regStart") LocalDateTime regStart,
-            @Param("regEnd") LocalDateTime regEnd);
+            @Param("regEnd") LocalDateTime regEnd,
+            @Param("directoryReady") boolean directoryReady);
 
-    UserSummary selectSummary(@Param("since30Days") LocalDateTime since30Days);
+    UserSummary selectSummary(@Param("since30Days") LocalDateTime since30Days,
+            @Param("directoryReady") boolean directoryReady);
 
-    UserItem selectById(@Param("id") long id);
+    UserItem selectById(@Param("id") long id,
+            @Param("directoryReady") boolean directoryReady);
 
     Long enabledClub(@Param("id") long id);
 
@@ -41,13 +47,20 @@ interface UserMapper {
             @Param("primaryClubId") Long primaryClubId,
             @Param("status") String status,
             @Param("remark") String remark,
+            @Param("operatorId") long operatorId,
+            @Param("directoryReady") boolean directoryReady);
+
+    int deleteByVersion(
+            @Param("id") long id,
+            @Param("expectedVersion") long expectedVersion,
             @Param("operatorId") long operatorId);
 
     int updateStatusByVersion(
             @Param("id") long id,
             @Param("expectedVersion") long expectedVersion,
             @Param("status") String status,
-            @Param("operatorId") long operatorId);
+            @Param("operatorId") long operatorId,
+            @Param("directoryReady") boolean directoryReady);
 
     List<UserBrowseLogItem> selectBrowseLogs(@Param("userId") long userId, @Param("offset") long offset);
 

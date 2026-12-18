@@ -13,9 +13,15 @@ import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.usecase.dictionary.DictOption;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.usecase.masterdata.WorkbookImports;
+import com.rigour.mall.usecase.supply.SupplyAccess;
+import com.rigour.mall.web.admin.MasterDataMapper;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,21 +30,44 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "商品批量操作")
 @RestController
 @RequestMapping("/api/admin/v1/master-data/products")
-public class ProductWorkbookController extends MasterWorkbookController<ProductItem, ProductWorkbookController.Filter> {
+public class ProductWorkbookController extends CatalogWorkbookController<ProductItem, ProductWorkbookController.Filter> {
     public record Filter(String keyword, Long categoryId, ProductDirectory.MasterStatus masterStatus,
             Long supplierId, Boolean enabled) {}
 
     private final ProductDirectory products;
     private final CategoryDirectory categories;
     private final SystemDictionaries dictionaries;
+    private final MasterDataMapper references;
 
     public ProductWorkbookController(WorkbookImports imports, StaffPlatform staff,
-            ProductDirectory products, CategoryDirectory categories, SystemDictionaries dictionaries) {
+            ProductDirectory products, CategoryDirectory categories, SystemDictionaries dictionaries, MasterDataMapper references) {
         super("products", "SPU", List.of("商品名称*", "已发布品类编码*", "主单位*", "规格*",
                 "售价*", "成本价", "每箱件数", "SKU编码"), imports, staff);
         this.products = products;
+        this.references = references;
         this.categories = categories;
         this.dictionaries = dictionaries;
+    }
+
+    @Override
+    protected List<Row> newRows(List<Row> rows) {
+        var keys = rows.stream().map(r -> new ProductDirectory.ImportKey(r.number(),
+                r.get("SKU编码").toUpperCase(Locale.ROOT), r.get("已发布品类编码"),
+                r.get("商品名称"), r.get("规格"))).toList();
+        var duplicates = new HashSet<>(products.existingImportRows(keys));
+        var codes = new HashSet<String>();
+        var specs = new HashSet<List<String>>();
+        for (var key : keys) {
+            if (duplicates.contains(key.line())) continue;
+            var spec = List.of(key.categoryCode(), key.name().toUpperCase(Locale.ROOT),
+                    key.spec().toUpperCase(Locale.ROOT));
+            if (key.skuCode().isEmpty() ? specs.contains(spec) : !codes.add(key.skuCode())) {
+                duplicates.add(key.line());
+            } else {
+                specs.add(spec);
+            }
+        }
+        return rows.stream().filter(r -> !duplicates.contains(r.number())).toList();
     }
 
     @Override
@@ -83,18 +112,39 @@ public class ProductWorkbookController extends MasterWorkbookController<ProductI
     }
 
     @Override
+    protected ExportColumns<ProductItem> exportColumns(StaffPlatform.Actor actor) {
+        var units = SupplyAccess.optionalUnits(actor, "warehouseDetail");
+        if (units.isEmpty()) return exportColumns();
+        var stock = new HashMap<String, Long>();
+        for (var row : references.stock(units)) {
+            stock.merge(row.productCode(), row.quantity(), Math::addExact);
+        }
+        return columns(stock);
+    }
+
+    @Override
     protected ExportColumns<ProductItem> exportColumns() {
-        var names = dictionaries.options(List.of("product_unit"), true).get("product_unit").stream()
+        return columns(Map.of());
+    }
+
+    private ExportColumns<ProductItem> columns(Map<String, Long> stock) {
+        var dicts = dictionaries.options(List.of("product_unit", "product_aux_unit"), true);
+        var names = dicts.getOrDefault("product_unit", List.of()).stream()
+                .collect(Collectors.toMap(DictOption::code, DictOption::label));
+        var auxiliary = dicts.getOrDefault("product_aux_unit", List.of()).stream()
                 .collect(Collectors.toMap(DictOption::code, DictOption::label));
         return new ExportColumns<ProductItem>(List.of(
-                column("商品编码", ProductItem::code), column("商品名称", ProductItem::name),
-                column("简称", ProductItem::shortName), column("品类", ProductItem::categoryName),
-                column("品牌", ProductItem::brandName), column("单位", p -> names.getOrDefault(p.unitName(), p.unitName())),
-                column("状态", p -> switch (p.masterStatus()) {
+                column("商品名称", ProductItem::name), column("供应商名称", ProductItem::supplierName),
+                column("商品成本价", ProductItem::minCostPrice), column("商品销售价", ProductItem::minBasePrice),
+                column("主计量单位", p -> names.getOrDefault(p.unitName(), p.unitName())),
+                column("整箱换算", p -> p.auxUnitName() == null ? "" :
+                        "1 " + auxiliary.getOrDefault(p.auxUnitName(), p.auxUnitName()) + " = " + p.boxRatio()
+                                + " " + names.getOrDefault(p.unitName(), p.unitName())),
+                column("库存", p -> stock.get(p.code())),
+                column("商品状态", p -> switch (p.masterStatus()) {
                     case DRAFT -> "草稿";
                     case ACTIVE -> "可售";
                     case DISCONTINUED -> "停售";
-                }), column("启用", p -> p.enabled() ? "是" : "否"), column("规格数", ProductItem::skuCount),
-                column("最低售价", ProductItem::minBasePrice)));
+                }), column("启用状态", p -> p.enabled() ? "启用" : "停用")));
     }
 }

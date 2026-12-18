@@ -190,6 +190,12 @@ public interface SupplierDirectory {
 
     PageResponse<SupplierItem> list(SupplierFilter filter);
 
+    record ImportTarget(long id, String creditCode, long version) {}
+
+    List<ImportTarget> importTargets(List<String> creditCodes);
+
+    void updateImportedBasics(ImportTarget target, String name, String shortName, String address, long operatorId);
+
     SupplierSummary summary();
 
     List<SupplierOption> activeOptions();
@@ -204,7 +210,6 @@ public interface SupplierDirectory {
             long id,
             long expectedVersion,
             boolean enabled,
-            CooperationStatus cooperationStatus,
             long operatorId);
 
     void delete(long id, long expectedVersion, long operatorId);

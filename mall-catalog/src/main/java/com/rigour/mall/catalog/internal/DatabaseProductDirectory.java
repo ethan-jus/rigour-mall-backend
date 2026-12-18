@@ -56,6 +56,11 @@ class DatabaseProductDirectory implements ProductDirectory {
     }
 
     @Override
+    public List<Integer> existingImportRows(List<ImportKey> keys) {
+        return keys.isEmpty() ? List.of() : mapper.existingImportRows(keys);
+    }
+
+    @Override
     public List<SimpleProductOption> simpleOptions() {
         return mapper.selectSimpleOptions();
     }

@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.usecase.dashboard.OverviewMapper">
+    <select id="orders" resultType="com.rigour.mall.usecase.dashboard.Overview$Orders">
+        SELECT COUNT(*) AS total, COUNT(CASE WHEN o.created_at &gt;= #{start} AND o.created_at &lt; #{end} THEN 1 END) AS new_this_month,
+               COALESCE(SUM(CASE WHEN o.status NOT IN ('CANCELLED','CLOSED') THEN o.payable_amount ELSE 0 END),0) AS payable
+        FROM trade_order o WHERE o.deleted = 0
+    </select>
+    <select id="receipts" resultType="com.rigour.mall.usecase.dashboard.Overview$Receipts">
+        SELECT COALESCE(SUM(r.received_amount),0) AS received,
+               COALESCE(SUM(CASE WHEN o.pay_mode = 'CREDIT' AND o.status NOT IN ('CANCELLED','CLOSED')
+                    AND r.status IN ('OPEN','PARTIAL_PAID')
+                    THEN GREATEST(0,r.receivable_amount - r.adjusted_amount - r.received_amount) ELSE 0 END),0) AS outstanding,
+               (SELECT GROUP_CONCAT(DISTINCT credit_days ORDER BY credit_days SEPARATOR '/')
+                  FROM credit_payment_term_option WHERE enabled = 1 AND deleted = 0 AND credit_days > 0) AS terms
+        FROM finance_receivable r LEFT JOIN trade_order o ON o.order_no = r.order_no AND o.deleted = 0
+        WHERE r.deleted = 0 AND r.status != 'CLOSED'
+    </select>
+    <select id="clubs" resultType="long">SELECT COUNT(*) FROM customer_club WHERE deleted = 0</select>
+    <select id="orderingClubs" resultType="long">
+        SELECT COUNT(*) FROM customer_club c WHERE c.deleted = 0 AND EXISTS (
+            SELECT 1 FROM trade_order o WHERE o.club_code = c.club_code AND o.deleted = 0 AND o.status NOT IN ('CANCELLED','CLOSED'))
+    </select>
+    <select id="users" resultType="long">
+        SELECT COUNT(*) FROM identity_user WHERE deleted = 0 AND directory_deleted_at IS NULL
+    </select>
+    <select id="products" resultType="long">SELECT COUNT(*) FROM catalog_spu WHERE deleted = 0</select>
+    <select id="published" resultType="long">
+        SELECT COUNT(DISTINCT p.code) FROM catalog_spu p
+        JOIN catalog_sku s ON s.product_code = p.code AND s.deleted = 0
+        JOIN catalog_listing l ON l.sku_code = s.sku_code AND l.product_code = p.code
+        WHERE p.deleted = 0 AND l.deleted = 0 AND l.status = 'ON_SALE' AND l.channel_code = 'MINI_PROGRAM'
+    </select>
+    <select id="suppliers" resultType="com.rigour.mall.usecase.dashboard.Overview$Suppliers">
+        SELECT COUNT(*) AS total, COUNT(CASE WHEN cooperation_status = 'COOPERATING' THEN 1 END) AS cooperating
+        FROM supply_supplier WHERE deleted = 0
+    </select>
+    <select id="completedReturns" resultType="long">
+        SELECT COUNT(*) FROM aftersale_request
+        WHERE deleted = 0 AND status = 'COMPLETED' AND aftersale_type IN ('RETURN_REFUND','EXCHANGE')
+    </select>
+    <select id="policy" resultType="com.rigour.mall.usecase.dashboard.Overview$Policy">
+        SELECT p.auto_accept_hours AS hours,
+               (SELECT GROUP_CONCAT(c.name ORDER BY c.sort_order,c.id SEPARATOR ' / ') FROM catalog_category c
+                WHERE c.deleted = 0 AND JSON_CONTAINS(p.hq_only_categories_json, JSON_QUOTE(c.code))) AS categories
+        FROM supply_fulfillment_policy p WHERE p.deleted = 0 AND p.status = 'ACTIVE' AND p.effective_at &lt;= UTC_TIMESTAMP(6)
+        ORDER BY p.effective_at DESC, p.id DESC LIMIT 1
+    </select>
+
+    <!-- 授权对象为 IAM 仓库单元，绝不与业务仓 ID 混用。空范围不查全库。 -->
+    <sql id="scope">
+        w.deleted = 0
+        <choose>
+            <when test="units != null and !units.isEmpty()">
+                AND w.iam_unit_id IN
+                <foreach collection="units" item="u" open="(" separator="," close=")">#{u}</foreach>
+            </when>
+            <otherwise>AND 1 = 0</otherwise>
+        </choose>
+    </sql>
+    <select id="warehouses" resultType="com.rigour.mall.usecase.dashboard.Overview$Warehouse">
+        SELECT w.id, w.iam_unit_id AS unit_id, w.name, w.warehouse_type AS type, w.status = 'ENABLED' AS enabled
+        FROM supply_warehouse w WHERE <include refid="scope"/>
+        ORDER BY w.warehouse_type = 'HQ' DESC, w.id
+    </select>
+    <select id="shipments" resultType="com.rigour.mall.usecase.dashboard.Overview$Shipments">
+        SELECT COUNT(CASE WHEN a.id IS NULL AND d.status IN ('SHIPPED','DELIVERED') THEN 1 END) AS shipped,
+               COUNT(CASE WHEN a.id IS NOT NULL THEN 1 END) AS signed
+        FROM supply_shipment d JOIN supply_warehouse w ON w.id = d.warehouse_id
+        LEFT JOIN trade_delivery_acceptance a ON a.order_no = d.order_no AND a.shipment_no = d.shipment_no AND a.deleted = 0
+        WHERE d.deleted = 0 AND <include refid="scope"/>
+    </select>
+    <select id="inventory" resultType="com.rigour.mall.usecase.dashboard.Overview$Stock">
+        SELECT p.code, p.name, COALESCE(SUM(q.qty),0) AS quantity
+        FROM catalog_spu p JOIN catalog_sku s ON s.product_code = p.code AND s.deleted = 0
+        LEFT JOIN (
+            SELECT i.sku_id, SUM(i.available_qty) AS qty FROM supply_warehouse_inventory i
+            JOIN supply_warehouse w ON w.id = i.warehouse_id
+            WHERE i.deleted = 0 AND w.status = 'ENABLED' AND <include refid="scope"/>
+            GROUP BY i.sku_id
+        ) q ON q.sku_id = s.id
+        WHERE p.deleted = 0 GROUP BY p.code,p.name ORDER BY quantity,p.code
+    </select>
+    <sql id="gallery">
+        FROM catalog_listing_image img JOIN catalog_listing cl ON cl.sale_product_no = img.sale_product_no
+        JOIN catalog_sku sk ON sk.sku_code = cl.sku_code AND sk.product_code = cl.product_code
+        JOIN catalog_spu sp ON sp.code = sk.product_code
+        JOIN catalog_category ct ON ct.code = sp.category_code
+        WHERE img.deleted = 0 AND cl.deleted = 0 AND cl.channel_code = 'MINI_PROGRAM' AND cl.status = 'ON_SALE'
+          AND sk.deleted = 0 AND sk.status = 'ENABLED' AND sp.deleted = 0 AND sp.enabled = 1 AND sp.master_status = 'ACTIVE'
+          AND ct.enabled = 1 AND ct.status = 'ENABLED' AND ct.deleted = 0
+    </sql>
+    <select id="images" resultType="string">
+        SELECT img.file_ref->>'$.file_key' <include refid="gallery"/>
+        AND cl.sku_code = #{sku} ORDER BY img.is_cover DESC, img.sort_order, img.id
+    </select>
+    <sql id="productJoins">
+        LEFT JOIN catalog_sku s ON s.id = l.sku_id AND s.sku_code = l.sku_code AND s.deleted = 0
+        LEFT JOIN catalog_spu p ON p.code = s.product_code AND p.deleted = 0
+        LEFT JOIN catalog_category c ON c.code = p.category_code AND c.deleted = 0
+    </sql>
+    <sql id="orderJoins">
+        LEFT JOIN trade_order o ON o.order_no = f.order_no AND o.deleted = 0
+        LEFT JOIN trade_order_item i ON l.item_kind = 'SALE' AND i.id = l.source_line_id
+            AND i.order_no = o.order_no AND i.sku_code = l.sku_code AND i.deleted = 0
+        LEFT JOIN trade_order_gift g ON l.item_kind = 'GIFT' AND g.id = l.source_line_id
+            AND g.order_no = o.order_no AND g.sku_code = l.sku_code AND g.deleted = 0
+        LEFT JOIN trade_order_address_snapshot a ON a.order_no = o.order_no AND a.deleted = 0
+    </sql>
+    <!-- 每个本仓履约行只出现一次，不能按 SKU 去重或直接联预占批次。 -->
+    <select id="pending" resultType="com.rigour.mall.usecase.dashboard.Overview$Pending">
+        SELECT l.id, f.warehouse_id, f.task_no, f.order_no, l.item_kind, p.code, l.sku_code,
+               l.product_name AS name, c.name AS category, COALESCE(p.unit_name,'件') AS unit,
+               COALESCE(i.pieces_per_box,s.pieces_per_box) AS box_qty, l.quantity - l.shipped_qty AS quantity,
+               (SELECT img.file_ref->>'$.file_key' <include refid="gallery"/>
+                AND cl.sku_code = l.sku_code ORDER BY img.is_cover DESC, img.sort_order, img.id LIMIT 1) AS image_key,
+               <choose>
+                   <when test="orders">
+                       IF(i.id IS NOT NULL OR g.id IS NOT NULL,a.receiver_name,NULL) AS receiver,
+                       IF(i.id IS NOT NULL OR g.id IS NOT NULL,a.receiver_phone,NULL) AS phone,
+                       IF(i.id IS NOT NULL OR g.id IS NOT NULL,club.name,NULL) AS club
+                   </when>
+                   <otherwise>NULL AS receiver, NULL AS phone, NULL AS club</otherwise>
+               </choose>
+        FROM supply_fulfillment_task f
+        JOIN supply_fulfillment_line l ON l.task_id = f.id AND l.deleted = 0
+        JOIN supply_warehouse w ON w.id = f.warehouse_id
+        <include refid="productJoins"/>
+        <include refid="orderJoins"/>
+        LEFT JOIN customer_club club ON club.club_code = o.club_code AND club.deleted = 0
+        WHERE f.deleted = 0 AND f.status IN ('PENDING','PARTIAL_SHIPPED') AND l.shipped_qty &lt; l.quantity
+          AND <include refid="scope"/>
+        <if test="warehouse != null">AND f.warehouse_id = #{warehouse}</if>
+        <if test="line != null">AND l.id = #{line}</if>
+        ORDER BY f.created_at DESC, f.id DESC, l.id
+    </select>
+    <select id="goods" resultType="com.rigour.mall.usecase.dashboard.Overview$Goods">
+        SELECT s.spec_summary AS spec, p.description,
+               IF(#{cost},s.cost_price,NULL) AS cost, IF(#{cost},s.base_price,NULL) AS price, sup.name AS supplier,
+               <choose>
+                   <when test="orders">
+                       u.display_name AS buyer, v.buyer_phone_snapshot AS buyer_phone,
+                       IF(v.id IS NOT NULL,CONCAT_WS('',pr.name,city.name,district.name,a.detail_address),NULL) AS address,
+                       v.pay_mode, IF(v.id IS NULL,NULL,(v.paid_at IS NOT NULL OR EXISTS (
+                           SELECT 1 FROM finance_receivable r WHERE r.order_no = v.order_no AND r.deleted = 0
+                           AND r.status = 'PAID' AND r.received_amount >= r.receivable_amount - r.adjusted_amount))) AS paid,
+                       v.goods_amount, v.payable_amount AS payable, i.sale_unit, i.sale_quantity, v.id IS NOT NULL AS verified
+                   </when>
+                   <otherwise>NULL AS buyer, NULL AS buyer_phone, NULL AS address, NULL AS pay_mode, NULL AS paid,
+                     NULL AS goods_amount, NULL AS payable, NULL AS sale_unit, NULL AS sale_quantity, 0 AS verified</otherwise>
+               </choose>
+        FROM supply_fulfillment_line l JOIN supply_fulfillment_task f ON f.id = l.task_id
+        <include refid="productJoins"/>
+        LEFT JOIN supply_supplier sup ON sup.supplier_code = p.supplier_code AND sup.deleted = 0
+        <if test="orders">
+            <include refid="orderJoins"/>
+            LEFT JOIN trade_order v ON v.id = o.id AND (i.id IS NOT NULL OR g.id IS NOT NULL)
+            LEFT JOIN identity_user u ON u.user_no = v.user_no AND u.deleted = 0 AND u.directory_deleted_at IS NULL
+            LEFT JOIN sys_region pr ON pr.region_code = a.province_code AND pr.deleted = 0
+            LEFT JOIN sys_region city ON city.region_code = a.city_code AND city.deleted = 0
+            LEFT JOIN sys_region district ON district.region_code = a.district_code AND district.deleted = 0
+        </if>
+        WHERE l.id = #{line} AND l.deleted = 0
+    </select>
+    <select id="payments" resultType="com.rigour.mall.usecase.dashboard.Overview$Receipt">
+        SELECT r.receivable_no AS number, r.receivable_amount - r.adjusted_amount AS amount,
+               r.received_amount AS received, COALESCE(d.item_label,r.status) AS status
+        FROM finance_receivable r LEFT JOIN sys_dict_item d ON d.dict_code = 'finance_receivable_status'
+             AND d.item_code = r.status AND d.deleted = 0
+        WHERE r.order_no = #{order} AND r.deleted = 0 ORDER BY r.id
+    </select>
+    <select id="invoices" resultType="com.rigour.mall.usecase.dashboard.Overview$Invoice">
+        SELECT r.request_no AS number, r.title, i.applied_amount AS amount, COALESCE(ds.item_label,r.status) AS status,
+               (SELECT GROUP_CONCAT(DISTINCT doc.invoice_no ORDER BY doc.invoice_no SEPARATOR '、')
+                  FROM finance_invoice_document doc JOIN finance_invoice_document_order x ON x.invoice_no = doc.invoice_no
+                  WHERE doc.request_no = r.request_no AND x.order_no = i.order_no AND x.deleted = 0 AND doc.deleted = 0) AS invoice_no
+        FROM finance_invoice_request r JOIN finance_invoice_order i ON r.request_no = i.request_no AND i.deleted = 0
+        LEFT JOIN sys_dict_item ds ON ds.dict_code = 'finance_invoice_status' AND ds.item_code = r.status AND ds.deleted = 0
+        WHERE i.order_no = #{order} AND r.deleted = 0 ORDER BY r.id
+    </select>
+    <select id="afterSales" resultType="com.rigour.mall.usecase.dashboard.Overview$AfterSale">
+        SELECT r.aftersale_no AS number, r.aftersale_type AS type, i.applied_qty AS quantity, r.status
+        FROM supply_fulfillment_line l JOIN supply_fulfillment_task f ON f.id = l.task_id
+        JOIN aftersale_request_item i ON i.order_item_id = l.source_line_id AND i.sku_code = l.sku_code AND i.deleted = 0
+        JOIN aftersale_request r ON r.aftersale_no = i.aftersale_no AND r.order_no = f.order_no AND r.deleted = 0
+        WHERE l.item_kind = 'SALE' AND l.id = #{line} ORDER BY r.id
+    </select>
+    <select id="movements" resultType="com.rigour.mall.usecase.dashboard.Overview$Movement">
+        SELECT e.biz_type AS type, e.occurred_at AS time, e.biz_no AS number, ABS(e.delta_reserved) AS quantity,
+               a.display_name AS operator, lot.id AS lot, lot.received_at AS inbound_at, lot.source_type,
+               plan.plan_no AS plan, d.delivery_no AS delivery, ti.source_lot_id AS source_lot, tr.transfer_no AS transfer
+        FROM supply_inventory_ledger e
+        LEFT JOIN iam_account a ON a.id = e.created_by AND a.deleted = 0
+        LEFT JOIN supply_inventory_lot lot ON lot.id = e.lot_id AND lot.warehouse_id = e.warehouse_id
+            AND lot.sku_id = e.sku_id AND lot.deleted = 0
+        LEFT JOIN supply_purchase_receipt_item ri ON lot.source_type = 'PURCHASE_IN'
+            AND ri.id = lot.source_item_id AND ri.deleted = 0
+        LEFT JOIN supply_purchase_delivery_item di ON di.id = ri.delivery_item_id AND di.deleted = 0
+        LEFT JOIN supply_purchase_delivery d ON d.id = di.delivery_id AND d.deleted = 0
+        LEFT JOIN supply_stock_plan plan ON plan.id = d.plan_id AND plan.warehouse_id = e.warehouse_id AND plan.deleted = 0
+        LEFT JOIN supply_transfer_receipt_item tri ON lot.source_type = 'TRANSFER_IN'
+            AND tri.id = lot.source_item_id AND tri.deleted = 0
+        LEFT JOIN supply_transfer_order_item ti ON ti.id = tri.transfer_item_id AND ti.deleted = 0
+        LEFT JOIN supply_transfer_order tr ON tr.id = ti.transfer_order_id AND tr.to_warehouse_id = e.warehouse_id AND tr.deleted = 0
+        WHERE e.warehouse_id = #{warehouse} AND e.fulfillment_line_id = #{line} AND e.deleted = 0
+        ORDER BY e.occurred_at DESC, e.id DESC
+    </select>
+    <select id="deliveries" resultType="com.rigour.mall.usecase.dashboard.Overview$Delivery">
+        SELECT d.delivery_mode AS mode, COALESCE(d.carrier_name,c.name) AS carrier, d.tracking_no AS tracking,
+               d.shipped_at, a.accepted_at, t.latest_state AS state, t.synced_at,
+               IF(#{delivery}, (SELECT GROUP_CONCAT(e.file_key ORDER BY e.id) FROM supply_evidence e
+                   WHERE e.warehouse_id = d.warehouse_id AND e.biz_type = 'DELIVERY' AND e.deleted = 0
+                   AND JSON_CONTAINS(d.photo_keys_json,JSON_QUOTE(e.file_key))),NULL) AS delivery_photos,
+               IF(#{acceptance}, (SELECT GROUP_CONCAT(e.file_key ORDER BY e.id) FROM supply_evidence e
+                   WHERE e.warehouse_id = d.warehouse_id AND e.biz_type = 'CUSTOMER_ACCEPTANCE' AND e.biz_id = d.id
+                   AND e.deleted = 0 AND JSON_CONTAINS(a.proof_keys_json,JSON_QUOTE(e.file_key))),NULL) AS acceptance_photos
+        FROM supply_fulfillment_line l JOIN supply_fulfillment_task f ON f.id = l.task_id AND f.deleted = 0
+        JOIN supply_shipment d ON d.task_id = f.id AND d.warehouse_id = f.warehouse_id
+            AND d.order_no = f.order_no AND d.deleted = 0
+        LEFT JOIN supply_carrier c ON c.id = d.carrier_id AND c.deleted = 0
+        LEFT JOIN trade_delivery_acceptance a ON a.order_no = f.order_no AND a.shipment_no = d.shipment_no AND a.deleted = 0
+        LEFT JOIN supply_shipment_tracking t ON t.shipment_id = d.id AND t.deleted = 0
+        WHERE l.id = #{line} AND l.deleted = 0 AND EXISTS (
+            SELECT 1 FROM supply_shipment_item i WHERE i.shipment_id = d.id AND i.deleted = 0 AND i.sku_id = l.sku_id
+              AND ((l.item_kind = 'SALE' AND i.is_gift = 0 AND i.order_item_id = l.source_line_id)
+                OR (l.item_kind = 'GIFT' AND i.is_gift = 1 AND i.order_gift_id = l.source_line_id)))
+        ORDER BY d.shipped_at DESC, d.id DESC
+    </select>
+</mapper>
