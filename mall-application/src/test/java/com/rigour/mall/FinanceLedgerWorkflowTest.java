@@ -290,6 +290,11 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(count("finance_supplier_payment_voucher")).isEqualTo(2);
         assertThat(jdbc.queryForList("SELECT file_ref FROM finance_supplier_payment_voucher", String.class))
                 .allSatisfy(ref -> assertThat(ref).contains("file_key").doesNotContain("https://"));
+        jdbc.update("UPDATE supply_supplier SET tax_rate=NULL WHERE supplier_code='SUP-QA'");
+        export(admin, AP + "/export?status=PAID", AP_HEADERS, row -> {
+            assertThat(row.getCell(8).getNumericCellValue()).isZero();
+            assertThat(row.getCell(8).getCellStyle().getDataFormatString()).isEqualTo("0%");
+        });
         jdbc.update("UPDATE supply_supplier SET short_name=NULL,tax_rate='免税' WHERE supplier_code='SUP-QA'");
         export(admin, AP + "/export?status=PAID", AP_HEADERS, row -> {
             assertThat(row.getCell(1).getStringCellValue()).isEqualTo("洛阳台球器材厂");

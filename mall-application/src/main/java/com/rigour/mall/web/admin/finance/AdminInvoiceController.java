@@ -11,6 +11,7 @@ import com.rigour.mall.usecase.finance.InvoiceCommands;
 import com.rigour.mall.usecase.finance.InvoicePage;
 import com.rigour.mall.usecase.finance.InvoiceQueries;
 import com.rigour.mall.usecase.finance.InvoiceView;
+import com.rigour.mall.usecase.finance.TaxRateCount;
 import com.rigour.mall.web.admin.ExcelExport;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -118,11 +119,13 @@ public class AdminInvoiceController {
                 var rows = queries.exportRows(actor, query, count);
                 for (var r : rows) {
                     // 进项票直接关联应付单，没有商户开票申请。票号仅取实际登记的票面号码。
-                    sheet.dataRow(r.payableNo() == null ? r.requestNo() : null,
-                            label(labels, "finance_invoice_business_type", r.businessType()), r.applicant(),
-                            r.payableNo() == null ? String.join("、", r.orderNos()) : r.payableNo(), r.title(), r.taxNo(),
-                            r.totalAmount(), label(labels, "finance_invoice_type", r.invoiceType()),
-                            ExcelExport.percent(label(labels, "tax_rate", r.taxRate())), r.invoiceNo(),
+                    sheet.dataRow(textOrDash(r.payableNo() == null ? r.requestNo() : null),
+                            label(labels, "finance_invoice_business_type", r.businessType()), textOrDash(r.applicant()),
+                            textOrDash(r.payableNo() == null ? String.join("、", r.orderNos()) : r.payableNo()),
+                            textOrDash(r.title()), textOrDash(r.taxNo()),
+                            r.totalAmount(), textOrDash(label(labels, "finance_invoice_type", r.invoiceType())),
+                            ExcelExport.percent(TaxRateCount.display(label(labels, "tax_rate", r.taxRate()))),
+                            textOrDash(r.invoiceNo()),
                             label(labels, "finance_invoice_status", r.status().name()));
                 }
                 count += rows.size();
@@ -131,6 +134,10 @@ public class AdminInvoiceController {
             sheet.write(response, "invoices.xlsx");
         }
         queries.exported(actor, query, count);
+    }
+
+    private static String textOrDash(String value) {
+        return value == null || value.isBlank() ? "-" : value;
     }
 
     private static String label(Map<String, Map<String, String>> labels, String group, String code) {

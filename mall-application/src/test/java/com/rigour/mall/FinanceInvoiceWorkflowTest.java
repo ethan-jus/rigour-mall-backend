@@ -21,7 +21,6 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -170,6 +169,8 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(all.at("/stats/supplierCount").asLong()).isZero();
         assertThat(all.at("/stats/totalAmount").asInt()).isEqualTo(180);
         assertThat(all.at("/stats/taxRates/0/count").asLong()).isOne();
+        assertThat(all.at("/stats/taxRates/0/taxRate").asString()).isEqualTo("0%");
+        assertThat(all.at("/items/0/taxRate").isNull()).isTrue();
         var orders = admin.read(BASE + query + "&businessType=MERCHANT_ORDER");
         assertThat(orders.path("items")).isEqualTo(all.path("items"));
         assertThat(orders.path("stats")).isEqualTo(all.path("stats"));
@@ -192,7 +193,9 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             assertThat(sheet.getColumnWidth(3)).isGreaterThanOrEqualTo(44 * 256);
             assertThat(row.getCell(6).getNumericCellValue()).isEqualTo(180);
             assertThat(row.getCell(6).getCellStyle().getDataFormatString()).isEqualTo("#,##0.00");
-            assertThat(row.getCell(9).getCellType()).isEqualTo(CellType.BLANK);
+            assertThat(row.getCell(8).getNumericCellValue()).isZero();
+            assertThat(row.getCell(8).getCellStyle().getDataFormatString()).isEqualTo("0%");
+            assertThat(row.getCell(9).getStringCellValue()).isEqualTo("-");
         }
     }
 
@@ -361,12 +364,12 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             var sheet = book.getSheetAt(0);
             assertInvoiceHeaders(sheet);
             var row = sheet.getRow(1);
-            assertThat(row.getCell(0).getCellType()).isEqualTo(CellType.BLANK);
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("-");
             assertThat(row.getCell(1).getStringCellValue()).isEqualTo("供应商账款");
             assertThat(row.getCell(2).getStringCellValue()).isEqualTo("专业器材");
             assertThat(row.getCell(3).getStringCellValue()).isEqualTo("AP-INV");
             assertThat(row.getCell(4).getStringCellValue()).isEqualTo("专业台球器材");
-            assertThat(row.getCell(5).getCellType()).isEqualTo(CellType.BLANK);
+            assertThat(row.getCell(5).getStringCellValue()).isEqualTo("-");
             assertThat(row.getCell(6).getNumericCellValue()).isEqualTo(180);
             assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(0.13);
             assertThat(row.getCell(9).getStringCellValue()).isEqualTo(correctedNumber);

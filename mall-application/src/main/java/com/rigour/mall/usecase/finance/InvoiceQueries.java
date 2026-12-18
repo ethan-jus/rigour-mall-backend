@@ -98,7 +98,7 @@ public class InvoiceQueries {
                 continue;
             }
             amount = amount.add(row.amount());
-            rates.merge(row.taxRate() == null ? "—" : row.taxRate(), row.count(), Long::sum);
+            rates.merge(TaxRateCount.display(row.taxRate()), row.count(), Long::sum);
         }
         var taxes = rates.entrySet().stream().map(e -> new TaxRateCount(e.getKey(), e.getValue())).toList();
         return new InvoiceStats(orders, suppliers, amount, taxes);

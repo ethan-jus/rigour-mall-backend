@@ -4,6 +4,7 @@ import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.usecase.dictionary.DictOption;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
+import com.rigour.mall.usecase.finance.TaxRateCount;
 import com.rigour.mall.usecase.finance.ledger.LedgerFilter;
 import com.rigour.mall.usecase.finance.ledger.LedgerQueries;
 import com.rigour.mall.usecase.finance.ledger.PayableRow;
@@ -57,7 +58,7 @@ class LedgerExports {
             long count = queries.exportPayables(actor, filter, row -> book.dataRow(
                     row.payableNo(), supplierLabel(row), row.goods(), row.amount(), row.paidAmount(),
                     row.unpaidAmount(), label(labels, "settlement_mode", row.settlementMode()),
-                    row.dueDate(), ExcelExport.percent(label(labels, "tax_rate", row.taxRate())),
+                    row.dueDate(), ExcelExport.percent(TaxRateCount.display(label(labels, "tax_rate", row.taxRate()))),
                     label(labels, "finance_payable_status", row.status().name())));
             response.setHeader("X-Export-Count", Long.toString(count));
             book.write(response, "payables.xlsx");
