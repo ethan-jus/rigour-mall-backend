@@ -134,7 +134,8 @@ public class SystemDictionaries {
     /** 订单导出鉴权后调用一次，按类型编码、业务编码查展示名称。停用项不参与映射。 */
     public Map<String, Map<String, String>> orderLabels() {
         return labels(List.of("trade_order_status", "trade_order_pay_mode", "trade_order_payment_status",
-                "trade_order_item_status", "trade_order_item_kind", "finance_invoice_status"));
+                "trade_order_item_status", "trade_order_item_kind", "finance_invoice_status",
+                "trade_order_discount_source", "trade_credit_due_status", "trade_credit_rule_type"));
     }
 
     /** 在售商品导入导出复用主档单位。停用单位仅用于历史回显，不参与售卖方式选择。 */

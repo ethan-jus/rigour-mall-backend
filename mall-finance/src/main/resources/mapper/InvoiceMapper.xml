@@ -25,7 +25,7 @@
             WHERE <include refid="active"/>
             <if test="no != null">AND r.request_no = #{no}</if>
             UNION ALL
-            SELECT p.payable_no, s.created_at, 'SUPPLIER_PAYABLE', COALESCE(s.title, s.supplier_code),
+            SELECT p.payable_no, s.created_at, 'SUPPLIER_PAYABLE', s.supplier_code,
                    p.payable_no, s.title, NULL, NULL, s.invoice_amount, s.invoice_type, s.tax_rate,
                    'ISSUED', s.invoice_no, v.printed_no, s.issued_at, p.version, v.id IS NOT NULL, p.status = 'CLOSED'
             FROM finance_supplier_invoice s

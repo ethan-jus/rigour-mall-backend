@@ -6,13 +6,20 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFFont;
 
 /** 按行写入，保留单号前导零，不把业务内容解析为公式。 */
 public final class ExcelExport implements AutoCloseable {
@@ -43,7 +50,17 @@ public final class ExcelExport implements AutoCloseable {
 
     /** 仅对主动指定版式的导出设置列宽，沿用导入模板原来的文本行为。 */
     public void widths(int... widths) {
+        var heading = sheet.getRow(0);
+        if (widths.length != heading.getLastCellNum()) throw new IllegalArgumentException("导出表头与列宽不匹配");
         for (int i = 0; i < widths.length; i++) sheet.setColumnWidth(i, widths[i] * 256);
+        heading.setHeightInPoints(20);
+        var header = (XSSFCellStyle) heading.getCell(0).getCellStyle();
+        header.setAlignment(HorizontalAlignment.CENTER);
+        header.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        header.setFillForegroundColor(new XSSFColor(HexFormat.of().parseHex("EFE9FF"), null));
+        XSSFFont font = header.getFont();
+        font.setColor(new XSSFColor(HexFormat.of().parseHex("3B2A6B"), null));
+        grid(header);
     }
 
     /** 仅转换完整的百分比标签。历史字典说明和缺失值原样保留。 */
@@ -62,7 +79,10 @@ public final class ExcelExport implements AutoCloseable {
         for (int i = 0; i < fields.length; i++) {
             Cell cell = row.createCell(i);
             Object value = fields[i];
-            if (value == null) continue;
+            if (value == null) {
+                cell.setCellStyle(style("@"));
+                continue;
+            }
             if (value instanceof LocalDateTime time) {
                 cell.setCellValue(time.withNano(0));
                 cell.setCellStyle(style("yyyy-mm-dd hh:mm:ss"));
@@ -90,10 +110,18 @@ public final class ExcelExport implements AutoCloseable {
         return formats.computeIfAbsent(format, pattern -> {
             var style = book.createCellStyle();
             style.setDataFormat(book.createDataFormat().getFormat(pattern));
-            style.setVerticalAlignment(VerticalAlignment.CENTER);
+            grid(style);
             style.setWrapText("@".equals(pattern));
             return style;
         });
+    }
+
+    private static void grid(CellStyle style) {
+        style.setVerticalAlignment(VerticalAlignment.CENTER);
+        style.setBorderLeft(BorderStyle.THIN);
+        style.setBorderRight(BorderStyle.THIN);
+        style.setBorderTop(BorderStyle.THIN);
+        style.setBorderBottom(BorderStyle.THIN);
     }
 
     public void textColumn(int column) {

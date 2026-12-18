@@ -21,7 +21,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -112,21 +111,21 @@ public class AdminInvoiceController {
                 "tax_rate"), true).forEach((group, items) -> labels.put(group,
                         items.stream().collect(Collectors.toMap(DictOption::code, DictOption::label))));
         long count = 0;
-        try (var sheet = new ExcelExport("序号", "发票申请单", "申请 / 登记时间", "业务类型", "申请方", "关联单号", "发票抬头",
-                "纳税人识别号", "开票金额", "发票类型", "税率", "发票号码", "状态", "开票日期")) {
-            sheet.widths(9, 27, 26, 16, 38, 49, 44, 26, 22, 23, 14, 29, 14, 17);
+        try (var sheet = new ExcelExport("发票申请单", "业务类型", "申请方", "关联单号", "发票抬头",
+                "纳税人识别号", "开票金额", "发票类型", "税率", "发票号码", "状态")) {
+            sheet.widths(27, 16, 38, 49, 44, 35, 22, 23, 14, 29, 14);
             while (true) {
                 var rows = queries.exportRows(actor, query, count);
                 for (var r : rows) {
-                    sheet.dataRow(++count, r.payableNo() == null ? r.requestNo() : "供应商进项票",
-                            r.createdAt().atZone(ZoneId.of("Asia/Shanghai")).toLocalDateTime(),
+                    // 进项票直接关联应付单，没有商户开票申请。票号仅取实际登记的票面号码。
+                    sheet.dataRow(r.payableNo() == null ? r.requestNo() : null,
                             label(labels, "finance_invoice_business_type", r.businessType()), r.applicant(),
                             r.payableNo() == null ? String.join("、", r.orderNos()) : r.payableNo(), r.title(), r.taxNo(),
                             r.totalAmount(), label(labels, "finance_invoice_type", r.invoiceType()),
                             ExcelExport.percent(label(labels, "tax_rate", r.taxRate())), r.invoiceNo(),
-                            label(labels, "finance_invoice_status", r.status().name()),
-                            r.issuedAt() == null ? null : r.issuedAt().atZone(ZoneId.of("Asia/Shanghai")).toLocalDate());
+                            label(labels, "finance_invoice_status", r.status().name()));
                 }
+                count += rows.size();
                 if (rows.size() < 500) break;
             }
             sheet.write(response, "invoices.xlsx");

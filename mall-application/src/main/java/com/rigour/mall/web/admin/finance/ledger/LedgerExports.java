@@ -6,6 +6,7 @@ import com.rigour.mall.usecase.dictionary.DictOption;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.usecase.finance.ledger.LedgerFilter;
 import com.rigour.mall.usecase.finance.ledger.LedgerQueries;
+import com.rigour.mall.usecase.finance.ledger.PayableRow;
 import com.rigour.mall.web.admin.ExcelExport;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -33,7 +34,7 @@ class LedgerExports {
     void receivables(Actor actor, LedgerFilter filter, HttpServletResponse response) throws IOException {
         var labels = labels(List.of("finance_receivable_status", "trade_order_pay_mode"));
         try (var book = new ExcelExport("账款编号", "订单编号", "俱乐部", "下单用户", "支付方式", "应收金额",
-                "已收金额", "未收金额", "账期到期日", "逾期天数", "收款状态", "付款时间（北京时间）")) {
+                "已收金额", "未收金额", "账期到期日", "逾期天数", "收款状态", "付款时间")) {
             book.widths(27, 27, 38, 34, 16, 22, 22, 22, 17, 14, 16, 27);
             long count = queries.exportReceivables(actor, filter, row -> book.dataRow(
                     row.receivableNo(), row.orderNo(), row.clubName(), row.buyerName(),
@@ -49,20 +50,25 @@ class LedgerExports {
     }
 
     void payables(Actor actor, LedgerFilter filter, HttpServletResponse response) throws IOException {
-        var labels = labels(List.of("finance_payable_status", "settlement_mode", "tax_rate", "invoice_type", "finance_invoice_status"));
-        try (var book = new ExcelExport("账款编号", "采购验收单号", "供应商", "采购商品", "应付金额", "已付金额", "未付金额",
-                "结算方式", "付款到期日", "税率", "付款状态", "进项发票类型", "发票状态")) {
-            book.widths(27, 27, 38, 44, 22, 22, 22, 23, 17, 14, 16, 23, 16);
-            long count = queries.exportPayables(actor, filter, row -> book.dataRow(row.payableNo(), row.purchaseNo(),
-                    row.supplierName(), row.goods(), row.amount(), row.paidAmount(),
+        var labels = labels(List.of("finance_payable_status", "settlement_mode", "tax_rate"));
+        try (var book = new ExcelExport("账款编号", "供应商", "采购商品", "应付金额", "已付金额", "未付金额",
+                "结算方式", "付款到期日", "税率", "付款状态")) {
+            book.widths(27, 38, 44, 22, 22, 22, 23, 17, 14, 16);
+            long count = queries.exportPayables(actor, filter, row -> book.dataRow(
+                    row.payableNo(), supplierLabel(row), row.goods(), row.amount(), row.paidAmount(),
                     row.unpaidAmount(), label(labels, "settlement_mode", row.settlementMode()),
                     row.dueDate(), ExcelExport.percent(label(labels, "tax_rate", row.taxRate())),
-                    label(labels, "finance_payable_status", row.status().name()), label(labels, "invoice_type", row.invoiceType()),
-                    label(labels, "finance_invoice_status", row.invoiceStatus().name())));
+                    label(labels, "finance_payable_status", row.status().name())));
             response.setHeader("X-Export-Count", Long.toString(count));
             book.write(response, "payables.xlsx");
             staff.record(actor, "供应商账款", "导出应付台账", "共 " + count + " 笔", true);
         }
+    }
+
+    private static String supplierLabel(PayableRow row) {
+        if (row.supplierShortName() != null && !row.supplierShortName().isBlank()) return row.supplierShortName();
+        if (row.supplierName() != null && !row.supplierName().isBlank()) return row.supplierName();
+        return row.supplierCode();
     }
 
     private Map<String, Map<String, String>> labels(List<String> codes) {

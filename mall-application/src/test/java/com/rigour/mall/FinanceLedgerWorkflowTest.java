@@ -16,7 +16,9 @@ import java.io.ByteArrayInputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
@@ -25,8 +27,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +42,10 @@ import tools.jackson.databind.JsonNode;
 class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
     private static final String AR = "finance/receivables";
     private static final String AP = "finance/payables";
+    private static final List<String> AR_HEADERS = List.of("账款编号", "订单编号", "俱乐部", "下单用户", "支付方式",
+            "应收金额", "已收金额", "未收金额", "账期到期日", "逾期天数", "收款状态", "付款时间");
+    private static final List<String> AP_HEADERS = List.of("账款编号", "供应商", "采购商品", "应付金额", "已付金额",
+            "未付金额", "结算方式", "付款到期日", "税率", "付款状态");
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired FinanceLedgers ledgers;
     @Autowired TransactionTemplate transactions;
@@ -92,6 +100,14 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(admin.read(AR + "/AR-CASH").at("/account/canConfirm").asBoolean()).isFalse();
         assertThat(admin.read(AR + "/AR-CASH").at("/account/confirmBlockReason").asString()).contains("自动核销");
         assertThat(admin.read(AR + "/AR-CREDIT").at("/account/canConfirm").asBoolean()).isTrue();
+        export(admin, AR + "/export?payMode=CASH&status=OPEN", AR_HEADERS, row -> {
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("AR-CASH");
+            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("DD-QA-CASH");
+            assertThat(row.getCell(4).getStringCellValue()).isEqualTo("现金支付");
+            amounts(row, 5, 180, 0, 180);
+            assertThat(row.getCell(8).getCellType()).isEqualTo(CellType.BLANK);
+            assertThat(row.getCell(11).getCellType()).isEqualTo(CellType.BLANK);
+        });
         post(token, AR + "/AR-CASH/confirm", "no-channel", confirmation(1, "WX-QA-001", 180), 409);
         jdbc.update("""
                 INSERT INTO finance_payment_txn
@@ -154,7 +170,21 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(admin.read(AR + "?keyword=AR-CREDIT").at("/items/0")).isEqualTo(received.get("account"));
         assertThat(received.at("/account/confirmedAt")).isEqualTo(received.at("/history/0/confirmedAt"));
         assertThat(admin.read(AR + "?status=OPEN").at("/summary/paidCount").asInt()).isEqualTo(2);
-        export(admin, AR + "/export?payMode=CREDIT&status=PAID");
+        export(admin, AR + "/export?payMode=CREDIT&status=PAID", AR_HEADERS, row -> {
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("AR-CREDIT");
+            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("DD-QA-CREDIT");
+            assertThat(row.getCell(4).getStringCellValue()).isEqualTo("账期支付");
+            amounts(row, 5, 180, 180, 0);
+            assertThat(row.getCell(8).getCellStyle().getDataFormatString()).isEqualTo("yyyy-mm-dd");
+            assertThat(row.getCell(8).getLocalDateTimeCellValue().toLocalDate().toString())
+                    .isEqualTo(received.at("/account/dueDate").asString());
+            assertThat(row.getCell(9).getCellType()).isEqualTo(CellType.NUMERIC);
+            assertThat(row.getCell(9).getNumericCellValue()).isZero();
+            assertThat(row.getCell(10).getStringCellValue()).isEqualTo("已收款");
+            var time = Instant.parse(received.at("/account/confirmedAt").asString()).atZone(ZoneId.of("Asia/Shanghai"));
+            assertThat(row.getCell(11).getCellStyle().getDataFormatString()).isEqualTo("yyyy-mm-dd hh:mm:ss");
+            assertThat(row.getCell(11).getLocalDateTimeCellValue()).isEqualTo(time.toLocalDateTime().withNano(0));
+        });
         // 旧记录可能只留已收状态，不能由它推定存在唯一有效流水。
         jdbc.update("UPDATE finance_receipt_allocation SET allocated_amount=179 WHERE receivable_no='AR-CREDIT'");
         assertThat(admin.read(AR + "/AR-CREDIT").at("/account/transactionNo").isNull()).isTrue();
@@ -226,6 +256,17 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         post(token, confirm, "first", Map.of("version", 1, "transactionNo", "BK-PAY-001",
                 "amount", 60, "fileKeys", List.of(image)), 200);
         assertThat(admin.read(account).at("/account/status").asString()).isEqualTo("PARTIAL_PAID");
+        export(admin, AP + "/export?status=PARTIAL_PAID&invoiceStatus=PENDING", AP_HEADERS, row -> {
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("AP-QA");
+            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("洛阳器材");
+            assertThat(row.getSheet().getColumnWidth(2)).isGreaterThanOrEqualTo(44 * 256);
+            amounts(row, 3, 180, 60, 120);
+            assertThat(row.getCell(6).getStringCellValue()).isEqualTo("月结 30 天");
+            assertThat(row.getCell(7).getCellStyle().getDataFormatString()).isEqualTo("yyyy-mm-dd");
+            assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(0.13);
+            assertThat(row.getCell(8).getCellStyle().getDataFormatString()).isEqualTo("0%");
+            assertThat(row.getCell(9).getStringCellValue()).isEqualTo("部分付款");
+        });
         post(token, confirm, "repeat-no", confirmation(2, "BK-PAY-001", 120), 409);
         post(token, confirm, "old-ticket", Map.of("version", 2, "transactionNo", "BK-PAY-002",
                 "amount", 120, "fileKeys", List.of(image)), 409);
@@ -249,27 +290,38 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(count("finance_supplier_payment_voucher")).isEqualTo(2);
         assertThat(jdbc.queryForList("SELECT file_ref FROM finance_supplier_payment_voucher", String.class))
                 .allSatisfy(ref -> assertThat(ref).contains("file_key").doesNotContain("https://"));
-        export(admin, AP + "/export?status=PAID");
+        jdbc.update("UPDATE supply_supplier SET short_name=NULL,tax_rate='免税' WHERE supplier_code='SUP-QA'");
+        export(admin, AP + "/export?status=PAID", AP_HEADERS, row -> {
+            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("洛阳台球器材厂");
+            amounts(row, 3, 180, 180, 0);
+            assertThat(row.getCell(8).getStringCellValue()).isEqualTo("免税");
+            assertThat(row.getCell(9).getStringCellValue()).isEqualTo("已付款");
+        });
     }
 
-    private void export(Browser admin, String path) throws Exception {
+    private void export(Browser admin, String path, List<String> headers, Consumer<Row> verify) throws Exception {
         var download = admin.download(path);
         assertThat(download.statusCode()).isEqualTo(200);
+        assertThat(download.headers().firstValue("X-Export-Count")).contains("1");
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(download.body()))) {
             var sheet = workbook.getSheetAt(0);
             assertThat(sheet.getLastRowNum()).isEqualTo(1);
+            var header = sheet.getRow(0);
+            assertThat(IntStream.range(0, header.getLastCellNum())
+                    .mapToObj(i -> header.getCell(i).getStringCellValue()).toList()).containsExactlyElementsOf(headers);
             var row = sheet.getRow(1);
+            assertThat((int) row.getLastCellNum()).isEqualTo(headers.size());
             assertThat(row.getCell(0).getCellType()).isEqualTo(CellType.STRING);
-            int start = path.startsWith(AR) ? 5 : 4;
-            for (int i = start; i < start + 3; i++) {
-                assertThat(row.getCell(i).getCellType()).isEqualTo(CellType.NUMERIC);
-                assertThat(row.getCell(i).getCellStyle().getDataFormatString()).isEqualTo("#,##0.00");
-            }
-            assertThat(row.getCell(start + 2).getNumericCellValue()).isZero();
-            if (path.startsWith(AR)) {
-                assertThat(row.getCell(9).getCellType()).isEqualTo(CellType.NUMERIC);
-                assertThat(row.getCell(11).getCellStyle().getDataFormatString()).isEqualTo("yyyy-mm-dd hh:mm:ss");
-            }
+            verify.accept(row);
+        }
+    }
+
+    private static void amounts(Row row, int start, double... expected) {
+        for (int i = 0; i < expected.length; i++) {
+            var cell = row.getCell(start + i);
+            assertThat(cell.getCellType()).isEqualTo(CellType.NUMERIC);
+            assertThat(cell.getCellStyle().getDataFormatString()).isEqualTo("#,##0.00");
+            assertThat(cell.getNumericCellValue()).isEqualTo(expected[i]);
         }
     }
 
@@ -338,11 +390,11 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO supply_supplier(id,supplier_code,name,short_name,tax_rate,invoice_type,settlement_mode)
-                VALUES (39641,'SUP-QA','洛阳台球器材厂','洛阳器材','13%','SPECIAL','CREDIT')
+                VALUES (39641,'SUP-QA','洛阳台球器材厂','洛阳器材','13%','SPECIAL','月结 30 天')
                 """);
         jdbc.update("""
-                INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount)
-                VALUES (39642,'AP-QA','SUP-QA',180)
+                INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount,due_date)
+                VALUES (39642,'AP-QA','SUP-QA',180,UTC_DATE() + INTERVAL 30 DAY)
                 """);
     }
 }
