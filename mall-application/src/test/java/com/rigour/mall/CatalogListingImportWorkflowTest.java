@@ -343,6 +343,19 @@ class CatalogListingImportWorkflowTest {
         assertThat(updatedDraft.get("version").asLong()).isEqualTo(3);
         assertThat(updatedDraft.get("description").asString()).isEqualTo("末行箱规");
         assertThat(updatedDraft.get("images").size()).isZero();
+
+        // 一行试图发布无图草稿，一行找不到商品，整批失败时不能只改箱规或创建空货架。
+        var invalidRows = csv("PROTOTYPE-SKU-A,,,,整箱,,,,在售,TRUE", "不存在的商品,,,,,,,,,");
+        var allFailed = importCsv(token, invalidRows, "CREATE_OR_UPDATE", "OVERWRITE", "all-invalid");
+        assertThat(allFailed.get("failedCount").asInt()).isEqualTo(2);
+        assertThat(allFailed.get("createdCount").asInt()).isZero();
+        assertThat(allFailed.get("updatedCount").asInt()).isZero();
+        assertThat(allFailed.at("/errors/0/rowNumber").asInt()).isEqualTo(2);
+        assertThat(allFailed.at("/errors/0/message").asString()).contains("在售商品图片");
+        assertThat(allFailed.at("/errors/1/rowNumber").asInt()).isEqualTo(3);
+        assertThat(allFailed.at("/errors/1/message").asString()).contains("未匹配到启用");
+        assertThat(importCsv(token, invalidRows, "CREATE_OR_UPDATE", "OVERWRITE", "all-invalid")).isEqualTo(allFailed);
+        assertThat(response(200, send("GET", path, null, token, null))).isEqualTo(updatedDraft);
     }
 
     private void assertTenColumnOverwrite(String token) throws Exception {

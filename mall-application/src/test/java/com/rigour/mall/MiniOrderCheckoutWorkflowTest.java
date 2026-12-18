@@ -118,6 +118,12 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(addresses.at("/items/0/addressId").asString()).isEqualTo(Long.toString(ADDRESS));
         assertThat(addresses.at("/items/0/receiverPhone").asString()).isEqualTo("138****0053");
         body(401, send("POST", ORDERS + "/quote", purchase, null, null));
+        jdbc.update("UPDATE identity_user SET phone_verified_at=NULL WHERE id=?", BUYER);
+        assertThat(body(403, send("GET", "/api/mini/v1/trade/order-club-options", null, buyerToken, null))
+                .get("code").asString()).isEqualTo("FORBIDDEN");
+        assertThat(body(403, send("POST", ORDERS + "/quote", purchase, buyerToken, null))
+                .get("detail").asString()).contains("手机号核验");
+        jdbc.update("UPDATE identity_user SET phone_verified_at=UTC_TIMESTAMP(6) WHERE id=?", BUYER);
         var address = body(404, send("POST", ORDERS + "/quote", purchase, otherToken, null));
         assertThat(address.get("code").asString()).isEqualTo("NOT_FOUND");
         assertThat(address.get("detail").asString()).isEqualTo("收货地址不存在或不可用，请重新选择收货地址");
@@ -132,6 +138,10 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(invalidTerm.get("code").asString()).isEqualTo("INVALID_PARAMETER");
         assertThat(invalidTerm.at("/errors/0/field").asString()).isEqualTo("termCode");
         assertThat(invalidTerm.get("detail").asString()).isEqualTo("账期支付请选择账期档位");
+        missingTerm.put("termCode", "NET30");
+        var denied = body(403, send("POST", ORDERS + "/quote", missingTerm, buyerToken, null));
+        assertThat(denied.get("detail").asString()).contains("个人采购仅支持微信支付");
+        assertThat(countOrders()).isZero();
         var fractional = new LinkedHashMap<>(purchase);
         fractional.put("items", List.of(
                 Map.of("offerId", CASE_OFFER, "skuCode", "QA-SKU-CASE", "quantity", new BigDecimal("2.5"))));
@@ -144,6 +154,14 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(expired.get("detail").asString()).contains("请重新预结算").doesNotContain(removedQuote);
         assertThat(expired.get("traceId").asString()).isNotBlank();
 
+        String beforeStop = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
+        jdbc.update("UPDATE catalog_listing SET status='OFF_SHELF',version=version+1 WHERE id=39641");
+        assertThat(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null))
+                .get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(body(409, send("POST", ORDERS, submission(purchase, beforeStop, null),
+                buyerToken, "qa-listing-stopped")).get("code").asString()).isEqualTo("QUOTE_CHANGED");
+        assertThat(countOrders()).isZero();
+        jdbc.update("UPDATE catalog_listing SET status='ON_SALE',version=version+1 WHERE id=39641");
         String beforeWithdrawal = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
         jdbc.update("UPDATE catalog_category SET published=0, version=version+1 WHERE code='QA-CHECKOUT-PARENT'");
         assertThat(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null))
@@ -152,9 +170,13 @@ class MiniOrderCheckoutWorkflowTest {
                 buyerToken, "qa-category-withdrawn")).get("code").asString()).isEqualTo("QUOTE_CHANGED");
         assertThat(countOrders()).isZero();
         jdbc.update("UPDATE catalog_category SET published=1, version=version+1 WHERE code='QA-CHECKOUT-PARENT'");
+        String beforeGiftDisabled = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
         jdbc.update("UPDATE catalog_category SET published=0, version=version+1 WHERE code='QA-GIFT-CATEGORY'");
         assertThat(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null))
                 .get("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(body(409, send("POST", ORDERS, submission(purchase, beforeGiftDisabled, null),
+                buyerToken, "qa-gift-disabled")).get("code").asString()).isEqualTo("QUOTE_CHANGED");
+        assertThat(countOrders()).isZero();
         jdbc.update("UPDATE catalog_category SET published=1, version=version+1 WHERE code='QA-GIFT-CATEGORY'");
 
         String staleQuote = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
@@ -180,6 +202,8 @@ class MiniOrderCheckoutWorkflowTest {
         var quoted = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
         jdbc.update("UPDATE sys_dict_item SET item_label='箱' WHERE dict_code='product_aux_unit' AND item_code='箱'");
         String quoteToken = quoteToken(quoted);
+        assertThat(quoted.get("approvalRequired").asBoolean()).isFalse();
+        assertThat(quoted.path("contractPreview").isNull() || !quoted.has("contractPreview")).isTrue();
         assertMoney(quoted, "/goodsAmount", "190.00");
         assertMoney(quoted, "/discountAmount", "38.00");
         assertMoney(quoted, "/freightAmount", "0.00");
@@ -201,6 +225,11 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(gift.at("/gift/skuCode").asString()).isEqualTo("QA-SKU-GIFT");
 
         var payload = submission(purchase, quoteToken, "验收备注");
+        var withSignature = new LinkedHashMap<>(payload);
+        withSignature.put("creditSignature", Map.of("agreementDigest", "0".repeat(64), "signaturePngBase64", "abcd"));
+        var signingError = body(400, send("POST", ORDERS, withSignature, buyerToken, "qa-cash-signature"));
+        assertThat(signingError.at("/errors/0/field").asString()).isEqualTo("creditSignature");
+        assertThat(countOrders()).isZero();
         body(400, send("POST", ORDERS, payload, buyerToken, null));
         body(409, send("POST", ORDERS, submission(purchase(2, 3), quoteToken, null), buyerToken, "qa-changed-qty"));
         String tampered = quoteToken.substring(0, 44) + (quoteToken.charAt(44) == 'A' ? 'B' : 'A')

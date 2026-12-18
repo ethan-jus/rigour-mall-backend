@@ -26,6 +26,7 @@ import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -122,7 +123,7 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
         assertThat(admin.read(saleTasks + "shipmentNo=" + first.substring(0, 6)).get("total").asInt()).isZero();
         assertThat(admin.read(giftTasks + "shipmentNo=" + first).get("total").asInt()).isZero();
         assertThat(orders.find(ORDER).workflowStatus()).isEqualTo(OrderWorkflowStatus.PARTIAL_SHIPPED);
-        accept(sale, first, "SALE", 3, "dev/acceptance/9001.png");
+        accept(sale, first, "SALE", 3, sequence);
         assertThat(admin.read(unsigned).get("total").asInt()).isZero();
         assertThat(admin.read(saleTasks + "stage=SHIPPED&shipmentNo=" + first).get("total").asInt()).isOne();
         assertThat(orders.find(ORDER).workflowStatus()).isEqualTo(OrderWorkflowStatus.PARTIAL_SHIPPED);
@@ -134,8 +135,9 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
         assertThat(last).isNotEqualTo(first);
         assertThat(orders.find(ORDER).workflowStatus()).isEqualTo(OrderWorkflowStatus.SHIPPED);
         checkLines(2, 0);
-        accept(gift, last, "GIFT", 2, "dev/acceptance/9002.png");
-        verify(storage, times(2)).upload(any(), any());
+        accept(gift, last, "GIFT", 2, sequence);
+        verify(storage, times(6)).upload(any(), any());
+        verify(storage, times(4)).deleteAll(any(), any());
         assertThat(releases.releaseCash(ORDER, PAYMENT)).isFalse();
         assertThat(orders.find(ORDER).workflowStatus()).isEqualTo(OrderWorkflowStatus.COMPLETED);
         assertThat(orders.find(ORDER).completedAt()).isNotNull();
@@ -184,7 +186,7 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
         return result.get("shipmentNo").asString();
     }
 
-    private void accept(JsonNode warehouse, String shipment, String kind, int qty, String storedKey) throws Exception {
+    private void accept(JsonNode warehouse, String shipment, String kind, int qty, AtomicLong sequence) throws Exception {
         var task = tasks(warehouse).at("/items/0");
         assertThat(task.get("canAccept").asBoolean()).isTrue();
         String url = path(warehouse) + "/fulfillment-tasks/" + task.get("taskNo").asString() + "/acceptances";
@@ -195,7 +197,26 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
         var body = Map.of("requestKey", UUID.randomUUID().toString(), "version", task.get("version").asLong(),
                 "shipmentNo", shipment, "acceptedAt", Instant.now().toString(), "proofKeys", List.of(proof),
                 "lines", List.of(line));
+        // 两仓同号行不得串签，也不能把数量不足、未说明去向的回执当成全签。
+        var wrongKind = new HashMap<String, Object>(line);
+        wrongKind.put("itemKind", "GIFT".equals(kind) ? "SALE" : "GIFT");
+        var unaccounted = new HashMap<String, Object>(line);
+        unaccounted.put("acceptedQty", qty - 1);
+        var before = orders.lines(ORDER_ID);
+        long firstTemporaryId = sequence.get() + 1;
+        for (var invalid : List.of(wrongKind, unaccounted)) {
+            var malformed = new HashMap<String, Object>(body);
+            malformed.put("lines", List.of(invalid));
+            admin.write("POST", url, malformed, 400);
+            assertThat(tasks(warehouse).at("/items/0/canAccept").asBoolean()).isTrue();
+            assertThat(orders.lines(ORDER_ID)).isEqualTo(before);
+            assertThat(orders.find(ORDER).completedAt()).isNull();
+            assertThat(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM trade_delivery_acceptance WHERE order_no=? AND shipment_no=?
+                    """, Integer.class, ORDER, shipment)).isZero();
+        }
         var result = admin.write("POST", url, body, 201);
+        String storedKey = "dev/acceptance/" + sequence.get() + ".png";
         assertThat(admin.write("POST", url, body, 201)).isEqualTo(result);
         assertThat(tasks(warehouse).at("/items/0/acceptanceNo")).isEqualTo(result.get("acceptanceNo"));
         var legs = admin.read("trade/orders/" + ORDER).at("/logistics/legs");
@@ -214,7 +235,10 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
                   AND a.proof_keys_json->>'$[0].file_key'=? AND a.proof_keys_json->>'$[0].url'=''
                 """, Long.class, ORDER, shipment, result.get("acceptanceNo").asString(), proof, storedKey);
         var owner = new FileStorage.Owner("acceptance", shipmentId);
-        verify(storage).upload(argThat(upload -> owner.equals(upload.owner())), any());
+        // 两次失败均需清理预上传的副本，第三份随合法签收保留。重放不得重复上传。
+        verify(storage, times(3)).upload(argThat(upload -> owner.equals(upload.owner())), any());
+        verify(storage).deleteAll(owner, List.of(firstTemporaryId));
+        verify(storage).deleteAll(owner, List.of(firstTemporaryId + 1));
     }
 
     private String uploadProof(byte[] png) throws Exception {

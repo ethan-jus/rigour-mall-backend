@@ -117,6 +117,12 @@ class CatalogListingWorkflowTest {
             assertThat(problem.at("/errors/0/field").asString()).isEqualTo(required);
             assertThat(problem.at("/errors/0/message").asString()).contains("请选择商品");
         }
+        // 手工新增仍需图片，导入保留无图草稿的规则不应放宽此入口。
+        var noImages = new HashMap<String, Object>(draft);
+        noImages.put("imageFileKeys", List.of());
+        var imageProblem = response(400, send("POST", LISTINGS, noImages, token, "missing-gallery"));
+        assertThat(imageProblem.at("/errors/0/field").asString()).isEqualTo("imageFileKeys");
+        assertThat(response(200, send("GET", LISTINGS, null, token, null)).get("total").asLong()).isZero();
         var mismatched = new HashMap<>(draft);
         mismatched.put("productCode", "QA-PRODUCT-HIDDEN");
         assertThat(response(409, send("POST", LISTINGS, mismatched, token, "wrong-product"))
@@ -305,6 +311,14 @@ class CatalogListingWorkflowTest {
         var withdrawn = response(200, send("GET", LISTINGS, null, token, null));
         assertThat(withdrawn.at("/stats/offShelfCount").asInt()).isOne();
         assertThat(withdrawn.at("/stats/pendingCount").asInt()).isZero();
+        // 停售的蓝色规格应复用原货架重新发布，同商品的红色规格仍可单独新增。
+        var remaining = response(200, send("GET", ADMIN + "/products/options?scene=LISTING&keyword=QA-PRODUCT",
+                null, token, null));
+        assertThat(remaining.get("items").valueStream().map(item -> item.get("skuCode").asString()).toList())
+                .containsExactly("QA-SKU-RED");
+        assertThat(response(409, send("POST", LISTINGS, draft, token, "duplicate-after-withdraw"))
+                .get("code").asString()).isEqualTo("DUPLICATE_RESOURCE");
+        assertThat(response(200, send("GET", detailPath, null, token, null)).get("version").asLong()).isEqualTo(4);
         var hidden = response(404, send("GET", miniDetailPath, null, null, null));
         assertThat(hidden.get("detail").asString()).contains("已下架", "重新选择");
         assertThat(response(200, send("GET", MINI + "/products", null, null, null)).get("items")).isEmpty();
