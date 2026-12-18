@@ -34,16 +34,16 @@ class DatabaseFaqDirectory implements FaqDirectory {
 
     @Override
     @Transactional
-    public Faq create(Draft draft) {
+    public Faq create(Draft draft, long operatorId) {
         var row = toRow(idGenerator.nextId(), draft, 0, 1);
         if (row.enabled() && draft.shortcut()) checkLimit(row, lockLimit());
-        mapper.insert(row);
+        mapper.insertQuestion(row, operatorId);
         return view(row);
     }
 
     @Override
     @Transactional
-    public Faq edit(long id, long version, Draft draft, boolean mayChangeVisibility) {
+    public Faq edit(long id, long version, Draft draft, boolean mayChangeVisibility, long operatorId) {
         int limit = draft.enabled() && draft.shortcut() ? lockLimit() : 0;
         var existing = current(id, version);
         if (!mayChangeVisibility && existing.enabled() != draft.enabled()) {
@@ -51,25 +51,25 @@ class DatabaseFaqDirectory implements FaqDirectory {
         }
         var row = toRow(id, draft, existing.sortOrder(), version);
         checkLimit(row, limit);
-        update(row);
+        update(row, operatorId);
         return new Faq(id, row.question(), row.answer(), row.category(), row.enabled(), draft.shortcut(), version + 1);
     }
 
     @Override
     @Transactional
-    public void setEnabled(long id, long version, boolean enabled) {
+    public void setEnabled(long id, long version, boolean enabled, long operatorId) {
         int limit = enabled ? lockLimit() : 0;
         var old = current(id, version);
         var row = new FaqRow(id, old.faqType(), old.category(), old.question(), old.answer(),
                 old.sortOrder(), enabled, false, version);
         checkLimit(row, limit);
-        update(row);
+        update(row, operatorId);
     }
 
     @Override
     @Transactional
-    public void delete(long id, long version) {
-        if (mapper.deleteQuestion(id, version) != 1) throw stale();
+    public void delete(long id, long version, long operatorId) {
+        if (mapper.deleteQuestion(id, version, operatorId) != 1) throw stale();
     }
 
     // 先锁全局设置行，再读取快捷问题。即使列表为空，并发新增与重新启用也共用同一个上限。
@@ -102,8 +102,8 @@ class DatabaseFaqDirectory implements FaqDirectory {
         return row;
     }
 
-    private void update(FaqRow row) {
-        if (mapper.updateQuestion(row) != 1) throw stale();
+    private void update(FaqRow row, long operatorId) {
+        if (mapper.updateQuestion(row, operatorId) != 1) throw stale();
     }
 
     private static BizException stale() {

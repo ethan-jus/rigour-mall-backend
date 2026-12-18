@@ -51,7 +51,8 @@ interface IdentityMapper {
             @Param("name") String name,
             @Param("phone") String phone,
             @Param("hash") String hash,
-            @Param("status") String status);
+            @Param("status") String status,
+            @Param("operatorId") Long operatorId);
 
     int editAccount(
             @Param("id") long id,
@@ -59,27 +60,30 @@ interface IdentityMapper {
             @Param("name") String name,
             @Param("phone") String phone,
             @Param("username") String username,
-            @Param("status") String status);
+            @Param("status") String status,
+            @Param("operatorId") long operatorId);
 
     int status(
             @Param("id") long id,
             @Param("version") long version,
-            @Param("status") String status);
+            @Param("status") String status,
+            @Param("operatorId") long operatorId);
 
-    int deleteAccount(@Param("id") long id, @Param("version") long version);
+    int deleteAccount(@Param("id") long id, @Param("version") long version, @Param("operatorId") long operatorId);
 
     int password(
             @Param("id") long id,
             @Param("version") long version,
-            @Param("hash") String hash);
+            @Param("hash") String hash,
+            @Param("operatorId") long operatorId);
 
     void loginSuccess(@Param("username") String username);
 
     void loginFailure(@Param("username") String username);
 
-    void bindRole(@Param("accountId") long accountId, @Param("roleCode") String roleCode);
+    void bindRole(@Param("accountId") long accountId, @Param("roleCode") String roleCode, @Param("operatorId") Long operatorId);
 
-    void bindUnit(@Param("accountId") long accountId, @Param("unitId") long unitId);
+    void bindUnit(@Param("accountId") long accountId, @Param("unitId") long unitId, @Param("operatorId") Long operatorId);
 
     void clearRoles(@Param("accountId") long accountId);
 
@@ -119,6 +123,8 @@ interface IdentityMapper {
 
     void insertUnit(Unit unit);
 
+    void insertStaffUnit(@Param("unit") Unit unit, @Param("operatorId") long operatorId);
+
     List<RoleRow> roles();
 
     List<RoleGrant> grants();
@@ -130,20 +136,23 @@ interface IdentityMapper {
             @Param("code") String code,
             @Param("name") String name,
             @Param("enabled") boolean enabled,
-            @Param("description") String description);
+            @Param("description") String description,
+            @Param("operatorId") long operatorId);
 
     int editRole(
             @Param("code") String code,
             @Param("name") String name,
             @Param("enabled") boolean enabled,
-            @Param("version") long version);
+            @Param("version") long version,
+            @Param("operatorId") long operatorId);
 
-    int deleteRole(@Param("code") String code, @Param("version") long version);
+    int deleteRole(@Param("code") String code, @Param("version") long version, @Param("operatorId") long operatorId);
 
     void clearGrants(@Param("code") String code);
 
     void grant(
             @Param("role") String role,
             @Param("code") String code,
-            @Param("scope") Scope scope);
+            @Param("scope") Scope scope,
+            @Param("operatorId") long operatorId);
 }

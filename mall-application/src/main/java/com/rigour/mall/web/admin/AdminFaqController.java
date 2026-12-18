@@ -45,7 +45,7 @@ class AdminFaqController {
     @Transactional
     FaqDirectory.Faq create(@RequestAttribute Actor actor, @Valid @RequestBody NewFaq request) {
         var faq = directory.create(new FaqDirectory.Draft(request.question(), request.answer(), request.category(),
-                !Boolean.FALSE.equals(request.enabled()), Boolean.TRUE.equals(request.shortcut())));
+                !Boolean.FALSE.equals(request.enabled()), Boolean.TRUE.equals(request.shortcut())), actor.access().id());
         staff.record(actor, "客户服务", "新增常见问题", faq.question(), true);
         return faq;
     }
@@ -57,7 +57,7 @@ class AdminFaqController {
         var draft = new FaqDirectory.Draft(request.question(), request.answer(), request.category(),
                 request.enabled(), request.shortcut());
         var faq = directory.edit(id, request.version(), draft,
-                actor.access().permissions().containsKey("customerService.visibility"));
+                actor.access().permissions().containsKey("customerService.visibility"), actor.access().id());
         staff.record(actor, "客户服务", "编辑常见问题", faq.question(), true);
         return faq;
     }
@@ -67,7 +67,7 @@ class AdminFaqController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     void delete(@RequestAttribute Actor actor, @PathVariable long id, @RequestParam long version) {
-        directory.delete(id, version);
+        directory.delete(id, version, actor.access().id());
         staff.record(actor, "客户服务", "删除常见问题", Long.toString(id), true);
     }
 
@@ -76,7 +76,7 @@ class AdminFaqController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     void setVisibility(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody Visibility request) {
-        directory.setEnabled(id, request.version(), request.enabled());
+        directory.setEnabled(id, request.version(), request.enabled(), actor.access().id());
         staff.record(actor, "客户服务", request.enabled() ? "启用常见问题" : "停用常见问题", Long.toString(id), true);
     }
 }

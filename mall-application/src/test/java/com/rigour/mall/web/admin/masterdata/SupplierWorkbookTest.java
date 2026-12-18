@@ -72,7 +72,7 @@ class SupplierWorkbookTest {
         var report = controller.uploadWithOptions(actor(false), file, Mode.CREATE, Duplicate.SKIP);
         assertThat(report).isEqualTo(new SupplierWorkbookController.Report(1, 0, 2));
         verify(directory).create(argThat(c -> c.name().equals("新公司") && !c.enabled()
-                && c.cooperationStatus() == SupplierDirectory.CooperationStatus.PENDING_REVIEW), eq(9L));
+                && c.cooperationStatus() == SupplierDirectory.CooperationStatus.PAUSED), eq(9L));
         verify(directory, never()).updateImportedBasics(any(), any(), any(), any(), anyLong());
     }
 

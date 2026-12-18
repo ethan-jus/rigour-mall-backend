@@ -239,8 +239,9 @@
     </delete>
 
     <insert id="insertAttribute">
-        INSERT INTO catalog_product_attribute (id, product_code, attr_name, attr_value, show_front, sort_order)
-        VALUES (#{id}, (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1), #{attrName}, #{attrValue}, #{showFront}, #{sortOrder})
+        INSERT INTO catalog_product_attribute (id, product_code, attr_name, attr_value, show_front, sort_order, created_by, updated_by)
+        VALUES (#{id}, (SELECT code FROM catalog_spu WHERE id = #{spuId} LIMIT 1), #{attrName}, #{attrValue},
+                #{showFront}, #{sortOrder}, #{operatorId}, #{operatorId})
     </insert>
 
     <select id="selectSkus" resultType="com.rigour.mall.catalog.api.ProductDirectory$ProductSkuItem">

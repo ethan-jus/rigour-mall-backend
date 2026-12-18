@@ -47,15 +47,15 @@ class AccountCreationTest {
     @ValueSource(booleans = true)
     void defaultsToEnabledWithoutStatusPermission(Boolean enabled) {
         staff.createAccount(actor, input(enabled));
-        verify(db).insertAccount(20, "tester", "员工", null, "encoded", "ENABLED");
+        verify(db).insertAccount(20, "tester", "员工", null, "encoded", "ENABLED", 1L);
     }
 
     @Test
     void writesDisabledOnInitialInsertWithoutChangingVersion() {
         permissions.put("accounts.status", Scope.ALL);
         staff.createAccount(actor, input(false));
-        verify(db).insertAccount(20, "tester", "员工", null, "encoded", "DISABLED");
-        verify(db, never()).status(anyLong(), anyLong(), anyString());
+        verify(db).insertAccount(20, "tester", "员工", null, "encoded", "DISABLED", 1L);
+        verify(db, never()).status(anyLong(), anyLong(), anyString(), anyLong());
     }
 
     @Test
@@ -64,9 +64,9 @@ class AccountCreationTest {
         permissions.put("accounts.status", Scope.UNIT);
         assertThatThrownBy(() -> staff.createAccount(actor, input(false))).isInstanceOf(Problem.class);
         assertThatThrownBy(() -> staff.createAccount(actor, input(false, 9L, 10L))).isInstanceOf(Problem.class);
-        verify(db, never()).insertAccount(anyLong(), any(), any(), any(), any(), any());
+        verify(db, never()).insertAccount(anyLong(), any(), any(), any(), any(), any(), anyLong());
         staff.createAccount(actor, input(false, 9L));
-        verify(db).insertAccount(20, "tester", "员工", null, "encoded", "DISABLED");
+        verify(db).insertAccount(20, "tester", "员工", null, "encoded", "DISABLED", 1L);
     }
 
     private AccountInput edit(String username, Boolean enabled) {
@@ -81,9 +81,9 @@ class AccountCreationTest {
     @Test
     void renameAndStatusUseOneVersionAndRetainAssignments() {
         permissions.put("accounts.status", Scope.UNIT);
-        when(db.editAccount(20, 3, "员工", null, "renamed", "DISABLED")).thenReturn(1);
+        when(db.editAccount(20, 3, "员工", null, "renamed", "DISABLED", 1L)).thenReturn(1);
         staff.editAccount(actor, 20, edit("Renamed", false));
-        verify(db).editAccount(20, 3, "员工", null, "renamed", "DISABLED");
+        verify(db).editAccount(20, 3, "员工", null, "renamed", "DISABLED", 1L);
         verify(db, never()).clearUnits(anyLong());
         verify(db, never()).clearRoles(anyLong());
         verify(audit).insert(anyLong(), any(), any(), any(), eq("账号管理"), eq("修改登录账号"),
@@ -97,13 +97,13 @@ class AccountCreationTest {
         when(db.loginTaken("old", "修改登录账号")).thenReturn(true);
         assertThatThrownBy(() -> staff.editAccount(actor, 20, edit("old", true)))
                 .isInstanceOf(Problem.class).hasMessageContaining("已使用");
-        verify(db, never()).editAccount(anyLong(), anyLong(), any(), any(), any(), any());
+        verify(db, never()).editAccount(anyLong(), anyLong(), any(), any(), any(), any(), anyLong());
     }
 
     @Test
     void unchangedLoginAndStatusDoNotRotateCredentials() {
-        when(db.editAccount(20, 3, "员工", null, null, null)).thenReturn(1);
+        when(db.editAccount(20, 3, "员工", null, null, null, 1L)).thenReturn(1);
         staff.editAccount(actor, 20, edit("tester", true));
-        verify(db).editAccount(20, 3, "员工", null, null, null);
+        verify(db).editAccount(20, 3, "员工", null, null, null, 1L);
     }
 }

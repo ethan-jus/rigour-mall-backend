@@ -104,7 +104,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
             throw new BizException(ErrorCode.DUPLICATE_RESOURCE, "供应商编码已存在：" + code);
         }
         CooperationStatus status =
-                cmd.cooperationStatus() == null ? CooperationStatus.PENDING_REVIEW : cmd.cooperationStatus();
+                cmd.cooperationStatus() == null ? CooperationStatus.PAUSED : cmd.cooperationStatus();
         boolean enabled = cmd.enabled() == null ? status == CooperationStatus.COOPERATING : cmd.enabled();
         int settlementDays = normalizeNonNegative(cmd.settlementDays(), "账期天数");
         Integer leadTimeDays =
