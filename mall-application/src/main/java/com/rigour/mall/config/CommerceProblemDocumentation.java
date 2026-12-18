@@ -26,6 +26,7 @@ final class CommerceProblemDocumentation implements OpenApiCustomizer {
     private static final String MINI_CATALOG = "/api/mini/v1/catalog/";
     private static final List<String> PREFIXES = List.of(MINI_CATALOG, "/api/mini/v1/trade/", "/api/mini/v1/finance/",
             "/api/admin/v1/finance/", "/api/admin/v1/trade/", "/api/admin/v1/contract/", "/api/admin/v1/credit/",
+            "/api/admin/v1/orders/{orderNo}/after-sales", "/api/mini/v1/orders/{orderNo}/after-sales",
             "/api/admin/v1/promotions/", "/api/admin/v1/catalog/listings");
     private static final List<String> OPTIONS = List.of("/api/admin/v1/catalog/listing-images",
             "/api/admin/v1/catalog/products/options", "/api/admin/v1/catalog/products/saleable-options",

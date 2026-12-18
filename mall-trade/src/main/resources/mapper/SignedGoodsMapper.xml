@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.trade.internal.SignedGoodsMapper">
+    <select id="lines" resultType="com.rigour.mall.trade.api.SignedGoods$Line">
+        SELECT a.order_no, a.shipment_no, a.acceptance_no, i.id, i.item_kind, i.order_item_id,
+               COALESCE(s.sku_code, g.sku_code), COALESCE(s.spu_name_snapshot, g.gift_name_snapshot),
+               s.sku_spec_snapshot, i.accepted_qty, i.accepted_qty + i.short_qty + i.rejected_qty, a.accepted_at
+        FROM trade_delivery_acceptance a
+        JOIN trade_delivery_acceptance_item i ON i.acceptance_id = a.id AND i.deleted = 0
+        LEFT JOIN trade_order_item s ON i.item_kind = 'SALE' AND s.id = i.order_item_id
+            AND s.order_no = a.order_no AND s.deleted = 0
+        LEFT JOIN trade_order_gift g ON i.item_kind = 'GIFT' AND g.id = i.order_item_id
+            AND g.order_no = a.order_no AND g.deleted = 0
+        WHERE a.order_no IN <foreach collection="list" item="no" open="(" separator="," close=")">#{no}</foreach>
+          AND a.deleted = 0 AND a.acceptance_no != '' AND a.accepted_at IS NOT NULL
+          AND a.confirmer_id IS NOT NULL AND (a.accept_mode = 'BUYER_CONFIRM'
+              OR (a.accept_mode = 'STAFF_PROOF' AND JSON_LENGTH(a.proof_keys_json) > 0))
+          AND i.accepted_qty > 0 AND i.short_qty >= 0 AND i.rejected_qty >= 0
+          AND (s.id IS NOT NULL OR g.id IS NOT NULL)
+        ORDER BY a.id, i.id
+    </select>
+</mapper>

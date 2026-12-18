@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.aftersale.internal.AfterSaleCasesMapper">
+    <select id="heads" resultType="com.rigour.mall.aftersale.api.AfterSaleCases$Head">
+        SELECT id, aftersale_no, order_no, user_no, aftersale_type, source_channel, status,
+               reason_code, reason_detail, version, created_at, created_by, club_code
+        FROM aftersale_request WHERE order_no = #{orderNo} AND deleted = 0
+        ORDER BY created_at DESC, id DESC
+    </select>
+    <select id="items" resultType="com.rigour.mall.aftersale.api.AfterSaleCases$Item">
+        SELECT i.id, r.aftersale_no, r.order_no, i.shipment_no, i.item_kind, i.order_item_id,
+               i.sku_code, i.acceptance_item_id, i.applied_qty, i.approved_qty, i.warehouse_received_qty,
+               i.progress, r.status, r.aftersale_type, r.source_channel, r.reason_code, r.created_at, r.return_tracking_no
+        FROM aftersale_request r
+        JOIN aftersale_request_item i ON i.aftersale_no = r.aftersale_no AND i.deleted = 0
+        WHERE r.deleted = 0 AND r.order_no IN <foreach collection="list" item="no" open="(" separator="," close=")">#{no}</foreach>
+        ORDER BY i.id
+    </select>
+    <select id="events" resultType="com.rigour.mall.aftersale.api.AfterSaleCases$Event">
+        SELECT e.id, e.aftersale_no, e.event_type, e.operator_id, e.remark, e.delivery_mode, e.carrier,
+               e.tracking_no, i.request_item_id, i.processed_qty, i.quality_result, e.occurred_at
+        FROM aftersale_event e
+        LEFT JOIN aftersale_event_item i ON i.event_id = e.id AND i.deleted = 0
+        WHERE e.aftersale_no = #{no} AND e.deleted = 0
+        ORDER BY e.occurred_at, e.id
+    </select>
+    <select id="files" resultType="com.rigour.mall.aftersale.api.AfterSaleCases$Evidence">
+        SELECT id, aftersale_no, event_id, stage, file_id, file_ref->>'$.file_key', created_by
+        FROM aftersale_evidence WHERE aftersale_no = #{no} AND deleted = 0 AND file_id IS NOT NULL
+        ORDER BY id
+    </select>
+    <insert id="create">
+        INSERT INTO aftersale_request
+            (id, aftersale_no, order_no, user_no, club_code, aftersale_type, source_channel,
+             reason_code, reason_detail, created_by, updated_by)
+        VALUES (#{id}, #{no}, #{orderNo}, #{userNo}, #{clubCode}, #{type}, #{source},
+                #{reason}, #{description}, #{creator}, #{creator})
+    </insert>
+    <insert id="addItem">
+        INSERT INTO aftersale_request_item
+            (id, aftersale_no, order_item_id, shipment_no, sku_code, item_kind, acceptance_item_id,
+             applied_qty, progress, created_by, updated_by)
+        VALUES (#{item.id}, #{item.no}, #{item.sourceId}, #{item.shipmentNo}, #{item.skuCode}, #{item.kind},
+                #{item.receiptId}, #{item.applied}, 'WAITING', #{actor}, #{actor})
+    </insert>
+    <update id="advance">
+        UPDATE aftersale_request SET status = #{status}, version = version + 1, updated_by = #{actor},
+            return_tracking_no = COALESCE(#{trackingNo}, return_tracking_no)
+        WHERE id = #{head.id} AND version = #{head.version} AND deleted = 0
+    </update>
+    <update id="progress">
+        UPDATE aftersale_request_item SET approved_qty = #{approved}, warehouse_received_qty = #{received},
+            progress = #{progress}, version = version + 1, updated_by = #{actor}
+        WHERE id = #{item.id} AND aftersale_no = #{item.no} AND deleted = 0
+    </update>
+    <insert id="append">
+        INSERT INTO aftersale_event
+            (id, aftersale_no, event_type, operator_id, remark, delivery_mode, carrier, tracking_no, created_by, updated_by)
+        VALUES (#{id}, #{no}, #{stage}, #{operator}, #{remark}, #{mode}, #{carrier}, #{trackingNo}, #{operator}, #{operator})
+    </insert>
+    <insert id="addResult">
+        INSERT INTO aftersale_event_item
+            (id, event_id, request_item_id, processed_qty, quality_result, created_by, updated_by)
+        VALUES (#{id}, #{event.id}, #{event.itemId}, #{event.quantity}, #{event.quality}, #{event.operator}, #{event.operator})
+    </insert>
+    <insert id="attach">
+        INSERT INTO aftersale_evidence
+            (id, aftersale_no, stage, event_id, file_id, file_ref, created_by, updated_by)
+        VALUES (#{id}, #{no}, #{stage}, #{eventId}, #{fileId},
+                JSON_OBJECT('file_key', #{key}, 'url', ''), #{actor}, #{actor})
+    </insert>
+</mapper>

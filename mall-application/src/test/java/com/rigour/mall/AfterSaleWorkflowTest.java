@@ -1,0 +1,318 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.FileStorage;
+import com.rigour.mall.foundation.FileStorage.Metadata;
+import com.rigour.mall.foundation.FileStorage.Owner;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
+import com.rigour.mall.usecase.aftersale.AfterSaleCommands;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Apply;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Check;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.DeliveryMode;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Quality;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Return;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.ReturnMode;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Review;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Selection;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Ship;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Type;
+import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
+import com.rigour.mall.usecase.dashboard.Overview;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.ibatis.session.SqlSession;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+class AfterSaleWorkflowTest extends AdminHttpTestSupport {
+    @Autowired AfterSaleCommands commands;
+    @Autowired AfterSaleQueries queries;
+    @Autowired StaffPlatform staff;
+    @Autowired SqlSession sql;
+    @Autowired StringRedisTemplate tokens;
+    @MockitoBean FileStorage files;
+
+    private static final AtomicInteger SEQUENCE = new AtomicInteger();
+    private final int number = SEQUENCE.incrementAndGet();
+    private final int base = number * 1000;
+    private final String order = "QA-AF-" + number;
+    private final String pathPrefix = "orders/" + order + "/after-sales";
+    private final Browser admin = new Browser();
+    private final AfterSaleAccess buyer = AfterSaleAccess.buyer(45101 + base);
+    private AfterSaleAccess sales;
+    private AfterSaleAccess local;
+    private long warehouseId;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        admin.login("developer", BOOTSTRAP, 200);
+        jdbc.update("""
+                INSERT INTO identity_user (id,user_no,display_name)
+                VALUES (?,?,'测试买家'),(?,?,'非下单人')
+                """, 45101 + base, "QA-AF-BUYER" + number, 45102 + base, "QA-AF-OTHER" + number);
+        jdbc.update("""
+                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,
+                    discount_amount,payable_amount,status,paid_at,completed_at)
+                VALUES (?,?,'PERSONAL','CASH',?,50,0,50,'COMPLETED',UTC_TIMESTAMP(),UTC_TIMESTAMP())
+                """, 45201 + base, order, "QA-AF-BUYER" + number);
+        jdbc.update("""
+                INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,sku_spec_snapshot,
+                    ordered_qty,shipped_qty,accepted_qty,unit_price,line_payable_amount)
+                VALUES (?,?,'QA-AF-SALE','CHECK-GOODS','CHECK-A','同名商品','标准装',5,5,5,10,50)
+                """, 45301 + base, order);
+        jdbc.update("""
+                INSERT INTO trade_order_gift (id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty,delivered_qty)
+                VALUES (?,?,'QA-AF-RULE','CHECK-A','同名商品',1,1)
+                """, 45301 + base, order);
+        var here = warehouse(admin, "售后甲仓" + number);
+        warehouseId = here.get("id").asLong();
+        seed(45401 + base, warehouseId, false, 5);
+        seed(45402 + base, warehouse(admin, "售后乙仓" + number).get("id").asLong(), true, 1);
+        var actor = new Actor(staff.access("developer"), "127.0.0.1");
+        sales = AfterSaleAccess.admin(actor, null);
+        local = AfterSaleAccess.admin(actor, warehouseId);
+    }
+
+    private void seed(int id, long warehouse, boolean gift, int quantity) {
+        String kind = gift ? "GIFT" : "SALE";
+        String no = "QA-SHIP-" + id;
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_task (id,task_no,order_no,warehouse_id,status)
+                VALUES (?,?,?,?,'SHIPPED')
+                """, id, "QA-TASK-" + id, order, warehouse);
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_line
+                    (id,task_id,item_kind,source_line_id,sku_id,sku_code,product_name,quantity,shipped_qty)
+                VALUES (?,?,?,?,8101,'CHECK-A','同名商品',?,?)
+                """, id, id, kind, 45301 + base, quantity, quantity);
+        jdbc.update("""
+                INSERT INTO supply_shipment (id,shipment_no,task_id,order_no,warehouse_id,status,shipped_at)
+                VALUES (?,?,?,?,?,'SHIPPED',UTC_TIMESTAMP())
+                """, id, no, id, order, warehouse);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item (id,shipment_id,order_item_id,order_gift_id,sku_id,is_gift,shipped_qty)
+                VALUES (?,?,?,?,8101,?,?)
+                """, id, id, gift ? null : 45301 + base, gift ? 45301 + base : null, gift, quantity);
+        jdbc.update("""
+                INSERT INTO trade_delivery_acceptance
+                    (id,order_no,shipment_no,acceptance_no,accept_mode,confirmer_id,accepted_at)
+                VALUES (?,?,?,?,'BUYER_CONFIRM',?,UTC_TIMESTAMP())
+                """, id, order, no, "QA-RECEIPT-" + id, 45101 + base);
+        jdbc.update("""
+                INSERT INTO trade_delivery_acceptance_item (id,acceptance_id,order_item_id,item_kind,accepted_qty)
+                VALUES (?,?,?,?,?)
+                """, id, id, 45301 + base, kind, quantity);
+    }
+
+    private Apply apply(Type type, int quantity) {
+        return new Apply(type, "破损", null, List.of(new Selection(45401 + base, quantity)), List.of());
+    }
+
+    @Test
+    void warehouseViewerCannotProbeOrdersViaSalesOperations() throws Exception {
+        long unit = jdbc.queryForObject("SELECT iam_unit_id FROM supply_warehouse WHERE id=?", Long.class, warehouseId);
+        admin.write("POST", "system/roles", Map.of("code", "AF_READ", "name", "本仓售后查看",
+                "enabled", true, "grants", List.of(grant("warehouseDetail", "UNIT"),
+                        grant("warehouseDetail.afterSale", "UNIT"))), 201);
+        admin.write("POST", "system/accounts", account("af-reader", unit, "AF_READ"), 201);
+        var reader = new Browser();
+        reader.login("af-reader", EMPLOYEE_PASSWORD, 200);
+        String scope = "?warehouseId=" + warehouseId;
+        var form = apply(Type.EXCHANGE, 1);
+        String no = commands.apply(buyer, order, "private", form).afterSaleNo();
+        var view = reader.read(pathPrefix + "/" + no + scope);
+        assertThat(view.get("allowedActions").size()).isOne();
+        assertThat(view.path("customer").asString("")).isEmpty();
+        assertThat(reader.get(pathPrefix + "/options" + scope).statusCode()).isEqualTo(403);
+        assertThat(reader.get("orders/NO-ORDER/after-sales/options" + scope).statusCode()).isEqualTo(403);
+        var viewer = AfterSaleAccess.admin(new Actor(staff.access("af-reader"), "127.0.0.1"), warehouseId);
+        assertThatThrownBy(() -> commands.apply(viewer, "NO-ORDER", "wrong", form))
+                .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.httpStatus()).isEqualTo(403));
+    }
+
+    @Test
+    void buyerHttpReplayRejectionAndActualSignatures() throws Exception {
+        var options = admin.read(pathPrefix + "/options?warehouseId=" + warehouseId);
+        assertThat(options.at("/items/0/shipmentItemId").isString()).isTrue();
+        assertThat(options.at("/items/0/receiptId").asString()).isEqualTo(String.valueOf(45401 + base));
+        assertThat(mini(45102 + base, pathPrefix + "/options", null, "").statusCode()).isEqualTo(404);
+        var body = apply(Type.RETURN_REFUND, 3);
+        var first = mini(45101 + base, pathPrefix, body, "same");
+        assertThat(first.statusCode()).as(first.body()).isEqualTo(201);
+        assertThat(mini(45101 + base, pathPrefix, body, "same").body()).isEqualTo(first.body());
+        assertThat(mini(45101 + base, pathPrefix, apply(Type.EXCHANGE, 2), "same").statusCode()).isEqualTo(409);
+        assertThat(mini(45101 + base, pathPrefix, apply(Type.EXCHANGE, 0), "bad").statusCode()).isEqualTo(400);
+        String no = json.readTree(first.body()).get("afterSaleNo").asString();
+        assertThat(admin.read(pathPrefix + "/" + no).path("customer").asString("")).isEqualTo("QA-AF-BUYER" + number);
+        assertThat(admin.read("trade/orders/" + order).at("/afterSales/0/allowedActions").toString()).contains("REVIEW");
+        assertThat(queries.options(local, order).items().getFirst().available()).isEqualTo(2);
+        assertThatThrownBy(() -> commands.review(local, order, no, "bad", new Review(1, false, "")))
+                .isInstanceOf(BizException.class);
+        commands.review(local, order, no, "reject", new Review(1, false, "凭证不清晰"));
+        assertThat(queries.options(local, order).items().getFirst().available()).isEqualTo(5);
+        assertThat(mini(45101 + base, pathPrefix + "/" + no, null, "").body()).contains("凭证不清晰");
+        jdbc.update("UPDATE trade_delivery_acceptance SET accept_mode='AUTO_TIMEOUT' WHERE order_no=?", order);
+        assertThat(queries.options(buyer, order).items()).isEmpty();
+    }
+
+    private HttpResponse<String> mini(long user, String path, Object body, String key) throws Exception {
+        byte[] opaque = new byte[32];
+        new SecureRandom().nextBytes(opaque);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(opaque);
+        tokens.opsForValue().set("rigour:mall:auth:mini:token:" + token, user + "|1", Duration.ofMinutes(5));
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/mini/v1/" + path))
+                .header("Authorization", "Bearer " + token);
+        if (body != null) {
+            request.header("Idempotency-Key", key).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        }
+        return HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void dashboardSeparatesSaleAndGiftWithSameSourceAndSku() {
+        var gift = new Apply(Type.EXCHANGE, "赠品破损", null,
+                List.of(new Selection(45402 + base, 1)), List.of());
+        String giftNo = commands.apply(buyer, order, "gift", gift).afterSaleNo();
+        assertThat(dashboardCases(45401 + base)).isEmpty();
+        assertThat(dashboardCases(45402 + base)).containsExactly(giftNo);
+
+        // 同一来源行拆到另一仓的任务，不应显示已发仓的售后。
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_line
+                    (id,task_id,item_kind,source_line_id,sku_id,sku_code,product_name,quantity,shipped_qty)
+                VALUES (?,?,'GIFT',?,8101,'CHECK-A','同名商品',1,0)
+                """, 45403 + base, 45401 + base, 45301 + base);
+        assertThat(dashboardCases(45403 + base)).isEmpty();
+
+        String legacy = commands.apply(buyer, order, "sale", apply(Type.RETURN_REFUND, 1)).afterSaleNo();
+        jdbc.update("UPDATE aftersale_request_item SET item_kind = NULL WHERE aftersale_no = ?", legacy);
+        assertThat(dashboardCases(45401 + base)).containsExactly(legacy);
+        assertThat(dashboardCases(45402 + base)).containsExactly(giftNo);
+    }
+
+    private List<String> dashboardCases(long line) {
+        List<Overview.AfterSale> rows = sql.selectList("com.rigour.mall.usecase.dashboard.OverviewMapper.afterSales",
+                Map.of("line", line));
+        return rows.stream().map(Overview.AfterSale::number).toList();
+    }
+
+    @Test
+    void crossWarehouseReceiptDoesNotCompleteOtherGoodsOrReleaseInvoice() throws Exception {
+        var form = new Apply(Type.RETURN_REFUND, "质量问题", "跨仓说明",
+                List.of(new Selection(45401 + base, 3), new Selection(45402 + base, 1)), List.of());
+        String no = commands.apply(buyer, order, "case", form).afterSaleNo();
+        var summary = admin.read("trade/orders/" + order);
+        assertThat(summary.at("/items/1/afterSaleNo").asString()).isEqualTo(no);
+        var here = queries.detail(local, order, no);
+        assertThat(here.items()).hasSize(1);
+        assertThat(here.description()).isNull();
+        assertThat(here.customer()).isNull();
+        assertThat(here.allowedActions()).containsExactly("DETAIL");
+        assertThatThrownBy(() -> commands.review(local, order, no, "local", new Review(1, true, null)))
+                .isInstanceOf(BizException.class);
+        approveAndReturn(no);
+        var goods = queries.detail(sales, order, no).items();
+        var other = new Check(3, goods.getLast().itemId(), 1, Quality.QUALIFIED, null, List.of());
+        assertThatThrownBy(() -> commands.check(local, order, no, "wrong", other)).isInstanceOf(BizException.class);
+        var check = new Check(3, goods.getFirst().itemId(), 3, Quality.QUALIFIED, null, List.of());
+        commands.check(local, order, no, "receive", check);
+        commands.check(local, order, no, "receive", check);
+        assertThatThrownBy(() -> commands.check(sales, order, no, "old", other)).isInstanceOf(BizException.class);
+        var updated = queries.detail(sales, order, no);
+        assertThat(updated.status()).isEqualTo("INSPECTING");
+        assertThat(updated.items().getLast().received()).isZero();
+        assertThat(updated.items().getFirst().progress()).isEqualTo("DONE");
+        var rows = admin.read("supply/warehouses/" + warehouseId + "/inventory").get("activities");
+        assertThat(rows.toString()).contains("RETURNED", no).doesNotContain("QA-SHIP-" + (45402 + base));
+        assertThat(admin.read("trade/orders/" + order).at("/invoice/blockedReason").asString()).contains("售后");
+    }
+
+    private void approveAndReturn(String no) {
+        commands.review(sales, order, no, "approve" + number, new Review(1, true, null));
+        commands.register(buyer, order, no, "return", new Return(2, ReturnMode.PICKUP, null, null, "已交接", List.of()));
+    }
+
+    @Test
+    void concurrentClaimsAndReviewsSerializeAndShortageRemainsOpen() throws Exception {
+        var form = apply(Type.RETURN_REFUND, 3);
+        race(() -> commands.apply(buyer, order, "one", form), () -> commands.apply(local, order, "two", form));
+        String no = queries.list(buyer, order).getFirst().afterSaleNo();
+        var review = new Review(1, true, null);
+        race(() -> commands.review(local, order, no, "a", review), () -> commands.review(sales, order, no, "b", review));
+        commands.register(sales, order, no, "take", new Return(2, ReturnMode.PICKUP, null, null, "取货", List.of()));
+        long item = queries.detail(local, order, no).items().getFirst().itemId();
+        commands.check(local, order, no, "part", new Check(3, item, 2, Quality.QUALIFIED, "少一件", List.of()));
+        var detail = queries.detail(local, order, no);
+        assertThat(detail.items().getFirst().progress()).isEqualTo("DIFFERENCE");
+        assertThat(detail.items().getFirst().received()).isEqualTo(2);
+        assertThat(detail.history()).hasSize(4);
+        assertThat(detail.allowedActions()).containsExactly("DETAIL");
+        assertThat(queries.options(local, order).items().getFirst().available()).isEqualTo(2);
+    }
+
+    private void race(Callable<?> first, Callable<?> second) throws Exception {
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> submit(first));
+            var b = pool.submit(() -> submit(second));
+            assertThat(List.of(a.get(), b.get())).containsExactlyInAnyOrder(200, 409);
+        }
+    }
+
+    private int submit(Callable<?> call) throws Exception {
+        try {
+            call.call();
+            return 200;
+        } catch (BizException ex) {
+            return ex.httpStatus();
+        }
+    }
+
+    @Test
+    void exchangeRequiresOwnPhotoAndSeparateTracking() {
+        String no = commands.apply(local, order, "case", apply(Type.EXCHANGE, 1)).afterSaleNo();
+        approveAndReturn(no);
+        long id = queries.detail(local, order, no).items().getFirst().itemId();
+        commands.check(local, order, no, "check", new Check(3, id, 1, Quality.QUALIFIED, "", List.of()));
+        var missing = new Ship(4, id, DeliveryMode.EXPRESS, null, "", "", List.of(65L));
+        assertThatThrownBy(() -> commands.ship(local, order, no, "missing", missing)).isInstanceOf(BizException.class);
+        var owner = new Owner("aftersale_exchange_ship", id);
+        var ship = new Ship(4, id, DeliveryMode.EXPRESS, null, "TEST-NEW", "", List.of(65L));
+        when(files.metadata(owner, 65)).thenReturn(photo(999), photo(local.id()));
+        when(files.downloadUrl(owner, 65)).thenReturn("https://example.invalid/new");
+        assertThatThrownBy(() -> commands.ship(local, order, no, "bad", ship)).isInstanceOf(BizException.class);
+        assertThat(queries.detail(sales, order, no).version()).isEqualTo(4);
+        commands.ship(local, order, no, "ok", ship);
+        var result = queries.detail(local, order, no);
+        assertThat(result.history().getLast().photos()).containsExactly("https://example.invalid/new");
+        assertThat(result.history().getLast().trackingNo()).isEqualTo("TEST-NEW");
+        assertThat(result.items().getFirst().progress()).isEqualTo("DONE");
+        assertThat(queries.detail(buyer, order, no).history().getLast().photos()).isEmpty();
+        assertThatThrownBy(() -> commands.ship(local, order, no, "again", ship)).isInstanceOf(BizException.class);
+    }
+
+    private Metadata photo(long uploader) {
+        return new Metadata(65, FileStorage.Bucket.PRIVATE, "photo.jpg", "photo.jpg", "image/jpeg",
+                100, "test", FileStorage.Uploader.STAFF, uploader, Instant.now());
+    }
+}

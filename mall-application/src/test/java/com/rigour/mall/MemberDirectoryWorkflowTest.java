@@ -27,6 +27,35 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void afterSaleSummariesDistinguishGiftsFromLegacySalesWithTheSameId() throws Exception {
+        jdbc.update("""
+                INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,
+                    sku_spec_snapshot,ordered_qty,unit_price,line_payable_amount)
+                VALUES (98601,'MEM-AF','QA-SALE','QA-SPU','QA-SKU','实购商品','标准',1,10,10)
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_gift (id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty)
+                VALUES (98601,'MEM-AF','QA-RULE','QA-GIFT','赠送商品',1)
+                """);
+        jdbc.update("""
+                INSERT INTO aftersale_request
+                    (id,aftersale_no,order_no,user_no,club_code,aftersale_type,reason_code)
+                VALUES (98601,'MEM-GIFT','MEM-AF','MEMBER-QA','TEST-CLUB','EXCHANGE','DAMAGED'),
+                       (98602,'MEM-OLD','MEM-AF','MEMBER-QA','TEST-CLUB','EXCHANGE','DAMAGED')
+                """);
+        jdbc.update("""
+                INSERT INTO aftersale_request_item (id,aftersale_no,order_item_id,sku_code,item_kind,applied_qty)
+                VALUES (98601,'MEM-GIFT',98601,'QA-GIFT','GIFT',1),
+                       (98602,'MEM-OLD',98601,'QA-SKU',NULL,1)
+                """);
+        for (String url : List.of(USER, "customer/clubs/98111")) {
+            var records = admin.read(url).get("afterSales");
+            assertThat(records.get(0).path("goodsSummary").asString()).isEqualTo("实购商品 × 1");
+            assertThat(records.get(1).path("goodsSummary").asString()).isEqualTo("赠送商品 × 1");
+        }
+    }
+
+    @Test
     void browseDurationDistinguishesUnknownFromZero() throws Exception {
         jdbc.update("""
                 INSERT INTO operations_user_browse_event (id,user_id,spu_id,duration_seconds,browsed_at)

@@ -32,10 +32,24 @@ class CommerceProblemWorkflowTest extends AdminHttpTestSupport {
                 }
             }
         }
+        for (String side : List.of("admin", "mini")) {
+            String root = "/api/" + side + "/v1/orders/{orderNo}/after-sales";
+            var apply = paths.get(root).path("post");
+            assertThat(apply.at("/responses/409/content/application~1problem+json/schema/$ref").asString(""))
+                    .isEqualTo("#/components/schemas/CommerceProblem");
+            assertThat(apply.at("/responses/201").toString()).contains("AfterSaleResult");
+            assertThat(paths.get(root + "/options").at("/get/responses/200").toString()).contains("AfterSaleOptions");
+        }
+        var schemas = docs.at("/components/schemas");
+        assertThat(schemas.at("/AfterSaleSelection/properties/receiptId/type").asString("")).isEqualTo("string");
+        assertThat(schemas.at("/AfterSaleCheck/properties/itemId/type").asString("")).isEqualTo("string");
+        assertThat(schemas.at("/AfterSaleShip/properties/fileIds/items/type").asString("")).isEqualTo("string");
+        assertThat(schemas.at("/AfterSaleView/properties/items/items/$ref").asString("")).endsWith("/AfterSaleLine");
         var submit = paths.get("/api/mini/v1/finance/invoices").at("/post/responses");
         assertThat(submit.at("/409/content/application~1problem+json/examples").size()).isGreaterThanOrEqualTo(5);
         assertThat(submit.get("200").toString()).contains("InvoiceMutation");
-        for (var path : List.of("/api/admin/v1/catalog/listings", "/api/admin/v1/trade/orders",
+        for (var path : List.of("/api/admin/v1/orders/QA/after-sales", "/api/mini/v1/orders/QA/after-sales",
+                "/api/admin/v1/catalog/listings", "/api/admin/v1/trade/orders",
                 "/api/admin/v1/finance/receivables/export", "/api/mini/v1/trade/orders", "/api/mini/v1/finance/invoices")) {
             var error = client.send(HttpRequest.newBuilder(URI.create(base + path)).build(), HttpResponse.BodyHandlers.ofString());
             assertThat(error.statusCode()).as(path).isEqualTo(401);

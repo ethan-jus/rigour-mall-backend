@@ -182,8 +182,12 @@
         SELECT r.aftersale_no AS number, r.aftersale_type AS type, i.applied_qty AS quantity, r.status
         FROM supply_fulfillment_line l JOIN supply_fulfillment_task f ON f.id = l.task_id
         JOIN aftersale_request_item i ON i.order_item_id = l.source_line_id AND i.sku_code = l.sku_code AND i.deleted = 0
+            AND COALESCE(i.item_kind, 'SALE') = l.item_kind
         JOIN aftersale_request r ON r.aftersale_no = i.aftersale_no AND r.order_no = f.order_no AND r.deleted = 0
-        WHERE l.item_kind = 'SALE' AND l.id = #{line} ORDER BY r.id
+        WHERE l.id = #{line} AND (i.shipment_no IS NULL OR EXISTS (
+            SELECT 1 FROM supply_shipment s WHERE s.shipment_no = i.shipment_no AND s.task_id = f.id
+                AND s.order_no = f.order_no AND s.warehouse_id = f.warehouse_id AND s.deleted = 0))
+        ORDER BY r.id
     </select>
     <select id="movements" resultType="com.rigour.mall.usecase.dashboard.Overview$Movement">
         SELECT e.biz_type AS type, e.occurred_at AS time, e.biz_no AS number, ABS(e.delta_reserved) AS quantity,

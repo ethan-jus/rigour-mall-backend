@@ -286,9 +286,7 @@
                a.reason_detail AS reasonDetail,
                a.refund_amount AS refundAmount,
                a.created_at AS createdAt,
-               (SELECT GROUP_CONCAT(CONCAT(i.spu_name_snapshot, ' × ', ai.applied_qty) ORDER BY ai.id SEPARATOR '；')
-                FROM aftersale_request_item ai JOIN trade_order_item i ON i.id = ai.order_item_id AND i.order_no = a.order_no
-                WHERE ai.aftersale_no = a.aftersale_no AND ai.deleted = 0 AND i.deleted = 0) AS goodsSummary,
+               <include refid="memberTrade.afterSaleGoods"/> AS goodsSummary,
                a.return_tracking_no AS returnTrackingNo
         FROM aftersale_request a
         WHERE a.club_code = #{clubCode} AND a.deleted = 0
