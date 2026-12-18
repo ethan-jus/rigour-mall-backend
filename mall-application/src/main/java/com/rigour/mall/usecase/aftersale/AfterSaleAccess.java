@@ -6,6 +6,7 @@ import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.supply.api.DispatchedGoods.Line;
 import com.rigour.mall.usecase.supply.SupplyAccess;
+import java.util.Set;
 
 /** 来源由安全链决定。订单全局查看和按仓办理分别授权。 */
 public record AfterSaleAccess(Actor actor, Long warehouseId, long id) {
@@ -47,8 +48,12 @@ public record AfterSaleAccess(Actor actor, Long warehouseId, long id) {
     }
 
     boolean warehouse(String operation, Line line) {
-        return !mini() && line != null && SupplyAccess.optionalUnits(actor, "warehouseDetail",
-                "warehouseDetail.afterSale", "warehouseDetail.afterSale" + operation).contains(line.unitId());
+        return line != null && warehouseUnits(operation).contains(line.unitId());
+    }
+
+    Set<Long> warehouseUnits(String operation) {
+        return mini() ? Set.of() : SupplyAccess.optionalUnits(actor, "warehouseDetail",
+                "warehouseDetail.afterSale", "warehouseDetail.afterSale" + operation);
     }
 
     static BizException missing() {

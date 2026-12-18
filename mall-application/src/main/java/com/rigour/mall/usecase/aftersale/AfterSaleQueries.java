@@ -13,7 +13,6 @@ import com.rigour.mall.usecase.aftersale.AfterSaleData.Origin;
 import com.rigour.mall.usecase.aftersale.AfterSaleView.Activity;
 import com.rigour.mall.usecase.aftersale.AfterSaleView.Goods;
 import com.rigour.mall.usecase.aftersale.AfterSaleView.Stock;
-import com.rigour.mall.usecase.supply.SupplyAccess;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -59,14 +58,21 @@ public class AfterSaleQueries {
         }
     }
 
-    OrderHead order(AfterSaleAccess access, String orderNo) {
+    void requireScope(AfterSaleAccess access, String warehouseAction) {
         if (access.warehouseId() == null) {
             AfterSaleAccess.require(access.canReadOrder());
+            if (!warehouseAction.isEmpty()) {
+                AfterSaleAccess.require(!access.warehouseUnits(warehouseAction).isEmpty());
+            }
         } else {
-            var units = SupplyAccess.units(access.actor(),
-                    "warehouseDetail", "warehouseDetail.afterSale");
+            var units = access.warehouseUnits(warehouseAction);
+            AfterSaleAccess.require(!units.isEmpty());
             warehouses.get(units, access.warehouseId());
         }
+    }
+
+    OrderHead order(AfterSaleAccess access, String orderNo) {
+        requireScope(access, "");
         var order = orders.find(orderNo);
         if (order == null || !orderNo.equals(order.orderNo())) {
             throw AfterSaleAccess.missing();

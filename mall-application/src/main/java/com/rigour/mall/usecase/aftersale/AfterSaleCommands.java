@@ -86,7 +86,7 @@ public class AfterSaleCommands {
     public Result apply(AfterSaleAccess access, String orderNo, String key, Apply form) {
         // 缺少代申请权限时，不查订单是否存在，也不持有其交易锁。
         AfterSaleAccess.require(access.mini() || access.sales("Apply"));
-        lock(orderNo);
+        lock(access, orderNo, "");
         var order = queries.order(access, orderNo);
         var options = queries.options(access, orderNo);
         var candidates = options.items().stream().collect(Collectors.toMap(AfterSaleView.Goods::receiptId, g -> g));
@@ -198,11 +198,15 @@ public class AfterSaleCommands {
 
     private Result process(AfterSaleAccess access, String orderNo, String no, String key, String action,
                            long version, Object request, Long itemId, Function<Context, Result> write) {
-        lock(orderNo);
+        String permission = switch (action) {
+            case "WAREHOUSE_CHECK" -> "Check";
+            case "EXCHANGE_SHIP" -> "Ship";
+            default -> "";
+        };
+        lock(access, orderNo, permission);
         var context = queries.context(access, orderNo, no);
         if (itemId != null) {
             var origin = context.batch().origin(context.item(itemId));
-            String permission = action.equals("WAREHOUSE_CHECK") ? "Check" : "Ship";
             AfterSaleAccess.require(origin != null && access.warehouse(permission, origin.delivery()));
         } else if (!context.whole()) {
             throw AfterSaleAccess.missing();
@@ -240,7 +244,9 @@ public class AfterSaleCommands {
         return new Result(no);
     }
 
-    private void lock(String orderNo) {
+    private void lock(AfterSaleAccess access, String orderNo, String warehouseAction) {
+        // 先校验入口范围，避免通过交易锁区分订单是否存在。加锁后再核对单据归属和行权限。
+        queries.requireScope(access, warehouseAction);
         if (orders.lockOrder(orderNo) == null) {
             throw AfterSaleAccess.missing();
         }
