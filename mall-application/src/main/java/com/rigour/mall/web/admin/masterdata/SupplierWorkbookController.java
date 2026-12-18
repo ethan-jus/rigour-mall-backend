@@ -120,7 +120,7 @@ public class SupplierWorkbookController extends MasterWorkbookController<Supplie
             String credit = credit(row);
             suppliers.create(new SupplierDirectory.SupplierSaveCommand(
                     null, row.get("供应商全称"), row.get("供应商简称"), null, null, null, null, null, null,
-                    SupplierDirectory.CooperationStatus.PENDING_REVIEW, false, credit, row.get("注册地址"),
+                    SupplierDirectory.CooperationStatus.PAUSED, false, credit, row.get("注册地址"),
                     null, null, null, null, null, null, 0, null, null, null, null,
                     false, false, null, List.of(), List.of(), List.of(), List.of()), operator);
         };
@@ -147,7 +147,6 @@ public class SupplierWorkbookController extends MasterWorkbookController<Supplie
                 column("账期天数", SupplierItem::settlementDays),
                 column("供应商状态", s -> switch (s.cooperationStatus()) {
                     case COOPERATING -> "合作中";
-                    case PENDING_REVIEW -> "待审核";
                     case PAUSED, TERMINATED -> "停止合作";
                 }),
                 column("启用状态", s -> s.enabled() ? "启用" : "停用"),

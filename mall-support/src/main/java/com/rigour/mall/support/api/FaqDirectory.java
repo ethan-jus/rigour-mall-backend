@@ -11,8 +11,8 @@ public interface FaqDirectory {
 
     List<Faq> forStaff();
     List<PublishedFaq> published(boolean shortcutOnly);
-    Faq create(Draft draft);
-    Faq edit(long id, long expectedVersion, Draft draft, boolean mayChangeVisibility);
-    void setEnabled(long id, long expectedVersion, boolean enabled);
-    void delete(long id, long expectedVersion);
+    Faq create(Draft draft, long operatorId);
+    Faq edit(long id, long expectedVersion, Draft draft, boolean mayChangeVisibility, long operatorId);
+    void setEnabled(long id, long expectedVersion, boolean enabled, long operatorId);
+    void delete(long id, long expectedVersion, long operatorId);
 }

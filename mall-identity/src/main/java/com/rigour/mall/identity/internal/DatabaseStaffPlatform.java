@@ -113,11 +113,11 @@ class DatabaseStaffPlatform implements StaffPlatform {
         db.lockAdministration();
         if (db.countAllAccounts() != 0) return;
         long id = idGenerator.nextId();
-        db.insertAccount(id, loginName(login), "系统管理员", null, hash(password), "ENABLED");
-        db.bindRole(id, ROOT);
+        db.insertAccount(id, loginName(login), "系统管理员", null, hash(password), "ENABLED", null);
+        db.bindRole(id, ROOT, null);
         Long hqId = db.unitIdByCode("HQ");
         if (hqId != null) {
-            db.bindUnit(id, hqId);
+            db.bindUnit(id, hqId, null);
         }
     }
 
@@ -227,7 +227,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
         if (oldPassword == null || !encoder.matches(oldPassword, c.passwordHash()))
             throw new Problem(400, "原密码有误");
         if (oldPassword.equals(newPassword)) throw new Problem(400, "新密码应与原密码不同");
-        changed(db.password(a.id(), db.account(a.id()).version(), staffPassword(newPassword)));
+        changed(db.password(a.id(), db.account(a.id()).version(), staffPassword(newPassword), a.id()));
         record(actor, "登录安全", "修改本人密码", a.username(), true);
     }
 
@@ -394,14 +394,14 @@ class DatabaseStaffPlatform implements StaffPlatform {
             require(a.units().containsAll(p.units()), "不能向其他组织转授权");
     }
 
-    private void bind(long id, AccountInput p, Account previous) {
+    private void bind(long id, AccountInput p, Account previous, long operatorId) {
         if (previous == null || !p.roles().equals(previous.roles().stream().map(RoleRef::code).collect(Collectors.toSet()))) {
             if (previous != null) db.clearRoles(id);
-            p.roles().forEach(r -> db.bindRole(id, r));
+            p.roles().forEach(r -> db.bindRole(id, r, operatorId));
         }
         if (previous == null || !p.units().equals(previous.units().stream().map(Unit::id).collect(Collectors.toSet()))) {
             if (previous != null) db.clearUnits(id);
-            p.units().forEach(u -> db.bindUnit(id, u));
+            p.units().forEach(u -> db.bindUnit(id, u, operatorId));
         }
     }
 
@@ -428,8 +428,9 @@ class DatabaseStaffPlatform implements StaffPlatform {
                 text(p.name(), 80, "姓名"),
                 phone(p.phone()),
                 staffPassword(p.password()),
-                statusOf(enabled));
-        bind(id, p, null);
+                statusOf(enabled),
+                actor.access().id());
+        bind(id, p, null, actor.access().id());
         record(actor, "账号管理", "新增员工账号", p.username(), true, "初始状态 " + statusOf(enabled));
         return id;
     }
@@ -488,8 +489,9 @@ class DatabaseStaffPlatform implements StaffPlatform {
                         text(p.name(), 80, "姓名"),
                         phone(p.phone()),
                         rename ? login : null,
-                        changeStatus ? statusOf(p.enabled()) : null));
-        bind(id, p, target);
+                        changeStatus ? statusOf(p.enabled()) : null,
+                        actor.access().id()));
+        bind(id, p, target, actor.access().id());
         record(
                 actor,
                 "账号管理",
@@ -515,7 +517,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
     public void accountStatus(Actor actor, long id, long version, boolean enabled) {
         actor = writer(actor, "accounts.status");
         var target = manageable(actor.access(), "accounts.status", id);
-        changed(db.status(id, version, enabled ? "ENABLED" : "DISABLED"));
+        changed(db.status(id, version, enabled ? "ENABLED" : "DISABLED", actor.access().id()));
         record(actor, "账号管理", enabled ? "启用账号" : "停用账号", target.username(), true);
     }
 
@@ -523,7 +525,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
     public void resetPassword(Actor actor, long id, long version, String password) {
         actor = writer(actor, "accounts.reset");
         var target = manageable(actor.access(), "accounts.reset", id);
-        changed(db.password(id, version, staffPassword(password)));
+        changed(db.password(id, version, staffPassword(password), actor.access().id()));
         record(actor, "账号管理", "重置密码", target.username(), true);
     }
 
@@ -531,7 +533,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
     public void deleteAccount(Actor actor, long id, long version) {
         actor = writer(actor, "accounts.delete");
         var target = manageable(actor.access(), "accounts.delete", id);
-        changed(db.deleteAccount(id, version));
+        changed(db.deleteAccount(id, version, actor.access().id()));
         db.clearRoles(id);
         db.clearUnits(id);
         record(actor, "账号管理", "删除账号", target.username(), true);
@@ -560,7 +562,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
             throw new Problem(400, "无效的组织类型");
         long id = idGenerator.nextId();
         var unit = new Unit(id, "UNIT_" + id, text(name, 80, "组织名称"), kind);
-        db.insertUnit(unit);
+        db.insertStaffUnit(unit, actor.access().id());
         record(actor, "账号管理", "新增授权组织", unit.name(), true);
         return unit;
     }
@@ -691,7 +693,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
         require(delegable(a, newRole), "不能授予超过自身权限或数据范围的授权");
         String previous = "无";
         if (code == null) {
-            db.insertRole(id, key, name, input.enabled(), description);
+            db.insertRole(id, key, name, input.enabled(), description, a.id());
         } else {
             Role old = checkRoleTarget(a, key);
             previous = describe(old);
@@ -704,10 +706,10 @@ class DatabaseStaffPlatform implements StaffPlatform {
                                     || grants.stream()
                                             .allMatch(g -> a.scope(g.code()) == Scope.ALL),
                             "角色含有其他范围的成员");
-            changed(db.editRole(key, name, input.enabled(), input.version()));
+            changed(db.editRole(key, name, input.enabled(), input.version(), a.id()));
         }
         db.clearGrants(key);
-        for (Grant g : grants) db.grant(key, g.code(), g.scope());
+        for (Grant g : grants) db.grant(key, g.code(), g.scope(), a.id());
         record(
                 actor,
                 "角色授权",
@@ -748,7 +750,7 @@ class DatabaseStaffPlatform implements StaffPlatform {
         if (role.builtin() || !db.members(code).isEmpty())
             throw new Problem(409, "内置角色或仍分配给员工的角色不能删除");
         db.clearGrants(code);
-        changed(db.deleteRole(code, version));
+        changed(db.deleteRole(code, version, actor.access().id()));
         record(actor, "角色授权", "删除自定义角色", role.name(), true);
     }
 

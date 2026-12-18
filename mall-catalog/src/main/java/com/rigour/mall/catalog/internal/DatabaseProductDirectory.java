@@ -125,7 +125,7 @@ class DatabaseProductDirectory implements ProductDirectory {
                 enabled,
                 operatorId);
 
-        saveAttributes(id, cmd.attributes());
+        saveAttributes(id, cmd.attributes(), operatorId);
         syncSkus(id, cmd.skus(), boxRatio, operatorId);
         var result = get(id);
         if (enabled && status == MasterStatus.ACTIVE && result.product().skuCount() == 0) {
@@ -183,7 +183,7 @@ class DatabaseProductDirectory implements ProductDirectory {
         }
         if (cmd.attributes() != null) {
             mapper.deleteAttributesBySpu(id);
-            saveAttributes(id, cmd.attributes());
+            saveAttributes(id, cmd.attributes(), operatorId);
         }
         if (cmd.skus() != null) {
             if (cmd.skus().isEmpty()) {
@@ -244,7 +244,7 @@ class DatabaseProductDirectory implements ProductDirectory {
         mapper.disableAllSkusBySpu(id, operatorId);
     }
 
-    private void saveAttributes(long spuId, List<AttributeInput> attributes) {
+    private void saveAttributes(long spuId, List<AttributeInput> attributes, long operatorId) {
         if (attributes == null) {
             return;
         }
@@ -264,7 +264,8 @@ class DatabaseProductDirectory implements ProductDirectory {
                     attrName,
                     attrValue,
                     attr.showFront(),
-                    attr.sortOrder() > 0 ? attr.sortOrder() : ++order * 10);
+                    attr.sortOrder() > 0 ? attr.sortOrder() : ++order * 10,
+                    operatorId);
         }
     }
 

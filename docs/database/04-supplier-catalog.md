@@ -165,7 +165,7 @@ erDiagram
 | `id` | `BIGINT UNSIGNED` | 是 | `PK` |
 | `supplier_code` | `VARCHAR(64)` | 是 | `UK (supplier_code)`，供应商编号（逻辑删除后编码仍保留唯一性） |
 | `name` | `VARCHAR(128)` | 是 | 供应商全称 |
-| `cooperation_status` | `VARCHAR(32)` | 是 | `COOPERATING`（合作中）/ `PAUSED`（暂停）/ `TERMINATED`（终止合作） |
+| `cooperation_status` | `VARCHAR(32)` | 是 | `COOPERATING`（合作中）/ `PAUSED`（停止合作）/ `TERMINATED`（历史终止，归入停止合作） |
 | `enabled` | `TINYINT(1)` | 是 | 独立启停标记；选品与采购须同时校验 `deleted = 0 AND enabled = 1 AND cooperation_status = 'COOPERATING'` |
 | `credit_code` | `VARCHAR(64)` | 否 | 统一社会信用代码 |
 | `province_code` / `city_code` / `detail_address` | `VARCHAR` | 否 | 地区与地址 |

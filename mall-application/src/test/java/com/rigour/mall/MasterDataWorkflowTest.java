@@ -69,6 +69,14 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void supplierCooperationExcludesPendingReview() throws Exception {
+        admin.write("POST", SUPPLIER, Map.of("name", "无效合作状态", "cooperationStatus", "PENDING_REVIEW"), 400);
+        assertThat(admin.get(SUPPLIER + "?cooperationStatus=PENDING_REVIEW").statusCode()).isEqualTo(400);
+        assertThat(admin.read("system/dicts?codes=supplier_status&history=true").toString())
+                .contains("COOPERATING", "PAUSED").doesNotContain("PENDING_REVIEW");
+    }
+
+    @Test
     void supplierValidationAlsoAppliesToDirectRequests() throws Exception {
         admin.write("POST", SUPPLIER, Map.of("name", " "), 400);
         admin.write("POST", SUPPLIER, Map.of("name", "无关联", "mainCategoryName", "虚构品类"), 400);
@@ -121,7 +129,11 @@ class MasterDataWorkflowTest extends AdminHttpTestSupport {
         editor.write("PUT", category, Map.of("version",1,"name","允许改名"), 200);
         String supplier = SUPPLIER + "/" + admin.write("POST", SUPPLIER, Map.of("name","权限测试",
                 "shortName","权限测试"), 201).get("supplier").get("id").asString();
-        editor.write("PUT", supplier, Map.of("version",1,"name","权限测试","cooperationStatus","PAUSED"), 403);
+        var initial = admin.read(supplier).get("supplier");
+        assertThat(initial.get("cooperationStatus").asString()).isEqualTo("PAUSED");
+        assertThat(initial.get("enabled").asBoolean()).isFalse();
+        editor.write("PUT", supplier, Map.of("version",1,"name","权限测试","cooperationStatus","COOPERATING"), 403);
+        editor.write("PUT", supplier, Map.of("version",1,"name","允许改名","cooperationStatus","PAUSED"), 200);
         editor.write("PUT", PRODUCT + "/8110", Map.of("version",1,"unitName","件","categoryId",8100,
                 "name","权限测试","masterStatus","DISCONTINUED"), 403);
         editor.write("PUT", PRODUCT + "/8110", Map.of("version", 1, "categoryId", 8100,

@@ -4,15 +4,17 @@
 <mapper namespace="com.rigour.mall.identity.internal.AuditMapper">
 
     <insert id="insert">
-        INSERT INTO iam_audit (id, actor_id, actor_name, roles_snapshot, area, action_name, target, result, client_ip, details)
-        VALUES (#{id}, #{actorId}, #{actorName}, #{roles}, #{area}, #{action}, #{target}, #{result}, #{ip}, #{details})
+        INSERT INTO iam_audit (id, actor_id, actor_name, roles_snapshot, area, action_name, target, result, client_ip, details,
+                               created_by, updated_by)
+        VALUES (#{id}, #{actorId}, #{actorName}, #{roles}, #{area}, #{action}, #{target}, #{result}, #{ip}, #{details},
+                IF(#{result} = 'SUCCESS', #{actorId}, NULL), IF(#{result} = 'SUCCESS', #{actorId}, NULL))
     </insert>
 
     <insert id="snapshotUnits">
-        INSERT INTO iam_audit_unit (audit_id, unit_id)
-        SELECT #{auditId}, unit_id
-        FROM iam_account_unit
-        WHERE account_id = #{actorId}
+        INSERT INTO iam_audit_unit (audit_id, unit_id, created_by, updated_by)
+        SELECT a.id, u.unit_id, a.created_by, a.updated_by
+        FROM iam_account_unit u JOIN iam_audit a ON a.id = #{auditId}
+        WHERE u.account_id = #{actorId}
     </insert>
 
     <sql id="auditFilter">
