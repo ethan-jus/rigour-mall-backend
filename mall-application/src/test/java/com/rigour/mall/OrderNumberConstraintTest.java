@@ -33,6 +33,8 @@ class OrderNumberConstraintTest {
         }
         assertThatThrownBy(() -> jdbc.update(INSERT, 0, "DD0"))
                 .isInstanceOf(DataAccessException.class).hasMessageContaining("chk_trade_order_number");
+        assertThatThrownBy(() -> jdbc.update(INSERT, "9223372036854775808", "DD9223372036854775808"))
+                .isInstanceOf(DataAccessException.class).hasMessageContaining("chk_trade_order_id_limit");
         assertThat(jdbc.update(INSERT, 11, "DD11")).isOne();
         assertThat(jdbc.update(INSERT, Long.MAX_VALUE, "DD" + Long.MAX_VALUE)).isOne();
         assertThatThrownBy(() -> jdbc.update("UPDATE trade_order SET order_no = 'DD12', deleted = 1 WHERE id = 11"))

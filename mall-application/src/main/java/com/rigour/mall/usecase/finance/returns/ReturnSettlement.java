@@ -20,12 +20,12 @@ public final class ReturnSettlement {
         public static final Processed NONE = new Processed(BigDecimal.ZERO, BigDecimal.ZERO,
                 BigDecimal.ZERO, BigDecimal.ZERO);
 
-        private Processed plus(Processed other) {
+        Processed plus(Processed other) {
             return new Processed(adjusted.add(other.adjusted), refunded.add(other.refunded),
                     adjusting.add(other.adjusting), refunding.add(other.refunding));
         }
 
-        private BigDecimal total() {
+        BigDecimal total() {
             return adjusted.add(refunded).add(adjusting).add(refunding);
         }
     }
@@ -140,10 +140,14 @@ public final class ReturnSettlement {
     }
 
     private static BigDecimal allocated(BigDecimal amount, Line line) {
+        return allocated(amount, line, line.approved());
+    }
+
+    static BigDecimal allocated(BigDecimal amount, Line line, int quantity) {
         // 先向下取到每件整分，尾差只归最后一件。按累计件数算，分几次退都得到同一累计额。
-        return line.approved() == line.baseQuantity() ? amount
+        return quantity == line.baseQuantity() ? amount
                 : amount.divide(BigDecimal.valueOf(line.baseQuantity()), 2, RoundingMode.DOWN)
-                        .multiply(BigDecimal.valueOf(line.approved()));
+                        .multiply(BigDecimal.valueOf(quantity));
     }
 
     private static BigDecimal available(BigDecimal approved, Processed processed) {

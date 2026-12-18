@@ -69,9 +69,9 @@ class MiniOrderCheckoutWorkflowTest {
     private static final String ORDERS = "/api/mini/v1/trade/orders";
     private static final String ADMIN_ORDERS = "/api/admin/v1/trade/orders";
     private static final String CASH_PASSWORD = UUID.randomUUID().toString();
-    private static final String CASE_OFFER = "SAL-1780000000101";
-    private static final String PIECE_OFFER = "SAL-1780000000102";
-    private static final String GIFT_RULE = "PR-9601";
+    private static final String CASE_OFFER = "ZS39641";
+    private static final String PIECE_OFFER = "ZS39642";
+    private static final String GIFT_RULE = "MZ39651";
     private static final long BUYER = 39601L;
     private static final long OTHER_BUYER = 39602L;
     private static final long ADDRESS = 39611L;
@@ -177,7 +177,13 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(countOrders()).isZero();
 
         jdbc.update("UPDATE sys_dict_item SET item_label='整件箱' WHERE dict_code='product_aux_unit' AND item_code='箱'");
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=1,cash_discount=7.25 WHERE policy_version='ORDER-WARNING'");
+        var better = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        assertMoney(better, "/payableAmount", "137.75");
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount=8.75 WHERE policy_version='ORDER-WARNING'");
+        body(409, send("POST", ORDERS, submission(purchase, quoteToken(better), null), buyerToken, "qa-changed-base-rate"));
         var quoted = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=0 WHERE policy_version='ORDER-WARNING'");
         jdbc.update("UPDATE sys_dict_item SET item_label='箱' WHERE dict_code='product_aux_unit' AND item_code='箱'");
         String quoteToken = quoteToken(quoted);
         assertMoney(quoted, "/goodsAmount", "190.00");
@@ -327,6 +333,12 @@ class MiniOrderCheckoutWorkflowTest {
         body(409, send("POST", path + "/reminders?version=" + version, null, buyerToken, "qa-remind"));
         String cancel = path + "/cancel?version=" + version;
         body(404, send("POST", cancel, null, otherToken, "qa-others"));
+        body(404, send("POST", cancel.replace("/DD", "/dd"), null, buyerToken, "qa-wrong-case"));
+        // 历史异常情形：只有商品行留下出库事实时也要拦截，不能依赖主单状态。
+        jdbc.update("UPDATE trade_order_item SET shipped_qty=1 WHERE order_no=?", orderNo);
+        assertThat(body(200, send("GET", path, null, buyerToken, null)).get("canCancel").asBoolean()).isFalse();
+        body(409, send("POST", cancel, null, buyerToken, "qa-shipped-line"));
+        jdbc.update("UPDATE trade_order_item SET shipped_qty=0 WHERE order_no=?", orderNo);
         body(409, send("POST", path + "/cancel?version=" + (version + 1), null, buyerToken, "qa-old"));
         for (int i = 0; i < 2; i++) {
             assertThat(send("POST", cancel, null, buyerToken, "qa-cancel").statusCode()).isEqualTo(204);
@@ -404,6 +416,18 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(api.get("paths").get(ORDERS + "/{orderNo}/logistics").at("/get/responses/200").toString())
                 .contains("#/components/schemas/MiniOrderShipment");
         assertThat(schemas.at("/OrderQuote/properties").has("contractPreview")).isTrue();
+        var contractPage = paths.get("/api/mini/v1/trade/order-contracts").get("get");
+        assertThat(contractPage.get("operationId").asString()).isEqualTo("orderShopContracts");
+        assertThat(contractPage.at("/security/0/miniBearer").isArray()).isTrue();
+        assertThat(contractPage.at(success).asString()).endsWith("/MiniContractPage");
+        assertThat(contractPage.get("parameters").valueStream().map(p -> p.get("name").asString()))
+                .containsExactlyInAnyOrder("status", "page", "size");
+        assertThat(schemas.at("/MiniContractPage/properties/items/items/$ref").asString()).endsWith("/MiniContractItem");
+        assertThat(schemas.at("/MiniContractPage/properties/counts/$ref").asString()).endsWith("/MiniContractCounts");
+        assertThat(schemas.at("/MiniContractCounts/properties").propertyNames()).containsExactlyInAnyOrder(
+                "all", "active", "pendingSign", "settled", "expired", "review");
+        assertThat(schemas.at("/MiniOrderSummary/properties").propertyNames())
+                .contains("pricingVersion", "discountSource", "remindDays", "remindDate", "reminderDue");
         assertThat(schemas.at("/MiniCreditOptions/properties").has("cashEnabled")).isTrue();
         assertThat(schemas.at("/MiniCreditOptions/properties").has("signingReady")).isTrue();
         assertThat(schemas.at("/CreditContractPreview/properties").has("agreementDigest")).isTrue();
@@ -506,12 +530,21 @@ class MiniOrderCheckoutWorkflowTest {
         jdbc.update("""
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                SELECT 39892,'TX-QA-MULTI',order_no,'WECHAT',?,payable_amount-0.01,'SUCCEEDED',
+                SELECT 39892,'ZF39892',order_no,'WECHAT',?,payable_amount-0.01,'SUCCEEDED',
                        UTC_TIMESTAMP(6),current_price_version_no FROM trade_order WHERE order_no=?
                 """, txn, orderNo);
         assertThatThrownBy(() -> releases.releaseCash(orderNo, txn)).isInstanceOf(BizException.class);
         jdbc.update("UPDATE finance_payment_txn SET amount=amount+0.01 WHERE id=39892");
         assertThatThrownBy(() -> releases.releaseCash(orderNo, "WX-OTHER")).isInstanceOf(BizException.class);
+        // 另有一笔待核渠道交易时不允许仅依赖成功流水放行。
+        jdbc.update("""
+                INSERT INTO finance_payment_txn
+                    (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                SELECT 39894,'ZF39894',order_no,'WECHAT','WX-CHECK-AGAIN',payable_amount,'RECONCILE_NEEDED',
+                       UTC_TIMESTAMP(6),current_price_version_no FROM trade_order WHERE order_no=?
+                """, orderNo);
+        assertThatThrownBy(() -> releases.releaseCash(orderNo, txn)).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE finance_payment_txn SET status='CLOSED' WHERE id=39894");
         assertState(orderNo, "PENDING_PAY");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no=?", Long.class, txn)).isZero();
         assertThat(jdbc.queryForObject("""
@@ -636,10 +669,31 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(releases.releaseCash(orderNo, txn)).isFalse();
         assertThat(dispatcher.dispatch(orderNo)).isFalse();
         verify(warehouse, times(3)).createFulfillment(any());
+        assertThat(body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null))
+                .get("canApplyInvoice").asBoolean()).isTrue();
+        jdbc.update("UPDATE finance_payment_txn SET status='RECONCILE_NEEDED' WHERE id=39894");
+        var conflict = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
+        assertThat(conflict.at("/order/paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(conflict.at("/order/paymentWarning").asString()).contains("支付渠道流水异常");
+        assertThat(conflict.at("/invoice/blockedReason").asString())
+                .isEqualTo(com.rigour.mall.usecase.finance.InvoiceBlockReason.CASH);
+        assertThat(body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null))
+                .get("canApplyInvoice").asBoolean()).isFalse();
+        body(409, send("POST", invoices, request, buyerToken, "qa-conflicting-payment"));
+        jdbc.update("UPDATE finance_payment_txn SET status='CLOSED' WHERE id=39894");
+        // 应收金额已足额核销，但核销凭据与微信到账号不同，列表、详情、开票提交必须一致。
+        jdbc.update("UPDATE finance_receipt SET bank_serial_no='WX-DIFFERENT' WHERE bank_serial_no=?", txn);
+        var mismatch = body(200, send("GET", ADMIN_ORDERS + "?keyword=" + orderNo, null, adminToken, null));
+        assertThat(mismatch.at("/items/0/paymentWarning").asString()).contains("支付渠道流水异常");
+        assertThat(body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null))
+                .get("canApplyInvoice").asBoolean()).isFalse();
+        body(409, send("POST", invoices, request, buyerToken, "qa-receipt-mismatch"));
+        jdbc.update("UPDATE finance_receipt SET bank_serial_no=? WHERE bank_serial_no='WX-DIFFERENT'", txn);
         var result = body(200, send("POST", invoices, request, buyerToken, "qa-mixed-apply"));
         assertThat(result.get("requestNo").asString()).isNotBlank();
         var detail = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
         assertThat(detail.at("/invoice/status").asString()).isEqualTo("PENDING");
+        assertThat(detail.at("/order/paymentWarning").isNull()).isTrue();
         assertThat(detail.at("/logistics/signatureNo").isNull()).isTrue();
         assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("COMPLETED");
         assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("PAID");

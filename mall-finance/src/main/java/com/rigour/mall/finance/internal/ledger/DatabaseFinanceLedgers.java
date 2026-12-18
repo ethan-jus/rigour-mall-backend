@@ -93,7 +93,16 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public Map<String, LedgerBalance> lockByOrders(List<String> orderNos) {
-        return orderNos.isEmpty() ? Map.of() : ledger.confirmedOrders(orderNos).stream()
+        return confirmed(orderNos, true);
+    }
+
+    @Override
+    public Map<String, LedgerBalance> confirmedByOrders(List<String> orderNos) {
+        return confirmed(orderNos, false);
+    }
+
+    private Map<String, LedgerBalance> confirmed(List<String> orderNos, boolean lock) {
+        return orderNos.isEmpty() ? Map.of() : ledger.confirmedOrders(orderNos, lock).stream()
                 .collect(Collectors.toMap(LedgerBalance::orderNo, Function.identity()));
     }
 
@@ -136,7 +145,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Transactional(propagation = Propagation.MANDATORY)
     public void receive(List<LedgerPosting> postings) {
         if (postings.isEmpty()) return;
-        postings.forEach(post -> FinanceAmounts.requirePositive(post.amount()));
+        postings.forEach(DatabaseFinanceLedgers::validatePosting);
         var manual = postings.stream().filter(post -> post.manual()).map(LedgerPosting::transactionNo).toList();
         if (!manual.isEmpty() && ledger.existingTransaction(manual)) {
             throw BizException.stateConflict("该流水属于线上支付，请核对订单、支付状态及退款记录");
@@ -168,6 +177,14 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
         expect(ledger.settleParts(numbers, postings.getFirst().actorId()), open);
     }
 
+    /** 自动核销和人工收付款共用，异常流水必须在更新账款或分摊前拦截。 */
+    private static void validatePosting(LedgerPosting post) {
+        FinanceAmounts.requirePositive(post.amount());
+        if (!FinanceNumber.validExternalSerial(post.transactionNo())) {
+            throw BizException.stateConflict("交易流水号缺失或格式无效，请核对凭据");
+        }
+    }
+
     private void postReceipt(LedgerPosting post) {
         long id = ids.nextId();
         Long actor = post.actorId();
@@ -185,7 +202,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void pay(LedgerPosting post) {
-        FinanceAmounts.requirePositive(post.amount());
+        validatePosting(post);
         long id = ids.nextId();
         long actor = post.actorId();
         String no = FinanceNumber.SUPPLIER_PAYMENT.generate(id);

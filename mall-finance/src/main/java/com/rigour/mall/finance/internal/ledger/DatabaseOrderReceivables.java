@@ -26,7 +26,7 @@ class DatabaseOrderReceivables implements OrderReceivables {
     @Override
     public String open(String orderNo, String clubCode, BigDecimal amount, LocalDate dueDate) {
         FinanceAmounts.requirePositive(amount);
-        if (orderNo == null || orderNo.isBlank() || dueDate != null && (clubCode == null || clubCode.isBlank())) {
+        if (!FinanceNumber.validOrder(orderNo) || dueDate != null && (clubCode == null || clubCode.isBlank())) {
             throw BizException.stateConflict("应收关联订单或账期主体无效");
         }
         long id = ids.nextId();

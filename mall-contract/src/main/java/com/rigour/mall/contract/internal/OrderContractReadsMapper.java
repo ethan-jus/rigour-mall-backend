@@ -15,4 +15,6 @@ interface OrderContractReadsMapper extends OrderContractReads {
 
     @Override
     List<OrderAgreementFact> agreementsOnPage(@Param("orders") Map<Long, String> orders);
+    @Override
+    List<OrderAgreementFact> lockAgreements(@Param("orders") Map<Long, String> orders);
 }

@@ -60,16 +60,14 @@ final class ContractReceipts {
     }
 
     /** 建单前核对持锁合同保存的回执。仅凭 HT 编号、文件名或已签状态不能放行。 */
-    boolean matches(String contractNo, SignedCheckoutAgreement signed) {
+    boolean matches(String contractNo, String agreementDigest, SignedCheckoutAgreement signed) {
         if (!ready() || signed == null) {
             return false;
         }
-        var fields = signed.receiptMessage().split("\n", -1);
-        if (fields.length != 10 || !fields[4].matches("[0-9a-f]{64}")
-                || !signed.keyFingerprint().equals(fingerprint())) {
+        if (agreementDigest == null || !signed.keyFingerprint().equals(fingerprint())) {
             return false;
         }
-        String expected = message(contractNo, signed.signedAt(), signed.signerUserNo(), fields[4],
+        String expected = message(contractNo, signed.signedAt(), signed.signerUserNo(), agreementDigest,
                 signed.contentSha256(), signed.signatureSha256(), signed.documentSha256(),
                 signed.approvalHash(), signed.quoteHash());
         if (!expected.equals(signed.receiptMessage())) {

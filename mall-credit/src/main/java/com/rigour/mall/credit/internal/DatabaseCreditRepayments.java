@@ -5,6 +5,7 @@ import com.rigour.mall.credit.internal.CreditRepaymentMapper.Movement;
 import com.rigour.mall.credit.internal.CreditRepaymentMapper.Reservation;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.foundation.PrefixedId;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 /** 按原订单占用释放，保留冻结额、账户状态以及其他订单占用。 */
 @Service
 class DatabaseCreditRepayments implements CreditRepayments {
+    private static final PrefixedId ORDER = new PrefixedId("DD");
+    private static final PrefixedId RECEIVABLE = new PrefixedId("AR");
     private final CreditRepaymentMapper mapper;
     private final IdGenerator ids;
 
@@ -68,6 +71,10 @@ class DatabaseCreditRepayments implements CreditRepayments {
             var after = balances.getOrDefault(account.id(), account.used()).subtract(remainder);
             if (after.signum() < 0) throw mismatch();
             balances.put(account.id(), after);
+            // 只有实际新增 REPAY 流水时检查来源号，不改写历史 AR，也不将其与订单主键比较。
+            if (ORDER.parse(row.orderNo()).isEmpty() || RECEIVABLE.parse(payment.receivableNo()).isEmpty()) {
+                throw mismatch();
+            }
             changes.add(new Movement(ids.nextId(), account.id(), row.orderNo(), payment.receivableNo(), remainder.negate(), after));
         }
         var accountsToUpdate = balances.entrySet().stream()

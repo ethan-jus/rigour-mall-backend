@@ -37,7 +37,7 @@ public class CashPaymentSettlement {
         if (writes.lockOrder(orderNo) == null) throw BizException.notFound("销售订单无效");
         var order = orders.find(orderNo);
         var balance = LedgerPolicy.existing(finance.receivableByOrder(orderNo, true));
-        var payments = finance.transactions(List.of(orderNo), true);
+        var payments = finance.collectionTransactions(List.of(orderNo), true);
         if (!LedgerPolicy.cashMatched(balance, order, payments)
                 || !channelTransactionNo.equals(payments.getFirst().transactionNo())) {
             if (order != null) {

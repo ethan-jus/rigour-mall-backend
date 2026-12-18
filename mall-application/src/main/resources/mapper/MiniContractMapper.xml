@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.usecase.trade.MiniContractMapper">
+    <!-- 角色转让不改变原合同归属。待签只展示历史待签订单，已签合同读取签时快照或其绑定的老版本。 -->
+    <sql id="owned">
+        FROM trade_order o
+        JOIN contract_order_agreement a ON a.order_no=o.order_no AND a.club_code=o.club_code
+          AND CAST(a.order_no AS BINARY)=CAST(o.order_no AS BINARY)
+          AND CAST(a.club_code AS BINARY)=CAST(o.club_code AS BINARY)
+        <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.historicalTemplate"/>
+          AND v.status IN ('ACTIVE','RETIRED') AND v.deleted=0
+        LEFT JOIN finance_receivable f ON f.order_no=o.order_no AND f.deleted=0
+          AND CAST(f.order_no AS BINARY)=CAST(o.order_no AS BINARY)
+        WHERE o.user_no=#{userNo} AND CAST(o.user_no AS BINARY)=CAST(#{userNo} AS BINARY)
+          AND o.deleted=0 AND o.pay_mode='CREDIT' AND TRIM(o.club_code)&lt;>''
+          AND (a.status&lt;>'PENDING_SIGN' OR o.status='PENDING_SIGN')
+          AND <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.buyerVisible"/>
+    </sql>
+
+    <!-- 应收、合同和成交快照必须一致。整单退货冲清欠款也视为结清，不把签约或放行当成收款。 -->
+    <sql id="stage">
+        CASE
+          WHEN a.contract_amount&lt;>o.payable_amount OR a.contract_amount&lt;=0 OR a.credit_days&lt;=0
+            OR (o.credit_term_days IS NOT NULL AND a.credit_days&lt;>o.credit_term_days) THEN 'REVIEW'
+          WHEN a.status='PENDING_SIGN' THEN 'PENDING_SIGN'
+          WHEN o.status NOT IN ('TO_SHIP','PARTIAL_SHIPPED','SHIPPED','COMPLETED')
+            OR f.id IS NULL OR f.club_code IS NULL
+            OR CAST(f.club_code AS BINARY)&lt;>CAST(o.club_code AS BINARY)
+            OR f.receivable_amount&lt;>a.contract_amount OR f.adjusted_amount&lt;0 OR f.received_amount&lt;0
+            OR f.received_amount+f.adjusted_amount>f.receivable_amount THEN 'REVIEW'
+          WHEN (f.status='PAID' AND f.received_amount>0 AND f.received_amount+f.adjusted_amount=f.receivable_amount)
+            OR (f.status='CLOSED' AND f.adjusted_amount=f.receivable_amount AND f.received_amount=0) THEN 'SETTLED'
+          WHEN a.due_date IS NULL OR f.due_date IS NULL OR f.due_date&lt;>a.due_date
+            OR f.received_amount+f.adjusted_amount>=f.receivable_amount
+            OR NOT ((f.status='OPEN' AND f.received_amount=0)
+                 OR (f.status='PARTIAL_PAID' AND f.received_amount>0)) THEN 'REVIEW'
+          WHEN a.due_date&lt;#{today} THEN 'EXPIRED'
+          ELSE 'ACTIVE'
+        END
+    </sql>
+    <select id="counts" resultType="com.rigour.mall.usecase.trade.view.MiniContractPage$Counts">
+        SELECT COUNT(*) AS `all`, COUNT(CASE WHEN stage='ACTIVE' THEN 1 END) AS active,
+               COUNT(CASE WHEN stage='PENDING_SIGN' THEN 1 END) AS pending_sign,
+               COUNT(CASE WHEN stage='SETTLED' THEN 1 END) AS settled,
+               COUNT(CASE WHEN stage='EXPIRED' THEN 1 END) AS expired,
+               COUNT(CASE WHEN stage='REVIEW' THEN 1 END) AS review
+        FROM (SELECT <include refid="stage"/> AS stage <include refid="owned"/>) scoped
+    </select>
+    <select id="page" resultType="com.rigour.mall.usecase.trade.view.MiniContractPage$Item">
+        SELECT order_no,contract_no,club_code,title,stage AS status,credit_days,amount,due_date,signed_at
+        FROM (
+            SELECT o.order_no,a.contract_no,o.club_code,
+                   IF(a.signed_snapshot IS NULL,v.title,a.signed_snapshot->>'$.title') AS title,
+                   <include refid="stage"/> AS stage,a.credit_days,a.contract_amount AS amount,
+                   a.due_date,a.signed_at,o.created_at,o.id
+            <include refid="owned"/>
+        ) scoped
+        <if test="status != 'ALL'">WHERE stage=#{status}</if>
+        ORDER BY created_at DESC,id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+</mapper>

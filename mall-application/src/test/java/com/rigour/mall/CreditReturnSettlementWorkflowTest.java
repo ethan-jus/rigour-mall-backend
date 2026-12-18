@@ -1,0 +1,228 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
+import com.rigour.mall.usecase.aftersale.AfterSaleCommands;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Apply;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Check;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Quality;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Return;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.ReturnMode;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Review;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Selection;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Type;
+import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
+import com.rigour.mall.usecase.finance.returns.BuyerReturns;
+import com.rigour.mall.usecase.finance.returns.SalesReturns;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** 隔离 MySQL 验证已签账期订单的分次退货，贯通会员申请、仓库验收、应收调整和额度释放。 */
+class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
+    private static final long BUYER = 68101;
+    private static final String ORDER = "DD68201";
+    private static final long RECEIPT_LINE = 68401;
+
+    @Autowired BuyerReturns buyer;
+    @Autowired SalesReturns settlement;
+    @Autowired StaffPlatform staff;
+    @Autowired AfterSaleCommands commands;
+    @Autowired AfterSaleQueries queries;
+    @Autowired TransactionTemplate transactions;
+
+    @Test
+    void reducesOnlyUnpaidDebtAndReleasesExactlyOncePerInspectedReturn() throws Exception {
+        var admin = new Browser();
+        admin.login("developer", BOOTSTRAP, 200);
+        long warehouse = warehouse(admin, "账期退货验收仓").get("id").asLong();
+        seed(warehouse);
+        var firstItem = List.of(new Selection(RECEIPT_LINE, 1));
+        var quote = buyer.estimate(BUYER, ORDER, firstItem);
+        assertThat(quote.refundAmount()).isZero();
+        assertThat(quote.adjustmentAmount()).isEqualByComparingTo("33.33");
+        assertThat(buyer.estimate(BUYER, ORDER, List.of(new Selection(RECEIPT_LINE, 3))).adjustmentAmount())
+                .isEqualByComparingTo("100");
+        var first = inspect(warehouse, firstItem, "first");
+        assertBalance("0", "100", "OPEN", 0);
+
+        // 模拟历史部分收款，试算与最终入账均需拦截，不得混合自动退款与释放额度。
+        jdbc.update("UPDATE finance_receivable SET received_amount=20,status='PARTIAL_PAID' WHERE order_no=?", ORDER);
+        assertThatThrownBy(() -> buyer.estimate(BUYER, ORDER, firstItem)).isInstanceOf(BizException.class);
+        var bypass = new Apply(Type.RETURN_REFUND, "退货", null, firstItem, List.of());
+        assertThatThrownBy(() -> buyer.apply(BUYER, ORDER, "partial", bypass)).isInstanceOf(BizException.class);
+        assertThat(buyer.progress(BUYER, ORDER)).hasSize(1);
+        assertThatThrownBy(() -> settlement.settle(ORDER, first)).isInstanceOf(BizException.class);
+        assertBalance("0", "100", "PARTIAL_PAID", 0);
+        jdbc.update("UPDATE finance_receivable SET received_amount=0,status='OPEN' WHERE order_no=?", ORDER);
+
+        // 旧账即使被误标为未收款，只要有有效核销分摊就不能释放授信。
+        transactions.executeWithoutResult(tx -> {
+            jdbc.update("""
+                    INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,
+                        unallocated_amount,status,received_at)
+                    VALUES (68503,'SK68503','CLUB68601','BANK_TRANSFER','00068503',20,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                    """);
+            jdbc.update("""
+                    INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
+                    VALUES (68504,'SK68503','AR68501',20,'ALLOCATE')
+                    """);
+            assertThatThrownBy(() -> settlement.settle(ORDER, first)).isInstanceOf(BizException.class);
+            assertBalance("0", "100", "OPEN", 0);
+            tx.setRollbackOnly();
+        });
+
+        // 支付进行中、待核对或已到账未核销时，禁止把这笔款当成纯未收账款处理。
+        for (String status : List.of("PENDING", "RECONCILE_NEEDED", "SUCCEEDED")) {
+            transactions.executeWithoutResult(tx -> {
+                jdbc.update("""
+                        INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                        VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',100,?,
+                            IF(?='SUCCEEDED',UTC_TIMESTAMP(6),NULL),1)
+                        """, status, status);
+                assertThatThrownBy(() -> settlement.settle(ORDER, first)).as(status).isInstanceOf(BizException.class);
+                assertBalance("0", "100", "OPEN", 0);
+                tx.setRollbackOnly();
+            });
+        }
+
+        // 外层事务回滚时，分摊、调整、占额和流水应全部恢复。
+        transactions.executeWithoutResult(tx -> {
+            assertThat(settlement.settle(ORDER, first).amount()).isEqualByComparingTo("33.33");
+            assertBalance("33.33", "66.67", "OPEN", 1);
+            tx.setRollbackOnly();
+        });
+        assertBalance("0", "100", "OPEN", 0);
+
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var initial = pool.submit(() -> settlement.settle(ORDER, first));
+            var retry = pool.submit(() -> settlement.settle(ORDER, first));
+            var task = initial.get(15, TimeUnit.SECONDS);
+            assertThat(retry.get(15, TimeUnit.SECONDS)).isEqualTo(task);
+            assertThat(task.status()).isEqualTo("COMPLETED");
+            assertThat(task.refundNo()).isNull();
+            assertThat(task.paymentNo()).isNull();
+            assertThat(task.amount()).isEqualByComparingTo("33.33");
+        }
+        assertBalance("33.33", "66.67", "OPEN", 1);
+        var rest = List.of(new Selection(RECEIPT_LINE, 2));
+        assertThat(buyer.estimate(BUYER, ORDER, rest).adjustmentAmount()).isEqualByComparingTo("66.67");
+        var second = inspect(warehouse, rest, "last");
+        assertThat(settlement.settle(ORDER, second).amount()).isEqualByComparingTo("66.67");
+        assertThat(settlement.settle(ORDER, first).amount()).isEqualByComparingTo("33.33");
+        assertBalance("100", "0", "CLOSED", 2);
+        assertThat(buyer.progress(BUYER, ORDER)).hasSize(2).allSatisfy(row -> {
+            assertThat(row.settlementStatus()).isEqualTo("COMPLETED");
+            assertThat(row.refundAmount()).isZero();
+            assertThat(row.refundNo()).isNull();
+        });
+    }
+
+    private String inspect(long warehouse, List<Selection> items, String key) {
+        var actor = new Actor(staff.access("developer"), "127.0.0.1");
+        var sales = AfterSaleAccess.admin(actor, null);
+        var form = new Apply(Type.RETURN_REFUND, "退货", null, items, List.of());
+        var no = buyer.apply(BUYER, ORDER, "apply-" + key, form).afterSaleNo();
+        assertThatThrownBy(() -> settlement.settle(ORDER, no)).isInstanceOf(BizException.class);
+        commands.review(sales, ORDER, no, "approve-" + key, new Review(1, true, null));
+        commands.register(AfterSaleAccess.buyer(BUYER), ORDER, no, "return-" + key,
+                new Return(2, ReturnMode.PICKUP, null, null, "已交接", List.of()));
+        var item = queries.detail(sales, ORDER, no).items().getFirst();
+        commands.check(AfterSaleAccess.admin(actor, warehouse), ORDER, no, "check-" + key,
+                new Check(3, item.itemId(), items.getFirst().quantity(), Quality.QUALIFIED, null, List.of()));
+        return no;
+    }
+
+    private void assertBalance(String reduced, String used, String status, int count) {
+        assertThat(jdbc.queryForObject("SELECT status FROM finance_receivable WHERE order_no=?", String.class, ORDER))
+                .isEqualTo(status);
+        assertThat(jdbc.queryForObject("SELECT adjusted_amount FROM finance_receivable WHERE order_no=?",
+                BigDecimal.class, ORDER)).isEqualByComparingTo(reduced);
+        assertThat(jdbc.queryForObject("SELECT released_amount FROM credit_reservation WHERE order_no=?",
+                BigDecimal.class, ORDER)).isEqualByComparingTo(reduced);
+        assertThat(jdbc.queryForObject("SELECT used_amount FROM credit_account WHERE id=68601", BigDecimal.class))
+                .isEqualByComparingTo(used);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no=? AND biz_type='RETURN_RELEASE'",
+                Integer.class, ORDER)).isEqualTo(count);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_after_sale_adjustment WHERE order_no=?",
+                Integer.class, ORDER)).isEqualTo(count);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_return_line WHERE order_no=?",
+                Integer.class, ORDER)).isEqualTo(count);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn WHERE order_no=?",
+                Integer.class, ORDER)).isZero();
+    }
+
+    private void seed(long warehouse) {
+        jdbc.update("INSERT INTO identity_user(id,user_no,display_name) VALUES(68101,'BUYER68101','账期买家')");
+        jdbc.update("""
+                INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,
+                    discount_amount,payable_amount,status,credit_term_code,credit_term_days,created_at,completed_at,
+                    current_price_version_no,freight_amount)
+                VALUES (68201,'DD68201','CLUB','CREDIT','BUYER68101','CLUB68601',100,0,100,'COMPLETED','NET15',15,
+                    UTC_TIMESTAMP()-INTERVAL 1 DAY,UTC_TIMESTAMP(),1,0)
+                """);
+        jdbc.update("""
+                INSERT INTO contract_order_agreement(id,contract_no,order_no,club_code,template_code,template_version_no,
+                    contract_amount,credit_days,due_date,status,signed_at,signer_user_no,sign_mode,signature_image,signed_pdf)
+                SELECT 68202,'HT68201',o.order_no,o.club_code,'CT-15',1,o.payable_amount,o.credit_term_days,
+                    DATE(o.created_at + INTERVAL 8 HOUR) + INTERVAL 15 DAY,'SIGNED',o.created_at - INTERVAL 1 SECOND,
+                    o.user_no,'HANDWRITING',JSON_OBJECT('file_key','test/HT68201.png','url',''),
+                    JSON_OBJECT('file_key','test/HT68201.pdf','url','')
+                FROM trade_order o WHERE o.id=68201
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
+                VALUES (68203,'DD68201',1,'SYSTEM_QUOTE',100,1,100)
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_item(id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,sku_spec_snapshot,
+                    ordered_qty,shipped_qty,accepted_qty,unit_price,sale_quantity,sale_unit,sale_unit_price,
+                    line_discount_amount,line_payable_amount)
+                VALUES (68301,'DD68201','ZS41001','CHECK-GOODS','CHECK-A','分次退货','三件装',3,3,3,33.33,1,'CASE',100,0,100)
+                """);
+        jdbc.update("""
+                INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,due_date)
+                SELECT 68501,'AR68501',order_no,club_code,contract_amount,due_date
+                FROM contract_order_agreement WHERE id=68202
+                """);
+        jdbc.update("INSERT INTO credit_account(id,club_code,credit_limit,used_amount) VALUES(68601,'CLUB68601',500,100)");
+        jdbc.update("INSERT INTO credit_reservation(id,order_no,account_id,reserved_amount) VALUES(68602,'DD68201',68601,100)");
+        jdbc.update("""
+                INSERT INTO credit_movement(id,account_id,order_no,biz_type,biz_no,delta_amount,after_used_amount)
+                VALUES (68603,68601,'DD68201','RESERVE','DD68201',100,100)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_task(id,task_no,order_no,warehouse_id,status)
+                VALUES (68401,'TASK68401','DD68201',?,'SHIPPED')
+                """, warehouse);
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_line(id,task_id,item_kind,source_line_id,sku_id,sku_code,product_name,quantity,shipped_qty)
+                VALUES (68401,68401,'SALE',68301,8101,'CHECK-A','分次退货',3,3)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_shipment(id,shipment_no,task_id,order_no,warehouse_id,status,shipped_at)
+                VALUES (68401,'SHIP68401',68401,'DD68201',?,'SHIPPED',UTC_TIMESTAMP())
+                """, warehouse);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item(id,shipment_id,order_item_id,sku_id,is_gift,shipped_qty)
+                VALUES (68401,68401,68301,8101,0,3)
+                """);
+        jdbc.update("""
+                INSERT INTO trade_delivery_acceptance(id,order_no,shipment_no,acceptance_no,accept_mode,confirmer_id,accepted_at)
+                VALUES (68401,'DD68201','SHIP68401','YS68401','BUYER_CONFIRM',68101,UTC_TIMESTAMP())
+                """);
+        jdbc.update("""
+                INSERT INTO trade_delivery_acceptance_item(id,acceptance_id,order_item_id,item_kind,accepted_qty)
+                VALUES (68401,68401,68301,'SALE',3)
+                """);
+    }
+}

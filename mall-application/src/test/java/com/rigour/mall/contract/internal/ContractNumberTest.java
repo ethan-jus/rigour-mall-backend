@@ -55,8 +55,8 @@ class ContractNumberTest {
 
     @Test
     void newTemplateProfileUsesTermIdIndependentOfProfileId() {
-        assertThat(new TemplateManagementMapper.NewProfile(23, "CT-TERM-42", "合同").code()).isEqualTo("CT-TERM-42");
-        for (var code : new String[] {null, "QA-TPL", "CT-TERM-0", "CT-TERM-01", "CT-TERM-9223372036854775808"}) {
+        assertThat(new TemplateManagementMapper.NewProfile(23, "MB42", "合同").code()).isEqualTo("MB42");
+        for (var code : new String[] {null, "QA-TPL", "MB0", "MB01", "MB9223372036854775808"}) {
             assertThatIllegalArgumentException().isThrownBy(() -> new TemplateManagementMapper.NewProfile(23, code, "合同"));
         }
     }

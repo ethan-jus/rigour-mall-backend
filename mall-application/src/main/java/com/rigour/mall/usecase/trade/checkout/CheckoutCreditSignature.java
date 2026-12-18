@@ -15,8 +15,10 @@ final class CheckoutCreditSignature implements TradeCheckoutOrders.SignedCreditV
     private final CheckoutCredit credit;
     private final CheckoutContracts contracts;
     private final ContractReceipts receipts;
+    private final QuoteTickets tickets;
 
-    CheckoutCreditSignature(CheckoutCredit credit, CheckoutContracts contracts, ContractReceipts receipts) {
+    CheckoutCreditSignature(CheckoutCredit credit, CheckoutContracts contracts, ContractReceipts receipts, QuoteTickets tickets) {
+        this.tickets = tickets;
         this.credit = credit;
         this.contracts = contracts;
         this.receipts = receipts;
@@ -45,8 +47,13 @@ final class CheckoutCreditSignature implements TradeCheckoutOrders.SignedCreditV
                 || !draft.quoteTokenHash().equals(signed.quoteHash())) {
             return false;
         }
+        var text = contracts.preview(template);
+        if (text == null || !signed.title().equals(text.title())) {
+            return false;
+        }
+        var digest = tickets.digest(template, signed.title(), signed.content(), text.sealFileKey());
         var signedAt = LocalDateTime.ofInstant(signed.signedAt(), ZoneOffset.UTC);
         return !signedAt.isAfter(draft.createdAt()) && due.equals(CreditContractPreview.dueDate(signedAt, term.days()))
-                && receipts.matches(contractNo, signed);
+                && receipts.matches(contractNo, digest, signed);
     }
 }

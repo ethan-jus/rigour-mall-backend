@@ -141,14 +141,13 @@
         <include refid="adminFilters"/>
     </select>
     <select id="stats" resultType="com.rigour.mall.catalog.api.dto.Stats">
-        SELECT COUNT(DISTINCT CASE WHEN l.status = 'ON_SALE' AND <include refid="visibleCatalogSku"/>
-                                  THEN c.id ELSE NULL END) AS published_category_count,
+        SELECT (SELECT COUNT(*) FROM catalog_category
+                WHERE deleted = 0 AND published = 1 AND enabled = 1 AND status = 'ENABLED') AS published_category_count,
                COUNT(*) AS total_count,
                COUNT(CASE WHEN l.status = 'ON_SALE' THEN 1 END) AS on_sale_count,
                COUNT(CASE WHEN l.status = 'OFF_SHELF' THEN 1 END) AS off_shelf_count,
                COUNT(CASE WHEN l.status = 'PENDING' THEN 1 END) AS pending_count
         <include refid="listingTables"/>
-        <include refid="categoryAncestors"/>
         WHERE <include refid="liveChannel"/>
     </select>
     <sql id="listingNumber">

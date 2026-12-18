@@ -8,6 +8,7 @@ import com.rigour.mall.finance.api.OrderInvoiceRead;
 import com.rigour.mall.finance.api.OrderReceivableFact;
 import com.rigour.mall.finance.api.OrderRefundHistory;
 import com.rigour.mall.finance.api.OrderRefundRead;
+import com.rigour.mall.finance.api.OrderRefundSummary;
 import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
@@ -30,6 +31,9 @@ interface OrderFinanceReadsMapper extends OrderFinanceReads {
 
     @Override
     List<OrderRefundHistory> refunds(@Param("orderNo") String orderNo);
+
+    @Override
+    List<OrderRefundSummary> refundsOnPage(@Param("orders") Map<Long, String> orders);
 
     @Override
     OrderRefundRead latestRefund(@Param("orderNo") String orderNo);

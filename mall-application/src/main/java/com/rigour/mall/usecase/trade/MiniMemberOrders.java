@@ -1,6 +1,9 @@
 package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.aftersale.api.OrderAfterSaleReads;
+import com.rigour.mall.contract.api.OrderAgreementFact;
+import com.rigour.mall.contract.api.OrderContractReads;
+import com.rigour.mall.credit.api.PaymentTerms;
 import com.rigour.mall.customer.api.CheckoutClubOption;
 import com.rigour.mall.customer.api.CheckoutCustomerReads;
 import com.rigour.mall.finance.api.InvoiceStatus;
@@ -49,6 +52,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class MiniMemberOrders {
     private static final int BATCH = 200;
+    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+    private final PaymentTerms terms;
+    private final OrderContractReads contracts;
+    private final OrderOperatingPolicy policy;
     private final CheckoutBuyerReads buyers;
     private final CheckoutCustomerReads clubs;
     private final TradeOrderReads orders;
@@ -65,7 +72,11 @@ public class MiniMemberOrders {
     MiniMemberOrders(CheckoutBuyerReads buyers, CheckoutCustomerReads clubs, TradeOrderReads orders,
                      MemberOrders members, TradeOrderAdministration writes, OrderFinanceReads finance,
                      OrderReceivables receivables, FinanceLedgers ledgers, OrderSupplyReads supply,
-                     OrderAfterSaleReads afterSales, CosObjectStorage images, AdminOrderIdempotency retries) {
+                     OrderAfterSaleReads afterSales, CosObjectStorage images, AdminOrderIdempotency retries,
+                     PaymentTerms terms, OrderContractReads contracts, OrderOperatingPolicy policy) {
+        this.contracts = contracts;
+        this.policy = policy;
+        this.terms = terms;
         this.buyers = buyers;
         this.clubs = clubs;
         this.orders = orders;
@@ -101,8 +112,9 @@ public class MiniMemberOrders {
         long offset = (long) (page - 1) * size;
         long count = 0;
         var matches = new ArrayList<OrderPaymentMatch>(size);
+        var today = LocalDate.now(BEIJING);
         var pending = mode == OrderSettlementMode.CREDIT && payment == OrderPaymentStatus.UNPAID
-                ? new MiniPendingCreditPage(offset, size, LocalDate.now(ZoneId.of("Asia/Shanghai"))) : null;
+                ? new MiniPendingCreditPage(offset, size, today) : null;
         OrderPaymentCandidate cursor = null;
         while (true) {
             var batch = members.candidates(managed ? null : buyer.userNo(), codes, filters,
@@ -123,23 +135,54 @@ public class MiniMemberOrders {
         var invoices = finance.invoices(numbers).stream()
                 .collect(Collectors.toMap(OrderInvoiceRead::orderId, Function.identity(), (a, b) -> a));
         var heads = orders.heads(List.copyOf(numbers.values())).stream().collect(Collectors.toMap(OrderHead::id, Function.identity()));
-        var result = matches.stream().map(m -> summary(buyer, heads.get(m.order().id()), goods.get(m.order().id()),
-                m.status(), m.receivable(), invoices.get(m.order().id()))).toList();
+        // 只在当前授权页批量核对待还款订单，缺合同、已有渠道到账或退款异常时不催收。
+        var pendingBills = matches.stream().filter(m -> m.order().settlementMode() == OrderSettlementMode.CREDIT
+                        && m.status() == OrderPaymentStatus.UNPAID && m.order().paymentStage() == OrderPaymentStage.RELEASED)
+                .collect(Collectors.toMap(m -> m.order().id(), m -> m.order().orderNo()));
+        int remindDays = pendingBills.isEmpty() ? 0 : terms.checkoutPolicy(false).remindDays();
+        var agreements = agreements(pendingBills);
+        var warnings = OrderPaymentWarnings.onPage(finance, ledgers, pendingBills);
+        var result = matches.stream().map(m -> {
+            var head = heads.get(m.order().id());
+            boolean remindable = pendingBills.containsKey(head.id())
+                    && warnings.describe(head, m.status().name(), m.receivable(), agreements) == null;
+            return summary(buyer, head, goods.get(head.id()), m.status(), m.receivable(), invoices.get(head.id()),
+                    remindable ? remindDays : null, today);
+        }).toList();
         return PageResponse.of(result, count, page, size);
     }
 
+    private Map<Long, OrderAgreementFact> agreements(Map<Long, String> scope) {
+        return scope.isEmpty() ? Map.of() : contracts.agreementsOnPage(scope).stream()
+                .collect(Collectors.toMap(OrderAgreementFact::orderId, Function.identity()));
+    }
+
     private static MiniOrderSummary summary(CheckoutBuyer buyer, OrderHead head, OrderGoodsSummary goods,
-                                         OrderPaymentStatus payment, OrderReceivableFact bill, OrderInvoiceRead invoice) {
+                                         OrderPaymentStatus payment, OrderReceivableFact bill, OrderInvoiceRead invoice,
+                                         Integer remindDays, LocalDate today) {
         Boolean released = head.settlementMode() == OrderSettlementMode.CREDIT
                 ? head.paymentStage() == OrderPaymentStage.RELEASED : null;
         BigDecimal outstanding = Boolean.TRUE.equals(released) ? outstandingAmount(bill) : null;
+        // 已放行、有明确剩余应收的账期单才展示提醒。已过期的订单交由逾期预警处理。
+        LocalDate remindDate = null;
+        if (remindDays != null && outstanding != null && outstanding.signum() > 0 && bill.dueDate() != null
+                && payment == OrderPaymentStatus.UNPAID && head.workflowStatus() != OrderWorkflowStatus.CLOSED
+                && head.workflowStatus() != OrderWorkflowStatus.CANCELLED && head.workflowStatus() != OrderWorkflowStatus.PENDING_PAY
+                && head.workflowStatus() != OrderWorkflowStatus.PENDING_SIGN) {
+            var orderDate = utc(head.createdAt()).atZone(BEIJING).toLocalDate();
+            var first = bill.dueDate().minusDays(remindDays);
+            remindDate = first.isBefore(orderDate) ? orderDate : first;
+        }
+        boolean reminderDue = remindDate != null && !today.isBefore(remindDate) && !today.isAfter(bill.dueDate());
         return new MiniOrderSummary(head.orderNo(), head.version(), head.clubCode(), buyer.userNo().equals(head.userNo()),
                 utc(head.createdAt()), head.settlementMode(), payment, head.displayStatus(),
                 invoice == null ? InvoiceStatus.NOT_APPLIED : invoice.status(), head.payableAmount(),
                 bill == null ? null : bill.dueDate(), utc(head.payExpireAt()), goods == null ? null : goods.productName(),
                 goods == null ? 0 : goods.quantity(), goods == null ? 0 : goods.lineCount(),
                 head.termCode(), head.creditDays(), released, outstanding,
-                outstanding != null && outstanding.signum() == 0 ? utc(bill.settledAt()) : null);
+                outstanding != null && outstanding.signum() == 0 ? utc(bill.settledAt()) : null,
+                remindDate == null ? null : remindDays, remindDate, reminderDue, head.pricingVersion(),
+                OrderOperatingPolicy.discountSource(head));
     }
 
     /** 历史部分核销只展示剩余金额。状态与余额矛盾时不向会员展示错误的应还数。 */
@@ -165,8 +208,12 @@ public class MiniMemberOrders {
         var bill = finance.receivablesOnPage(key).stream().findFirst().orElse(null);
         boolean paid = order.settlementMode() == OrderSettlementMode.CASH && !finance.cashPaidOrdersOnPage(key).isEmpty();
         var payment = OrderPaymentMatch.paymentStatus(order.settlementMode(), order.paymentStage(), order.paidAt(), paid, bill);
+        boolean credit = order.settlementMode() == OrderSettlementMode.CREDIT;
+        var warnings = OrderPaymentWarnings.onPage(finance, ledgers, key);
+        var warning = warnings.describe(order, payment.name(), bill, credit ? agreements(key) : Map.of());
         var summary = summary(buyer, order, orders.goods(List.of(order.id())).stream().findFirst().orElse(null),
-                payment, bill, invoice);
+                payment, bill, invoice, credit && warning == null && payment == OrderPaymentStatus.UNPAID
+                        ? terms.checkoutPolicy(false).remindDays() : null, LocalDate.now(BEIJING));
         var sales = afterSales.byOrder(no).stream().filter(row -> row.orderItemId() != null)
                 .collect(Collectors.groupingBy(row -> new OrderLineKey(row.itemKind(), row.orderItemId())));
         var lines = orders.lines(order.id()).stream().map(line -> new MiniOrderDetail.Item(Long.toString(line.id()),
@@ -176,8 +223,8 @@ public class MiniMemberOrders {
                 line.acceptedQty(), line.subtotal(), ManageOrderQueries.lineStatus(order, line,
                         sales.getOrDefault(new OrderLineKey(line.itemKind(), line.id()), List.of())),
                 line.defaultWarehouseCode())).toList();
-        boolean confirmed = bill != null && ledgers.confirmed(bill.receivableNo());
-        boolean eligible = summary.mine() && confirmed && invoice == null
+        boolean confirmed = warnings.confirmed().containsKey(order.orderNo());
+        boolean eligible = summary.mine() && confirmed && warning == null && invoice == null
                 && order.displayStatus() == OrderFulfillmentStatus.COMPLETED && afterSales.pendingOrders(key).isEmpty();
         return new MiniOrderDetail(summary, order.goodsAmount(), order.discountAmount(), order.freightAmount(),
                 summary.mine() ? address(order.id()) : null, lines, shipments(order), confirmed,
@@ -219,7 +266,7 @@ public class MiniMemberOrders {
                 List.of(no, version, buyer.userNo()), Boolean.class, () -> {
                     if (writes.lockOrder(no) == null) throw unavailable();
                     var head = orders.find(no);
-                    if (head == null || !buyer.userNo().equals(head.userNo())) throw unavailable();
+                    if (head == null || !no.equals(head.orderNo()) || !buyer.userNo().equals(head.userNo())) throw unavailable();
                     if (head.version() != version) throw BizException.stateConflict("订单已变更，请刷新后重试");
                     if (cancel) {
                         if (!cancellable(head)) throw BizException.stateConflict("仅未发起支付、履约或售后的待支付现金订单可取消");
@@ -235,9 +282,7 @@ public class MiniMemberOrders {
     private boolean cancellable(OrderHead head) {
         if (head.workflowStatus() != OrderWorkflowStatus.PENDING_PAY || head.paidAt() != null
                 || head.settlementMode() != OrderSettlementMode.CASH) return false;
-        var scope = Map.of(head.id(), head.orderNo());
-        return finance.financialActivityOrders(scope).isEmpty() && supply.operationalOrders(scope).isEmpty()
-                && afterSales.activityOrders(scope).isEmpty();
+        return policy.activityOrders(Map.of(head.id(), head.orderNo())).isEmpty();
     }
 
     private static boolean canRemind(OrderHead head) {
@@ -247,7 +292,7 @@ public class MiniMemberOrders {
     private OrderHead visible(CheckoutBuyer buyer, String no) {
         ManageOrderOperations.requireOrderNumber(no);
         var head = orders.find(no);
-        if (head != null && (buyer.userNo().equals(head.userNo())
+        if (head != null && no.equals(head.orderNo()) && (buyer.userNo().equals(head.userNo())
                 || head.clubCode() != null && managedClubs(buyer).contains(head.clubCode()))) return head;
         throw unavailable();
     }

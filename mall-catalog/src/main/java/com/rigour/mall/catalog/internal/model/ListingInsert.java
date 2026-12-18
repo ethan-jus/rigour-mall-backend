@@ -48,10 +48,10 @@ public record ListingInsert(
         long createdBy,
         long updatedBy) {
     public ListingInsert {
-        CatalogBusinessCode.requireNewListing(saleProductNo);
         if (id == null || id <= 0 || channelCode == null || channelCode.isBlank()
                 || productCode == null || productCode.isBlank() || skuCode == null || skuCode.isBlank()) {
             throw new IllegalArgumentException("新增在售商品须有正数主键、销售渠道、商品编码与 SKU 编码");
         }
+        CatalogBusinessCode.requireNewListing(id, saleProductNo);
     }
 }

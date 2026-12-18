@@ -71,9 +71,10 @@ class OrderExportsTest {
     @Test
     void warningUsesActualDueDateAndConfiguredRiskBasis() {
         var today = LocalDate.of(2026, 7, 1);
+        assertThat(OrderExports.warning(credit("UNPAID", today, "PENDING_SIGN"), today, RISK, LABELS)).isEqualTo("—");
         assertThat(OrderExports.warning(credit("PAID", today.minusDays(91)), today, RISK, LABELS)).endsWith("已结清");
         assertThat(OrderExports.warning(credit("CANCELED", today), today, RISK, LABELS)).isEqualTo("—");
-        assertThat(OrderExports.warning(credit("UNPAID", null), today, RISK, LABELS)).isEqualTo("到期日待核验");
+        assertThat(OrderExports.warning(credit("UNPAID", null), today, RISK, LABELS)).isEqualTo("—");
         assertThat(OrderExports.warning(credit("UNPAID", today), today, RISK, LABELS)).contains("未到期", "剩 0 天");
         assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(45)), today, RISK, LABELS)).contains("跟进");
         assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(60)), today, RISK, LABELS)).contains("管控");
@@ -88,15 +89,19 @@ class OrderExportsTest {
         var filters = new OrderReadFilters(NUMBER, List.of(), List.of(), null, null, null, null, null, null, null);
         var cursor = LocalDateTime.of(2026, 5, 1, 0, 0);
         var row = credit("PAID", LocalDate.of(2026, 5, 8));
+        var anomaly = credit("PAID", LocalDate.of(2026, 5, 8), "RELEASED", "缺少有效收款记录");
         when(queries.filters(criteria)).thenReturn(filters);
         when(queries.exportBatch(STAFF, filters, false, null, 0)).thenReturn(
-                new OrderExportBatch(Collections.nCopies(100, row), cursor, 20, true));
+                new OrderExportBatch(Collections.nCopies(100, anomaly), cursor, 20, true));
         when(queries.exportBatch(STAFF, filters, false, cursor, 20)).thenReturn(new OrderExportBatch(List.of(row), null, 0, false));
-        when(terms.read()).thenReturn(new AccountSettings(1, null, null, 1, "COD", List.of(), RISK));
+        when(terms.read()).thenReturn(new AccountSettings(1, false, null, null, 1, "COD", List.of(), RISK));
         when(dictionaries.orderLabels()).thenReturn(LABELS);
         try (var file = service.prepare(STAFF, criteria, null); var workbook = read(file)) {
             assertThat(file.rowCount()).isEqualTo(101);
+            var first = workbook.getSheetAt(0).getRow(1);
+            assertThat(first.getCell(6).getStringCellValue()).isEqualTo("—");
             var last = workbook.getSheetAt(0).getRow(101);
+            assertThat(first.getLastCellNum()).isEqualTo(last.getLastCellNum());
             assertThat(last.getCell(0).getStringCellValue()).isEqualTo(NUMBER);
             assertThat(last.getCell(3).getStringCellValue()).isEqualTo("=测试商品");
             assertThat(last.getCell(5).getStringCellValue()).isEqualTo("货到付款");
@@ -112,7 +117,7 @@ class OrderExportsTest {
     @Test
     void keepsBaseUnitsGiftAndActualPayableInOneDetailSheet() throws IOException {
         var order = new OrderOverview(NUMBER, Instant.EPOCH, null, "PERSONAL", null, null, "CASH",
-                null, null, List.of("VIEW_ORDER", "EXPORT_ORDER"), 1, null, null, "PAID", null);
+                null, null, List.of("VIEW_ORDER", "EXPORT_ORDER"), 1, null, null, "PAID", null, null);
         var item = new OrderItemView(null, "商品", "耗材", "001", "0002", "蓝", new BigDecimal("12.50"), 24,
                 "盒", 10000, BigDecimal.ZERO, new BigDecimal("300"), List.of("供应商甲"), List.of("甲仓", "乙仓"),
                 "SALE", null, "1", null, null, new OrderItemView.OrderSaleSnapshot("CASE", "箱", 2, new BigDecimal("150")));
@@ -141,10 +146,18 @@ class OrderExportsTest {
     }
 
     private static OrderListRow credit(String payment, LocalDate due) {
+        return credit(payment, due, "RELEASED");
+    }
+
+    private static OrderListRow credit(String payment, LocalDate due, String stage) {
+        return credit(payment, due, stage, null);
+    }
+
+    private static OrderListRow credit(String payment, LocalDate due, String stage, String warning) {
         return new OrderListRow(NUMBER, Instant.parse("2026-04-30T16:00:00Z"), "俱乐部", "买家",
                 new OrderGoods("=测试商品", 1, "件", null, 1), BigDecimal.ONE, "CREDIT", 10000, "NONE",
                 BigDecimal.ONE, List.of("甲仓", "乙仓"), null, InvoiceStatus.ISSUED, List.of(), 1,
-                null, null, payment, null, "COD", 7, due, null);
+                null, null, payment, stage, "COD", 7, due, null, warning);
     }
 
     private static XSSFWorkbook read(OrderExportFile file) throws IOException {

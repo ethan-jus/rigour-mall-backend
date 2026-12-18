@@ -77,6 +77,10 @@ public class MiniCheckoutSubjects {
         return "OWNER".equals(role) || "MANAGER".equals(role);
     }
 
+    PaymentTerms.CheckoutPolicy policy(boolean lock) {
+        return payment.checkoutPolicy(lock);
+    }
+
     boolean cashEnabled(boolean lock) {
         return payment.cashEnabled(lock);
     }

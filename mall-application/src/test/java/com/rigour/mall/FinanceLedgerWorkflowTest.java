@@ -64,6 +64,8 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         admin.login("developer", BOOTSTRAP, 200);
         var token = login("developer", BOOTSTRAP);
         permissions(admin);
+        verifyMissingAgreement(admin, token);
+        verifyOriginalReceivable(admin, token);
         collect(admin, token);
         pay(admin, token);
     }
@@ -76,10 +78,58 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         reader.login("ar-view", EMPLOYEE_PASSWORD, 200);
         assertThat(reader.read(AR + "/AR39632").at("/account/canConfirm").asBoolean()).isFalse();
         assertThat(reader.read(AR + "/AR39632").at("/account/confirmBlockReason").asString()).contains("权限");
+        assertThat(reader.read(AR + "/AR39632").at("/account/receiptWarning").asString()).contains("缺少已签合同");
         assertThat(reader.get(AP).statusCode()).isEqualTo(403);
         assertThat(reader.get(AR + "/export").statusCode()).isEqualTo(403);
         post(login("ar-view", EMPLOYEE_PASSWORD), AR + "/AR39632/confirm", "reader",
                 confirmation(1, "BK-QA-001", 180), 403);
+    }
+
+    /** 故意缺少合同的历史异常单，单笔、批量、列表和详情必须一致拦截。 */
+    private void verifyMissingAgreement(Browser admin, String token) throws Exception {
+        assertThat(admin.read(AR + "/AR39631").at("/account/receiptWarning").asString()).contains("缺少可核验");
+        var path = AR + "/AR39632";
+        var account = admin.read(path).path("account");
+        assertThat(account.path("canConfirm").asBoolean()).isFalse();
+        assertThat(account.path("receiptWarning").asString()).contains("缺少已签合同");
+        assertThat(admin.read(AR + "?keyword=AR39632").at("/items/0")).isEqualTo(account);
+        post(token, path + "/confirm", "missing-contract", confirmation(1, "BK-QA-001", 180), 409);
+        var item = Map.of("receivableNo", "AR39632", "version", 1, "transactionNo", "BK-QA-001", "amount", 180);
+        post(token, AR + "/batch-confirm", "missing-contract-batch", Map.of("items", List.of(item)), 409);
+        assertThat(count("finance_receipt")).isZero();
+        assertThat(ledgers.confirmed("AR39632")).isFalse();
+
+        export(admin, AR + "/export?payMode=CREDIT&status=OPEN", AR_HEADERS, row ->
+                assertThat(row.getCell(10).getStringCellValue()).isEqualTo("待收款"));
+
+        // 后续正常场景模拟签署已经完成。日期与应收均从北京时间下单日计算。
+        jdbc.update("""
+                INSERT INTO contract_order_agreement(id,contract_no,order_no,club_code,template_code,template_version_no,
+                    contract_amount,credit_days,due_date,status,signed_at,signer_user_no,sign_mode,signature_image,signed_pdf)
+                SELECT 39635,'HT39612',o.order_no,o.club_code,'CT-30',1,o.payable_amount,o.credit_term_days,
+                    DATE(o.created_at + INTERVAL 8 HOUR) + INTERVAL 30 DAY,'SIGNED',o.created_at - INTERVAL 1 SECOND,
+                    o.user_no,'HANDWRITING',JSON_OBJECT('file_key','test/HT39612.png','url',''),
+                    JSON_OBJECT('file_key','test/HT39612.pdf','url','')
+                FROM trade_order o WHERE o.id=39612
+                """);
+    }
+
+    /** 原始金额异常不能当成合法的售后调减，即使提交金额与异常余额完全一致。 */
+    private void verifyOriginalReceivable(Browser admin, String token) throws Exception {
+        String path = AR + "/AR39632";
+        for (int amount : List.of(179, 181)) {
+            jdbc.update("UPDATE finance_receivable SET receivable_amount=? WHERE id=39632", amount);
+            assertThat(admin.read(path).at("/account/canConfirm").asBoolean()).isFalse();
+            assertThat(admin.read(AR + "?keyword=AR39632").at("/items/0/canConfirm").asBoolean()).isFalse();
+            String serial = "BK-AR-" + amount;
+            post(token, path + "/confirm", "wrong-ar-" + amount, confirmation(1, serial, amount), 409);
+            var item = Map.of("receivableNo", "AR39632", "version", 1, "transactionNo", serial, "amount", amount);
+            post(token, AR + "/batch-confirm", "wrong-batch-" + amount, Map.of("items", List.of(item)), 409);
+            assertThat(count("finance_receipt")).isZero();
+            assertThat(count("finance_receipt_allocation")).isZero();
+        }
+        jdbc.update("UPDATE finance_receivable SET receivable_amount=180 WHERE id=39632");
+        assertThat(admin.read(path).at("/account/canConfirm").asBoolean()).isTrue();
     }
 
     private void collect(Browser admin, String token) throws Exception {
@@ -112,7 +162,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                VALUES (39650,'QA-TXN','DD39611','WECHAT','WX-QA-001',180,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 2 MINUTE,1)
+                VALUES (39650,'ZF39650','DD39611','WECHAT','WX-QA-001',180,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 2 MINUTE,1)
                 """);
         assertThatThrownBy(() -> settlement.settle("DD39611", "WX-QA-001")).isInstanceOf(BizException.class);
         jdbc.update("UPDATE trade_order SET paid_at=UTC_TIMESTAMP(6)+INTERVAL 1 DAY WHERE order_no='DD39611'");
@@ -158,7 +208,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                 """, Long.class)).isEqualTo(2L);
         post(token, AR + "/batch-confirm", "valid", batch, 200);
         post(token, AR + "/batch-confirm", "valid", mixed, 409);
-        assertThat(count("finance_payment_txn")).isEqualTo(2);
+        assertThat(count("finance_payment_txn")).isEqualTo(3);
         assertThat(count("finance_receipt")).isEqualTo(2);
         assertThat(ledgers.confirmed("AR39632")).isTrue();
         assertThat(ledgers.confirmed("AR39631")).isTrue();
@@ -213,7 +263,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                VALUES (39652,'QA-CREDIT','DD39612','WECHAT','WX-QA-002',180,'RECONCILE_NEEDED',UTC_TIMESTAMP(6),1)
+                VALUES (39652,'ZF39652','DD39612','WECHAT','WX-QA-002',180,'RECONCILE_NEEDED',UTC_TIMESTAMP(6),1)
                 """);
         var blocked = admin.read(path).path("account");
         assertThat(blocked.path("confirmBlockReason").asString()).contains("流水异常");
@@ -226,7 +276,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(admin.read(path).at("/account/transactionNo").asString()).isEqualTo("WX-QA-002");
         jdbc.update("""
                 INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status)
-                VALUES (39653,'RF-QA-002','QA-CREDIT','DD39612','WECHAT',180,'PENDING')
+                VALUES (39653,'TK39653','ZF39652','DD39612','WECHAT',180,'PENDING')
                 """);
         var credit = Map.of("receivableNo", "AR39632", "version", 1, "transactionNo", "BK-QA-001", "amount", 180);
         post(token, AR + "/batch-confirm", "refunding", Map.of("items", List.of(credit)), 409);
@@ -277,7 +327,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThatThrownBy(() -> settlement.settle("DD39612", payment.transactionNo())).isInstanceOf(BizException.class);
         jdbc.update("""
                 INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status)
-                VALUES (39651,'RF-QA-001','QA-TXN','DD39611','WECHAT',180,'PENDING')
+                VALUES (39651,'TK39651','ZF39650','DD39611','WECHAT',180,'PENDING')
                 """);
         assertThat(ledgers.pendingCash(since, null, 1)).isEmpty();
         assertThatThrownBy(() -> settlement.settle(payment.orderNo(), payment.transactionNo())).isInstanceOf(BizException.class);
@@ -302,18 +352,39 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                 SELECT COUNT(*) FROM finance_receipt c JOIN finance_payment_txn p ON c.bank_serial_no = p.channel_txn_no
                 WHERE c.created_by IS NULL AND c.updated_by IS NULL AND c.received_at = p.paid_at AND c.amount = p.amount
                 """, Long.class)).isEqualTo(1L);
+        // 另一条待对账记录不能遮盖已实际核销的有效现金流水。
+        jdbc.update("""
+                INSERT INTO finance_payment_txn
+                    (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                VALUES (39654,'ZF39654','DD39611','WECHAT','WX-QA-003',180,'RECONCILE_NEEDED',UTC_TIMESTAMP(6),1)
+                """);
+        assertThat(admin.read(AR + "?keyword=AR39631").at("/items/0/transactionNo").asString())
+                .isEqualTo(payment.transactionNo());
         var paid = admin.read(AR + "/AR39631");
         assertThat(paid.at("/account/transactionNo").asString()).isEqualTo(payment.transactionNo());
         assertThat(paid.at("/account/status").asString()).isEqualTo("PAID");
+        assertThat(paid.at("/account/receiptNo").asString()).matches("SK[1-9][0-9]*");
+        assertThat(paid.at("/account/receiptWarning").asString()).contains("另有支付记录");
+        assertThatThrownBy(() -> settlement.settle(payment.orderNo(), payment.transactionNo())).isInstanceOf(BizException.class);
+        assertThat(paid.at("/account/paymentTxnNo").asString()).isEqualTo("ZF39650");
+        jdbc.update("UPDATE finance_payment_txn SET deleted=1 WHERE id=39650");
+        try {
+            var missing = admin.read(AR + "/AR39631").path("account");
+            assertThat(missing.path("receiptNo").asString()).isEqualTo(paid.at("/account/receiptNo").asString());
+            assertThat(missing.path("receiptWarning").asString()).isNotBlank();
+            assertThat(missing.path("transactionNo").isNull() || missing.path("transactionNo").isMissingNode()).isTrue();
+        } finally {
+            jdbc.update("UPDATE finance_payment_txn SET deleted=0 WHERE id=39650");
+        }
         assertThat(paid.at("/history/0/transactionNo").asString()).isEqualTo(payment.transactionNo());
         assertThat(paid.at("/history/0/operatorName").asString()).isEqualTo("系统自动核销");
     }
 
     private void pay(Browser admin, String token) throws Exception {
-        var account = AP + "/AP-QA";
+        var account = AP + "/AP39642";
         var confirm = account + "/confirm";
-        assertThat(admin.read(AP + "?keyword=AP-QA").at("/items/0/supplierName").asString()).isEqualTo("洛阳台球器材厂");
-        assertThat(admin.read(AP).get("summary")).isEqualTo(admin.read(AP + "?keyword=AP-QA").get("summary"));
+        assertThat(admin.read(AP + "?keyword=AP39642").at("/items/0/supplierName").asString()).isEqualTo("洛阳台球器材厂");
+        assertThat(admin.read(AP).get("summary")).isEqualTo(admin.read(AP + "?keyword=AP39642").get("summary"));
         post(token, confirm, "too-much", confirmation(1, "BK-PAY-001", 181), 400);
         var image = upload(token, account);
         post(token, confirm, "bad-image", Map.of("version", 1, "transactionNo", "BK-PAY-001",
@@ -322,7 +393,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                 "amount", 60, "fileKeys", List.of(image)), 200);
         assertThat(admin.read(account).at("/account/status").asString()).isEqualTo("PARTIAL_PAID");
         export(admin, AP + "/export?status=PARTIAL_PAID&invoiceStatus=PENDING", AP_HEADERS, row -> {
-            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("AP-QA");
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("AP39642");
             assertThat(row.getCell(1).getStringCellValue()).isEqualTo("洛阳器材");
             assertThat(row.getSheet().getColumnWidth(2)).isGreaterThanOrEqualTo(44 * 256);
             amounts(row, 3, 180, 60, 120);
@@ -332,6 +403,10 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.getCell(8).getCellStyle().getDataFormatString()).isEqualTo("0%");
             assertThat(row.getCell(9).getStringCellValue()).isEqualTo("部分付款");
         });
+        jdbc.update("UPDATE finance_supplier_payment SET amount=59 WHERE payable_no='AP39642'");
+        post(token, confirm, "wrong-balance", confirmation(2, "BK-PAY-004", 120), 409);
+        assertThat(count("finance_supplier_payment")).isOne();
+        jdbc.update("UPDATE finance_supplier_payment SET amount=60 WHERE payable_no='AP39642'");
         post(token, confirm, "repeat-no", confirmation(2, "BK-PAY-001", 120), 409);
         post(token, confirm, "old-ticket", Map.of("version", 2, "transactionNo", "BK-PAY-002",
                 "amount", 120, "fileKeys", List.of(image)), 409);
@@ -448,6 +523,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                        (39612,'DD39612','CLUB','CREDIT','QA-LEDGER-USER','CLUB-QA',180,0,180,'COMPLETED',
                         UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,0,UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE)
                 """);
+        jdbc.update("UPDATE trade_order SET credit_term_code='NET30',credit_term_days=30 WHERE id=39612");
         jdbc.update("""
                 INSERT INTO trade_order_price_version (id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
                 VALUES (39625,'DD39611',1,'SYSTEM_QUOTE',180,1,180),
@@ -456,7 +532,8 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,due_date)
                 VALUES (39631,'AR39631','DD39611',NULL,180,NULL),
-                       (39632,'AR39632','DD39612','CLUB-QA',180,UTC_DATE() + INTERVAL 30 DAY)
+                       (39632,'AR39632','DD39612','CLUB-QA',180,(SELECT DATE(created_at + INTERVAL 8 HOUR) + INTERVAL 30 DAY
+                           FROM trade_order WHERE id=39612))
                 """);
         jdbc.update("""
                 INSERT INTO supply_supplier(id,supplier_code,name,short_name,tax_rate,invoice_type,settlement_mode)
@@ -464,7 +541,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount,due_date)
-                VALUES (39642,'AP-QA','SUP-QA',180,UTC_DATE() + INTERVAL 30 DAY)
+                VALUES (39642,'AP39642','SUP-QA',180,UTC_DATE() + INTERVAL 30 DAY)
                 """);
     }
 }

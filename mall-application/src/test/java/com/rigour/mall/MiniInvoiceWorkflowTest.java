@@ -217,6 +217,6 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
                 VALUES (?,?,?,'WECHAT',?,180,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 2 MINUTE,1)
-                """, id, "TX-MI" + id, order, "WX-MI" + id);
+                """, id, "ZF" + id, order, "WX-MI" + id);
     }
 }

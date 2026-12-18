@@ -35,7 +35,7 @@ public record CashOrderRuleRequest(
         @Max(value = 10000, message = "自动现金折扣不能超过 10000 个基点") int discountRateBps,
         @Schema(description = "最低销售折扣基点（1 至 10 折，步长 0.1 折），上下限均为空时仅参与自动折扣。",
                 minimum = "1000", maximum = "10000", multipleOf = 100, example = "9100") Integer salesMinRateBps,
-        @Schema(description = "最高销售折扣基点。销售可选档位为授权区间与 9.5 至 9.9 折档位的交集。",
+        @Schema(description = "最高销售折扣基点。按本规则授权范围每 0.1 折一档。",
                 minimum = "1000", maximum = "10000", multipleOf = 100, example = "9900") Integer salesMaxRateBps,
         @Schema(description = "生效开始时点，UTC。") @NotNull(message = "请选择生效时间") Instant validFrom,
         @Schema(description = "失效时点，UTC。新设销售授权必填，可保留历史长期规则。") Instant validTo,

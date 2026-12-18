@@ -35,6 +35,13 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no LIKE 'DD7950%'", Integer.class)).isZero();
         assertThat(used(1)).isEqualTo(260);
         jdbc.update("UPDATE credit_account SET used_amount=120 WHERE id=79402");
+        // 合同金额应与原订单一致。即便误填的 90 元恰好等于调减后的应收余额，也不能整批放行。
+        jdbc.update("UPDATE contract_order_agreement SET contract_amount=90 WHERE order_no='DD79502'");
+        post(token, "batch-confirm", "wrong-signed-amount", request, 409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt", Integer.class)).isZero();
+        assertThat(used(1)).isEqualTo(260);
+        assertThat(used(2)).isEqualTo(120);
+        jdbc.update("UPDATE contract_order_agreement SET contract_amount=120 WHERE order_no='DD79502'");
         // 账款版本没有变化，提交前新增的在办退货仍须拦住整批，不能先释放其他订单的授信。
         jdbc.update("""
                 INSERT INTO aftersale_request(id,aftersale_no,order_no,user_no,club_code,aftersale_type,status,reason_code)
@@ -110,8 +117,8 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
             String club = i == 4 ? "RC-2" : "RC-1";
             jdbc.update("""
                     INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
-                        payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
-                    VALUES (?,?,'CLUB','CREDIT','RC-USER',?,120,0,120,'COMPLETED',UTC_TIMESTAMP(6),1,0)
+                        payable_amount,status,pay_expire_at,current_price_version_no,freight_amount,credit_term_code,credit_term_days)
+                    VALUES (?,?,'CLUB','CREDIT','RC-USER',?,120,0,120,'COMPLETED',UTC_TIMESTAMP(6),1,0,'NET30',30)
                     """, orderId, no, club);
             jdbc.update("""
                     INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
@@ -119,8 +126,19 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
                     """, 79600 + i, no);
             jdbc.update("""
                     INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,adjusted_amount,due_date)
-                    VALUES (?,?,?,?,120,?,UTC_DATE())
-                    """, 79700 + i, "AR" + (79700 + i), no, club, i == 2 ? 30 : 0);
+                    SELECT ?,?,o.order_no,o.club_code,o.payable_amount,?,DATE(o.created_at + INTERVAL 8 HOUR) + INTERVAL 30 DAY
+                    FROM trade_order o WHERE o.id=?
+                    """, 79700 + i, "AR" + (79700 + i), i == 2 ? 30 : 0, orderId);
+            // 二号账款虽已调减 30 元，原签约金额仍为 120 元。
+            jdbc.update("""
+                    INSERT INTO contract_order_agreement(id,contract_no,order_no,club_code,template_code,template_version_no,
+                        contract_amount,credit_days,due_date,status,signed_at,signer_user_no,sign_mode,signature_image,signed_pdf)
+                    SELECT ?,CONCAT('HT',o.id),o.order_no,o.club_code,'CT-30',1,o.payable_amount,o.credit_term_days,
+                        DATE(o.created_at + INTERVAL 8 HOUR) + INTERVAL 30 DAY,'SIGNED',o.created_at - INTERVAL 1 SECOND,
+                        o.user_no,'HANDWRITING',JSON_OBJECT('file_key',CONCAT('test/HT',o.id,'.png'),'url',''),
+                        JSON_OBJECT('file_key',CONCAT('test/HT',o.id,'.pdf'),'url','')
+                    FROM trade_order o WHERE o.id=?
+                    """, 79300 + i, orderId);
             if (i != 3) jdbc.update("""
                     INSERT INTO credit_reservation(id,account_id,order_no,reserved_amount,released_amount,status)
                     VALUES (?,?,?,120,?,?)

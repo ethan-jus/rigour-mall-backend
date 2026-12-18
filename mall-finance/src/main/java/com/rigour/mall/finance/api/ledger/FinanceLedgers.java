@@ -38,6 +38,9 @@ public interface FinanceLedgers {
     /** 按账款编号批量锁定待核销的应收，同一事务内复核版本。 */
     List<LedgerBalance> lockReceivables(List<String> numbers);
 
+    /** 仅查询已授权订单的全额有效收款，与开票核验共用同一判断，展示时不加锁。 */
+    Map<String, LedgerBalance> confirmedByOrders(List<String> orderNos);
+
     /** 开票申请按销售订单号批量锁定已全额核销的应收。无有效核销的订单不在结果内。 */
     Map<String, LedgerBalance> lockByOrders(List<String> orderNos);
 

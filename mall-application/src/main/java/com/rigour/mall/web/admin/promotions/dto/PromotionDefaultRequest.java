@@ -1,5 +1,6 @@
 package com.rigour.mall.web.admin.promotions.dto;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.rigour.mall.catalog.api.promotion.PromotionDefaultEdit;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
@@ -25,6 +26,14 @@ public record PromotionDefaultRequest(
         @Valid @Schema(description = "达到默认金额门槛后的赠品，已有配置可省略") PromotionItemRequest gift,
         @NotNull(message = "缺少版本信息，请刷新后重试") @Min(value = 0, message = "版本信息无效，请刷新后重试")
         @Schema(description = "最近查询的规则版本，首次保存或关闭前传 0") Long version) {
+
+    /** 只拒绝客户端指定服务端管理的主键或编号，保留原有扩展字段兼容性。 */
+    @JsonAnySetter
+    void rejectAssignedNumber(String field, Object value) {
+        if ("id".equals(field) || "ruleNo".equals(field)) {
+            throw new IllegalArgumentException("默认买赠规则编号由服务端生成，不能自行指定");
+        }
+    }
 
     public PromotionDefaultEdit edit() {
         return new PromotionDefaultEdit(enabled, minOrderAmount, gift == null ? null : gift.item());

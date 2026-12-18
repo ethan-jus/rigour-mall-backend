@@ -69,7 +69,7 @@ class DatabaseCashOrderRules implements CashOrderRules {
         if (id <= 0) {
             throw BizException.stateConflict("现金折扣规则编号生成失败，请重试");
         }
-        String code = "CD" + id;
+        String code = CatalogBusinessCode.CASH_RULE.format(id);
         var row = row(id, code, actorId, 1L, null, draft);
         try {
             mapper.insert(row);

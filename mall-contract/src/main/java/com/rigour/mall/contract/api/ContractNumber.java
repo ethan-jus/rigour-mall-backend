@@ -1,9 +1,12 @@
 package com.rigour.mall.contract.api;
 
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.PrefixedId;
 
 /** 新建合同的预览、签署和归档共用订单预分配的主键，合同表自身主键另行分配。 */
 public final class ContractNumber {
+    private static final PrefixedId CONTRACT = new PrefixedId("HT");
+
     private ContractNumber() {}
 
     /**
@@ -15,7 +18,7 @@ public final class ContractNumber {
      */
     public static String fromOrderId(long orderId) {
         if (orderId <= 0) throw new IllegalArgumentException("合同需要正数销售订单 ID");
-        return "HT" + orderId;
+        return CONTRACT.format(orderId);
     }
 
     /**
@@ -26,14 +29,7 @@ public final class ContractNumber {
      * @throws BizException 编号格式不规范或超出正数主键范围。
      */
     public static long orderId(String contractNo) {
-        if (contractNo == null || !contractNo.startsWith("HT")) throw invalid();
-        try {
-            long id = Long.parseLong(contractNo, 2, contractNo.length(), 10);
-            if (id <= 0 || !fromOrderId(id).equals(contractNo)) throw invalid();
-            return id;
-        } catch (NumberFormatException ex) {
-            throw invalid();
-        }
+        return CONTRACT.parse(contractNo).orElseThrow(ContractNumber::invalid);
     }
 
     private static BizException invalid() {

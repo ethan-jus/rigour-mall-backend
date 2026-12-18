@@ -20,6 +20,6 @@ public record PromotionRuleInsert(long id, String ruleNo, PromotionRuleType type
         if (id <= 0) {
             throw new IllegalArgumentException("新增买赠规则须有正数主键");
         }
-        CatalogBusinessCode.requireNewPromotion(type, ruleNo);
+        CatalogBusinessCode.requireNewPromotion(id, type, ruleNo);
     }
 }

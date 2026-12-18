@@ -7,6 +7,7 @@ import com.rigour.mall.contract.api.OrderContractView;
 import com.rigour.mall.contract.api.SignedCheckoutAgreement;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.foundation.PrefixedId;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -18,6 +19,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 /** 签署授权、合同模板与订单签约依据的读取和冻结。 */
 @Service
 class DatabaseCheckoutContracts implements CheckoutContracts {
+    private static final PrefixedId ORDER = new PrefixedId("DD");
     private final CheckoutContractMapper mapper;
     private final IdGenerator ids;
 
@@ -98,7 +100,7 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
     }
 
     private static void validateReferences(ContractTemplate template, String orderNo, String contractNo, String clubCode) {
-        if (!("DD" + ContractNumber.orderId(contractNo)).equals(orderNo)) {
+        if (!ORDER.matches(orderNo, ContractNumber.orderId(contractNo))) {
             throw BizException.stateConflict("合同编号与销售订单不匹配，请重新确认订单");
         }
         if (blank(clubCode) || template == null || blank(template.templateCode())) {

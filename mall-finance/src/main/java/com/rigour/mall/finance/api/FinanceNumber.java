@@ -1,20 +1,21 @@
 package com.rigour.mall.finance.api;
 
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.PrefixedId;
 
 /** 仅用于商城新建的内部单号，不处理票面号码、银行流水或已有单据的关联编号。 */
 public enum FinanceNumber {
     RECEIVABLE("AR", "应收单"),
-    RECEIPT("RCPT", "收款单"),
-    SUPPLIER_PAYMENT("PMT", "供应商付款单"),
+    RECEIPT("SK", "收款单"),
+    SUPPLIER_PAYMENT("FK", "供应商付款单"),
     INVOICE_REQUEST("KP", "开票申请"),
     INVOICE("FP", "发票内部");
 
-    private final String prefix;
+    private final PrefixedId number;
     private final String label;
 
     FinanceNumber(String prefix, String label) {
-        this.prefix = prefix;
+        this.number = new PrefixedId(prefix);
         this.label = label;
     }
 
@@ -29,7 +30,7 @@ public enum FinanceNumber {
         if (id <= 0) {
             throw invalid();
         }
-        return prefix + id;
+        return number.format(id);
     }
 
     /**
@@ -39,17 +40,30 @@ public enum FinanceNumber {
      * @throws BizException 编号不符合当前单据格式或超出正数雪花 ID 范围。
      */
     public void requireGenerated(String number) {
-        if (number == null || !number.startsWith(prefix)) {
+        if (this.number.parse(number).isEmpty()) {
             throw invalid();
         }
-        try {
-            long id = Long.parseLong(number, prefix.length(), number.length(), 10);
-            if (!generate(id).equals(number)) {
-                throw invalid();
-            }
-        } catch (NumberFormatException ex) {
+    }
+
+    /** 收付款使用本单主键，不能混入其他单据对应的有效流水。 */
+    public void requireBound(Long id, String value) {
+        if (id == null || !number.matches(value, id)) {
             throw invalid();
         }
+    }
+
+    private static final PrefixedId ORDER = new PrefixedId("DD");
+
+    /** 仅校验新增应收和发票分摊对销售订单号的引用，不推导历史应收号。 */
+    public static boolean validOrder(String orderNo) {
+        return ORDER.parse(orderNo).isPresent();
+    }
+
+    /** 渠道交易号或银行流水源自实际凭证，保留原文，不使用内部单号的前缀规则。 */
+    public static boolean validExternalSerial(String serial) {
+        return serial != null && !serial.isEmpty() && serial.length() <= 128
+                && serial.codePoints().noneMatch(c -> Character.isWhitespace(c)
+                        || Character.isSpaceChar(c) || Character.isISOControl(c));
     }
 
     private BizException invalid() {

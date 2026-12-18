@@ -3,7 +3,7 @@ package com.rigour.mall.catalog.api.dto;
 /**
  * 小程序渠道未删除货架的分类统计。
  *
- * @param publishedCategoryCount 含有效可购货架的不同品类数，一个品类只计一次。
+ * @param publishedCategoryCount 有效已发布品类总数，包含暂未关联在售商品的品类。
  * @param totalCount 该渠道的全部有效货架数，包含待发布、在售和停售三种状态。
  * @param onSaleCount 处于在售状态的货架数，按货架发布记录统计。
  * @param offShelfCount 处于停售状态的货架数。

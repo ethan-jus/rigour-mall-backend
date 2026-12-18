@@ -26,6 +26,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class LedgerEvidence {
     private static final Logger LOG = LoggerFactory.getLogger(LedgerEvidence.class);
+    private final CreditEvidence contracts;
     private final FinanceFiles storage;
     private final FinanceLedgers ledgers;
     private final TradeOrderReads orders;
@@ -34,7 +35,8 @@ public class LedgerEvidence {
     private final ReceivableReturns returns;
 
     LedgerEvidence(FinanceFiles storage, FinanceLedgers ledgers, TradeOrderReads orders,
-                   StringRedisTemplate redis, ObjectMapper json, ReceivableReturns returns) {
+                   StringRedisTemplate redis, ObjectMapper json, ReceivableReturns returns, CreditEvidence contracts) {
+        this.contracts = contracts;
         this.storage = storage;
         this.ledgers = ledgers;
         this.orders = orders;
@@ -58,10 +60,12 @@ public class LedgerEvidence {
         if (!LedgerPolicy.open(row) && !supplement) {
             throw BizException.stateConflict("账款状态不支持上传凭证");
         }
-        if (!supplier && (row.orderNo() == null || !LedgerPolicy.collectible(row, orders.find(row.orderNo()),
+        var order = supplier || row.orderNo() == null ? null : orders.find(row.orderNo());
+        if (!supplier && (order == null || !LedgerPolicy.collectible(row, order,
                 ledgers.collectionTransactions(List.of(row.orderNo()), false)))) {
             throw BizException.stateConflict("只有已放行且待全额确认的账期订单可以上传收款凭证");
         }
+        if (!supplier) contracts.check(order, row, false);
         if (!supplier && returns.pending(row.orderNo())) {
             throw BizException.stateConflict(ReceivableReturns.BLOCK_REASON);
         }

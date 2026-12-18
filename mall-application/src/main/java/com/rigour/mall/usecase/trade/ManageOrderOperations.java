@@ -160,6 +160,9 @@ public class ManageOrderOperations {
             throw BizException.notFound("订单不存在");
         }
         var order = reads.find(number);
+        if (order == null || !number.equals(order.orderNo())) {
+            throw BizException.notFound("订单不存在");
+        }
         if (order.version() != version) {
             throw BizException.versionConflict("订单已变化，请刷新后重试");
         }

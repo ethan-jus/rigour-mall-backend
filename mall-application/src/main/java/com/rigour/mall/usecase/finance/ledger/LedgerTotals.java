@@ -27,9 +27,9 @@ final class LedgerTotals {
         }
     }
 
-    void addCredit(OpenReceivable row, LocalDate today) {
+    void addCredit(OpenReceivable row, LocalDate today, boolean released) {
         outstanding = outstanding.add(row.unpaid());
-        if (row.open() && row.unpaid().signum() > 0 && row.dueDate() != null && row.dueDate().isBefore(today)) {
+        if (released && row.open() && row.unpaid().signum() > 0 && row.dueDate() != null && row.dueDate().isBefore(today)) {
             overdue++;
         }
     }

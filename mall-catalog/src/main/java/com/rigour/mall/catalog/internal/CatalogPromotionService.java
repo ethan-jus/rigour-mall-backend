@@ -1,5 +1,6 @@
 package com.rigour.mall.catalog.internal;
 
+import com.rigour.mall.catalog.api.CatalogOrderReferences;
 import com.rigour.mall.catalog.api.PromotionCatalog;
 import com.rigour.mall.catalog.api.dto.Mutation;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
@@ -30,6 +31,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -47,13 +49,13 @@ class CatalogPromotionService implements PromotionCatalog {
 
     private final CatalogPromotionMapper mapper;
     private final IdGenerator ids;
-    private final CatalogBusinessSequences sequences;
+    private final CatalogOrderReferences references;
     private final JsonMapper resultMapper = JsonMapper.builder().build();
 
-    CatalogPromotionService(CatalogPromotionMapper mapper, IdGenerator ids, CatalogBusinessSequences sequences) {
+    CatalogPromotionService(CatalogPromotionMapper mapper, IdGenerator ids, CatalogOrderReferences references) {
+        this.references = references;
         this.mapper = mapper;
         this.ids = ids;
-        this.sequences = sequences;
     }
 
     @Override
@@ -76,8 +78,10 @@ class CatalogPromotionService implements PromotionCatalog {
         Map<String, List<PromotionLineRow>> lines = ruleNos.isEmpty()
                 ? Map.of()
                 : mapper.lines(ruleNos).stream().collect(Collectors.groupingBy(PromotionLineRow::ruleNo));
-        return new PromotionPage(defaultRule == null ? null : view(defaultRule, lines.getOrDefault(defaultRule.ruleNo(), List.of())),
-                ordinary.stream().map(row -> view(row, lines.getOrDefault(row.ruleNo(), List.of()))).toList(),
+        var drafts = ordinary.stream().filter(row -> row.activatedTime() == null).map(PromotionRuleRow::ruleNo).toList();
+        var ordered = drafts.isEmpty() ? Set.<String>of() : references.orderedPromotions(drafts);
+        return new PromotionPage(defaultRule == null ? null : view(defaultRule, lines.getOrDefault(defaultRule.ruleNo(), List.of()), false),
+                ordinary.stream().map(row -> view(row, lines.getOrDefault(row.ruleNo(), List.of()), ordered.contains(row.ruleNo()))).toList(),
                 mapper.count(search), mapper.activeCount(), search.page(), search.size());
     }
 
@@ -85,7 +89,9 @@ class CatalogPromotionService implements PromotionCatalog {
     @Transactional(readOnly = true)
     public PromotionRule detail(String ruleNo) {
         var row = requireRule(mapper.detail(ruleNo));
-        return view(row, mapper.lines(List.of(row.ruleNo())));
+        boolean ordered = row.activatedTime() == null && row.ruleType() == PromotionRuleType.PRODUCT_GIFT
+                && !references.orderedPromotions(List.of(row.ruleNo())).isEmpty();
+        return view(row, mapper.lines(List.of(row.ruleNo())), ordered);
     }
 
     @Override
@@ -94,7 +100,7 @@ class CatalogPromotionService implements PromotionCatalog {
         var edit = normalize(input);
         return write(staffId, "CREATE", requestKey, PromotionSaved.class, () -> {
             long id = ids.nextId();
-            String ruleNo = CatalogBusinessCode.promotion(sequences.nextPromotion(staffId));
+            String ruleNo = CatalogBusinessCode.PROMOTION.format(id);
             var condition = newLine(ruleNo, CONDITION, edit.condition(), staffId);
             var gift = newLine(ruleNo, GIFT, edit.gift(), staffId);
             String name = edit.name() == null ? "商品买赠 " + condition.skuCode() : edit.name();
@@ -109,11 +115,12 @@ class CatalogPromotionService implements PromotionCatalog {
     @Override
     @Transactional
     public Mutation<PromotionSaved> update(long staffId, String ruleNo, long version, PromotionEdit input,
-                                           String requestKey) {
+                                           boolean mayChangeStatus, String requestKey) {
         var edit = normalize(input);
         return write(staffId, "EDIT", requestKey, PromotionSaved.class, () -> {
             var row = locked(ruleNo, version);
             requireOrdinary(row);
+            requireLiveEdit(row, mayChangeStatus);
             var condition = newLine(row.ruleNo(), CONDITION, edit.condition(), staffId);
             var gift = newLine(row.ruleNo(), GIFT, edit.gift(), staffId);
             String name = edit.name() == null ? row.name() : edit.name();
@@ -134,6 +141,9 @@ class CatalogPromotionService implements PromotionCatalog {
             if (row.activatedTime() != null) {
                 throw BizException.stateConflict("该促销规则曾生效，不能删除。若仍在生效，请先取消生效");
             }
+            if (!references.orderedPromotions(List.of(row.ruleNo())).isEmpty()) {
+                throw BizException.stateConflict("该促销规则已被订单引用，不能删除");
+            }
             requireUpdated(mapper.deleteRule(row.ruleNo(), row.version(), staffId));
             mapper.retireLines(row.ruleNo(), staffId);
             return new PromotionSaved(row.ruleNo(), row.version() + 1);
@@ -142,15 +152,16 @@ class CatalogPromotionService implements PromotionCatalog {
 
     @Override
     @Transactional
-    public Mutation<PromotionSaved> saveDefault(long staffId, long version, PromotionDefaultEdit input, String requestKey) {
+    public Mutation<PromotionSaved> saveDefault(long staffId, long version, PromotionDefaultEdit input,
+                                                boolean mayChangeStatus, String requestKey) {
         var edit = input.enabled()
                 ? new PromotionDefaultEdit(true, normalizeOptionalAmount(input.minOrderAmount()), normalizeOptionalItem(input.gift()))
                 : new PromotionDefaultEdit(false, null, null);
         return write(staffId, "DEFAULT", requestKey, PromotionSaved.class,
-                () -> saveDefault(staffId, version, edit), version, edit);
+                () -> saveDefault(staffId, version, edit, mayChangeStatus), version, edit);
     }
 
-    private PromotionSaved saveDefault(long staffId, long version, PromotionDefaultEdit edit) {
+    private PromotionSaved saveDefault(long staffId, long version, PromotionDefaultEdit edit, boolean mayChangeStatus) {
         var current = mapper.defaultRule();
         if (current == null) {
             if (version != 0) {
@@ -160,6 +171,7 @@ class CatalogPromotionService implements PromotionCatalog {
         }
 
         var row = locked(current.ruleNo(), version);
+        requireLiveEdit(row, mayChangeStatus);
         if (!edit.enabled()) {
             if (row.status() == PromotionRuleStatus.DISABLED) {
                 return new PromotionSaved(row.ruleNo(), row.version());
@@ -175,7 +187,7 @@ class CatalogPromotionService implements PromotionCatalog {
             if (currentGift == null) {
                 throw BizException.badRequest("gift", "请选择默认满额赠的赠送商品");
             }
-            requireSku(currentGift.skuCode(), GIFT);
+            validateSavedItem(currentGift, GIFT);
         }
         var saved = save(row, row.name(), minimum, PromotionRuleStatus.DRAFT, row.activatedTime(), staffId);
         if (gift != null) {
@@ -222,7 +234,7 @@ class CatalogPromotionService implements PromotionCatalog {
             } else if (row.status() == PromotionRuleStatus.ACTIVE) {
                 save(row, row.name(), row.minOrderAmount(), PromotionRuleStatus.DRAFT, row.activatedTime(), staffId);
             }
-            return view(requireRule(mapper.detail(row.ruleNo())), lines);
+            return detail(row.ruleNo());
         }, ruleNo, version, active);
     }
 
@@ -243,15 +255,23 @@ class CatalogPromotionService implements PromotionCatalog {
         if (gift == null) {
             throw BizException.stateConflict("请先选择赠送商品并保存规则，再点击生效");
         }
-        requireSku(gift.skuCode(), GIFT);
+        validateSavedItem(gift, GIFT);
         if (row.ruleType() == PromotionRuleType.PRODUCT_GIFT) {
             var condition = item(lines, CONDITION);
             if (condition == null) {
                 throw BizException.stateConflict("请先选择条件商品并保存规则，再点击生效");
             }
-            requireSku(condition.skuCode(), CONDITION);
+            validateSavedItem(condition, CONDITION);
         } else {
             positiveDefault(row.minOrderAmount());
+        }
+    }
+
+    private void validateSavedItem(PromotionItem item, String role) {
+        requireSku(item.skuCode(), role);
+        // 用保存时的箱规复核，防止历史超量明细激活后在结算时整数溢出。
+        if (item.quantity() < 1 || item.packQty() < 1 || (long) item.quantity() * item.packQty() > Integer.MAX_VALUE) {
+            throw BizException.stateConflict("买赠数量超出范围，请核对规则数量和箱规后重新保存");
         }
     }
 
@@ -297,6 +317,13 @@ class CatalogPromotionService implements PromotionCatalog {
         return row;
     }
 
+    // 普通规则编辑立即生效，默认满额赠保存后回到待生效或关闭。必须在锁定当前版本后校验。
+    private static void requireLiveEdit(PromotionRuleRow row, boolean mayChangeStatus) {
+        if (row.status() == PromotionRuleStatus.ACTIVE && !mayChangeStatus) {
+            throw BizException.forbidden("修改生效中的买赠规则还需要生效权限，请联系管理员授权");
+        }
+    }
+
     private static void requireOrdinary(PromotionRuleRow row) {
         if (row.ruleType() != PromotionRuleType.PRODUCT_GIFT) {
             throw BizException.stateConflict("请使用默认满额赠配置入口");
@@ -313,10 +340,10 @@ class CatalogPromotionService implements PromotionCatalog {
         return BizException.versionConflict("促销规则已变化，请刷新后重试");
     }
 
-    private static PromotionRule view(PromotionRuleRow row, List<PromotionLineRow> lines) {
+    private static PromotionRule view(PromotionRuleRow row, List<PromotionLineRow> lines, boolean ordered) {
         return new PromotionRule(row.name(), row.ruleNo(), item(lines, CONDITION), row.minOrderAmount(), item(lines, GIFT),
                 row.status(), row.ruleType(), row.version(),
-                row.activatedTime() == null ? null : row.activatedTime().toInstant(ZoneOffset.UTC));
+                row.activatedTime() == null ? null : row.activatedTime().toInstant(ZoneOffset.UTC), ordered);
     }
 
     private static PromotionItem item(List<PromotionLineRow> lines, String role) {

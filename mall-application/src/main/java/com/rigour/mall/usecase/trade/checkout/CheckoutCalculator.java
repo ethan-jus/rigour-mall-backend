@@ -40,7 +40,7 @@ public final class CheckoutCalculator {
     }
 
     CheckoutPricing calculate(OrderIntention intent, String province, String city, BigDecimal levelRate,
-            String choice, LocalDateTime now, boolean lock, ProductUnitLabels units) {
+            BigDecimal baseRate, String choice, LocalDateTime now, boolean lock, ProductUnitLabels units) {
         var requested = intent.items();
         var offers = catalog.offers(requested.stream().map(PurchaseLine::offerId).toList(), lock)
                 .stream().collect(Collectors.toMap(CheckoutOffer::offerId, Function.identity()));
@@ -50,7 +50,7 @@ public final class CheckoutCalculator {
             throw BizException.badRequest("items", "商品总金额超出允许范围，请调整购买数量");
         }
         BigDecimal rate = intent.settlementMode() == OrderSettlementMode.CASH
-                ? bestRate(goods, levelRate, catalog.cashDiscountRules(province, city, now, lock)) : BigDecimal.ONE;
+                ? bestRate(goods, levelRate, baseRate, catalog.cashDiscountRules(province, city, now, lock)) : BigDecimal.ONE;
         BigDecimal payable = money(goods.multiply(rate));
         if (payable.signum() <= 0) {
             throw BizException.stateConflict("优惠后应付金额不足一分，请调整购买数量或联系客服");
@@ -94,8 +94,10 @@ public final class CheckoutCalculator {
     }
 
     /** 公共估价和成交沿用相同的优惠择优规则。 */
-    public static BigDecimal bestRate(BigDecimal goods, BigDecimal levelRate, List<CheckoutCashDiscountRule> rules) {
-        BigDecimal best = levelRate == null ? BigDecimal.ONE : levelRate;
+    public static BigDecimal bestRate(BigDecimal goods, BigDecimal levelRate, BigDecimal baseRate,
+                                      List<CheckoutCashDiscountRule> rules) {
+        // 只取最低应付倍率。基础折扣关闭时倍率为 1，账期单不进入本方法。
+        BigDecimal best = (levelRate == null ? BigDecimal.ONE : levelRate).min(baseRate);
         for (var rule : rules) {
             if (goods.compareTo(rule.minOrderAmount()) >= 0) {
                 best = best.min(rule.discountRate());

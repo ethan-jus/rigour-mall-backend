@@ -63,9 +63,12 @@ erDiagram
         bigint id PK
         varchar rule_code UK
         varchar name
-        varchar province_codes_json
+        json province_codes_json
+        json city_codes_json
         decimal min_order_amount
         decimal discount_rate
+        int sales_min_rate_bps
+        int sales_max_rate_bps
         datetime valid_from
         datetime valid_to
         tinyint enabled
@@ -312,10 +315,12 @@ erDiagram
 
 | 表 | 约束和业务粒度 |
 |---|---|
-| `catalog_promo_gift_rule` | `rule_no` 是稳定业务编号。唯一键 `(channel_code, default_slot)` 限定每个销售渠道只有一条有效默认满额赠。金额门槛以人民币元保存，默认满额赠必须大于零。 |
+| `catalog_listing` | 新生成 `ZS + 货架主键`。删除草稿前检查订单实购行及历史别名引用。 |
+| `catalog_cash_discount_rule` | 新生成 `CD + 规则主键`。手动授权上下限同时为空或同时填写，允许 1000 至 10000 基点，步长 100。与系统自动现金优惠分别校验。 |
+| `catalog_promo_gift_rule` | `rule_no` 新建普通规则用 `MZ + 规则主键`，小程序默认满额赠固定 `PR-DEFAULT-MINI_PROGRAM`。唯一键 `(channel_code, default_slot)` 限定每个销售渠道只有一条有效默认满额赠。金额门槛以人民币元保存，默认满额赠必须大于零。 |
 | `catalog_promo_gift_rule_item` | 通过 `rule_no` 逻辑关联规则，`sku_code` 逻辑关联商品主档规格，均使用业务编码。唯一键 `(rule_no, item_role, active_slot)` 保障每规则每角色最多一条有效明细。普通规则配置 `CONDITION` 和 `GIFT`，默认满额赠只配置 `GIFT`。整箱明细保存配置时的 `pack_qty`，按件时为 1。 |
 | `catalog_promo_gift_request` | 唯一键 `(actor_id, action, request_key)`。业务操作、规范化请求摘要与可重放结果在同一事务落库。操作员逻辑关联 `iam_account.id`。 |
-| `catalog_business_sequence` | 每种编号占一行，`sequence_code` 唯一。`LISTING` 支持单条新增和按批预领，`PRODUCT_GIFT` 为普通买赠顺序分配。已分配流水允许因失败留空号。 |
+| `catalog_business_sequence` | 仅保留历史流水。新建、批量及导入均从服务端分配的记录主键生成业务号，不再预领号段。 |
 
 普通规则新增后为 `DRAFT`，编辑保持当前状态。默认满额赠保存后为 `DRAFT`，手动启用后为 `ACTIVE`，关闭后为 `DISABLED` 并保留配置。只有从未生效且没有历史引用的普通规则可逻辑删除。更新替换的商品明细留存原行和箱规。
 

@@ -1,5 +1,6 @@
 package com.rigour.mall.web.admin.catalog.dto;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.rigour.mall.catalog.api.dto.Edit;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
@@ -40,6 +41,14 @@ public record CatalogListingCreateRequest(
         @Schema(description = "按展示顺序指定现有图片对象键")
         List<@NotBlank(message = "商品图片缺失，请重新上传")
                 @Size(max = 512, message = "商品图片标识过长，请重新上传") String> imageFileKeys) {
+
+    /** 只拒绝客户端指定服务端管理的主键或编号，保留原有扩展字段兼容性。 */
+    @JsonAnySetter
+    void rejectAssignedNumber(String field, Object value) {
+        if ("id".equals(field) || "saleProductNo".equals(field)) {
+            throw new IllegalArgumentException("货架编号由服务端生成，不能自行指定");
+        }
+    }
 
     /** @return 供商品域保存的货架资料。 */
     public Edit edit() {

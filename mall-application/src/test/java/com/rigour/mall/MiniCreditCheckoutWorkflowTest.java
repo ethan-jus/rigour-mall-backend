@@ -85,7 +85,7 @@ class MiniCreditCheckoutWorkflowTest {
     private static final String PASSWORD = UUID.randomUUID().toString();
     private static final long BUYER = 39701L;
     private static final String OWNER_PHONE = "13800000062";
-    private static final String OFFER = "SAL-1780000000201";
+    private static final String OFFER = "ZS39741";
     private static final java.security.KeyPair KEYS = keys();
     private static java.security.KeyPair keys() {
         try {
@@ -144,7 +144,7 @@ class MiniCreditCheckoutWorkflowTest {
                     upload.uploaderId(), Instant.EPOCH);
         });
         String token = issueMiniToken(BUYER);
-        var checkout = Map.of("addressId", "39713", "settlementMode", "CREDIT", "termCode", "TERM39751",
+        var checkout = Map.of("addressId", "39713", "settlementMode", "CREDIT", "termCode", "ZQ39751",
                 "source", "CART", "items", List.of(Map.of("offerId", OFFER, "skuCode", "QA-CREDIT-SKU", "quantity", 2)));
         var explicit = new LinkedHashMap<>(checkout);
         explicit.put("clubId", "39710");
@@ -169,7 +169,11 @@ class MiniCreditCheckoutWorkflowTest {
                 """);
         verifyPublishedTermQuotes(token, checkout);
         post(409, ORDERS + "/quote", checkout, token, null);
-        jdbc.update("UPDATE contract_template_version SET status='ACTIVE',activated_at=UTC_TIMESTAMP(6) WHERE id=39753");
+        // 已发布但未到生效时间的合同同样不可用。有效样本和边界留出明确间隔。
+        jdbc.update("UPDATE contract_template_version SET status='ACTIVE',activated_at=UTC_TIMESTAMP(6) + INTERVAL 1 DAY WHERE id=39753");
+        assertThat(post(409, ORDERS + "/quote", checkout, token, null).path("detail").asString()).contains("合同尚未生效");
+        assertQuoteHasNoSideEffects();
+        jdbc.update("UPDATE contract_template_version SET activated_at=UTC_TIMESTAMP(6) - INTERVAL 1 DAY WHERE id=39753");
         jdbc.update("INSERT INTO customer_club (id,club_code,name) VALUES (39760,'QA-SECOND-CREDIT-CLUB','验收第二俱乐部')");
         jdbc.update("""
                 INSERT INTO customer_club_purchase_role (id,club_id,user_id,role_type,member_name,member_phone,effective_at)
@@ -185,13 +189,18 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(noClub.get("detail").asString()).contains("请先选择俱乐部");
         assertThat(post(200, ORDERS + "/quote", explicit, token, null).get("clubId").asString()).isEqualTo("39710");
         post(404, ORDERS + "/quote", Map.of("addressId", "39713", "clubId", "39799", "settlementMode", "CREDIT",
-                "termCode", "TERM39751", "items", checkout.get("items")), token, null);
+                "termCode", "ZQ39751", "items", checkout.get("items")), token, null);
         jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE id=39761");
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=1,cash_discount=7.25,default_club_limit=1,"
+                + "warn_before_days=30 WHERE policy_version='ORDER-WARNING'");
         var quote = post(200, ORDERS + "/quote", checkout, token, null);
         assertThat(quote.get("clubId").asString()).isEqualTo("39710");
         assertThat(quote.at("/items/0/defaultWarehouseCode").asString()).isEqualTo("QA-CREDIT-HQ");
         assertThat(quote.get("approvalRequired").asBoolean()).isTrue();
         assertThat(quote.get("creditTermDays").asInt()).isEqualTo(30);
+        assertThat(quote.at("/contractPreview/content").asString()).contains("授信 ¥150.00", "提前 30 天");
+        // 基础现金折扣不参与账期结算，默认新开额度不替代既有授信。
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=0 WHERE policy_version='ORDER-WARNING'");
         assertThat(new BigDecimal(quote.get("payableAmount").asString())).isEqualByComparingTo("40.00");
         assertThat(count("SELECT COUNT(*) FROM trade_order_submission")).isZero();
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
@@ -242,6 +251,13 @@ class MiniCreditCheckoutWorkflowTest {
         post(409, ORDERS, submission, token, ORDER_KEY);
         jdbc.update("UPDATE contract_template_version SET title='验收账期合同' WHERE id=39753");
         submission.put("creditSignature", Map.of("agreementDigest", digest, "signaturePngBase64", testInk()));
+        // 合同引用的动态变量变化后必须重新确认正文，不能复用旧签名。
+        jdbc.update("UPDATE credit_risk_policy SET warn_before_days=3 WHERE policy_version='ORDER-WARNING'");
+        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("合同或签约信息已变化");
+        jdbc.update("UPDATE credit_risk_policy SET warn_before_days=30 WHERE policy_version='ORDER-WARNING'");
+        jdbc.update("UPDATE credit_account SET credit_limit=140 WHERE id=39752");
+        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("合同或签约信息已变化");
+        jdbc.update("UPDATE credit_account SET credit_limit=150 WHERE id=39752");
         // 与模板变更一样，在独立的失败验证阶段拦截已更名的成交单位，不让旧授权参与后续真实验证流程。
         jdbc.update("UPDATE sys_dict_item SET item_label='新单位' WHERE dict_code='product_unit' AND item_code='件'");
         assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("合同或签约信息已变化");
@@ -378,11 +394,31 @@ class MiniCreditCheckoutWorkflowTest {
         String managed = ORDERS + "?managed=true&clubCode=QA-CREDIT-CLUB";
         var creditSummary = get(200, managed + "&settlementMode=CREDIT&paymentStatus=UNPAID", owner).at("/items/0");
         assertThat(creditSummary.get("orderNo").asString()).isEqualTo(orderNo);
-        assertThat(creditSummary.get("termCode").asString()).isEqualTo("TERM39751");
+        assertThat(creditSummary.get("termCode").asString()).isEqualTo("ZQ39751");
         assertThat(creditSummary.get("creditDays").asInt()).isEqualTo(30);
         assertThat(creditSummary.get("creditReleased").asBoolean()).isTrue();
         assertThat(new BigDecimal(creditSummary.get("outstandingAmount").asString())).isEqualByComparingTo("40.00");
         assertThat(creditSummary.get("settledAt").isNull()).isTrue();
+        assertThat(creditSummary.get("remindDays").asInt()).isEqualTo(30);
+        assertThat(creditSummary.get("remindDate").asString()).isEqualTo(dueDate.minusDays(30).toString());
+        assertThat(creditSummary.get("reminderDue").asBoolean()).isTrue();
+        // 模拟遗留记录缺少已签合同。原始欠款及到期日保留，不能触发会员催收。
+        jdbc.update("UPDATE contract_order_agreement SET deleted=1 WHERE order_no=?", orderNo);
+        var unverified = get(200, managed, owner).at("/items/0");
+        assertThat(unverified.get("reminderDue").asBoolean()).isFalse();
+        assertThat(unverified.get("remindDate").isNull()).isTrue();
+        assertThat(unverified.get("dueDate")).isEqualTo(creditSummary.get("dueDate"));
+        assertThat(unverified.get("outstandingAmount")).isEqualTo(creditSummary.get("outstandingAmount"));
+        assertThat(get(200, ORDERS + "/" + orderNo, owner).get("order")).isEqualTo(unverified);
+        jdbc.update("UPDATE contract_order_agreement SET deleted=0 WHERE order_no=?", orderNo);
+        assertThat(creditSummary.get("pricingVersion").asInt()).isEqualTo(1);
+        assertThat(creditSummary.get("discountSource").asString()).isEqualTo("NONE");
+        jdbc.update("UPDATE credit_risk_policy SET warn_before_days=0 WHERE policy_version='ORDER-WARNING'");
+        var revised = get(200, managed, owner).at("/items/0");
+        assertThat(revised.get("reminderDue").asBoolean()).isFalse();
+        assertThat(revised.get("remindDate").asString()).isEqualTo(dueDate.toString());
+        assertThat(revised.get("dueDate")).isEqualTo(creditSummary.get("dueDate"));
+        jdbc.update("UPDATE credit_risk_policy SET warn_before_days=30 WHERE policy_version='ORDER-WARNING'");
         assertThat(get(200, managed, owner).at("/items/0")).isEqualTo(creditSummary);
         get(403, managed, token);
         var managedDetail = get(200, ORDERS + "/" + orderNo, owner);
@@ -406,7 +442,7 @@ class MiniCreditCheckoutWorkflowTest {
                 amount, "1.1.1.1", null, null);
         var address = new OrderSubmissionAddress(39713L, "验收", "13800000063", "410000", "410300", "410302", "测试");
         return new OrderSubmissionDraft(BUYER, "QA-CREDIT-BUYER", 39710L, "QA-CREDIT-CLUB", OrderSettlementMode.CREDIT,
-                "b".repeat(64), "c".repeat(64), quoteHash, "TERM39751", 30, null, amount, BigDecimal.ZERO,
+                "b".repeat(64), "c".repeat(64), quoteHash, "ZQ39751", 30, null, amount, BigDecimal.ZERO,
                 BigDecimal.ZERO, amount, createdAt, null, null, null, address, List.of(line), List.of(), null,
                 null, "13800000061", id);
     }
@@ -423,6 +459,8 @@ class MiniCreditCheckoutWorkflowTest {
         for (String change : List.of("contract_amount=39.99", "credit_days=29", "due_date=due_date + INTERVAL 1 DAY",
                 "signer_user_no='QA-CREDIT-OWNER'", "club_code='QA-SECOND-CREDIT-CLUB'", "signed_pdf=NULL",
                 "signature_image=NULL", "status='PENDING_SIGN'", "signed_at=signed_at + INTERVAL 1 DAY",
+                "signed_snapshot=JSON_SET(signed_snapshot,'$.title','其他合同')",
+                "signed_seal_image=JSON_OBJECT('file_key','unexpected/seal.png','url','')",
                 "signed_snapshot=NULL", "signed_snapshot=JSON_SET(signed_snapshot,'$.receipt_signature','invalid')")) {
             tx.executeWithoutResult(status -> {
                 status.setRollbackOnly();
@@ -538,6 +576,8 @@ class MiniCreditCheckoutWorkflowTest {
         var detail = get(200, ORDERS + "/" + order, token);
         assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("PAID");
         assertThat(detail.at("/order/creditReleased").asBoolean()).isTrue();
+        assertThat(detail.at("/order/reminderDue").asBoolean()).isFalse();
+        assertThat(detail.at("/order/remindDate").isNull()).isTrue();
         assertThat(new BigDecimal(detail.at("/order/outstandingAmount").asString())).isZero();
         var settled = jdbc.queryForObject("SELECT MAX(allocated_at) FROM finance_receipt_allocation WHERE receivable_no=?",
                 LocalDateTime.class, ar);
@@ -740,8 +780,10 @@ class MiniCreditCheckoutWorkflowTest {
             request.header("Idempotency-Key", key);
         }
         var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
-        assertThat(response.statusCode()).as("HTTP trace %s", response.headers().firstValue("X-Trace-Id")).isEqualTo(expected);
-        return json.readTree(response.body());
+        var result = json.readTree(response.body());
+        assertThat(response.statusCode()).as("HTTP trace %s, %s, %s", response.headers().firstValue("X-Trace-Id"),
+                result.path("code").asString(""), result.path("detail").asString("")).isEqualTo(expected);
+        return result;
     }
 
     private void assertNoCommittedOrder() {
@@ -772,7 +814,7 @@ class MiniCreditCheckoutWorkflowTest {
                 INSERT INTO trade_club_order_verification
                     (id,club_code,target_phone,challenge_no,code_hash,status,verified_at,expires_at,
                      buyer_no,checkout_token_hash,approval_token_hash)
-                VALUES (39754,'QA-CREDIT-CLUB',?,'QA-CREDIT-CHALLENGE','only-test-fixture','VERIFIED',
+                VALUES (39754,'QA-CREDIT-CLUB',?,'7c6f0631ce704d29b897b9874a4217f0','only-test-fixture','VERIFIED',
                         UTC_TIMESTAMP(6) - INTERVAL 5 MINUTE,UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE,'QA-CREDIT-BUYER',?,?)
                 """, OWNER_PHONE, hex.formatHex(sha256.digest(quoteToken.getBytes(StandardCharsets.UTF_8))),
                 hex.formatHex(sha256.digest(approvalToken.getBytes(StandardCharsets.UTF_8))));
@@ -836,7 +878,7 @@ class MiniCreditCheckoutWorkflowTest {
                 """, OFFER);
         jdbc.update("""
                 INSERT INTO credit_payment_term_option (id,term_code,term_name,credit_days,contract_template_code)
-                VALUES (39751,'TERM39751','测试30天账期',30,'CT-TERM-39751')
+                VALUES (39751,'ZQ39751','测试30天账期',30,'MB39751')
                 """);
         jdbc.update("""
                 INSERT INTO credit_account (id,club_code,credit_limit,used_amount,frozen_amount)
@@ -844,7 +886,7 @@ class MiniCreditCheckoutWorkflowTest {
                 """);
         jdbc.update("""
                 INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status,activated_at)
-                VALUES (39753,'CT-TERM-39751',1,'验收账期合同','<p>验收合同</p>','DRAFT',NULL)
+                VALUES (39753,'MB39751',1,'验收账期合同','<p>验收合同 授信 {{账期额度}} 提前 {{提醒天数}} 天</p>','DRAFT',NULL)
                 """);
     }
 }

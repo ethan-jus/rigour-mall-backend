@@ -1,5 +1,6 @@
 package com.rigour.mall.credit.api;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
 
@@ -15,12 +16,25 @@ public interface PaymentTerms {
     void saveRisk(RiskChange change, long actor);
     /** 下单时锁定现金开关，普通查询不加锁。 */
     boolean cashEnabled(boolean lock);
+    /** 报价及提醒使用同一份配置，落单时共享锁定至事务提交。 */
+    CheckoutPolicy checkoutPolicy(boolean lock);
+
+    /** @param cashRate 基础现金支付倍率，关闭时为 1
+     * @param accountLimit 新开授信账户的默认上限，元
+     * @param remindDays 到期前提醒天数 */
+    record CheckoutPolicy(BigDecimal cashRate, BigDecimal accountLimit, int remindDays) {}
+
     /** 查询当前默认编号。 */
     String defaultCode();
 
     /** @param version 当前主记录版本
-     * @param modes 保留和新增的全部模式，移除的信用档位永久退役 */
-    record Change(Long version, List<Draft> modes) {}
+     * @param modes 保留和新增的全部模式，移除的信用档位永久退役
+     * @param cashDiscountEnabled 基础现金折扣开关，四项配置须一并提交或全部省略
+     * @param cashDiscount 基础现金折数，0.01 至 10，最多两位小数
+     * @param accountLimit 默认新开额度，元，最多两位小数
+     * @param remindDays 提前提醒自然日，0 至 30 的整数，0 表示到期当天 */
+    record Change(Long version, List<Draft> modes, Boolean cashDiscountEnabled, BigDecimal cashDiscount,
+                  BigDecimal accountLimit, BigDecimal remindDays) {}
 
     /** @param termCode 已保存的业务编码，新项省略
      * @param name 名称

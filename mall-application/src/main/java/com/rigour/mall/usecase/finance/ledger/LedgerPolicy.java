@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.finance.ledger;
 
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
@@ -15,7 +16,7 @@ import java.util.List;
 import java.util.Objects;
 
 /** 页面按钮与写接口共用同一套账款权限和结清条件。 */
-final class LedgerPolicy {
+public final class LedgerPolicy {
     private LedgerPolicy() {}
 
     static boolean granted(Actor actor, String code) {
@@ -40,12 +41,12 @@ final class LedgerPolicy {
     }
 
     static boolean open(LedgerBalance row) {
-        return (row.status() == LedgerStatus.OPEN || row.status() == LedgerStatus.PARTIAL_PAID)
+        return row.paymentConsistent() && (row.status() == LedgerStatus.OPEN || row.status() == LedgerStatus.PARTIAL_PAID)
                 && row.paidAmount().signum() >= 0 && unpaid(row).signum() > 0;
     }
 
     static boolean supplementable(LedgerBalance row) {
-        return row.status() == LedgerStatus.PAID && row.lastPaymentNo() != null
+        return row.paymentConsistent() && row.status() == LedgerStatus.PAID && row.lastPaymentNo() != null
                 && row.paidAmount().signum() > 0 && unpaid(row).signum() == 0;
     }
 
@@ -74,12 +75,13 @@ final class LedgerPolicy {
             return "已有收款记录，请核对收款历史";
         }
         if (balance.status() == LedgerStatus.PARTIAL_PAID) return "部分收款状态与已收金额不符，请核对收款历史";
-        if (!open(balance) || balance.amount().compareTo(order.payableAmount()) > 0) return "请核对应收余额与订单金额";
+        if (!open(balance) || !matchesAmount(balance, order)) return "请核对应收余额与订单金额";
         if (payments.size() > 1) return "存在多笔到账流水，请先核对";
         if (payments.isEmpty()) return null;
         LedgerTransaction payment = payments.getFirst();
-        if (!payment.verified() || !order.orderNo().equals(payment.orderNo()) || payment.transactionNo() == null
-                || payment.transactionNo().isBlank() || payment.paidAt() == null || payment.checkedAt() == null
+        if (!payment.verified() || !order.orderNo().equals(payment.orderNo())
+                || !FinanceNumber.validExternalSerial(payment.transactionNo())
+                || payment.paidAt() == null || payment.checkedAt() == null
                 || order.createdAt() == null || payment.paidAt().isBefore(order.createdAt())
                 || payment.paidAt().isAfter(payment.checkedAt())) {
             return "支付流水异常，请核对到账及退款记录";
@@ -91,9 +93,21 @@ final class LedgerPolicy {
         return null;
     }
 
+    /** 原始应收必须等于成交金额，售后调减仅能影响净额。 */
+    public static boolean matchesAmount(LedgerBalance balance, OrderHead order) {
+        return balance.originalAmount() != null && order.payableAmount() != null
+                && balance.originalAmount().compareTo(order.payableAmount()) == 0
+                && balance.amount().signum() >= 0 && balance.amount().compareTo(balance.originalAmount()) <= 0;
+    }
+
     /** 现金单只认整单实付，锁定支付流水时已排除未成功、非人民币、处理中及已退款的支付。 */
-    static boolean cashMatched(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
-        if (!released(balance, order) || order.settlementMode() != OrderSettlementMode.CASH
+    public static boolean cashMatched(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
+        return payments.size() == 1 && payments.getFirst().verified() && cashEvidence(balance, order, payments);
+    }
+
+    /** 已核销的原支付涉及退款时，用于复核原成交事实。自动收款和开票须使用 cashMatched。 */
+    public static boolean cashEvidence(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
+        if (!released(balance, order) || !matchesAmount(balance, order) || order.settlementMode() != OrderSettlementMode.CASH
                 || order.displayStatus() == null || order.createdAt() == null || order.paidAt() == null
                 || order.paidAt().isBefore(order.createdAt())
                 || balance.amount().signum() <= 0 || balance.amount().compareTo(order.payableAmount()) != 0
@@ -101,8 +115,8 @@ final class LedgerPolicy {
             return false;
         }
         var payment = payments.getFirst();
-        return payment.verified() && "WECHAT".equals(payment.channel()) && order.orderNo().equals(payment.orderNo())
-                && payment.transactionNo() != null && !payment.transactionNo().isBlank()
+        return "WECHAT".equals(payment.channel()) && order.orderNo().equals(payment.orderNo())
+                && FinanceNumber.validExternalSerial(payment.transactionNo())
                 && payment.amount().compareTo(balance.amount()) == 0
                 && payment.pricingVersion() != null && payment.pricingVersion().equals(order.pricingVersion())
                 && payment.paidAt() != null && !payment.paidAt().isBefore(order.createdAt())

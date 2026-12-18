@@ -87,6 +87,7 @@
           AND a.status = 'SIGNED' AND a.signed_at IS NOT NULL AND a.sign_mode = 'HANDWRITING'
           AND a.signed_snapshot->>'$.quote_hash' = #{quoteHash}
           AND a.signed_snapshot->>'$.receipt_algorithm' = 'Ed25519'
+          AND CAST(a.signed_seal_image->>'$.file_key' AS BINARY) &lt;=> CAST(v.seal_image->>'$.file_key' AS BINARY)
           AND a.signature_image->>'$.file_key' LIKE '%.png' AND a.signed_pdf->>'$.file_key' LIKE '%.pdf'
           AND a.contract_amount = #{amount} AND a.credit_days = #{days} AND a.due_date = #{dueDate}
           AND <include refid="chosenVersion"/>
@@ -104,16 +105,21 @@
         LEFT JOIN contract_template_version v ON a.signed_snapshot IS NULL
           AND v.template_code = a.template_code AND v.version_no = a.template_version_no
     </sql>
+    <!-- 详情、签署校验和本人列表共享同一签署人范围，避免不区分大小写的排序规则放宽身份匹配。 -->
+    <sql id="buyerVisible">
+        a.deleted = 0 AND (a.signed_snapshot IS NOT NULL OR v.id IS NOT NULL)
+        AND ((a.status = 'PENDING_SIGN' AND a.signed_at IS NULL AND a.signed_snapshot IS NULL
+              AND (a.signer_user_no IS NULL OR CAST(a.signer_user_no AS BINARY) = CAST(#{userNo} AS BINARY)))
+          OR (a.status = 'SIGNED' AND a.signed_at IS NOT NULL
+              AND CAST(a.signer_user_no AS BINARY) = CAST(#{userNo} AS BINARY)))
+    </sql>
     <select id="forBuyer" resultType="com.rigour.mall.contract.api.OrderContractView">
         SELECT <include refid="agreementFields"/>, NULL AS seal_file_key, a.signed_snapshot IS NOT NULL AS signed_snapshot
         FROM contract_order_agreement a
         <include refid="historicalTemplate"/> AND v.status IN ('ACTIVE','RETIRED') AND v.deleted = 0
-        WHERE a.order_no = #{orderNo} AND a.club_code = #{clubCode} AND a.deleted = 0
-          AND (a.signed_snapshot IS NOT NULL OR v.id IS NOT NULL)
-          AND ((a.status = 'PENDING_SIGN' AND a.signed_at IS NULL
-                AND a.signed_snapshot IS NULL
-                AND (a.signer_user_no IS NULL OR a.signer_user_no = #{userNo}))
-            OR (a.status = 'SIGNED' AND a.signed_at IS NOT NULL AND a.signer_user_no = #{userNo}))
+        WHERE a.order_no = #{orderNo} AND CAST(a.order_no AS BINARY) = CAST(#{orderNo} AS BINARY)
+          AND CAST(a.club_code AS BINARY) = CAST(#{clubCode} AS BINARY)
+          AND <include refid="buyerVisible"/>
         <if test="lock">FOR UPDATE OF a</if>
     </select>
 

@@ -22,6 +22,9 @@ class DatabaseTradeOrderApprovals implements TradeOrderApprovals {
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void sent(Scope scope, String challengeNo, String codeHash, LocalDateTime expiresAt) {
+        if (challengeNo == null || !challengeNo.matches("[a-f0-9]{32}")) {
+            throw BizException.stateConflict("下单验证编号无效，请重新获取验证码");
+        }
         // 第一次发送可以没有旧记录。替换挑战和插入须同事务，渠道失败不得先销毁旧授权。
         mapper.expire(scope);
         if (mapper.insertChallenge(ids.nextId(), scope, challengeNo, codeHash, expiresAt) != 1) {

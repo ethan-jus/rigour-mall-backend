@@ -101,6 +101,21 @@
         WHERE f.order_no = #{orderNo} AND f.deleted = 0
         ORDER BY f.created_at DESC, f.id DESC
     </select>
+    <select id="refundsOnPage" resultType="com.rigour.mall.finance.api.OrderRefundSummary">
+        <include refid="authorizedOrders"/>
+        SELECT o.order_id,
+               SUM(CASE WHEN f.status = 'SUCCEEDED' AND f.currency = 'CNY' AND f.refund_amount > 0
+                        THEN f.refund_amount ELSE 0 END) AS refunded_amount,
+               MAX(f.status = 'PENDING') AS pending,
+               MAX(f.status NOT IN ('SUCCEEDED','PENDING') OR f.currency != 'CNY'
+                   OR f.channel != p.channel OR p.status != 'SUCCEEDED' OR p.currency != 'CNY'
+                   OR f.refund_amount &lt;= 0 OR f.refund_amount > p.amount
+                   OR (f.status = 'SUCCEEDED' AND (f.refunded_at IS NULL OR f.refunded_at &lt; p.paid_at
+                       OR COALESCE(TRIM(f.channel_refund_no), '') = ''))) AS failed
+        FROM authorized o JOIN finance_refund_txn f ON <include refid="matchOrder"/>
+        <include refid="salesRefund"/>
+        GROUP BY o.order_id
+    </select>
     <select id="latestRefund" resultType="com.rigour.mall.finance.api.OrderRefundRead">
         SELECT f.refund_no, f.status FROM finance_refund_txn f
         <include refid="salesRefund"/>
@@ -124,7 +139,7 @@
     </select>
     <select id="receivablesOnPage" resultType="com.rigour.mall.finance.api.OrderReceivableFact">
         <include refid="authorizedOrders"/>
-        SELECT o.order_id, f.receivable_no, f.status, f.receivable_amount, f.adjusted_amount, f.received_amount, f.due_date,
+        SELECT o.order_id, f.receivable_no, f.status, f.receivable_amount, f.adjusted_amount, f.received_amount, f.due_date, f.club_code,
                CASE WHEN f.status = 'PAID' AND f.received_amount > 0
                      AND f.received_amount = f.receivable_amount - f.adjusted_amount THEN (
                    SELECT MAX(a.allocated_at)

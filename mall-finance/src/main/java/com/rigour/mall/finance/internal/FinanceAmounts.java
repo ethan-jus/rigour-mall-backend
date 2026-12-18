@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.internal;
 
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
 import com.rigour.mall.foundation.BizException;
 import java.math.BigDecimal;
@@ -25,9 +26,9 @@ public final class FinanceAmounts {
         var orders = new HashSet<String>();
         var total = BigDecimal.ZERO;
         for (var item : items) {
-            if (item == null || !requestNo.equals(item.requestNo()) || item.orderNo() == null
-                    || item.orderNo().isBlank() || !orders.add(item.orderNo())) {
-                throw BizException.stateConflict("开票分摊须关联同一申请且订单不能为空或重复");
+            if (item == null || !requestNo.equals(item.requestNo()) || !FinanceNumber.validOrder(item.orderNo())
+                    || !orders.add(item.orderNo())) {
+                throw BizException.stateConflict("开票分摊须关联同一申请及规范、互不重复的销售订单号");
             }
             requirePositive(item.amount());
             total = total.add(item.amount());

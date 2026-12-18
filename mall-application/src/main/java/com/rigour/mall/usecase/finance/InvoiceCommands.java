@@ -30,7 +30,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -159,28 +159,26 @@ public class InvoiceCommands {
         if (date != null && date.isAfter(LocalDate.now(ZONE))) throw BizException.badRequest("issuedAt", "开票日期不能晚于今天");
         var input = new InvoiceUpload(invoiceNo, date, number != null, dateText != null,
                 type.displayName(file), hash(file), version);
-        String ref = files.upload("invoice", file);
-        var saved = new AtomicBoolean();
+        // 先完成权限、版本、原单与资格校验。幂等重放或校验失败不写对象存储。
+        var uploaded = new AtomicReference<String>();
         try {
-            var result = write(actor, no, action, key, List.of(no, input), () -> {
-                String note = register(actor, no, action, input, ref);
-                saved.set(true);
-                return note;
-            });
-            if (!saved.get()) files.discard(ref);
-            return result;
+            return write(actor, no, action, key, List.of(no, input), () -> register(actor, no, action, input, () -> {
+                String ref = files.upload("invoice", file);
+                uploaded.set(ref);
+                return ref;
+            }));
         } catch (RuntimeException e) {
-            files.discard(ref);
+            if (uploaded.get() != null) files.discard(uploaded.get());
             throw e;
         }
     }
 
-    private String register(Actor actor, String no, String action, InvoiceUpload input, String ref) {
+    private String register(Actor actor, String no, String action, InvoiceUpload input, Supplier<String> store) {
         long user = actor.access().id();
         if ("INV_ISSUE".equals(action)) {
             var row = pending(no, input.version());
             var rows = eligibility.recheck(row);
-            invoices.issue(row, rows, source(input, ref, null), user);
+            invoices.issue(row, rows, source(input, store.get(), null), user);
             return "登记开票";
         }
         var bill = ledgers.payable(no, true);
@@ -195,7 +193,7 @@ public class InvoiceCommands {
         var existing = invoices.find(no);
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
             if (existing.version() != input.version()) throw BizException.versionConflict("发票已更新，请刷新后核对最新记录");
-            invoices.replace(existing, source(input, ref, existing), user);
+            invoices.replace(existing, source(input, store.get(), existing), user);
             return "替换发票原件";
         }
         if (!"INV_SUPPLIER".equals(action) || bill == null) throw BizException.stateConflict("未找到已开票记录");
@@ -205,7 +203,7 @@ public class InvoiceCommands {
                 : InvoicePolicy.supplierType(supplier.invoiceType(),
                         dictionaries.options(List.of("invoice_type", "finance_invoice_type")));
         var profile = new InvoiceProfile(supplier.name(), null, null, type, supplier.taxRate());
-        invoices.supplier(no, input.version(), profile, source(input, ref, null), user);
+        invoices.supplier(no, input.version(), profile, source(input, store.get(), null), user);
         return "登记供应商发票";
     }
 

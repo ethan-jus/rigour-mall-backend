@@ -1,6 +1,7 @@
 package com.rigour.mall.usecase.finance;
 
 import com.rigour.mall.aftersale.api.OrderAfterSaleReads;
+import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
 import com.rigour.mall.finance.api.invoice.InvoiceReservation;
@@ -11,6 +12,10 @@ import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.usecase.finance.ledger.CreditEvidence;
+import com.rigour.mall.usecase.finance.ledger.LedgerPolicy;
+import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
@@ -28,9 +33,13 @@ class InvoiceEligibility {
     private final OrderAfterSaleReads afterSales;
     private final FinanceLedgers ledgers;
     private final FinanceInvoices invoices;
+    private final CreditEvidence contracts;
+    private final OrderFinanceReads finance;
 
     InvoiceEligibility(TradeOrderReads orders, TradeOrderAdministration writes, OrderAfterSaleReads afterSales,
-                       FinanceLedgers ledgers, FinanceInvoices invoices) {
+                       FinanceLedgers ledgers, FinanceInvoices invoices, CreditEvidence contracts, OrderFinanceReads finance) {
+        this.finance = finance;
+        this.contracts = contracts;
         this.orders = orders;
         this.writes = writes;
         this.afterSales = afterSales;
@@ -67,14 +76,36 @@ class InvoiceEligibility {
     Map<String, BigDecimal> available(List<OrderHead> heads, String excluding) {
         var numbers = heads.stream().map(OrderHead::orderNo).toList();
         var confirmed = ledgers.lockByOrders(numbers);
+        var payments = ledgers.collectionTransactions(numbers, true).stream()
+                .collect(Collectors.groupingBy(LedgerTransaction::orderNo));
+        var signed = contracts.load(heads, true);
+        var scope = heads.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
+        if (!finance.refundsOnPage(scope).isEmpty()) {
+            throw BizException.stateConflict("订单涉及退款，请核实退款及可开票净额");
+        }
         var used = invoices.reserved(numbers, excluding).stream()
                 .collect(Collectors.toMap(InvoiceReservation::orderNo, InvoiceReservation::amount));
         Map<String, BigDecimal> result = new HashMap<>();
         for (var head : heads) {
             var bill = confirmed.get(head.orderNo());
             if (bill == null) throw BizException.stateConflict(InvoiceBlockReason.unconfirmed(head));
-            if (bill.amount().compareTo(head.payableAmount()) > 0 || !Objects.equals(head.clubCode(), bill.clubCode())) {
+            if (!LedgerPolicy.matchesAmount(bill, head) || !Objects.equals(head.clubCode(), bill.clubCode())) {
                 throw BizException.stateConflict("收款记录与订单信息不一致，请联系财务核对后再申请开票");
+            }
+            var entries = payments.getOrDefault(head.orderNo(), List.of());
+            if (head.settlementMode() == OrderSettlementMode.CASH) {
+                if (!LedgerPolicy.cashMatched(bill, head, entries) || bill.receiptNo() == null
+                        || !entries.getFirst().transactionNo().equals(bill.receiptTransactionNo())) {
+                    throw BizException.stateConflict("微信到账与原单核销不一致或涉及退款，请核对后再申请开票");
+                }
+            } else {
+                String reason = CreditEvidence.warning(head, bill.dueDate(), signed);
+                if (reason != null) throw BizException.stateConflict(reason);
+                if (head.paymentStage() != com.rigour.mall.trade.api.OrderPaymentStage.RELEASED
+                        || entries.size() > 1 || !entries.isEmpty() && (!entries.getFirst().verified()
+                        || !Objects.equals(entries.getFirst().transactionNo(), bill.receiptTransactionNo()))) {
+                    throw BizException.stateConflict("原单未放行或账期收款流水待核实");
+                }
             }
             var free = bill.amount().subtract(used.getOrDefault(head.orderNo(), BigDecimal.ZERO));
             if (free.signum() <= 0) throw BizException.stateConflict(InvoiceBlockReason.NO_BALANCE);

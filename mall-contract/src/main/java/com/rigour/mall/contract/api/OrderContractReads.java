@@ -13,5 +13,6 @@ public interface OrderContractReads {
 
     /** 按授权页批查订单合同状态及到期日，作废签约资料也用于删除保护。 */
     List<OrderAgreementFact> agreementsOnPage(Map<Long, String> orders);
-
+    /** 收款或退货时，在当前事务中锁定原单合同以复核实际签约事实。 */
+    List<OrderAgreementFact> lockAgreements(Map<Long, String> orders);
 }

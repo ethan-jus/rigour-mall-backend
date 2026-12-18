@@ -51,6 +51,16 @@ public class ManageListings {
         }
     }
 
+    /** 旧分页接口与新选品接口共用权限，促销选品还需买赠入口，避免只读角色换接口取得选品数据。 */
+    public void requirePicker(Actor actor, boolean promotion) {
+        if (promotion) {
+            requireSaleableOptions(actor);
+            requireAll(actor, "onSale.promotions");
+        } else {
+            requireCreate(actor);
+        }
+    }
+
     /** 促销编辑的只读选品权限不能用于新增货架。 */
     private void requireCreate(Actor actor) {
         requireAll(actor, PAGE);

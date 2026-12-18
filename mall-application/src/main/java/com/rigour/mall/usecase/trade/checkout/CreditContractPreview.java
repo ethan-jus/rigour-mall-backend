@@ -42,6 +42,7 @@ public record CreditContractPreview(
         var body = AgreementContent.expand(text.content(), Map.of(
                 "合同编号", contractNo, "订单编号", orderNo, "账期天数", Integer.toString(days),
                 "订单金额", "¥" + price.goods().toPlainString(), "应付金额", "¥" + price.payable().toPlainString(),
+                "账期额度", "¥" + facts.credit().creditLimit().toPlainString(), "提醒天数", Integer.toString(facts.remindDays()),
                 "账期到期日", due.toString()));
         String reason = authority == null ? "该采购主体或签署人授权尚未核实，请联系管理员或更换支付方式"
                 : !body.missing().isEmpty() || body.text().isBlank() || text.title().isBlank()

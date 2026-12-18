@@ -94,8 +94,10 @@ public class OrderFulfillmentRelease {
         String no = order.orderNo();
         if (order.settlementMode() == OrderSettlementMode.CASH) {
             finance.receivableByOrder(no, true);
-            var txns = finance.transactions(List.of(no), true);
-            if (txns.size() != 1 || !evidence.equals(txns.getFirst().transactionNo()) || txns.getFirst().paidAt() == null) {
+            // 不能把另有待对账、退款中或异常的流水过滤后误判为唯一成功支付。
+            var txns = finance.collectionTransactions(List.of(no), true);
+            if (txns.size() != 1 || !txns.getFirst().verified()
+                    || !evidence.equals(txns.getFirst().transactionNo()) || txns.getFirst().paidAt() == null) {
                 throw BizException.stateConflict("找不到唯一匹配的有效微信支付流水");
             }
             writes.release(order, txns.getFirst().paidAt());

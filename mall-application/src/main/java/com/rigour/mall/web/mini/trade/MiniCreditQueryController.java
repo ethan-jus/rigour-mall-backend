@@ -6,6 +6,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.usecase.trade.MiniOrderContractQueries;
 import com.rigour.mall.usecase.trade.checkout.MiniCreditOptionQueries;
 import com.rigour.mall.usecase.trade.checkout.MiniCreditOptions;
+import com.rigour.mall.usecase.trade.view.MiniContractPage;
 import com.rigour.mall.usecase.trade.view.MiniOrderContract;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -29,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/mini/v1/trade")
 @SecurityRequirement(name = "miniBearer")
 @Tag(name = "小程序订单")
-@ApiResponse(responseCode = "400", description = "俱乐部或订单编号无效，或未选择采购主体")
+@ApiResponse(responseCode = "400", description = "俱乐部或订单编号无效、未选择下单俱乐部或合同筛选分页参数无效")
 @ApiResponse(responseCode = "401", description = "小程序登录会话失效")
 @ApiResponse(responseCode = "403", description = "当前会员无效或尚未核验下单手机号")
 @ApiResponse(responseCode = "404", description = "俱乐部或本人合同不可见")
@@ -45,7 +46,7 @@ class MiniCreditQueryController {
 
     @GetMapping("/order-credit-options")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "orderShopCreditOptions", summary = "采购主体可用账期查询",
+    @Operation(operationId = "orderShopCreditOptions", summary = "查询可用账期档位（确认订单页）",
             description = "仅返回可用额度大于零且已绑定生效合同的档位。报价与下单重新核对金额及实际额度。cashEnabled 表示现金支付开关，items 仅列可选的生效账期。切换后须重新报价。")
     MiniCreditOptions options(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                               @Parameter(description = "唯一俱乐部时可省略，多俱乐部必须指定。")
@@ -59,9 +60,26 @@ class MiniCreditQueryController {
         return view;
     }
 
+    @GetMapping(value = "/order-contracts", produces = "application/json")
+    @ApiResponse(responseCode = "200", description = "本人合同清单和各状态数量", useReturnTypeSchema = true)
+    @Operation(operationId = "orderShopContracts", summary = "查询本人订单合同列表",
+            description = "按原下单会员及签署人授权。仅查询历史待签，已结清优先于到期，超过北京时间到期日且仍欠款才属于已到期。"
+                    + "全部页签另含待核实记录。详情按订单编号单独读取。")
+    MiniContractPage page(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
+                          @Parameter(description = "合同页签，默认 ALL。")
+                          @RequestParam(defaultValue = "ALL") MiniContractPage.Filter status,
+                          @RequestParam(defaultValue = "1") int page,
+                          @RequestParam(defaultValue = "20") int size,
+                          HttpServletRequest request, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "private, no-store");
+        var result = contracts.page(buyer.userId(), status, page, size);
+        OrderRequestLogFilter.result(request, Map.of("合同筛选", status.name(), "页码", page, "总份数", result.total()));
+        return result;
+    }
+
     @GetMapping("/orders/{orderNo}/contract")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "orderShopContract", summary = "会员订单账期合同查询",
+    @Operation(operationId = "orderShopContract", summary = "查询本人订单合同详情",
             description = "按下单冻结的版本和日期读取。仅返回本人签署的原件，每次重新签发临时地址。仅限本人待签预览或已签合同。")
     @ApiResponse(responseCode = "409", description = "订单和合同的成交金额或天数不一致")
     MiniOrderContract contract(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,

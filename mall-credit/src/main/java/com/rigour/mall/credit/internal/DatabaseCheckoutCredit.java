@@ -5,6 +5,7 @@ import com.rigour.mall.credit.api.CreditConditions;
 import com.rigour.mall.credit.internal.model.CheckoutCreditReservation;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.foundation.PrefixedId;
 import java.math.BigDecimal;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 /** 由下单事务同时改变授信、预占记录和账期额度流水。 */
 @Service
 class DatabaseCheckoutCredit implements CheckoutCredit {
+    private static final PrefixedId ORDER = new PrefixedId("DD");
     private final CheckoutCreditMapper mapper;
     private final IdGenerator ids;
 
@@ -42,7 +44,8 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void reserve(CreditConditions conditions, String orderNo, BigDecimal amount) {
-        if (!validNewOrder(orderNo)) {
+        // 新单同时把订单编号用作预占防重键，旧预占查询、释放仍按原号。
+        if (ORDER.parse(orderNo).isEmpty()) {
             throw BizException.stateConflict("授信预占的销售订单编号无效，请重新确认订单");
         }
         if (conditions == null || conditions.accountId() <= 0 || conditions.termCode() == null
@@ -59,17 +62,6 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
         if (mapper.insert(reservation) != 1
                 || mapper.insertMovement(ids.nextId(), conditions.accountId(), orderNo, amount) != 1) {
             throw new IllegalStateException("账期预占记录写入不完整");
-        }
-    }
-
-    /** 新单预占同时把订单编号作为 RESERVE 防重键，历史占额查询及释放仍按原单号。 */
-    private static boolean validNewOrder(String orderNo) {
-        if (orderNo == null || !orderNo.startsWith("DD")) return false;
-        try {
-            long id = Long.parseLong(orderNo, 2, orderNo.length(), 10);
-            return id > 0 && ("DD" + id).equals(orderNo);
-        } catch (NumberFormatException ex) {
-            return false;
         }
     }
 

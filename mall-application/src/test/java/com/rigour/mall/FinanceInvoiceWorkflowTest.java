@@ -51,6 +51,12 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThatThrownBy(() -> apply("early")).isInstanceOf(BizException.class)
                 .hasMessage("微信支付结果尚未确认，请稍后再申请开票");
         collect();
+        // 已有收款单仍要核对原微信流水，避免仅凭已收状态开票。
+        assertThatThrownBy(() -> apply("missing-payment")).isInstanceOf(BizException.class).hasMessageContaining("微信到账");
+        jdbc.update("""
+                INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                VALUES(3798,'ZF3798','DD3793','WECHAT','WX-INV',180,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 2 MINUTE,1)
+                """);
         var no = apply("accepted");
         assertThat(apply("accepted")).isEqualTo(no);
         assertThatThrownBy(() -> apply("again")).isInstanceOf(BizException.class)
@@ -70,6 +76,10 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("UPDATE finance_invoice_request SET user_no='INV-USER',club_code='OTHER' WHERE request_no=?", no);
         assertThat(upload(token, path + "/issue", 2, null, null, 409)).contains("申请人或俱乐部");
         jdbc.update("UPDATE finance_invoice_request SET club_code=NULL WHERE request_no=?", no);
+        jdbc.update("UPDATE finance_payment_txn SET status='RECONCILE_NEEDED' WHERE id=3798");
+        assertThat(upload(token, path + "/issue", 2, null, null, 409)).contains("微信到账");
+        org.mockito.Mockito.verify(storage, org.mockito.Mockito.never()).upload(anyString(), anyString(), anyString(), anyLong(), any());
+        jdbc.update("UPDATE finance_payment_txn SET status='SUCCEEDED' WHERE id=3798");
         upload(token, path + "/issue", 2);
         assertThat(admin.read(BASE + "?status=PENDING").get("total").asInt()).isZero();
         var issued = admin.read(BASE + "?status=ISSUED").at("/items/0");
@@ -96,9 +106,9 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_invoice_document_order WHERE order_no='DD3793'",
                 Integer.class)).isOne();
         jdbc.update("INSERT INTO supply_supplier(id,supplier_code,name,tax_rate,invoice_type) VALUES (3791,'SUP-INV','专业台球器材','13%','LOCAL')");
-        jdbc.update("INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount) VALUES (3792,'AP-INV','SUP-INV',180)");
-        upload(token, BASE + "/supplier/AP-INV", 1, null, null, 409);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_supplier_invoice WHERE payable_no='AP-INV'",
+        jdbc.update("INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount) VALUES (3792,'AP3792','SUP-INV',180)");
+        upload(token, BASE + "/supplier/AP3792", 1, null, null, 409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_supplier_invoice WHERE payable_no='AP3792'",
                 Integer.class)).isZero();
         jdbc.update("""
                 INSERT INTO sys_dict_item(id,dict_type_id,dict_code,item_code,item_label)
@@ -118,32 +128,32 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         String list = "finance/payables";
         jdbc.update("""
                 INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount,status)
-                VALUES (37921,'AP-NOFILE-A','SUP-INV',115,'OPEN'),(37922,'AP-NOFILE-B','SUP-INV',155,'CLOSED')
+                VALUES (37951,'AP37951','SUP-INV',115,'OPEN'),(37952,'AP37952','SUP-INV',155,'CLOSED')
                 """);
         assertThat(admin.read(list).at("/summary/pendingInvoiceCount").asLong()).isEqualTo(2);
         var pending = admin.read(list + "?invoiceStatus=PENDING&size=1&page=2");
         assertThat(pending.path("total").asLong()).isEqualTo(2);
-        assertThat(pending.at("/items/0/payableNo").asString()).isEqualTo("AP-NOFILE-A");
+        assertThat(pending.at("/items/0/payableNo").asString()).isEqualTo("AP37951");
         var issued = admin.read(list + "?invoiceStatus=ISSUED");
         assertThat(issued.path("total").asLong()).isOne();
-        assertThat(issued.at("/items/0/payableNo").asString()).isEqualTo("AP-INV");
+        assertThat(issued.at("/items/0/payableNo").asString()).isEqualTo("AP3792");
         assertThat(issued.at("/summary/pendingInvoiceCount").asLong()).isEqualTo(2);
         // 仅组合付款与收票状态时走库内分页，卡片仍统计全部应付。
         var open = admin.read(list + "?invoiceStatus=PENDING&status=OPEN");
         assertThat(open.path("total").asLong()).isOne();
-        assertThat(open.at("/items/0/payableNo").asString()).isEqualTo("AP-NOFILE-A");
+        assertThat(open.at("/items/0/payableNo").asString()).isEqualTo("AP37951");
         assertThat(open.path("summary")).isEqualTo(issued.path("summary"));
         var registered = admin.read(list + "?invoiceStatus=ISSUED&status=OPEN");
         assertThat(registered.path("total").asLong()).isOne();
-        assertThat(registered.at("/items/0/payableNo").asString()).isEqualTo("AP-INV");
+        assertThat(registered.at("/items/0/payableNo").asString()).isEqualTo("AP3792");
         var closed = admin.read(list + "?invoiceStatus=PENDING&status=CLOSED");
         assertThat(closed.path("total").asLong()).isOne();
-        assertThat(closed.at("/items/0/payableNo").asString()).isEqualTo("AP-NOFILE-B");
+        assertThat(closed.at("/items/0/payableNo").asString()).isEqualTo("AP37952");
         var empty = admin.read(list + "?invoiceStatus=ISSUED&status=CLOSED");
         assertThat(empty.path("total").asLong()).isZero();
         assertThat(empty.path("items").isEmpty()).isTrue();
         assertThat(empty.path("summary")).isEqualTo(issued.path("summary"));
-        String query = "?invoiceStatus=PENDING&status=CLOSED&keyword=AP-NOFILE";
+        String query = "?invoiceStatus=PENDING&status=CLOSED&keyword=AP3795";
         var filtered = admin.read(list + query);
         assertThat(filtered.path("total").asLong()).isOne();
         assertThat(filtered.path("items")).isEqualTo(closed.path("items"));
@@ -151,7 +161,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(download.statusCode()).isEqualTo(200);
         try (var book = new XSSFWorkbook(new ByteArrayInputStream(download.body()))) {
             assertThat(book.getSheetAt(0).getLastRowNum()).isOne();
-            assertThat(book.getSheetAt(0).getRow(1).getCell(0).getStringCellValue()).isEqualTo("AP-NOFILE-B");
+            assertThat(book.getSheetAt(0).getRow(1).getCell(0).getStringCellValue()).isEqualTo("AP37952");
         }
         var invalid = admin.write("GET", list + "?invoiceStatus=NOT_APPLIED", null, 400);
         assertThat(invalid.at("/errors/0/field").asString()).isEqualTo("invoiceStatus");
@@ -221,7 +231,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             assertThat(filtered.path("stats").path("taxRates").size()).isOne();
             assertThat(filtered.at("/stats/taxRates/0/count").asLong()).isOne();
         }
-        var empty = admin.read(base + "&keyword=AP-INV&businessType=MERCHANT_ORDER");
+        var empty = admin.read(base + "&keyword=AP3792&businessType=MERCHANT_ORDER");
         assertThat(empty.path("total").asLong()).isZero();
         assertThat(empty.path("items").isEmpty()).isTrue();
         assertThat(empty.at("/stats/totalAmount").asInt()).isZero();
@@ -273,9 +283,9 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
 
     /** 首次登记不填票号仍算已开。换件省略参数沿用，显式空值清空。历史原件保留当时票面。 */
     private void verifySupplierReplacements(Browser admin, String token, LocalDate date, String salesKey) throws Exception {
-        String uploadPath = BASE + "/supplier/AP-INV";
-        String detail = BASE + "/AP-INV";
-        String bill = "finance/payables/AP-INV";
+        String uploadPath = BASE + "/supplier/AP3792";
+        String detail = BASE + "/AP3792";
+        String bill = "finance/payables/AP3792";
         upload(token, uploadPath, 1, SALES_NUMBER, date, 409);
         upload(token, uploadPath, 1);
         assertThat(admin.read(detail).get("invoiceType").asString()).isEqualTo("VAT_NORMAL");
@@ -284,7 +294,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(account.path("invoiceStatus").asString()).isEqualTo("ISSUED");
         assertThat(account.path("invoiceNo").isNull()).isTrue();
         String internal = jdbc.queryForObject(
-                "SELECT invoice_no FROM finance_supplier_invoice WHERE payable_no='AP-INV'", String.class);
+                "SELECT invoice_no FROM finance_supplier_invoice WHERE payable_no='AP3792'", String.class);
         assertThat(internal).startsWith("FP").isNotEqualTo(salesKey);
         upload(token, uploadPath, 2, SALES_NUMBER, date, 409);
         upload(token, uploadPath, 2, SUPPLIER_NUMBER, date, 200);
@@ -303,7 +313,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertFace(history.get(2), SUPPLIER_NUMBER, date);
         assertBlankFace(history.get(3));
         assertFileLink(internal);
-        assertThat(jdbc.queryForObject("SELECT invoice_no FROM finance_supplier_invoice WHERE payable_no='AP-INV'",
+        assertThat(jdbc.queryForObject("SELECT invoice_no FROM finance_supplier_invoice WHERE payable_no='AP3792'",
                 String.class)).isEqualTo(internal);
     }
 
@@ -348,23 +358,23 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void verifySupplierInvoiceViews(Browser admin, String token, LocalDate date) throws Exception {
-        String invoices = BASE + "?status=ISSUED&businessType=SUPPLIER_PAYABLE&keyword=AP-INV";
-        String payables = "finance/payables?keyword=AP-INV";
+        String invoices = BASE + "?status=ISSUED&businessType=SUPPLIER_PAYABLE&keyword=AP3792";
+        String payables = "finance/payables?keyword=AP3792";
         assertBlankFace(admin.read(invoices).at("/items/0"));
         jdbc.update("UPDATE supply_supplier SET short_name='专业器材' WHERE supplier_code='SUP-INV'");
         String correctedNumber = "06009876543210123456";
-        upload(token, BASE + "/supplier/AP-INV", 5, correctedNumber, date, 200);
+        upload(token, BASE + "/supplier/AP3792", 5, correctedNumber, date, 200);
         for (String state : List.of("ISSUED", "UPLOADED", "VERIFIED")) {
-            jdbc.update("UPDATE finance_supplier_invoice SET status=? WHERE payable_no='AP-INV'", state);
+            jdbc.update("UPDATE finance_supplier_invoice SET status=? WHERE payable_no='AP3792'", state);
             var invoice = admin.read(invoices).at("/items/0");
             var bill = admin.read(payables).at("/items/0");
-            assertThat(invoice.path("payableNo").asString()).isEqualTo("AP-INV");
+            assertThat(invoice.path("payableNo").asString()).isEqualTo("AP3792");
             assertThat(invoice.path("status").asString()).isEqualTo("ISSUED");
             assertThat(bill.path("invoiceStatus").asString()).isEqualTo("ISSUED");
             assertFace(invoice, correctedNumber, date);
             assertThat(bill.path("invoiceNo").asString()).isEqualTo(correctedNumber);
         }
-        var export = admin.download(BASE + "/export?status=ISSUED&businessType=SUPPLIER_PAYABLE&keyword=AP-INV");
+        var export = admin.download(BASE + "/export?status=ISSUED&businessType=SUPPLIER_PAYABLE&keyword=AP3792");
         assertThat(export.statusCode()).isEqualTo(200);
         try (var book = new XSSFWorkbook(new ByteArrayInputStream(export.body()))) {
             var sheet = book.getSheetAt(0);
@@ -373,7 +383,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.getCell(0).getStringCellValue()).isEqualTo("-");
             assertThat(row.getCell(1).getStringCellValue()).isEqualTo("供应商账款");
             assertThat(row.getCell(2).getStringCellValue()).isEqualTo("专业器材");
-            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("AP-INV");
+            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("AP3792");
             assertThat(row.getCell(4).getStringCellValue()).isEqualTo("专业台球器材");
             assertThat(row.getCell(5).getStringCellValue()).isEqualTo("-");
             assertThat(row.getCell(6).getNumericCellValue()).isEqualTo(180);
@@ -381,36 +391,36 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.getCell(9).getStringCellValue()).isEqualTo(correctedNumber);
         }
         verifyClosedSupplierInvoice(admin, token, invoices);
-        jdbc.update("UPDATE finance_supplier_invoice SET supplier_code='SUP-OTHER' WHERE payable_no='AP-INV'");
+        jdbc.update("UPDATE finance_supplier_invoice SET supplier_code='SUP-OTHER' WHERE payable_no='AP3792'");
         assertThat(admin.read(invoices).path("total").asInt()).isZero();
-        assertThat(admin.get(BASE + "/AP-INV").statusCode()).isEqualTo(404);
+        assertThat(admin.get(BASE + "/AP3792").statusCode()).isEqualTo(404);
         assertThat(admin.read(payables).at("/items/0/invoiceStatus").asString()).isEqualTo("PENDING");
         assertThat(admin.read("finance/payables?invoiceStatus=ISSUED").path("total").asLong()).isZero();
         var unmatched = admin.read("finance/payables?invoiceStatus=PENDING&status=OPEN");
         assertThat(unmatched.path("total").asLong()).isEqualTo(2);
-        assertThat(unmatched.at("/items/1/payableNo").asString()).isEqualTo("AP-INV");
+        assertThat(unmatched.at("/items/1/payableNo").asString()).isEqualTo("AP3792");
         assertThat(unmatched.at("/summary/pendingInvoiceCount").asLong()).isEqualTo(3);
-        assertThat(admin.read("finance/payables/AP-INV").at("/account/invoiceNo").isNull()).isTrue();
+        assertThat(admin.read("finance/payables/AP3792").at("/account/invoiceNo").isNull()).isTrue();
     }
 
     private void verifyClosedSupplierInvoice(Browser admin, String token, String invoices) throws Exception {
-        String path = BASE + "/AP-INV";
+        String path = BASE + "/AP3792";
         var before = admin.read(path);
         assertThat(before.path("actions").toString()).contains("invoiceDone.replace");
-        jdbc.update("UPDATE finance_supplier_payable SET status='CLOSED',version=version+1 WHERE payable_no='AP-INV'");
+        jdbc.update("UPDATE finance_supplier_payable SET status='CLOSED',version=version+1 WHERE payable_no='AP3792'");
         var detail = admin.read(path);
         for (var row : List.of(admin.read(invoices).at("/items/0"), detail)) {
             assertThat(row.path("actions").toString()).contains("invoiceDone.preview").doesNotContain("invoiceDone.replace");
         }
         assertThat(detail.at("/files/0/url").asString()).isNotBlank();
         int version = detail.path("version").asInt();
-        for (String endpoint : List.of(path + "/file", BASE + "/supplier/AP-INV")) {
+        for (String endpoint : List.of(path + "/file", BASE + "/supplier/AP3792")) {
             assertThat(upload(token, endpoint, version, null, null, 409)).contains("供应商账款已关闭");
         }
         var unchanged = admin.read(path);
         assertThat(unchanged.path("version").asInt()).isEqualTo(version);
         assertThat(unchanged.path("files").size()).isEqualTo(before.path("files").size());
-        jdbc.update("UPDATE finance_supplier_payable SET status='OPEN',version=version+1 WHERE payable_no='AP-INV'");
+        jdbc.update("UPDATE finance_supplier_payable SET status='OPEN',version=version+1 WHERE payable_no='AP3792'");
     }
 
     private String apply(String key) {
@@ -448,8 +458,9 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("INSERT INTO identity_user(id,user_no,display_name,status) VALUES (3790,'INV-USER','俱乐部负责人','ACTIVE')");
         jdbc.update("""
                 INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
-                    payable_amount,status,pay_expire_at,current_price_version_no,freight_amount)
-                VALUES (3793,'DD3793','PERSONAL','CASH','INV-USER',180,0,180,'COMPLETED',UTC_TIMESTAMP(6),1,0)
+                    payable_amount,status,pay_expire_at,current_price_version_no,freight_amount,created_at,paid_at)
+                VALUES (3793,'DD3793','PERSONAL','CASH','INV-USER',180,0,180,'COMPLETED',UTC_TIMESTAMP(6),1,0,
+                    UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE,UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE)
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
@@ -464,11 +475,11 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private void collect() {
         jdbc.update("""
                 INSERT INTO finance_receipt(id,receipt_no,pay_channel,bank_serial_no,amount,unallocated_amount,status,received_at)
-                VALUES (3796,'RCPT3796','WECHAT','WX-INV',180,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                VALUES (3796,'SK3796','WECHAT','WX-INV',180,0,'CONFIRMED',UTC_TIMESTAMP(6))
                 """);
         jdbc.update("""
                 INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
-                VALUES (3797,'RCPT3796','AR3795',180,'ALLOCATE')
+                VALUES (3797,'SK3796','AR3795',180,'ALLOCATE')
                 """);
     }
 }

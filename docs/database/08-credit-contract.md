@@ -6,14 +6,16 @@
 
 - **账期账户与额度流水**：记录每个俱乐部的授信额度、已占用额度与可用余额，所有占用/释放/结清核销均写不可变流水 `credit_movement` 并按业务号防重。
 - **合同模板版本与订单冻结**：`contract_template_version` 管理正文与电子章 PNG 的草稿/生效/退役版本；签后建单时生成 `contract_order_agreement` 冻结正文、金额、`signature_image` 和 `signed_pdf` 文件引用，一单一份有效生效合同。
-- **还款预警与催款去重**：`credit_repayment_reminder` 按 `(order_no, remind_node)` 唯一去重（如到期前 3 天、到期当日、逾期 1 天），对应 `account-warning.js` 与小程序「还款提醒」。
+- **动态参数**　`credit_risk_policy` 的 `ORDER-WARNING` 配置管理基础现金折扣开关及折数、默认授信、到期前提醒天数。基础折扣默认停用，启用才参与现金报价。默认额度只用于首次授信未指定金额的账户，不覆盖存量。提醒可选 0 至 30 个整数天，按当前配置和原到期日计算。提醒记录按 `(order_no, remind_node)` 去重，真实送达需通道联调。
+- **编号和期限**　新增信用档位和模板分别使用 `ZQ`、`MB` 加同一档位主键。内置及历史档位保留原号。只有已启用且对应合同生效的非现金选项可用于下单。先签后建，`HT` 合同与 `DD` 订单数字部分一致。
 
-## 2. 分域 ER 图（9 张表）
+## 2. 分域 ER 图（10 张表）
 
 ```mermaid
 erDiagram
     credit_account ||--o{ credit_reservation : "订单额度占用"
     credit_account ||--o{ credit_movement : "额度变动流水"
+    contract_template_profile ||--o{ contract_template_version : "template_code 模板版本"
     contract_template_version ||--o{ contract_order_agreement : "(template_code, template_version_no) 依据模板生成"
 
     credit_payment_term_option {
@@ -21,6 +23,7 @@ erDiagram
         varchar term_code UK
         varchar term_name
         int credit_days
+        varchar contract_template_code "非现金档位对应模板编码"
         tinyint enabled
         bigint version
     }
@@ -28,12 +31,31 @@ erDiagram
     credit_risk_policy {
         bigint id PK
         varchar policy_version UK
-        int warn_before_days
+        varchar default_term_code
+        tinyint cash_discount_enabled "基础折扣开关，默认关闭"
+        decimal cash_discount "基础现金折数，10 为原价"
+        int warn_before_days "还款提醒提前天数，0 至 30"
+        varchar risk_basis
+        tinyint basis_confirmed
+        int stage_one_days
+        int stage_two_days
         int overdue_freeze_days
         decimal default_club_limit
         varchar status
         datetime effective_at
         bigint version
+    }
+
+    contract_template_profile {
+        bigint id PK
+        varchar template_code UK
+        varchar title
+        bigint version
+        bigint created_by
+        datetime created_at
+        bigint updated_by
+        datetime updated_at
+        tinyint deleted
     }
 
     credit_account {
@@ -70,7 +92,7 @@ erDiagram
         bigint id PK "BIGINT UNSIGNED，主键ID"
         bigint account_id "BIGINT UNSIGNED，账期账户ID"
         varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no，可空"
-        varchar(32) biz_type "业务类型(RESERVE/RELEASE/REPAY/LIMIT_ADJUST)"
+        varchar(32) biz_type "业务类型(RESERVE/RELEASE/REPAY/LIMIT_ADJUST/RETURN_RELEASE)"
         varchar(64) biz_no "防重业务单号"
         decimal delta_amount "DECIMAL(18,2)，额度占用变动额"
         decimal after_used_amount "DECIMAL(18,2)，变动后已用余额"
@@ -143,7 +165,7 @@ erDiagram
         json signed_pdf "已签署合同 PDF 引用，file_key 为私桶对象键，url 固定为空串，读取时按权限签发，可空"
         decimal contract_amount "DECIMAL(18,2)，合同冻结金额"
         int credit_days "合同账期天数"
-        date due_date "末批签收起算整单到期日，可空"
+        date due_date "北京时间下单日期加成交账期自然日，历史记录可空"
         varchar(32) status "状态(PENDING_SIGN/SIGNED/VOID)"
         datetime(6) signed_at "签署生效时间(UTC)，可空"
         bigint version "BIGINT UNSIGNED，乐观锁版本号"
@@ -158,7 +180,7 @@ erDiagram
 ## 3. 关键索引与删除策略（全为策略 A：金融合同严禁删除）
 
 - `credit_account` 通过 `club_code` 唯一定位俱乐部授信账户，扣减和释放额度使用 `version` 防并发冲突。
-- `credit_movement`：只追加，`uk_credit_move_idem (biz_type, biz_no)` 幂等防重。
+- `credit_movement` 只追加，`uk_credit_move_idem (biz_type, biz_no)` 幂等防重。`RESERVE` 使用 DD，`REPAY` 使用 AR，`RETURN_RELEASE` 使用 SH 并关联原 DD，调减额为负、剩余占用不得为负，收款只释放剩余占额。
 - `credit_repayment_reminder` 按 `order_no` 和 `remind_node` 唯一去重。
 - [签署迁移](../../mall-application/src/main/resources/db/migration/V202612172031__contract_signed_snapshot.sql)不创建授权或变更历史合同。已核实的签约资料按俱乐部和本人会员编号查询，签后原件不依赖资料或模板的最新版本。
 - `contract_order_agreement` 通过 `order_no` 关联订单，按 `template_code` 与 `template_version_no` 定位签署时的合同模板版本。合同与账期均从下单日开始，旧订单保留原版本和期限。

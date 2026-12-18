@@ -121,6 +121,10 @@ class AdminOrderReadWorkflowTest {
         assertThat(pendingCredit.at("/items/0/orderNo").asString()).isEqualTo("DD36202");
         assertThat(pendingCredit.at("/items/0/paymentStage").asString()).isEqualTo("RELEASED");
         assertThat(pendingCredit.at("/items/0/paymentStatus").asString()).isEqualTo("UNPAID");
+        var noAgreement = pendingCredit.at("/items/0/paymentWarning").asString();
+        assertThat(noAgreement).contains("合同").doesNotContain("收款记录");
+        assertThat(body(200, get(ORDERS + "/DD36202", token)).at("/order/paymentWarning").asString())
+                .isEqualTo(noAgreement);
         assertThat(pendingCredit.at("/items/0/orderStatus").asString()).isEqualTo("PENDING_OUTBOUND");
         assertThat(pendingCredit.at("/items/0/goods/quantity").asLong()).isEqualTo(3);
         var paid = body(200, get(ORDERS + "?paymentStatus=PAID", token));
@@ -141,6 +145,8 @@ class AdminOrderReadWorkflowTest {
         assertThat(waiting.at("/payment/refundStatus").asString()).isEqualTo("NOT_REQUIRED");
         assertThat(waiting.at("/order/displayStatus").isNull()).isTrue();
         assertThat(waiting.at("/order/paymentStatus").asString()).isEqualTo("UNPAID");
+        // 鹰眼同号退款不能污染本单提示。
+        assertThat(waiting.at("/order/paymentWarning").isNull()).isTrue();
         var paymentNode = assertCurrentNode(waiting, "待支付");
         assertThat(paymentNode.get("occurredAt").asString()).isEqualTo("2026-12-14T15:58:00Z");
         assertThat(paymentNode.get("summary").asString()).isEqualTo("再次等待付款");
@@ -172,6 +178,8 @@ class AdminOrderReadWorkflowTest {
         assertThat(detail.at("/logistics/signatureNo").asString()).isEqualTo("QA-ACK-ONE");
         assertThat(detail.at("/logistics/legs/0/statusName").asString()).isEqualTo("已签收");
         assertThat(detail.at("/payment/paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(detail.at("/order/paymentWarning").asString()).contains("缺少有效收款记录")
+                .isEqualTo(newOrder.at("/items/0/paymentWarning").asString());
         assertThat(new BigDecimal(detail.at("/amounts/receivedAmount").asString())).isEqualByComparingTo("400.50");
         assertThat(detail.at("/invoice/businessType").asString()).isEqualTo("MERCHANT_ORDER");
         assertThat(detail.at("/invoice/status").asString()).isEqualTo("ISSUED");
@@ -252,10 +260,11 @@ class AdminOrderReadWorkflowTest {
                 """);
         jdbc.update("""
                 INSERT INTO finance_payment_txn (id,txn_no,order_no,channel,amount,status,paid_at)
-                VALUES (37999,'QA-BATCH-PAY','DD37001','WECHAT',28.00,'SUCCEEDED','2026-12-15 03:00:10')
+                VALUES (37999,'ZF37999','DD37001','WECHAT',28.00,'SUCCEEDED','2026-12-15 03:00:10')
                 """);
         var finalBatch = body(200, get(ORDERS + "?keyword=DD37&paymentStatus=PAID", token));
         assertThat(finalBatch.get("total").asLong()).isEqualTo(1);
+        assertThat(finalBatch.at("/items/0/paymentWarning").asString()).contains("缺少有效收款记录", "支付渠道流水异常");
         assertOrderNumber(finalBatch.at("/items/0/orderNo"), "DD37001");
         var lastPage = body(200, get(ORDERS + "?keyword=DD37&page=201&size=1", token));
         assertThat(lastPage.get("total").asLong()).isEqualTo(201);
@@ -266,8 +275,8 @@ class AdminOrderReadWorkflowTest {
         assertAfterSaleQueue(token);
         // 业务编号不匹配时，不能读取其他用户、俱乐部、收货人或应收单的信息。
         jdbc.update("UPDATE trade_order SET user_no='UNKNOWN-USER',club_code='UNKNOWN-CLUB' WHERE order_no=?", NEW_ORDER_NO);
-        jdbc.update("UPDATE trade_order_address_snapshot SET order_no='UNKNOWN-ORDER' WHERE order_no=?", NEW_ORDER_NO);
-        jdbc.update("UPDATE finance_receivable SET order_no='UNKNOWN-ORDER' WHERE order_no=?", NEW_ORDER_NO);
+        jdbc.update("UPDATE trade_order_address_snapshot SET order_no='DD99999991' WHERE order_no=?", NEW_ORDER_NO);
+        jdbc.update("UPDATE finance_receivable SET order_no='DD99999991' WHERE order_no=?", NEW_ORDER_NO);
         var unmatched = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token));
         assertThat(unmatched.at("/buyerAndShipping/buyerName").isNull()).isTrue();
         assertThat(unmatched.at("/buyerAndShipping/clubName").isNull()).isTrue();
@@ -318,14 +327,18 @@ class AdminOrderReadWorkflowTest {
         jdbc.update("""
                 INSERT INTO finance_refund_txn
                     (id,refund_no,payment_txn_no,order_no,aftersale_no,channel,refund_amount,status,refunded_at,created_at)
-                VALUES (38108,'QA-R-1','QA-BATCH-PAY','DD37001','QA-QUEUE-1','WECHAT',8,'SUCCEEDED',
+                VALUES (38108,'TK38108','ZF37999','DD37001','QA-QUEUE-1','WECHAT',8,'SUCCEEDED',
                         '2026-12-17 11:00:00','2026-12-17 10:00:00'),
-                       (38109,'QA-R-2','QA-BATCH-PAY','DD37001','QA-QUEUE-3','WECHAT',5,'FAILED',
+                       (38109,'TK38109','ZF37999','DD37001','QA-QUEUE-3','WECHAT',5,'FAILED',
                         NULL,'2026-12-17 10:00:00')
                 """);
-        var payment = body(200, get(ORDERS + "/DD37001", token)).get("payment");
+        var detail = body(200, get(ORDERS + "/DD37001", token));
+        var payment = detail.get("payment");
+        assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(detail.at("/order/paymentWarning").asString()).contains("已部分退款", "退款渠道异常")
+                .doesNotContain("退款处理中");
         assertThat(payment.get("refundStatus").asString()).isEqualTo("FAILED");
-        assertThat(payment.get("refundNo").asString()).isEqualTo("QA-R-2");
+        assertThat(payment.get("refundNo").asString()).isEqualTo("TK38109");
         assertThat(payment.get("refunds").size()).isEqualTo(2);
         assertThat(payment.at("/refunds/0/afterSaleNo").isNull()).isTrue();
         assertThat(payment.at("/refunds/1/afterSaleNo").asString()).isEqualTo("QA-QUEUE-1");
@@ -336,6 +349,29 @@ class AdminOrderReadWorkflowTest {
                 null, null, false, 1, 10));
         assertThat(visible.stats().pendingReviewCount()).isNull();
         assertThat(visible.items().getFirst().pendingReviewCount()).isNull();
+        jdbc.update("""
+                INSERT INTO finance_refund_txn
+                    (id, refund_no, payment_txn_no, order_no, channel, refund_amount, status)
+                VALUES (38110, 'TK38110', 'ZF37999', 'DD37001', 'WECHAT', 20, 'PENDING')
+                """);
+        var warning = body(200, get(ORDERS + query, token)).at("/items/0/paymentWarning").asString();
+        assertThat(warning).contains("已部分退款", "退款处理中", "退款渠道异常");
+        assertThat(body(200, get(ORDERS + "/DD37001", token)).at("/order/paymentWarning").asString())
+                .isEqualTo(warning);
+        jdbc.update("UPDATE finance_refund_txn SET status='SUCCEEDED' WHERE id=38110");
+        var refunded = body(200, get(ORDERS + query, token)).at("/items/0");
+        assertThat(refunded.get("paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(refunded.get("paymentWarning").asString()).contains("已全额退款").doesNotContain("退款处理中");
+        // 留下新一笔退款成功但缺回执的场景，历史失败退款已排除也不能误判为正常。
+        jdbc.update("UPDATE finance_refund_txn SET deleted=1 WHERE id=38109");
+        var missing = body(200, get(ORDERS + "/DD37001", token)).at("/order/paymentWarning").asString();
+        assertThat(missing).contains("退款渠道异常", "已全额退款");
+        jdbc.update("""
+                UPDATE finance_refund_txn SET channel_refund_no=CONCAT('WX-REF-', id),
+                    refunded_at='2026-12-17 11:01:00' WHERE id IN (38108,38110)
+                """);
+        var reconciled = body(200, get(ORDERS + "/DD37001", token)).at("/order/paymentWarning").asString();
+        assertThat(reconciled).contains("已全额退款").doesNotContain("退款渠道异常");
     }
 
     private void assertInvoiceFacts(String token) throws Exception {
@@ -445,7 +481,7 @@ class AdminOrderReadWorkflowTest {
                 """, NEW_ORDER_NO);
         jdbc.update("""
                 INSERT INTO finance_payment_txn (id,txn_no,order_no,channel,amount,status,paid_at)
-                VALUES (36220,'QA-PAY-CASH',?,'WECHAT',130.00,'SUCCEEDED','2026-12-14 16:00:00')
+                VALUES (36220,'ZF36220',?,'WECHAT',130.00,'SUCCEEDED','2026-12-14 16:00:00')
                 """, HISTORICAL_ORDER_NO);
         // 即使其他业务单号恰好相同，续约退款也不属于商城订单。
         jdbc.update("""

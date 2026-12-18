@@ -23,8 +23,8 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
     private static final String CART = "/api/mini/v1/trade/cart";
     private static final String ITEMS = CART + "/items";
     private static final String ORDERS = "/api/mini/v1/trade/orders";
-    private static final String CASE = "SAL-1780000000801";
-    private static final String PIECE = "SAL-1780000000802";
+    private static final String CASE = "ZS39815";
+    private static final String PIECE = "ZS39816";
     private final HttpClient client = HttpClient.newHttpClient();
     @Autowired StringRedisTemplate tokens;
 
@@ -65,6 +65,10 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         money(line, "unitPrice", "120");
         money(added, "goodsAmount", "240");
         money(added, "payableAmount", "216");
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=1,cash_discount=7.25 WHERE policy_version='ORDER-WARNING'");
+        money(get(member), "payableAmount", "174");
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=0 WHERE policy_version='ORDER-WARNING'");
+        money(get(member), "payableAmount", "216");
         assertThat(added.at("/promotionOptions/0/eligible").asBoolean()).isFalse();
         money(added.at("/promotionOptions/0"), "remainingAmount", "10");
         call(member, "POST", ITEMS, boxes(2), "add", 409);
@@ -244,12 +248,12 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO catalog_promo_gift_rule(id,rule_no,channel_code,rule_type,rule_name,rule_status,min_order_amount,enabled,activated_time)
-                VALUES (39819,'PR-9603','MINI_PROGRAM','PRODUCT_GIFT','折前满额赠','ACTIVE',250,1,'2025-01-01')
+                VALUES (39819,'MZ39819','MINI_PROGRAM','PRODUCT_GIFT','折前满额赠','ACTIVE',250,1,'2025-01-01')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_promo_gift_rule_item(id,rule_no,item_role,sku_code,quantity,unit_mode,pack_qty)
-                VALUES (39820,'PR-9603','CONDITION','CHECK-A',2,'CASE',12),
-                       (39821,'PR-9603','GIFT','CHECK-B',1,'SINGLE',1)
+                VALUES (39820,'MZ39819','CONDITION','CHECK-A',2,'CASE',12),
+                       (39821,'MZ39819','GIFT','CHECK-B',1,'SINGLE',1)
                 """);
     }
 }

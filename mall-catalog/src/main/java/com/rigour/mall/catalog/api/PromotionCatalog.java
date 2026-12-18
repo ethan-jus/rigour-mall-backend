@@ -19,14 +19,16 @@ public interface PromotionCatalog {
     /** 保存一条尚未生效的普通商品买赠规则。 */
     Mutation<PromotionSaved> create(long staffId, PromotionEdit edit, String requestKey);
 
-    /** 按乐观锁版本保存普通买赠规则。 */
-    Mutation<PromotionSaved> update(long staffId, String ruleNo, long version, PromotionEdit edit, String requestKey);
+    /** 按乐观锁版本保存普通买赠规则。改动已生效的规则会直接影响订单，另需生效权限。 */
+    Mutation<PromotionSaved> update(long staffId, String ruleNo, long version, PromotionEdit edit,
+                                    boolean mayChangeStatus, String requestKey);
 
     /** 逻辑删除从未生效也没有历史引用的普通买赠规则。 */
     Mutation<PromotionSaved> delete(long staffId, String ruleNo, long version, String requestKey);
 
     /** 创建、编辑或关闭渠道默认满额赠，首次关闭且从未配置时返回空结果。 */
-    Mutation<PromotionSaved> saveDefault(long staffId, long version, PromotionDefaultEdit edit, String requestKey);
+    Mutation<PromotionSaved> saveDefault(long staffId, long version, PromotionDefaultEdit edit,
+                                         boolean mayChangeStatus, String requestKey);
 
     /** 生效或取消生效，成功时返回新规则状态和版本。 */
     Mutation<PromotionRule> changeStatus(long staffId, String ruleNo, long version, boolean active, String requestKey);

@@ -319,6 +319,8 @@ public class MiniCheckout {
     private CheckoutFacts resolve(OrderIntention intent, CheckoutBuyer buyer, CheckoutClub club, String choice,
                                   LocalDateTime now, boolean lock, ProductUnitLabels units) {
         requireSettlement(intent, club);
+        // 先锁主配置、再取各档位，顺序与后台保存一致，复核期间配置不可切换。
+        var policy = subjects.policy(lock);
         if (intent.settlementMode() == OrderSettlementMode.CASH && !subjects.cashEnabled(lock)) {
             throw BizException.stateConflict("现金即时支付已停用，请查看可用支付方式或联系客服");
         }
@@ -336,7 +338,7 @@ public class MiniCheckout {
             throw BizException.notFound("收货地址不存在或不可用，请重新选择收货地址");
         }
         var prices = calculator.calculate(intent, address.provinceCode(), address.cityCode(), club == null ? null : club.levelDiscountRate(),
-                choice, now, lock, units);
+                policy.cashRate(), choice, now, lock, units);
         CreditConditions term = null;
         ContractTemplate template = null;
         if (intent.settlementMode() == OrderSettlementMode.CREDIT) {
@@ -352,7 +354,7 @@ public class MiniCheckout {
                 throw BizException.stateConflict("所选账期档位的合同尚未生效，请更换档位或联系管理员");
             }
         }
-        return new CheckoutFacts(buyer, club, address, prices, term, template, orders.paymentPolicy(now));
+        return new CheckoutFacts(buyer, club, address, prices, term, template, orders.paymentPolicy(now), policy.remindDays());
     }
 
     private static void requireSettlement(OrderIntention intent, CheckoutClub club) {

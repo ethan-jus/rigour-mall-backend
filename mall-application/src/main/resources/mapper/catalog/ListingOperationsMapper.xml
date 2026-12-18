@@ -1,6 +1,22 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.usecase.catalog.ListingOperationsMapper">
+    <!-- 历史订单同样保留引用。仅查询本页具备删除条件的条目。 -->
+    <select id="orderedListings" resultType="string">
+        SELECT l.sale_product_no FROM catalog_listing l
+        WHERE l.sale_product_no IN
+        <foreach collection="numbers" item="no" open="(" separator="," close=")">#{no}</foreach>
+        AND (EXISTS (SELECT 1 FROM trade_order_item i WHERE i.sale_product_no = l.sale_product_no)
+          OR EXISTS (SELECT 1 FROM trade_order_item i WHERE i.sale_product_no = l.previous_sale_product_no)
+          OR EXISTS (SELECT 1 FROM trade_order_item i WHERE i.sale_product_no = l.legacy_sale_product_no))
+    </select>
+    <select id="orderedPromotions" resultType="string">
+        SELECT r.rule_no FROM catalog_promo_gift_rule r
+        WHERE r.rule_no IN
+        <foreach collection="numbers" item="no" open="(" separator="," close=")">#{no}</foreach>
+        AND (EXISTS (SELECT 1 FROM trade_order_gift g WHERE g.rule_no = r.rule_no)
+          OR EXISTS (SELECT 1 FROM trade_order_gift g WHERE g.rule_no = r.legacy_rule_no))
+    </select>
     <select id="suppliers" resultType="com.rigour.mall.usecase.catalog.ListingSupplierOption">
         SELECT supplier_code, name AS supplier_name
         FROM supply_supplier

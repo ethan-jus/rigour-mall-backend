@@ -5,14 +5,15 @@ import java.util.List;
 
 /**
  * @param version 两个页签共享的并发版本
- * @param cashDiscount 现金参考折数（只读）
- * @param accountLimit 单俱乐部默认额度，元（只读）
- * @param remindDays 到期前提醒天数（只读）
+ * @param cashDiscountEnabled 是否参与现金自动择优
+ * @param cashDiscount 基础现金折数
+ * @param accountLimit 单俱乐部默认额度，元
+ * @param remindDays 到期前提醒天数
  * @param defaultTermCode 首选支付档位
  * @param modes 当前档位，不含退役档
  * @param risk 独立内部风控参数
  */
-public record AccountSettings(long version, BigDecimal cashDiscount, BigDecimal accountLimit, int remindDays,
+public record AccountSettings(long version, boolean cashDiscountEnabled, BigDecimal cashDiscount, BigDecimal accountLimit, int remindDays,
                               String defaultTermCode, List<Mode> modes, Risk risk) {
     /** @param termCode 唯一业务编号
      * @param name 档位名称

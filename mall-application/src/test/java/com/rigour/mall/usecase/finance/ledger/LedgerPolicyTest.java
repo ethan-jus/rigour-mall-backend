@@ -16,11 +16,37 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class LedgerPolicyTest {
     private static final BigDecimal AMOUNT = new BigDecimal("180.00");
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 16, 9, 0);
+
+    /** 到期日仅决定账龄。未释放的订单和部分核销不能借提前收款重复记账。 */
+    @ParameterizedTest(name = "{0}，{1}，已收{2}，单笔或批量可收={3}")
+    @CsvSource({
+            "TO_SHIP,OPEN,0,true", "PARTIAL_SHIPPED,OPEN,0,true", "SHIPPED,OPEN,0,true",
+            "COMPLETED,OPEN,0,true", "COMPLETED,PARTIAL_PAID,20,false", "COMPLETED,PAID,180,false",
+            "COMPLETED,CLOSED,0,false", "PENDING_PAY,OPEN,0,false", "PENDING_SIGN,OPEN,0,false",
+            "CANCELLED,OPEN,0,false", "CLOSED,OPEN,0,false", "COMPLETED,OPEN,20,false"
+    })
+    void receiptEligibilityAcrossDatesAndLedgerStates(OrderWorkflowStatus state, LedgerStatus status,
+                                                        BigDecimal received, boolean permitted) {
+        var head = order(OrderSettlementMode.CREDIT, "CLUB-A");
+        when(head.paymentStage()).thenReturn(OrderPaymentStage.RELEASED);
+        when(head.workflowStatus()).thenReturn(state);
+        var txn = transaction(AMOUNT, 2);
+        for (int days : List.of(-60, 0, 30)) {
+            var row = new LedgerBalance(1, "AR1", "DD", "CLUB-A", null, null,
+                    AMOUNT, AMOUNT, received, NOW.toLocalDate().plusDays(days), status, 1L,
+                    null, null, null, null, null, null, null, true);
+            assertThat(LedgerPolicy.collectible(row, head, List.of())).isEqualTo(permitted);
+            assertThat(LedgerPolicy.collectible(row, head, List.of(txn))).isEqualTo(permitted);
+            assertThat(LedgerPolicy.collectible(row, head, List.of(txn, txn))).isFalse();
+        }
+    }
 
     @Test
     void cashUsesOneSuccessfulTransactionForCurrentPrice() {
@@ -39,10 +65,10 @@ class LedgerPolicyTest {
         assertThat(LedgerPolicy.cashMatched(balance, order, List.of(payment))).isTrue();
         assertThat(LedgerPolicy.collectible(balance, order, List.of(payment))).isFalse();
         for (var invalid : List.of(
-                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.plusSeconds(1), NOW, true),
-                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.minusMinutes(2), NOW, true),
-                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, null, NOW, NOW, true),
-                new LedgerTransaction("DD", "WX", "BANK_TRANSFER", AMOUNT, 2, NOW, NOW, true))) {
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.plusSeconds(1), NOW, true, "ZF1", false),
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.minusMinutes(2), NOW, true, "ZF1", false),
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, null, NOW, NOW, true, "ZF1", false),
+                new LedgerTransaction("DD", "WX", "BANK_TRANSFER", AMOUNT, 2, NOW, NOW, true, "ZF1", false))) {
             assertThat(LedgerPolicy.cashMatched(balance, order, List.of(invalid))).isFalse();
         }
         when(order.payExpireAt()).thenReturn(NOW.minusSeconds(1));
@@ -77,12 +103,12 @@ class LedgerPolicyTest {
         assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of())).contains("未放行");
         when(order.paymentStage()).thenReturn(OrderPaymentStage.RELEASED);
         assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(payment))).isNull();
-        var missingPrice = new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, null, NOW, NOW, true);
+        var missingPrice = new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, null, NOW, NOW, true, "ZF1", false);
         assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(missingPrice))).contains("价格版本");
         for (var invalid : List.of(
-                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW, NOW, false),
-                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.minusMinutes(2), NOW, true),
-                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.plusSeconds(1), NOW, true))) {
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW, NOW, false, "ZF1", false),
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.minusMinutes(2), NOW, true, "ZF1", false),
+                new LedgerTransaction("DD", "WX", "WECHAT", AMOUNT, 2, NOW.plusSeconds(1), NOW, true, "ZF1", false))) {
             assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(invalid))).contains("流水异常");
         }
         assertThat(LedgerPolicy.collectionBlockReason(balance, order, List.of(transaction(AMOUNT, 1)))).contains("价格版本");
@@ -96,19 +122,19 @@ class LedgerPolicyTest {
     void inconsistentPartialReceiptCannotBeCollectedAsUnpaid() {
         var order = order(OrderSettlementMode.CREDIT, "CLUB-A");
         when(order.paymentStage()).thenReturn(OrderPaymentStage.RELEASED);
-        var partial = new LedgerBalance(1L, "AR", "DD", "CLUB-A", null, null, AMOUNT, BigDecimal.ZERO, null,
-                LedgerStatus.PARTIAL_PAID, 1L, null, null, null, null, null, null);
+        var partial = new LedgerBalance(1L, "AR", "DD", "CLUB-A", null, null, AMOUNT, AMOUNT, BigDecimal.ZERO, null,
+                LedgerStatus.PARTIAL_PAID, 1L, null, null, null, null, null, null, null, true);
         assertThat(LedgerPolicy.collectionBlockReason(partial, order, List.of())).contains("状态与已收金额不符");
         assertThat(LedgerPolicy.collectible(partial, order, List.of())).isFalse();
     }
 
     private static LedgerBalance open(String club) {
-        return new LedgerBalance(1L, "AR", "DD", club, null, null, AMOUNT, BigDecimal.ZERO, null,
-                LedgerStatus.OPEN, 1L, null, null, null, null, null, null);
+        return new LedgerBalance(1L, "AR", "DD", club, null, null, AMOUNT, AMOUNT, BigDecimal.ZERO, null,
+                LedgerStatus.OPEN, 1L, null, null, null, null, null, null, null, true);
     }
 
     private static LedgerTransaction transaction(BigDecimal amount, int version) {
-        return new LedgerTransaction("DD", "WX0001", "WECHAT", amount, version, NOW, NOW, true);
+        return new LedgerTransaction("DD", "WX0001", "WECHAT", amount, version, NOW, NOW, true, "ZF1", false);
     }
 
     private static OrderHead order(OrderSettlementMode mode, String club) {

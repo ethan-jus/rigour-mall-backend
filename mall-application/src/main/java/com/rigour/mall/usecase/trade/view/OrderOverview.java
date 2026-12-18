@@ -23,6 +23,7 @@ import java.util.List;
  * @param closedAt 取消或关闭时间，UTC。
  * @param paymentStatus 实际还款或现金支付状态。
  * @param paymentStage 现金结算或账期授权放行的订单分组。
+ * @param paymentWarning 付款核对提示，包含合同、收款、渠道异常与退款情况，没有提示时为空。
  */
 public record OrderOverview(
         @Schema(description = "已保存的订单业务编号。新销售单使用 DD 加十进制雪花 ID，历史单返回原编号。",
@@ -44,4 +45,6 @@ public record OrderOverview(
         @Schema(description = "取消或关闭时间，UTC。") Instant closedAt,
         @Schema(description = "支付字典状态，账期签约不等于结清。",
                 implementation = com.rigour.mall.trade.api.OrderPaymentStatus.class) String paymentStatus,
-        @Schema(description = "现金结算或账期授权放行的订单分组。") String paymentStage) {}
+        @Schema(description = "现金结算或账期授权放行的订单分组。") String paymentStage,
+        @Schema(description = "付款核对提示。保留原支付状态，独立说明合同、收款、渠道异常及退款情况。", nullable = true)
+        String paymentWarning) {}

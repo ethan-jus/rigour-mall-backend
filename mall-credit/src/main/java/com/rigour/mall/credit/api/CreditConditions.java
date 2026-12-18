@@ -11,7 +11,8 @@ import java.math.BigDecimal;
  * @param days 当前档位的自然日账期天数。
  * @param termVersion 当前档位的并发版本，用于复核报价。
  * @param templateCode 该档位绑定的合同模板业务编码。
+ * @param creditLimit 俱乐部实际核准的授信总额，人民币元。
  * @param availableAmount 授信额度减去占用及冻结的可用金额，人民币元。
  */
 public record CreditConditions(long accountId, String termCode, String termName, int days, long termVersion,
-                               String templateCode, BigDecimal availableAmount) {}
+                               String templateCode, BigDecimal availableAmount, BigDecimal creditLimit) {}

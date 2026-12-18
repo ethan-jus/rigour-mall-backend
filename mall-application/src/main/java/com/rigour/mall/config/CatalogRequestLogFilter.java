@@ -31,7 +31,7 @@ public class CatalogRequestLogFilter extends OncePerRequestFilter {
     private static final String PROMOTIONS = "/api/admin/v1/promotions/";
     private static final String MINI = "/api/mini/v1/catalog/";
     private static final Pattern SALE_PRODUCT_NO = Pattern.compile(
-            "SAL[0-9]{5,19}|SAL-(?:[0-9]{1,19}|[0-9]{13}-[0-9]{1,19}|[A-J](?:0[1-9]|1[0-2])[0-9]{9}-[0-9A-Z]{1,13})",
+            "ZS[1-9][0-9]{0,18}|SAL[0-9]{5,19}|SAL-(?:[0-9]{1,19}|[0-9]{13}-[0-9]{1,19}|[A-J](?:0[1-9]|1[0-2])[0-9]{9}-[0-9A-Z]{1,13})",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern BUSINESS_CODE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
     private static final Logger log = LoggerFactory.getLogger(CatalogRequestLogFilter.class);

@@ -1,7 +1,11 @@
 package com.rigour.mall.trade.api;
 
+import com.rigour.mall.foundation.PrefixedId;
+
 /** 现金订单、账期合同预览和最终写入共用的销售订单编号规则。 */
 public final class SalesOrderNumber {
+    private static final PrefixedId ORDER = new PrefixedId("DD");
+
     private SalesOrderNumber() {}
 
     /**
@@ -14,6 +18,6 @@ public final class SalesOrderNumber {
         if (id <= 0) {
             throw new IllegalArgumentException("销售订单需要正数雪花 ID");
         }
-        return "DD" + id;
+        return ORDER.format(id);
     }
 }

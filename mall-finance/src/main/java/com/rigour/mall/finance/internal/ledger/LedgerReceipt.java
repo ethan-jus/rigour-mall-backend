@@ -3,6 +3,7 @@ package com.rigour.mall.finance.internal.ledger;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.rigour.mall.finance.api.FinanceNumber;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
@@ -31,4 +32,8 @@ public record LedgerReceipt(
         BigDecimal unallocatedAmount,
         LocalDateTime receivedAt,
         Long createdBy,
-        Long updatedBy) {}
+        Long updatedBy) {
+    public LedgerReceipt {
+        FinanceNumber.RECEIPT.requireBound(id, receiptNo);
+    }
+}

@@ -25,20 +25,20 @@ import org.junit.jupiter.api.Test;
 class CreditNumberTest {
     @Test
     void aNewTermAndItsTemplateMustShareTheAssignedTermId() {
-        var mode = new Mode("TERM42", "七天账期", 7, true, "CT-TERM-42");
+        var mode = new Mode("ZQ42", "七天账期", 7, true, "MB42");
         assertThat(new NewTerm(42, mode).value()).isEqualTo(mode);
         assertThatIllegalArgumentException().isThrownBy(() -> new NewTerm(43, mode));
         assertThatIllegalArgumentException().isThrownBy(() -> new NewTerm(42,
-                new Mode("TERM42", "七天账期", 7, true, "CT-TERM-43")));
+                new Mode("ZQ42", "七天账期", 7, true, "MB43")));
         assertThatIllegalArgumentException().isThrownBy(() -> new NewTerm(0,
-                new Mode("TERM0", "七天账期", 7, true, "CT-TERM-0")));
+                new Mode("ZQ0", "七天账期", 7, true, "MB0")));
     }
 
     @Test
     void validatesBeforeReservingAndReusesOrderNumberForMovement() {
         var mapper = mock(CheckoutCreditMapper.class);
         var credit = new DatabaseCheckoutCredit(mapper, new IdGenerator(1));
-        var term = new CreditConditions(8, "NET15", "15天账期", 15, 1, "CT-15", BigDecimal.TEN);
+        var term = new CreditConditions(8, "NET15", "15天账期", 15, 1, "CT-15", BigDecimal.TEN, BigDecimal.TEN);
         for (var no : new String[] {null, "", "DD", "DD0", "QA-1", "DD-1", "DD+1", "DD01", "dd1", "DD１",
                 "DD1 ", "DD9223372036854775808"}) {
             assertThatThrownBy(() -> credit.reserve(term, no, BigDecimal.ONE)).isInstanceOf(BizException.class);

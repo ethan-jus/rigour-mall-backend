@@ -27,9 +27,9 @@ import org.springframework.stereotype.Component;
 /** 同一套订单操作门禁用于列表、详情和提交。 */
 @Component
 class OrderOperatingPolicy {
-    // 规则可配置 1 至 10 折，订单只能从下列销售档位和规则授权区间的交集中选取。
-    private static final int MIN_SALES_RATE = 9500;
-    private static final int MAX_SALES_RATE = 9900;
+    // 销售按当前匹配规则授权范围选择，1 至 10 折为配置边界，步长为 0.1 折。
+    private static final int MIN_SALES_RATE = 1000;
+    private static final int MAX_SALES_RATE = 10000;
     private static final int SALES_STEP = 100;
 
     private final OrderFinanceReads finance;
@@ -54,6 +54,11 @@ class OrderOperatingPolicy {
                 && !AdminOrderPermissions.allowed(actor, AdminOrderPermissions.DELETE)) {
             return Set.of();
         }
+        return activityOrders(orders);
+    }
+
+    /** 手动改价、删除和会员取消都要排除已关联的付款、履约、签约及售后数据。 */
+    Set<Long> activityOrders(Map<Long, String> orders) {
         var orderIds = List.copyOf(orders.keySet());
         var blocked = new HashSet<>(finance.financialActivityOrders(orders));
         blocked.addAll(supply.operationalOrders(orders));
@@ -78,11 +83,14 @@ class OrderOperatingPolicy {
         }
         var matching = activeRules.stream().filter(rule -> covers(order, rule)).toList();
         var options = new ArrayList<OrderDiscountOption>();
-        for (int rate = MIN_SALES_RATE; rate <= MAX_SALES_RATE; rate += SALES_STEP) {
+        for (int rate = MIN_SALES_RATE; rate <= MAX_SALES_RATE && !matching.isEmpty(); rate += SALES_STEP) {
             for (var rule : matching) {
                 if (authorizes(rule, rate)) {
-                    options.add(new OrderDiscountOption(rate, rule.id(), rule.ruleName(), payable(order, rate),
-                            rule.ruleCode(), rule.minOrderAmount()));
+                    var amount = payable(order, rate);
+                    if (amount.compareTo(freight(order)) > 0) {
+                        options.add(new OrderDiscountOption(rate, rule.id(), rule.ruleName(), amount,
+                                rule.ruleCode(), rule.minOrderAmount()));
+                    }
                     break;
                 }
             }
@@ -94,7 +102,7 @@ class OrderOperatingPolicy {
         } else if (matching.isEmpty()) {
             reason = "订单未满足当前规则的最低消费金额或收货地区条件。";
         } else if (options.isEmpty()) {
-            reason = "命中规则未授权9.5–9.9折范围内的可选值，请核对折扣规则。";
+            reason = "没有可用的销售折扣，请核对规则授权区间和折后应付金额。";
         }
         return new OrderDiscountInfo(!options.isEmpty(), restore, reason, List.copyOf(options));
     }
@@ -122,11 +130,23 @@ class OrderOperatingPolicy {
     }
 
     CashOrderRule selectedRule(OrderHead order, List<CashOrderRule> activeRules, String ruleId, int rate) {
-        if (rate < MIN_SALES_RATE || rate > MAX_SALES_RATE || rate % SALES_STEP != 0) {
+        if (rate < MIN_SALES_RATE || rate > MAX_SALES_RATE || rate % SALES_STEP != 0
+                || payable(order, rate).compareTo(freight(order)) <= 0) {
             return null;
         }
         return activeRules.stream().filter(rule -> rule.id().equals(ruleId) && covers(order, rule) && authorizes(rule, rate))
                 .findFirst().orElse(null);
+    }
+
+    /** 管理端和小程序按同一份成交版本展示折扣来源，恢复首版后也按原始结果分类。 */
+    static String discountSource(OrderHead order) {
+        if (order.discountAmount().signum() <= 0) {
+            return "NONE";
+        }
+        if ("SALES_ADJUST".equals(order.discountVersionSource())) {
+            return "SALES_OVERRIDE";
+        }
+        return order.settlementMode() == OrderSettlementMode.CASH ? "CASH_DEFAULT" : "NONE";
     }
 
     static BigDecimal payable(OrderHead order, int rate) {
@@ -139,7 +159,8 @@ class OrderOperatingPolicy {
     }
 
     private static boolean authorizes(CashOrderRule rule, int rate) {
-        return rate >= rule.salesMinRateBps() && rate <= rule.salesMaxRateBps();
+        return rule.salesMinRateBps() != null && rule.salesMaxRateBps() != null
+                && rate >= rule.salesMinRateBps() && rate <= rule.salesMaxRateBps();
     }
 
     private static boolean covers(OrderHead order, CashOrderRule rule) {
