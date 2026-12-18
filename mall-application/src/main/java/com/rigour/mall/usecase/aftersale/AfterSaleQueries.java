@@ -14,6 +14,7 @@ import com.rigour.mall.usecase.aftersale.AfterSaleView.Activity;
 import com.rigour.mall.usecase.aftersale.AfterSaleView.Goods;
 import com.rigour.mall.usecase.aftersale.AfterSaleView.Stock;
 import com.rigour.mall.usecase.supply.SupplyAccess;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -200,6 +201,7 @@ public class AfterSaleQueries {
                 .map(h -> new Summary(h.no(), h.type(), h.status(), h.createdAt(), actions.get(h.no()))).toList();
     }
 
+    @Schema(name = "AfterSaleSummary")
     public record Summary(String afterSaleNo, String type, String status, java.time.Instant createdAt,
                           List<String> allowedActions) {}
 

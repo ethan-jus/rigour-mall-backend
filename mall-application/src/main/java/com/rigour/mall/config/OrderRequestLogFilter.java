@@ -32,6 +32,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     private static final String APPROVALS = "/api/mini/v1/trade/order-approvals";
     private static final String CLUBS = "/api/mini/v1/trade/order-club-options";
     private static final String ADDRESSES = "/api/mini/v1/trade/order-address-options";
+    private static final Pattern AFTER_SALE = Pattern.compile("/api/(admin|mini)/v1/orders/[^/]+/after-sales(?:/.*)?");
     private static final Pattern BUSINESS_NUMBER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,31}");
     private static final Pattern QUERY_VALUE = Pattern.compile("[A-Z_0-9-]{1,24}");
     private static final Logger LOG = LoggerFactory.getLogger(OrderRequestLogFilter.class);
@@ -39,7 +40,8 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getServletPath();
-        return !(resource(path, "/api/admin/v1/finance") || resource(path, "/api/mini/v1/finance")
+        return !(AFTER_SALE.matcher(path).matches()
+                || resource(path, "/api/admin/v1/finance") || resource(path, "/api/mini/v1/finance")
                 || resource(path, "/api/mini/v1/trade/cart")
                 || resource(path, APPROVALS) || resource(path, MINI) || path.equals("/api/mini/v1/trade/order-credit-options") || resource(path, CREDIT)
                 || path.equals(CLUBS) || path.equals(ADDRESSES)
@@ -51,6 +53,9 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     }
 
     private static String operation(String path, String method) {
+        if (AFTER_SALE.matcher(path).matches()) {
+            return method + " 订单售后";
+        }
         if (resource(path, "/api/mini/v1/trade/cart")) return method + " 采购单";
         if (path.contains("/finance/")) {
             return method + (path.contains("/invoices") ? " 发票管理" : path.contains("/payables") ? " 供应商账款" : " 订单账款");
@@ -133,7 +138,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     private static Map<String, Object> input(HttpServletRequest request) {
         var fields = new LinkedHashMap<String, Object>();
         String path = request.getServletPath();
-        if (path.startsWith(MINI) || resource(path, APPROVALS)) {
+        if (path.startsWith(MINI) || resource(path, APPROVALS) || AFTER_SALE.matcher(path).matches()) {
             return Map.of("提供请求号", request.getHeader("Idempotency-Key") != null);
         }
         fields.put("请求方法", request.getMethod());

@@ -13,6 +13,8 @@ import com.rigour.mall.usecase.aftersale.AfterSaleForms.Stage;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
 import com.rigour.mall.usecase.aftersale.AfterSaleView;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -51,7 +53,7 @@ public class AdminAfterSaleController {
     AfterSaleView.Options options(
             @RequestAttribute Actor actor,
             @PathVariable String orderNo,
-            @RequestParam(required = false) Long warehouseId) {
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId) {
         return queries.options(AfterSaleAccess.admin(actor, warehouseId), orderNo);
     }
 
@@ -61,7 +63,7 @@ public class AdminAfterSaleController {
     List<AfterSaleQueries.Summary> list(
             @RequestAttribute Actor actor,
             @PathVariable String orderNo,
-            @RequestParam(required = false) Long warehouseId) {
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId) {
         return queries.list(AfterSaleAccess.admin(actor, warehouseId), orderNo);
     }
 
@@ -71,7 +73,7 @@ public class AdminAfterSaleController {
     AfterSaleView detail(
             @RequestAttribute Actor actor,
             @PathVariable String orderNo,
-            @RequestParam(required = false) Long warehouseId,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
             @PathVariable String no) {
         return queries.detail(AfterSaleAccess.admin(actor, warehouseId), orderNo, no);
     }
@@ -83,10 +85,10 @@ public class AdminAfterSaleController {
     Map<String, String> upload(
             @RequestAttribute Actor actor,
             @PathVariable String orderNo,
-            @RequestParam(required = false) Long warehouseId,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
             @RequestParam Stage stage,
             @RequestParam(required = false) String no,
-            @RequestParam(required = false) Long itemId,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long itemId,
             @RequestParam MultipartFile file) {
         long id = commands.upload(AfterSaleAccess.admin(actor, warehouseId), orderNo,
                 no, stage, itemId, file);
@@ -100,7 +102,7 @@ public class AdminAfterSaleController {
     Result apply(
             @RequestAttribute Actor actor,
             @PathVariable String orderNo,
-            @RequestParam(required = false) Long warehouseId,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody Apply body) {
         return commands.apply(AfterSaleAccess.admin(actor, warehouseId), orderNo, key, body);
@@ -112,7 +114,7 @@ public class AdminAfterSaleController {
     Result register(
             @RequestAttribute Actor actor,
             @PathVariable String orderNo,
-            @RequestParam(required = false) Long warehouseId,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
             @PathVariable String no,
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody Return body) {
@@ -125,7 +127,7 @@ public class AdminAfterSaleController {
     Result review(
             @RequestAttribute Actor actor,
             @PathVariable String orderNo,
-            @RequestParam(required = false) Long warehouseId,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
             @PathVariable String no,
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody Review body) {
@@ -138,7 +140,7 @@ public class AdminAfterSaleController {
     Result check(
             @RequestAttribute Actor actor,
             @PathVariable String orderNo,
-            @RequestParam(required = false) Long warehouseId,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
             @PathVariable String no,
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody Check body) {
@@ -151,7 +153,7 @@ public class AdminAfterSaleController {
     Result ship(
             @RequestAttribute Actor actor,
             @PathVariable String orderNo,
-            @RequestParam(required = false) Long warehouseId,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
             @PathVariable String no,
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody Ship body) {

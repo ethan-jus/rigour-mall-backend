@@ -10,6 +10,8 @@ import com.rigour.mall.usecase.aftersale.AfterSaleForms.Stage;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
 import com.rigour.mall.usecase.aftersale.AfterSaleView;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -79,7 +81,7 @@ public class MiniAfterSaleController {
             @PathVariable String orderNo,
             @RequestParam Stage stage,
             @RequestParam(required = false) String no,
-            @RequestParam(required = false) Long itemId,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long itemId,
             @RequestParam MultipartFile file) {
         long id = commands.upload(AfterSaleAccess.buyer(buyer.userId()), orderNo,
                 no, stage, itemId, file);
