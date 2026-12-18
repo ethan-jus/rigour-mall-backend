@@ -21,6 +21,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -182,7 +183,18 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(download.statusCode()).isEqualTo(200);
         try (var book = new XSSFWorkbook(new ByteArrayInputStream(download.body()))) {
             assertThat(book.getSheetAt(0).getLastRowNum()).isOne();
-            assertThat(book.getSheetAt(0).getRow(1).getCell(5).getStringCellValue()).isEqualTo("DD-MULTI-A、DD-MULTI-B");
+            var sheet = book.getSheetAt(0);
+            var row = sheet.getRow(1);
+            assertThat(row.getCell(0).getNumericCellValue()).isEqualTo(1);
+            assertThat(row.getCell(5).getStringCellValue()).isEqualTo("DD-MULTI-A、DD-MULTI-B");
+            assertThat(row.getCell(5).getCellStyle().getWrapText()).isTrue();
+            assertThat(sheet.getColumnWidth(5)).isGreaterThanOrEqualTo(44 * 256);
+            var applied = Instant.parse(all.at("/items/0/createdAt").asString()).atZone(BEIJING).toLocalDateTime();
+            assertThat(row.getCell(2).getLocalDateTimeCellValue()).isEqualTo(applied.withNano(0));
+            assertThat(row.getCell(2).getCellStyle().getDataFormatString()).isEqualTo("yyyy-mm-dd hh:mm:ss");
+            assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(180);
+            assertThat(row.getCell(8).getCellStyle().getDataFormatString()).isEqualTo("#,##0.00");
+            assertThat(row.getCell(13).getCellType()).isEqualTo(CellType.BLANK);
         }
     }
 
@@ -348,7 +360,9 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.getCell(1).getStringCellValue()).isEqualTo("供应商进项票");
             assertThat(row.getCell(5).getStringCellValue()).isEqualTo("AP-INV");
             assertThat(row.getCell(11).getStringCellValue()).isEqualTo(correctedNumber);
-            assertThat(row.getCell(13).getStringCellValue()).isEqualTo(date.toString());
+            assertThat(row.getCell(11).getCellType()).isEqualTo(CellType.STRING);
+            assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(180);
+            assertThat(row.getCell(13).getLocalDateTimeCellValue().toLocalDate()).isEqualTo(date);
         }
         verifyClosedSupplierInvoice(admin, token, invoices);
         jdbc.update("UPDATE finance_supplier_invoice SET supplier_code='SUP-OTHER' WHERE payable_no='AP-INV'");

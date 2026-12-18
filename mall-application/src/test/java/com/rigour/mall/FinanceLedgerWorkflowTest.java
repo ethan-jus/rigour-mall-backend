@@ -26,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -255,7 +256,20 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         var download = admin.download(path);
         assertThat(download.statusCode()).isEqualTo(200);
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(download.body()))) {
-            assertThat(workbook.getSheetAt(0).getLastRowNum()).isEqualTo(1);
+            var sheet = workbook.getSheetAt(0);
+            assertThat(sheet.getLastRowNum()).isEqualTo(1);
+            var row = sheet.getRow(1);
+            assertThat(row.getCell(0).getCellType()).isEqualTo(CellType.STRING);
+            int start = path.startsWith(AR) ? 5 : 4;
+            for (int i = start; i < start + 3; i++) {
+                assertThat(row.getCell(i).getCellType()).isEqualTo(CellType.NUMERIC);
+                assertThat(row.getCell(i).getCellStyle().getDataFormatString()).isEqualTo("#,##0.00");
+            }
+            assertThat(row.getCell(start + 2).getNumericCellValue()).isZero();
+            if (path.startsWith(AR)) {
+                assertThat(row.getCell(9).getCellType()).isEqualTo(CellType.NUMERIC);
+                assertThat(row.getCell(11).getCellStyle().getDataFormatString()).isEqualTo("yyyy-mm-dd hh:mm:ss");
+            }
         }
     }
 

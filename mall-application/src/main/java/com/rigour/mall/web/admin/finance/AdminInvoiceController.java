@@ -114,18 +114,18 @@ public class AdminInvoiceController {
         long count = 0;
         try (var sheet = new ExcelExport("序号", "发票申请单", "申请 / 登记时间", "业务类型", "申请方", "关联单号", "发票抬头",
                 "纳税人识别号", "开票金额", "发票类型", "税率", "发票号码", "状态", "开票日期")) {
-            for (int index : List.of(1, 5, 7, 11)) sheet.textColumn(index);
+            sheet.widths(9, 27, 26, 16, 38, 49, 44, 26, 22, 23, 14, 29, 14, 17);
             while (true) {
                 var rows = queries.exportRows(actor, query, count);
                 for (var r : rows) {
-                    sheet.row(Long.toString(++count), r.payableNo() == null ? r.requestNo() : "供应商进项票",
-                            r.createdAt().atZone(ZoneId.of("Asia/Shanghai"))
-                            .toLocalDateTime().toString().replace('T', ' '),
+                    sheet.dataRow(++count, r.payableNo() == null ? r.requestNo() : "供应商进项票",
+                            r.createdAt().atZone(ZoneId.of("Asia/Shanghai")).toLocalDateTime(),
                             label(labels, "finance_invoice_business_type", r.businessType()), r.applicant(),
                             r.payableNo() == null ? String.join("、", r.orderNos()) : r.payableNo(), r.title(), r.taxNo(),
-                            r.totalAmount().toPlainString(), label(labels, "finance_invoice_type", r.invoiceType()),
-                            label(labels, "tax_rate", r.taxRate()), r.invoiceNo(), label(labels, "finance_invoice_status", r.status().name()),
-                            r.issuedAt() == null ? null : r.issuedAt().atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString());
+                            r.totalAmount(), label(labels, "finance_invoice_type", r.invoiceType()),
+                            ExcelExport.percent(label(labels, "tax_rate", r.taxRate())), r.invoiceNo(),
+                            label(labels, "finance_invoice_status", r.status().name()),
+                            r.issuedAt() == null ? null : r.issuedAt().atZone(ZoneId.of("Asia/Shanghai")).toLocalDate());
                 }
                 if (rows.size() < 500) break;
             }
