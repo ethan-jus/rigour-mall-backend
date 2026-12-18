@@ -114,7 +114,8 @@ interface ProductMapper {
             @Param("attrName") String attrName,
             @Param("attrValue") String attrValue,
             @Param("showFront") boolean showFront,
-            @Param("sortOrder") int sortOrder);
+            @Param("sortOrder") int sortOrder,
+            @Param("operatorId") long operatorId);
 
     List<ProductSkuItem> selectSkus(@Param("spuId") long spuId);
 

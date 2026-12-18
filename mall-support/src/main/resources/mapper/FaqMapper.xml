@@ -32,15 +32,22 @@
         FROM support_faq WHERE id = #{id} AND deleted = 0 FOR UPDATE
     </select>
 
+    <insert id="insertQuestion">
+        INSERT INTO support_faq (id, faq_type, category, question, answer, sort_order, enabled, deleted, version,
+                                 created_by, updated_by)
+        VALUES (#{row.id}, #{row.faqType}, #{row.category}, #{row.question}, #{row.answer}, #{row.sortOrder},
+                #{row.enabled}, #{row.deleted}, #{row.version}, #{operatorId}, #{operatorId})
+    </insert>
+
     <update id="updateQuestion">
         UPDATE support_faq SET question = #{row.question}, answer = #{row.answer},
             category = #{row.category}, faq_type = #{row.faqType}, enabled = #{row.enabled},
-            version = version + 1
+            updated_by = #{operatorId}, version = version + 1
         WHERE id = #{row.id} AND version = #{row.version} AND deleted = 0
     </update>
 
     <update id="deleteQuestion">
-        UPDATE support_faq SET deleted = 1, version = version + 1
+        UPDATE support_faq SET deleted = 1, updated_by = #{operatorId}, version = version + 1
         WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
     </update>
 </mapper>

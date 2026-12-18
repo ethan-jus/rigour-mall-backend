@@ -268,9 +268,9 @@
 
     <insert id="insertLevelChange">
         INSERT INTO customer_club_level_change (
-            id, club_id, from_level_code, to_level_code, change_reason, snapshot_amount, created_by
+            id, club_id, from_level_code, to_level_code, change_reason, snapshot_amount, created_by, updated_by
         ) VALUES (
-            #{id}, #{clubId}, #{fromLevel}, #{toLevel}, #{reason}, #{snapshotAmount}, #{operatorId}
+            #{id}, #{clubId}, #{fromLevel}, #{toLevel}, #{reason}, #{snapshotAmount}, #{operatorId}, #{operatorId}
         )
     </insert>
 

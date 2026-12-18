@@ -55,17 +55,17 @@ class RoleCreationTest {
     void generatesCodeAndStartsEmpty() {
         var result = staff.saveRole(actor, null, new RoleInput(null, "新角色", true, null, null, " ", null));
         assertThat(result).isEqualTo(new RoleRef("ROLE_123", "新角色"));
-        verify(db).insertRole(123, result.code(), result.name(), true, null);
-        verify(db, never()).grant(anyString(), anyString(), any());
+        verify(db).insertRole(123, result.code(), result.name(), true, null, 1L);
+        verify(db, never()).grant(anyString(), anyString(), any(), anyLong());
     }
 
     @Test
     void copiesSavedPageButtonAndScopeOnlyToNewRole() {
         var input = new RoleInput(null, "新角色", true, null, List.of(), " 职责说明 ", "TEAM");
         var result = staff.saveRole(actor, null, input);
-        verify(db).insertRole(123, result.code(), result.name(), true, "职责说明");
-        verify(db).grant(result.code(), "accounts", Scope.UNIT);
-        verify(db).grant(result.code(), "accounts.edit", Scope.UNIT);
+        verify(db).insertRole(123, result.code(), result.name(), true, "职责说明", 1L);
+        verify(db).grant(result.code(), "accounts", Scope.UNIT, 1L);
+        verify(db).grant(result.code(), "accounts.edit", Scope.UNIT, 1L);
         verify(db, never()).clearGrants("TEAM");
     }
 
@@ -74,6 +74,6 @@ class RoleCreationTest {
     void rejectsUnavailableSource(String source) {
         var input = new RoleInput(null, "新角色", true, null, List.of(), null, source);
         assertThatThrownBy(() -> staff.saveRole(actor, null, input)).isInstanceOf(Problem.class);
-        verify(db, never()).insertRole(anyLong(), anyString(), anyString(), anyBoolean(), any());
+        verify(db, never()).insertRole(anyLong(), anyString(), anyString(), anyBoolean(), any(), anyLong());
     }
 }

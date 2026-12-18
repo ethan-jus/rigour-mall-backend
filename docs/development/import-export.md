@@ -49,7 +49,7 @@ return new ExportColumns<CategoryItem>(List.of(
 ### 04 供应商
 
 - 下载模板与导入要求全局 suppliers、suppliers.create、suppliers.import。支持 XLSX、XLS 和 UTF-8 CSV，最多 500 行、2 MiB。模板依次为供应商全称、供应商简称、统一社会信用代码、注册地址，前三列必填。使用 18 位字母数字信用代码匹配未删除的供应商，忽略大小写。
-- POST /import 的查询参数为 mode 和 duplicate。CREATE 配 SKIP 时同一文件保留首行，跳过已有档案。UPSERT 配 OVERWRITE 还要求全局 suppliers.edit，同一文件取最后一行。库内同一代码匹配多家时拒绝覆盖。新档案待审核、停用。已有档案只更新全称、简称及非空注册地址，检查原版本，不覆盖启用标记、合作状态、报价、联系人、账户及证照。
+- POST /import 的查询参数为 mode 和 duplicate。CREATE 配 SKIP 时同一文件保留首行，跳过已有档案。UPSERT 配 OVERWRITE 还要求全局 suppliers.edit，同一文件取最后一行。库内同一代码匹配多家时拒绝覆盖。新档案停止合作、停用。已有档案只更新全称、简称及非空注册地址，检查原版本，不覆盖启用标记、合作状态、报价、联系人、账户及证照。
 - 带参数时返回 created、updated、skipped。省略两者时只新增并跳过重复，兼容返回 created。相同文件的覆盖和新增分别防重。导出按已生效的筛选条件和原型导出顺序生成，不导出信用代码、银行及证照信息。
 
 ### 05 品类和 06 商品

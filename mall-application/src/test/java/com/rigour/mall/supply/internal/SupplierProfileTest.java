@@ -22,7 +22,7 @@ class SupplierProfileTest {
         when(mapper.updateStatusByVersion(12, 1, false, 9)).thenReturn(1);
         when(mapper.updateStatusByVersion(12, 2, true, 9)).thenReturn(1);
         directory.updateStatus(12, 1, false, 9);
-        when(existing.cooperationStatus()).thenReturn(CooperationStatus.PENDING_REVIEW);
+        when(existing.cooperationStatus()).thenReturn(CooperationStatus.PAUSED);
         directory.updateStatus(12, 2, true, 9);
         verify(mapper).updateStatusByVersion(12, 1, false, 9);
         verify(mapper).updateStatusByVersion(12, 2, true, 9);

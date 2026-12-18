@@ -11,7 +11,6 @@ import java.util.List;
  */
 public interface SupplierDirectory {
     enum CooperationStatus {
-        PENDING_REVIEW,
         COOPERATING,
         PAUSED,
         TERMINATED
