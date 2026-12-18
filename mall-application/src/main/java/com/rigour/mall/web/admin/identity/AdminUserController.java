@@ -32,7 +32,10 @@ import java.time.LocalDate;
 import java.util.List;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -40,6 +43,7 @@ import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -118,6 +122,19 @@ public class AdminUserController {
         return saved;
     }
 
+    @Operation(summary = "删除后台用户档案，保留小程序身份及历史单据")
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('users') and hasAuthority('users.delete')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void delete(
+            @RequestAttribute Actor actor,
+            @PathVariable long id,
+            @RequestParam long version) {
+        var removed = users.delete(id, version, actor.access().id());
+        staff.record(actor, "用户列表", "删除用户", removed.userNo() + " · " + safeLabel(removed.displayName()), true);
+    }
+
     @Operation(summary = "冻结或恢复用户账号")
     @PutMapping("/{id}/status")
     @PreAuthorize("hasAuthority('users') and hasAuthority('users.status')")
@@ -154,17 +171,7 @@ public class AdminUserController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate regStart,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate regEnd) throws IOException {
         List<UserItem> rows = users.exportAll(new UserFilter(keyword, clubId, status, regStart, regEnd, 1, 5000));
-        var statuses = dictionaries.options(List.of("user_status")).get("user_status").stream()
-                .collect(java.util.stream.Collectors.toMap(o -> o.code(), o -> o.label()));
-        var fields = new ExportColumns<UserItem>(List.of(
-                column("用户编号", UserItem::userNo), column("用户名字", UserItem::displayName),
-                column("手机号", UserItem::verifiedPhone), column("所属俱乐部", UserItem::clubName),
-                column("浏览商品次数", UserItem::browseCount), column("下单商品总数", UserItem::orderGoodsCount),
-                column("已购金额", UserItem::paidAmount), column("已购订单数", UserItem::paidOrderCount),
-                column("账期订单数", UserItem::accountOrderCount), column("账期未付金额", UserItem::accountUnpaidAmount),
-                column("售后数量", UserItem::afterSaleCount), column("申请开票数量", UserItem::invoiceCount),
-                column("状态", u -> statuses.getOrDefault(u.status().name(), u.status().name())),
-                column("注册时间", u -> u.createdAt() == null ? "" : u.createdAt().plusHours(8).toString().replace('T', ' '))));
+        var fields = format == Format.xlsx ? USER_LIST_COLUMNS : legacyCsvColumns();
         if (format == Format.xlsx) {
             try (var book = new ExcelExport(fields.headers())) {
                 for (var user : rows) {
@@ -181,6 +188,29 @@ public class AdminUserController {
             response.getOutputStream().write(bytes);
         }
         staff.record(actor, "用户列表", "导出用户数据", "共导出 " + rows.size() + " 条", true);
+    }
+
+    // 02 用户管理的 Excel 与页面业务列同序，序号和操作仅用于页面展示。
+    private static final ExportColumns<UserItem> USER_LIST_COLUMNS = new ExportColumns<>(List.of(
+            column("用户名字", UserItem::displayName), column("手机号", UserItem::verifiedPhone),
+            column("浏览商品", UserItem::browseCount), column("下单商品总数", UserItem::orderGoodsCount),
+            column("所属俱乐部", UserItem::clubName), column("已购金额", UserItem::paidAmount),
+            column("已购订单数", UserItem::paidOrderCount), column("账期订单数", UserItem::accountOrderCount),
+            column("账期未付金额", UserItem::accountUnpaidAmount), column("售后数量", UserItem::afterSaleCount),
+            column("申请开票数量", UserItem::invoiceCount)));
+
+    private ExportColumns<UserItem> legacyCsvColumns() {
+        var statuses = dictionaries.options(List.of("user_status")).get("user_status").stream()
+                .collect(java.util.stream.Collectors.toMap(o -> o.code(), o -> o.label()));
+        return new ExportColumns<UserItem>(List.of(
+                column("用户编号", UserItem::userNo), column("用户名字", UserItem::displayName),
+                column("手机号", UserItem::verifiedPhone), column("所属俱乐部", UserItem::clubName),
+                column("浏览商品次数", UserItem::browseCount), column("下单商品总数", UserItem::orderGoodsCount),
+                column("已购金额", UserItem::paidAmount), column("已购订单数", UserItem::paidOrderCount),
+                column("账期订单数", UserItem::accountOrderCount), column("账期未付金额", UserItem::accountUnpaidAmount),
+                column("售后数量", UserItem::afterSaleCount), column("申请开票数量", UserItem::invoiceCount),
+                column("状态", u -> statuses.getOrDefault(u.status().name(), u.status().name())),
+                column("注册时间", u -> u.createdAt() == null ? "" : u.createdAt().plusHours(8).toString().replace('T', ' '))));
     }
 
     private static String safeLabel(String value) {

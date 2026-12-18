@@ -132,6 +132,10 @@ public interface ProductDirectory {
 
     ProductSummary summary();
 
+    record ImportKey(int line, String skuCode, String categoryCode, String name, String spec) {}
+
+    List<Integer> existingImportRows(List<ImportKey> keys);
+
     List<SimpleProductOption> simpleOptions();
 
     /** 供已获全局新增权限的管理端选品。不分页，无匹配时返回空列表，查询失败向上抛出。 */

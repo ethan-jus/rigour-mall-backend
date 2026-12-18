@@ -1,5 +1,6 @@
 package com.rigour.mall.catalog.internal;
 
+import com.rigour.mall.catalog.api.ProductDirectory.ImportKey;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductAttributeItem;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductItem;
 import com.rigour.mall.catalog.api.ProductDirectory.ProductSkuItem;
@@ -32,6 +33,8 @@ interface ProductMapper {
             @Param("enabled") Boolean enabled);
 
     ProductSummary selectSummary();
+
+    List<Integer> existingImportRows(@Param("keys") List<ImportKey> keys);
 
     List<SimpleProductOption> selectSimpleOptions();
 

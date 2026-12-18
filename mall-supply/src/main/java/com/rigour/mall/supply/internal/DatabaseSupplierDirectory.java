@@ -54,6 +54,21 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
     }
 
     @Override
+    public List<ImportTarget> importTargets(List<String> creditCodes) {
+        return creditCodes.isEmpty() ? List.of() : mapper.selectImportTargets(creditCodes);
+    }
+
+    @Override
+    @Transactional
+    public void updateImportedBasics(ImportTarget target, String name, String shortName, String address, long operatorId) {
+        if (mapper.updateImportedBasics(target.id(), target.version(), target.creditCode(),
+                requiredText(name, 128, "供应商全称"), requiredText(shortName, 64, "供应商简称"),
+                optionalText(address, 255, "注册地址"), operatorId) != 1) {
+            throw BizException.versionConflict("供应商资料已变更，请核对后重新导入");
+        }
+    }
+
+    @Override
     public SupplierSummary summary() {
         var result = mapper.selectSummary();
         return result == null ? new SupplierSummary(0, 0, 0) : result;
@@ -127,7 +142,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
                 operatorId);
 
         saveChildren(id, cmd, operatorId);
-        validateCooperation(id, status, enabled, cmd.creditCode(), cmd.shortName());
+        validateCooperation(id, status, cmd.creditCode(), cmd.shortName());
         return get(id);
     }
 
@@ -198,7 +213,7 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         if (cmd.offers() != null) {
             insertOffers(id, cmd.offers(), operatorId);
         }
-        validateCooperation(id, status, enabled, cmd.creditCode(), cmd.shortName());
+        validateCooperation(id, status, cmd.creditCode(), cmd.shortName());
         return get(id);
     }
 
@@ -208,7 +223,6 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
             long id,
             long expectedVersion,
             boolean enabled,
-            CooperationStatus cooperationStatus,
             long operatorId) {
         if (expectedVersion < 1) {
             throw BizException.badRequest("请提供有效的记录版本号");
@@ -217,11 +231,10 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         if (existing == null) {
             throw BizException.notFound("供应商不存在或已删除");
         }
-        CooperationStatus nextStatus =
-                cooperationStatus == null ? existing.cooperationStatus() : cooperationStatus;
-        validateCooperation(id, nextStatus, enabled, existing.creditCode(), existing.shortName());
+        // 列表只切换启用标记。合作状态由编辑档案单独维护，旧客户端传入的状态不参与写入。
+        if (enabled) validateCooperation(id, existing.cooperationStatus(), existing.creditCode(), existing.shortName());
         int updated = mapper.updateStatusByVersion(
-                id, expectedVersion, enabled, nextStatus.name(), operatorId);
+                id, expectedVersion, enabled, operatorId);
         if (updated != 1) {
             throw BizException.versionConflict("供应商档案已被其他同事修改，请刷新后重试");
         }
@@ -428,17 +441,14 @@ class DatabaseSupplierDirectory implements SupplierDirectory {
         return name;
     }
 
-    private void validateCooperation(long id, CooperationStatus status, boolean enabled, String credit, String shortName) {
-        if (enabled != (status == CooperationStatus.COOPERATING)) {
-            throw BizException.badRequest("只有合作中的供应商可启用，其他状态须停用");
-        }
-        if (enabled) {
+    private void validateCooperation(long id, CooperationStatus status, String credit, String shortName) {
+        if (status == CooperationStatus.COOPERATING) {
             requiredText(shortName, 64, "供应商简称");
             if (credit == null || !credit.strip().matches("[A-Za-z0-9]{18}")) {
                 throw BizException.badRequest("合作前请填写 18 位字母或数字的统一社会信用代码");
             }
             if (mapper.countValidOffers(id) == 0) {
-                throw BizException.badRequest("合作前请至少维护一条有效报价，可先保存为待审核");
+                throw BizException.badRequest("合作前请至少维护一条有效报价");
             }
         }
     }

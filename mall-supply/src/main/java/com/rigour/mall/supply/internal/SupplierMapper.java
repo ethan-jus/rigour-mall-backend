@@ -1,5 +1,6 @@
 package com.rigour.mall.supply.internal;
 
+import com.rigour.mall.supply.api.SupplierDirectory.ImportTarget;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierBankItem;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierCertItem;
 import com.rigour.mall.supply.api.SupplierDirectory.SupplierContactItem;
@@ -15,6 +16,13 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface SupplierMapper {
+    List<ImportTarget> selectImportTargets(
+            @Param("codes") List<String> codes);
+
+    int updateImportedBasics(@Param("id") long id, @Param("expectedVersion") long expectedVersion,
+            @Param("credit") String credit, @Param("name") String name, @Param("shortName") String shortName,
+            @Param("address") String address, @Param("operatorId") long operatorId);
+
     List<SupplierItem> selectPage(
             @Param("keyword") String keyword,
             @Param("supplierType") String supplierType,
@@ -109,7 +117,6 @@ interface SupplierMapper {
             @Param("id") long id,
             @Param("expectedVersion") long expectedVersion,
             @Param("enabled") boolean enabled,
-            @Param("cooperationStatus") String cooperationStatus,
             @Param("operatorId") long operatorId);
 
     String lockSupplier(@Param("supplierId") long supplierId);

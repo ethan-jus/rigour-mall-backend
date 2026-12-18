@@ -23,6 +23,14 @@ class DatabaseUserDirectory implements UserDirectory {
         this.invoices = invoices;
     }
 
+    // 开发库可先运行应用再做迁移。只缓存已就绪的结果，探测异常不能当作旧库处理。
+    private volatile boolean directoryReady;
+
+    private boolean directoryReady() {
+        if (!directoryReady && mapper.hasDirectoryDeletedAt()) directoryReady = true;
+        return directoryReady;
+    }
+
     private static LocalDateTime utcStart(LocalDate date) {
         return date.atStartOfDay(ZoneId.of("Asia/Shanghai")).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
     }
@@ -43,8 +51,9 @@ class DatabaseUserDirectory implements UserDirectory {
         String status = filter.status() == null ? null : filter.status().name();
         LocalDateTime regStart = filter.regStart() == null ? null : utcStart(filter.regStart());
         LocalDateTime regEnd = filter.regEnd() == null ? null : utcStart(filter.regEnd().plusDays(1));
-        var items = mapper.selectPage(blankToNull(filter.keyword()), filter.clubId(), status, regStart, regEnd, size, offset);
-        long total = mapper.countPage(blankToNull(filter.keyword()), filter.clubId(), status, regStart, regEnd);
+        boolean ready = directoryReady();
+        var items = mapper.selectPage(blankToNull(filter.keyword()), filter.clubId(), status, regStart, regEnd, size, offset, ready);
+        long total = mapper.countPage(blankToNull(filter.keyword()), filter.clubId(), status, regStart, regEnd, ready);
         return PageResponse.of(items, total, page, size);
     }
 
@@ -54,14 +63,14 @@ class DatabaseUserDirectory implements UserDirectory {
         String status = filter.status() == null ? null : filter.status().name();
         LocalDateTime regStart = filter.regStart() == null ? null : utcStart(filter.regStart());
         LocalDateTime regEnd = filter.regEnd() == null ? null : utcStart(filter.regEnd().plusDays(1));
-        var rows = mapper.selectPage(blankToNull(filter.keyword()), filter.clubId(), status, regStart, regEnd, 5001, 0);
+        var rows = mapper.selectPage(blankToNull(filter.keyword()), filter.clubId(), status, regStart, regEnd, 5001, 0, directoryReady());
         if (rows.size() > 5000) throw BizException.badRequest("单次最多导出 5000 条，请缩小筛选范围");
         return rows;
     }
 
     @Override
     public UserSummary summary() {
-        var result = mapper.selectSummary(LocalDateTime.now(ZoneOffset.UTC).minusDays(30));
+        var result = mapper.selectSummary(LocalDateTime.now(ZoneOffset.UTC).minusDays(30), directoryReady());
         return result == null ? new UserSummary(0, 0, BigDecimal.ZERO, 0) : result;
     }
 
@@ -69,7 +78,7 @@ class DatabaseUserDirectory implements UserDirectory {
     public UserDetail get(long id, int page) {
         if (page < 1) throw BizException.badRequest("页码须大于零");
         long offset = (page - 1L) * 50;
-        var user = mapper.selectById(id);
+        var user = mapper.selectById(id, directoryReady());
         if (user == null) {
             throw BizException.notFound("用户不存在或已删除");
         }
@@ -88,7 +97,7 @@ class DatabaseUserDirectory implements UserDirectory {
         if (expectedVersion < 1) {
             throw BizException.badRequest("请提供有效的记录版本号");
         }
-        var existing = mapper.selectById(id);
+        var existing = mapper.selectById(id, directoryReady());
         if (existing == null) {
             throw BizException.notFound("用户不存在或已删除");
         }
@@ -108,11 +117,30 @@ class DatabaseUserDirectory implements UserDirectory {
                 cmd.primaryClubId(),
                 nextStatus.name(),
                 optionalText(cmd.remark(), 500, "备注"),
-                operatorId);
+                operatorId, directoryReady());
         if (updated != 1) {
             throw BizException.versionConflict("用户信息已被其他同事修改，请刷新后重试");
         }
         return get(id);
+    }
+
+    @Override
+    @Transactional
+    public UserItem delete(long id, long expectedVersion, long operatorId) {
+        if (expectedVersion < 1) {
+            throw BizException.badRequest("请提供有效的记录版本号");
+        }
+        if (!directoryReady()) {
+            throw BizException.stateConflict("用户删除功能尚未就绪，请先完成数据库迁移 V202612171455");
+        }
+        var existing = mapper.selectById(id, directoryReady());
+        if (existing == null) {
+            throw BizException.notFound("用户不存在或已删除");
+        }
+        if (mapper.deleteByVersion(id, expectedVersion, operatorId) != 1) {
+            throw BizException.versionConflict("用户信息已变化，请刷新后重新确认删除");
+        }
+        return existing;
     }
 
     @Override
@@ -124,14 +152,14 @@ class DatabaseUserDirectory implements UserDirectory {
         if (status == null) {
             throw BizException.badRequest("请指定目标用户状态");
         }
-        if (mapper.selectById(id) == null) {
+        if (mapper.selectById(id, directoryReady()) == null) {
             throw BizException.notFound("用户不存在或已删除");
         }
-        int updated = mapper.updateStatusByVersion(id, expectedVersion, status.name(), operatorId);
+        int updated = mapper.updateStatusByVersion(id, expectedVersion, status.name(), operatorId, directoryReady());
         if (updated != 1) {
             throw BizException.versionConflict("用户信息已被其他同事修改，请刷新后重试");
         }
-        return mapper.selectById(id);
+        return mapper.selectById(id, directoryReady());
     }
 
     private static String optionalText(String raw, int max, String label) {

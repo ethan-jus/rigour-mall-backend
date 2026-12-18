@@ -85,7 +85,7 @@ public class AdminSupplierController {
     public record UpdateStatusRequest(
             @NotNull(message = "版本号不能为空") @Min(1) Long version,
             @NotNull(message = "启用状态不能为空") Boolean enabled,
-            CooperationStatus cooperationStatus) {}
+            @io.swagger.v3.oas.annotations.media.Schema(hidden = true) CooperationStatus cooperationStatus) {}
 
     private final SupplierDirectory suppliers;
     private final SupplierCertificateFiles certificates;
@@ -189,7 +189,7 @@ public class AdminSupplierController {
         return saved;
     }
 
-    @Operation(summary = "启停供应商或调整合作状态")
+    @Operation(summary = "仅切换供应商启用状态")
     @PutMapping("/{id}/status")
     @PreAuthorize("hasAuthority('suppliers.status')")
     public SupplierItem updateStatus(
@@ -197,7 +197,7 @@ public class AdminSupplierController {
             @PathVariable long id,
             @Valid @RequestBody UpdateStatusRequest req) {
         var saved = suppliers.updateStatus(
-                id, req.version(), req.enabled(), req.cooperationStatus(), actor.access().id());
+                id, req.version(), req.enabled(), actor.access().id());
         staff.record(
                 actor,
                 "供应商管理",
@@ -226,6 +226,12 @@ public class AdminSupplierController {
     }
 
     private static SupplierSaveCommand toCommand(SaveSupplierRequest req) {
+        // 完整表单（包括待审核）必须包含供货明细。兼容未提交明细的基础资料接口。
+        if (req.offers() != null) {
+            if (req.shortName() == null || req.shortName().isBlank()) throw BizException.badRequest("请填写供应商简称");
+            if (req.creditCode() == null || req.creditCode().isBlank()) throw BizException.badRequest("请填写统一社会信用代码");
+            if (req.offers().isEmpty()) throw BizException.badRequest("请至少添加 1 条可供应商品");
+        }
         return new SupplierSaveCommand(
                 req.supplierCode(),
                 req.name(),

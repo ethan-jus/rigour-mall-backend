@@ -216,13 +216,16 @@ public class AdminProductController {
         }
         if (req.skus() != null && !actor.access().permissions().containsKey("products.status")) {
             for (var old : detail.skus()) {
+                // 原型不显示已移除的规格。未提交的历史停用项保持原状，恢复仍须有状态权限。
+                if (old.status() == ProductDirectory.SkuStatus.DISABLED
+                        && req.skus().stream().noneMatch(row -> row.id() != null && row.id() == old.id())) continue;
                 boolean retained = req.skus().stream().anyMatch(row -> row.id() != null && row.id() == old.id()
                         && (row.status() == null ? ProductDirectory.SkuStatus.ENABLED : row.status()) == old.status());
                 if (!retained) throw BizException.forbidden("没有停用、移除或恢复已有规格的权限");
             }
         }
         if (!java.util.Objects.equals(req.supplierId(), existing.supplierId())) {
-            checkSupplier(req.supplierId(), id, req.name());
+            checkSupplier(req.supplierId(), existing.name().equals(req.name().strip()) ? id : null, req.name());
         }
         if (req.imageKey() != null && !req.imageKey().isBlank() && !req.imageKey().equals(existing.imageKey())) {
             images.requirePublicImageReference(req.imageKey());

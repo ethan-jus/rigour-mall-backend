@@ -50,7 +50,7 @@
     <select id="selectPage" resultType="com.rigour.mall.catalog.api.CategoryDirectory$CategoryItem">
         SELECT <include refid="categoryColumns"/>
         <include refid="categoryFilter"/>
-        ORDER BY c.sort_order ASC, c.updated_at DESC, c.id DESC
+        ORDER BY c.created_at DESC, c.id DESC
         LIMIT #{limit} OFFSET #{offset}
     </select>
 

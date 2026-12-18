@@ -10,6 +10,8 @@
 
 关联仓库：[rigour-mall-admin-web](https://github.com/ethan-jus/rigour-mall-admin-web)。
 
+[01 综合看板](docs/business/综合看板.md) 提供只读经营统计、分仓待出库和履约行核验接口，沿用现有菜单、业务权限及仓库授权范围。
+
 ## 本地启动
 
 在后端仓库根目录执行以下命令。Docker 负责数据库、缓存和应用。开发凭据只在本机生成，重复初始化会保留现有值。
@@ -52,6 +54,20 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 后端同事在 `local` 环境指定开发公桶图片前缀和 HTTPS 交付域名后可预览已有商品图。本地上传、下载和删除需要相应目录的开发凭据。如果需要在本地调试签名请求，请使用个人受限的开发凭据，按[图片和附件配置](docs/architecture/在售商品接口实现.md#图片和附件)注入。请勿复制整份服务器环境文件。
 
+## 俱乐部坐标和等级
+
+新增、编辑俱乐部时，后台拼接行政区划和详细地址，按以下环境变量调用一家地图服务。请在 IDEA 运行配置或部署环境中注入服务端密钥。
+
+| 环境变量 | 用途 |
+|---|---|
+| `MALL_CLUBS_GEOCODING_PROVIDER` | 默认 `tianditu`，显式设为 `amap` 才调用高德 |
+| `MALL_CLUBS_GEOCODING_TIANDITU_KEY` | 天地图服务端密钥 |
+| `MALL_CLUBS_GEOCODING_AMAP_KEY` | 高德 Web 服务密钥 |
+
+同一地址的预览和保存短时复用结果。未配置密钥或解析失败时，页面提示并允许留空保存，不自动切换服务商。地址未变且已有坐标时沿用原值。批量导入和历史数据不主动调用地图服务。
+
+等级每分钟按列表已购金额核对一次，只自动升级。IDEA 使用 `dev` 且关闭全局调度时，可在本地配置中设置 `mall.clubs.local-level-sync=true` 单独开启俱乐部等级核对。
+
 ## 模块与首条可运行链路
 
 | 模块 | 开发责任 |
@@ -63,7 +79,7 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 | mall-credit / mall-contract | 额度、预占与账期 / 合同版本、签署与生效 |
 | mall-supply | 采购、验收、库存、调拨、出库、发货批次 |
 | mall-finance / mall-aftersale | 支付、核销、发票、应收应付 / 退换申请与结果 |
-| mall-support | 客服工单与知识库，包含可运行的 FAQ 实现 |
+| mall-support | 客服工单与会话、知识库、接待设置和客户确认接口 |
 | mall-operations / mall-hawk | 首页内容、运营查询 / 设备、续租和报修 |
 
 跨模块用例由 mall-application 调用各模块的 `api` 包。模块私有的 Mapper 和数据库实现放在本模块 `internal` 包中。业务域之间没有直接 Maven 依赖。员工认证、系统管理、菜单和授权由 mall-identity 实现。账号、角色、授权单元及审计保存在 MySQL。客服 FAQ、仓库、库存、调拨和备货均已接入员工认证。仓库迁移预置[全国行政区划](docs/architecture/行政区划.md)，无需联网获取。具体的迁移、授权和商品前置条件见[仓库与备货](docs/architecture/仓库与备货.md)。
@@ -75,9 +91,12 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 | `/api/admin/v1/supply` | 业务仓、覆盖范围、商品选择、库存批次、调拨及签收 |
 | `/api/admin/v1/stock-plans`、`/api/admin/v1/arrivals` | 备货申请、审批、采购导出、发货和分批验收 |
 | `/api/admin/v1/system/{accounts,roles,menus,logs}` | 账号管理、角色授权、菜单维护、审计与受控导出 |
-| `GET /api/admin/v1/support/faqs`、`POST /api/admin/v1/support/faqs` | 有客服管理权限的员工查询、新增普通 FAQ |
+| `GET /api/admin/v1/support/faqs`、`POST /api/admin/v1/support/faqs` | 员工查询、新增常见问题，新增默认启用，默认不设为快捷 |
+| `PUT /api/admin/v1/support/faqs/{id}`、`DELETE /api/admin/v1/support/faqs/{id}?version=…` | 编辑提交问题、回答、分类、enabled、shortcut 和 version。删除按版本逻辑移除 |
 | `PUT /api/admin/v1/support/faqs/{id}/visibility` | 提交 `version` 和 `enabled`，旧版本返回 409 |
-| `GET /api/mini/v1/support/faqs` | 公开的已启用 FAQ，只返回分类、问题和回答 |
+| `/api/admin/v1/support/tickets`、`/api/admin/v1/support/settings` | 员工查询、接单、分配、回复、备注、提交结果和设置，见[请求及权限](docs/business/客服与平台.md#工单接口) |
+| `/api/mini/v1/support/tickets`、`GET /api/mini/v1/support/settings` | 登录会员提交和查询本人咨询、追问、确认和重开，以及接待信息 |
+| `GET /api/mini/v1/support/faqs` | 公开的已启用 FAQ，只返回分类、问题和回答。传 `shortcutOnly=true` 仅取快捷问题 |
 
 可从 [FAQ 公开接口](mall-support/src/main/java/com/rigour/mall/support/api/FaqDirectory.java)、[HTTP 控制器](mall-application/src/main/java/com/rigour/mall/web/admin/AdminFaqController.java)和[集成测试](mall-application/src/test/java/com/rigour/mall/FaqWorkflowTest.java)跟读一遍请求走向。员工账号、角色、菜单、审计和数据权限的接口与表结构见[后台菜单与权限](docs/architecture/后台菜单与权限.md)。
 
@@ -181,8 +200,8 @@ WHERE s.deleted = 0 AND s.main_category_code IS NULL AND TRIM(s.main_category_na
 GROUP BY s.supplier_code, s.name, s.main_category_name;
 ```
 
-- 普通保存也检查状态和版本。供应商先存停用的待审核档案，正式合作需要简称、18 位信用代码和有效报价。前端回传报价 id、spuId、skuId，保留已有报价范围。历史空到期日按长期处理，新增或改写报价须填晚于上海当天的到期日。
+- 普通保存也检查状态和版本。供应商完整表单要求简称、18 位信用代码和供货明细。启停独立于合作状态，正式合作要求有效报价。导入新增默认为待审核、停用，覆盖只改基础资料。前端回传报价 id、spuId、skuId，保留已有报价范围。历史空到期日按长期处理，新增或改写报价须填晚于上海当天的到期日。
 - 品类和商品默认为草稿。新建商品、启用及上架选品校验启用和已发布的品类，可售且启用的商品至少有一个启用规格。已有上架记录不做批量下架。品类、供应商筛选分别保留原参数和新增的 mainCategoryCode 精确筛选。
 - 管理端前缀 `/api/admin/v1`。GET `/catalog/products/supplier-matches` 按 productId 或新增时的 name 匹配合作供货商。GET `/catalog/products/stock` 仅按 warehouseDetail 的授权仓库汇总可用库存，无仓库范围时 available 为 false。
-- `/master-data/{module}` 支持 suppliers、categories、products、clubs。参见[导入导出接入指南](docs/development/import-export.md)。俱乐部专项权限尚未登记，默认关闭。GET /template 和 POST /import 需要页面、.create 与 .import，GET /export 需要页面与 .export。迁移不自动给普通角色授权。POST 使用 multipart 的 file 字段，一份 xlsx 单表最多 2 MB、500 行，整批事务新增，失败返回出错行。GET /export 沿用列表筛选，最多 5 万条，排除银行账号、证照、信用代码、供应商联系人和成本价，俱乐部负责人电话脱敏。
+- `/master-data/{module}` 支持 suppliers、categories、products、clubs。参见[导入导出接入指南](docs/development/import-export.md)。俱乐部专项权限由 V202612171518 登记，导入额外支持 .xls 和 UTF-8 CSV。GET /template 和 POST /import 需要页面、.create 与 .import，GET /export 需要页面与 .export。迁移不自动给普通角色授权。POST 使用 multipart 的 file 字段，一份 xlsx 单表最多 2 MB、500 行，整批事务新增，失败返回出错行。GET /export 沿用列表筛选，最多 5 万条，排除银行账号、证照、信用代码、供应商联系人和成本价，俱乐部负责人电话脱敏。
 - 回归入口为 `MasterDataWorkflowTest`、`CatalogListingWorkflowTest`、`CatalogListingImportWorkflowTest` 与 `CatalogPromotionWorkflowTest`。集成测试默认通过 Testcontainers 启动独立 MySQL 和 Redis。

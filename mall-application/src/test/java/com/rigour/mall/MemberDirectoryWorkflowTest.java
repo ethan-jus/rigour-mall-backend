@@ -2,10 +2,12 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rigour.mall.support.api.SupportDesk;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
     private final Browser admin = new Browser();
@@ -159,6 +161,7 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
         int version = editor.read(USER).get("user").get("version").asInt();
         editor.write("PUT", USER, Map.of("status","FROZEN","version",version), 403);
         editor.write("PUT", USER + "/status", Map.of("status","FROZEN","version",version), 403);
+        editor.write("DELETE", USER + "?version=" + version, null, 403);
         editor.write("PUT", USER, Map.of("verifiedPhone","13800000002","version",version), 400);
         editor.write("PUT", USER, Map.of("primaryClubId",-1,"version",version), 400);
         assertThat(editor.get("identity/users/export").statusCode()).isEqualTo(403);
@@ -175,8 +178,55 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
             assertThat(beyond.get("items").size()).isZero();
             assertThat(beyond.get("total").asInt()).isPositive();
         }
-        assertThat(admin.download("master-data/clubs/template").statusCode()).isEqualTo(403);
-        assertThat(admin.download("master-data/clubs/export").statusCode()).isEqualTo(403);
+        assertThat(admin.download("master-data/clubs/template").statusCode()).isEqualTo(200);
+        assertThat(admin.download("master-data/clubs/export").statusCode()).isEqualTo(200);
         assertThat(admin.download("identity/users/export?format=xlsx").body()).startsWith((byte) 'P', (byte) 'K');
+    }
+
+    @Test
+    void deleteRemovesOnlyTheAuthorizedDirectoryEntryAndKeepsIdentityAndOrders(@Autowired SupportDesk desk) throws Exception {
+        jdbc.update("""
+                INSERT INTO identity_user(id,user_no,display_name,version)
+                VALUES (98178,'QA-DELETE-02','删除测试',3)
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,goods_amount,payable_amount,status)
+                VALUES (98178,'QA-DELETE-ORDER','PERSONAL','CASH','QA-DELETE-02',100,100,'COMPLETED')
+                """);
+        admin.write("POST", "system/roles", Map.of("code","USER_REMOVER","name","档案移除","enabled",true,
+                "grants", List.of(grant("users","ALL"), grant("users.delete","ALL"))), 201);
+        admin.write("POST", "system/accounts", account("user-remover", 1L, "USER_REMOVER"), 201);
+        var remover = new Browser();
+        remover.login("user-remover", EMPLOYEE_PASSWORD, 200);
+        String path = "identity/users/98178";
+        String filtered = "identity/users?keyword=QA-DELETE-02";
+        int before = admin.read("identity/users/summary").get("totalUsers").asInt();
+        remover.write("DELETE", path + "?version=2", null, 409);
+        assertThat(admin.read(filtered).get("total").asInt()).isEqualTo(1);
+        remover.write("DELETE", path + "?version=3", null, 204);
+        remover.write("DELETE", path + "?version=3", null, 404);
+        assertThat(admin.get(path).statusCode()).isEqualTo(404);
+        admin.write("PUT", path, Map.of("version", 3, "displayName", "旧表单"), 404);
+        assertThat(admin.read(filtered).get("total").asInt()).isZero();
+        assertThat(admin.read("identity/users/summary").get("totalUsers").asInt()).isEqualTo(before - 1);
+        assertThat(admin.get("identity/users/export?keyword=QA-DELETE-02").body()).doesNotContain("QA-DELETE-02");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM identity_user WHERE id=98178 AND directory_deleted_at IS NOT NULL
+                  AND deleted=0 AND status='ACTIVE' AND version=3 AND updated_by IS NOT NULL
+                """, Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order WHERE id=98178 AND deleted=0",
+                Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM iam_audit WHERE action_name='删除用户'
+                  AND target LIKE 'QA-DELETE-02%' AND result='SUCCESS'
+                """, Integer.class)).isOne();
+
+        var ticket = desk.submit(98178, new SupportDesk.Submission("其他问题", "订单咨询", "请查询", "QA-DELETE-ORDER"),
+                "directory-submit");
+        var conversation = desk.forCustomer(98178, ticket.id());
+        desk.respond(98178, ticket.id(), SupportDesk.CustomerAction.message,
+                new SupportDesk.Change(conversation.ticket().version(), "补充说明", null, null), "directory-reply");
+        assertThat(desk.forCustomer(98178, ticket.id()).messages()).extracting(SupportDesk.Message::text)
+                .containsExactly("请查询", "补充说明");
     }
 }

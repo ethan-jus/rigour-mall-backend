@@ -4,7 +4,9 @@
 
 > **纠偏说明**：12月11日旧 ER 合辑完全缺失 `support_*` 表且误写“FAQ 本期排除”；本次结合 1207 原型（`customer-service-model.js`）与接口需求完整补齐 **5 张表**，并将存量 `support_faq` 主键由 `CHAR(36)` 统一重整为 `BIGINT UNSIGNED`。
 
-## 1. 分域 ER 图（5 张表）
+V202612171745 新增客服写入幂等记录，同时扩展工单的公开版本和客服设置。
+
+## 1. 分域 ER 图（6 张表）
 
 ```mermaid
 erDiagram
@@ -34,6 +36,9 @@ erDiagram
         varchar(200) subject "工单标题"
         varchar(32) status "状态(OPEN/IN_PROGRESS/PENDING_CONFIRM/RESOLVED/CLOSED)"
         bigint assignee_id "BIGINT UNSIGNED，受理客服员工ID(逻辑引用iam_account.id)，可空"
+        bigint public_version
+        datetime public_updated_at
+        datetime result_at
         text resolution_summary "处理结果摘要，可空"
         datetime(6) resolved_at "解决时间(UTC)，可空"
         datetime(6) closed_at "关闭时间(UTC)，可空"
@@ -51,6 +56,7 @@ erDiagram
         varchar sender_type
         bigint sender_id
         varchar sender_name
+        varchar message_kind
         varchar visibility
         text content
         datetime created_at
@@ -67,7 +73,20 @@ erDiagram
         datetime created_at
     }
 
+    support_request {
+        bigint id PK
+        varchar actor_type
+        bigint actor_id
+        varchar request_key
+        char fingerprint
+        bigint target_id
+        varchar action_code
+    }
+
     support_setting {
+        varchar nickname
+        tinyint online
+        varchar response_note
         bigint id PK
         varchar service_hours
         varchar hotline_phone
@@ -111,6 +130,8 @@ erDiagram
 | `subject` | `VARCHAR(200)` | 是 | 工单标题 |
 | `status` | `VARCHAR(32)` | 是 | `OPEN`（待受理）→ `IN_PROGRESS`（处理中）→ `PENDING_CONFIRM`（待客户确认）→ `RESOLVED`（已解决）/ `CLOSED`（已关闭），支持从已解决重新打开 |
 | `assignee_id` | `BIGINT UNSIGNED` | 否 | 当前受理客服 ID（逻辑引用 `iam_account.id`） |
+| `public_version`、`public_updated_at` | `BIGINT UNSIGNED`、`DATETIME(6)` | 是 | 内部备注不改变客户可见版本和更新时间 |
+| `result_at` | `DATETIME(6)` | 否 | 最后提交结果时间，区别于客户确认时间 |
 | `resolution_summary` | `TEXT` | 否 | 客服提交的处理结果摘要 |
 | `resolved_at` / `closed_at` | `DATETIME(6)` | 否 | 解决与关闭时间（UTC） |
 | `version` | `BIGINT UNSIGNED` | 是 | 乐观锁版本号 |
@@ -126,6 +147,7 @@ erDiagram
 
 - **`support_ticket_message`**：
   - `visibility`（`VARCHAR(16)`）：`PUBLIC`（客户与客服可见）/ `INTERNAL`（内部备注，**小程序端查询必须硬编码 `visibility = 'PUBLIC'`，独立投影 DTO 防泄漏**）；
+  - `message_kind` 区分 MESSAGE、NOTE、RESULT、CONFIRMATION、REOPEN，`sender_name` 最长 200 字。
   - `sender_type`（`VARCHAR(16)`）：`CUSTOMER` / `STAFF` / `SYSTEM`；
   - 索引：`idx_ticket_msg_ticket (ticket_id, visibility, id)`。
 - **`support_ticket_attachment`**：关联 `ticket_id`、`message_id`，保存 `file_key`（受控对象存储 Key，下载时校验工单归属权）。
@@ -133,6 +155,12 @@ erDiagram
 ### 2.4 `support_setting`（客服接待设置 · 策略 A，单行配置表）
 
 - 保存服务时段、客服电话、微信联系方式、默认欢迎语、快捷 FAQ 上限（默认 `3`）、待确认自动关闭小时数及乐观锁 `version`。
+
+- `nickname` 最长 40 字，`online` 是手动展示状态，`service_hours` 按 HH:mm - HH:mm 保存。热线最多 60 字，欢迎语及 `response_note` 各最多 1000 字。预留的自动关闭字段暂不执行。
+
+### 2.5 `support_request`（写入重试记录）
+
+以 `actor_type/actor_id/request_key` 联合唯一。写入操作类型、目标 ID 和参数摘要，和业务更新同事务提交。冲突时加锁检查摘要，重试返回原目标 ID，不重复追加消息。无消息明文。
 
 ## 业务编号与索引
 

@@ -15,6 +15,8 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface ClubMapper {
+    List<String> existingCodes(@Param("codes") List<String> codes);
+
     List<ClubItem> selectPage(
             @Param("keyword") String keyword,
             @Param("levelCode") String levelCode,
@@ -40,6 +42,9 @@ interface ClubMapper {
     boolean existsByCode(@Param("clubCode") String clubCode);
 
     boolean validRegion(@Param("province") String province, @Param("city") String city,
+                        @Param("district") String district);
+
+    String regionPrefix(@Param("province") String province, @Param("city") String city,
                         @Param("district") String district);
 
     long countOrders(@Param("clubCode") String clubCode);
@@ -134,6 +139,15 @@ interface ClubMapper {
     List<ClubAfterSaleItem> selectAfterSales(@Param("clubCode") String clubCode, @Param("offset") long offset);
 
     List<ClubLevelRuleItem> selectActiveLevelRules();
+
+    List<ClubLevelProgress.Purchase> changedPurchases();
+
+    List<ClubLevelRuleItem> lockEffectiveRules();
+
+    int updateProgress(@Param("purchase") ClubLevelProgress.Purchase purchase, @Param("code") String code);
+
+    void recordPromotion(@Param("id") long id, @Param("purchase") ClubLevelProgress.Purchase purchase,
+            @Param("rule") ClubLevelRuleItem rule);
 
     void retireActiveLevelRules(@Param("operatorId") long operatorId);
 
