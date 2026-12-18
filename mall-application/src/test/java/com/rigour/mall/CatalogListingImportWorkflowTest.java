@@ -256,8 +256,8 @@ class CatalogListingImportWorkflowTest {
             assertThat(example.getCell(6).getNumericCellValue()).isEqualTo(4);
             assertThat(example.getCell(7).getNumericCellValue()).isEqualTo(307);
             assertThat(example.getCell(8).getStringCellValue()).isEqualTo("在售");
-            assertThat(example.getCell(9).getCellType()).isEqualTo(CellType.BOOLEAN);
-            assertThat(example.getCell(9).getBooleanCellValue()).isTrue();
+            assertThat(example.getCell(9).getCellType()).isEqualTo(CellType.STRING);
+            assertThat(example.getCell(9).getStringCellValue()).isEqualTo("已发布");
 
             var byName = sheet.createRow(2);
             byName.createCell(0).setCellValue("唯一导入名称");

@@ -22,6 +22,7 @@ import org.apache.poi.poifs.filesystem.FileMagic;
 import org.apache.poi.poifs.filesystem.POIFSFileSystem;
 import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.Row;
@@ -61,18 +62,34 @@ final class ListingWorkbook {
         this.dictionaries = dictionaries;
     }
 
+    static String statusLabel(ListingStatus status, Map<String, Map<String, String>> labels) {
+        return status == null ? "—" : labels.getOrDefault("catalog_listing_status", Map.of())
+                .getOrDefault(status.name(), "—");
+    }
+
+    static String publishingLabel(ListingStatus status, Map<String, Map<String, String>> labels) {
+        String publishing = status == ListingStatus.ON_SALE ? "PUBLISHED" : "UNPUBLISHED";
+        return status == null ? "—" : labels.getOrDefault("catalog_listing_publishing_status", Map.of())
+                .getOrDefault(publishing, "—");
+    }
+
+    static CellStyle tableStyle(Workbook book) {
+        var style = book.createCellStyle();
+        style.setBorderTop(BorderStyle.THIN);
+        style.setBorderBottom(BorderStyle.THIN);
+        style.setBorderLeft(BorderStyle.THIN);
+        style.setBorderRight(BorderStyle.THIN);
+        style.setVerticalAlignment(VerticalAlignment.CENTER);
+        return style;
+    }
+
     byte[] template() {
         var labels = dictionaries.listingLabels();
         var sample = List.of(SAMPLE_LABEL, "台呢 / 台布", 1280, 680,
                 labels.getOrDefault("product_unit", Map.of()).getOrDefault("卷", "卷"), "瑞森纺织", 4, 307,
-                labels.getOrDefault("catalog_listing_status", Map.of()).getOrDefault("ON_SALE", "ON_SALE"), true);
+                statusLabel(ListingStatus.ON_SALE, labels), publishingLabel(ListingStatus.ON_SALE, labels));
         try (var book = new HSSFWorkbook(); var output = new ByteArrayOutputStream()) {
-            var rowStyle = book.createCellStyle();
-            rowStyle.setBorderTop(BorderStyle.THIN);
-            rowStyle.setBorderBottom(BorderStyle.THIN);
-            rowStyle.setBorderLeft(BorderStyle.THIN);
-            rowStyle.setBorderRight(BorderStyle.THIN);
-            rowStyle.setVerticalAlignment(VerticalAlignment.CENTER);
+            var rowStyle = tableStyle(book);
             var headerStyle = book.createCellStyle();
             headerStyle.cloneStyleFrom(rowStyle);
             headerStyle.setAlignment(HorizontalAlignment.CENTER);
@@ -100,8 +117,6 @@ final class ListingWorkbook {
                 Object sampleValue = sample.get(column);
                 if (sampleValue instanceof Integer number) {
                     cell.setCellValue(number);
-                } else if (sampleValue instanceof Boolean published) {
-                    cell.setCellValue(published);
                 } else {
                     cell.setCellValue((String) sampleValue);
                 }

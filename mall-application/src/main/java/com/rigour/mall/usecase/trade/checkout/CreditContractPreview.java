@@ -1,7 +1,9 @@
 package com.rigour.mall.usecase.trade.checkout;
 
+import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.contract.api.CheckoutContracts.SigningAuthority;
 import com.rigour.mall.contract.api.CheckoutContracts.TemplateText;
+import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.usecase.trade.AgreementContent;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
@@ -28,7 +30,7 @@ public record CreditContractPreview(
     }
 
     static CreditContractPreview of(CheckoutFacts facts, TemplateText text, LocalDateTime now, long id,
-            SigningAuthority authority, boolean signingReady, QuoteTickets tickets) {
+            SigningAuthority authority, boolean signingReady, QuoteTickets tickets, ProductUnitLabels units) {
         var template = facts.template();
         var days = facts.credit().days();
         var due = dueDate(now, days);
@@ -42,7 +44,7 @@ public record CreditContractPreview(
                 ? "合同信息不完整，请联系管理员或更换支付方式"
                 : !signingReady ? "短信或签署服务暂不可用，请稍后重试或更换支付方式" : null;
         String content = (authority == null ? "" : parties(authority)) + "合同编号 HT" + id + "  订单编号 DD" + id
-                + "\n" + facts.credit().termName() + "  到期日 " + due + "\n\n" + body.text() + "\n\n" + details(price);
+                + "\n" + facts.credit().termName() + "  到期日 " + due + "\n\n" + body.text() + "\n\n" + details(price, units);
         String digest = reason == null ? tickets.digest(template, text.title(), content, text.sealFileKey()) : null;
         return new CreditContractPreview(template.templateCode(), template.versionNo(), text.title(), content,
                 body.missing(), due, digest, reason == null, reason);
@@ -53,21 +55,30 @@ public record CreditContractPreview(
                 + "（" + a.sellerCode() + "）\n甲方签署人 " + a.signerName() + "  授权编号 " + a.authorizationNo() + "\n";
     }
 
-    private static String details(CheckoutPricing pricing) {
+    private static String details(CheckoutPricing pricing, ProductUnitLabels units) {
         var out = new StringBuilder("本单成交明细\n");
-        for (var row : pricing.items()) {
+        for (int i = 0; i < pricing.items().size(); i++) {
+            var row = pricing.items().get(i);
+            var offer = pricing.offers().get(i);
             out.append(row.productName()).append("（").append(row.skuCode()).append("）")
                     .append(row.skuSpec() == null ? "" : row.skuSpec()).append("  ¥").append(row.unitPrice())
-                    .append(" × ").append(row.saleQuantity()).append("CASE".equals(row.saleUnit())
-                            ? " 箱（每箱 " + row.packQuantity() + " 件）" : " 件")
+                    .append(" × ").append(quantity(row.saleQuantity(), offer.saleUnitMode(), offer.baseUnit(), row.packQuantity(), units))
                     .append("  优惠 ¥").append(row.lineDiscountAmount()).append("  小计 ¥")
                     .append(row.linePayableAmount()).append('\n');
         }
-        for (var gift : pricing.gifts()) {
+        if (pricing.selected() != null) {
+            // 已选赠品规则保留销售单位，仓配行的数量已折成基础单位。
+            var gift = pricing.selected().gift();
             out.append("赠品 ").append(gift.productName()).append("（").append(gift.skuCode()).append("） × ")
-                    .append(gift.quantity()).append('\n');
+                    .append(quantity(gift.quantity(), gift.unitMode(), gift.baseUnit(), gift.packQty(), units)).append('\n');
         }
         return out.append("商品 ¥").append(pricing.goods()).append("  优惠 ¥").append(pricing.discount())
                 .append("  运费 ¥").append(pricing.freight()).append("  应付 ¥").append(pricing.payable()).toString();
+    }
+
+    private static String quantity(int count, SaleUnitMode mode, String baseUnit, int packQty, ProductUnitLabels units) {
+        String name = CheckoutCalculator.unitName(mode, baseUnit, units);
+        return count + " " + name + (mode == SaleUnitMode.CASE
+                ? "（每" + name + " " + packQty + " " + units.base(baseUnit) + "）" : "");
     }
 }

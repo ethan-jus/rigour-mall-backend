@@ -20,11 +20,15 @@ import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
+import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.junit.jupiter.api.Test;
 
 class CatalogListingExportTest {
@@ -64,8 +68,18 @@ class CatalogListingExportTest {
                     .mapToObj(index -> header.getCell(index).getStringCellValue()).toList())
                     .containsExactly("商品名称", "品类", "售卖价格", "成本价", "单位",
                             "供应商名称", "库存", "累计销量", "商品状态", "发布状态");
+            var style = header.getCell(0).getCellStyle();
+            assertThat(style.getAlignment()).isEqualTo(HorizontalAlignment.CENTER);
+            assertThat(style.getFillForegroundColorColor()).isInstanceOfSatisfying(XSSFColor.class,
+                    color -> assertThat(HexFormat.of().formatHex(color.getRGB())).isEqualTo("efe9ff"));
+            assertThat(workbook.getFontAt(style.getFontIndex()).getBold()).isTrue();
             assertThat(sheet.getPhysicalNumberOfRows()).isEqualTo(102);
             var first = sheet.getRow(1);
+            for (var cell : first) {
+                assertThat(cell.getCellStyle().getBorderBottom()).isEqualTo(BorderStyle.THIN);
+            }
+            assertThat(first.getCell(2).getCellStyle().getDataFormatString()).isEqualTo("0.00");
+            assertThat(first.getCell(3).getCellStyle().getDataFormatString()).isEqualTo("0.00");
             assertThat(first.getCell(0).getCellType()).isEqualTo(CellType.STRING);
             assertThat(first.getCell(0).getStringCellValue()).isEqualTo("=原始主档名");
             assertThat(first.getCell(2).getNumericCellValue()).isEqualTo(75.25);
@@ -143,7 +157,7 @@ class CatalogListingExportTest {
             var example = sheet.getRow(1);
             assertThat(example.getCell(4).getStringCellValue()).isEqualTo("标准卷");
             assertThat(example.getCell(8).getStringCellValue()).isEqualTo("正在售卖");
-            assertThat(example.getCell(9).getBooleanCellValue()).isTrue();
+            assertThat(example.getCell(9).getStringCellValue()).isEqualTo("公开展示");
             var box = sheet.createRow(2);
             box.createCell(0).setCellValue("SKU-A");
             box.createCell(4).setCellValue("每箱");
@@ -161,6 +175,38 @@ class CatalogListingExportTest {
         assertThat(rows.getFirst().patch().published()).isTrue();
         assertThat(rows.getLast().error()).contains("重名");
         verify(dictionaries, times(2)).listingLabels();
+    }
+
+    @Test
+    void missingDictionaryLabelsStayVisibleAndOldBooleanWorkbooksRemainReadable() throws Exception {
+        when(dictionaries.listingLabels()).thenReturn(Map.of());
+        var reader = new ListingWorkbook(dictionaries);
+        var output = new ByteArrayOutputStream();
+        try (var book = WorkbookFactory.create(new ByteArrayInputStream(reader.template()))) {
+            var sheet = book.getSheetAt(0);
+            var example = sheet.getRow(1);
+            assertThat(example.getCell(8).getStringCellValue()).isEqualTo("—");
+            assertThat(example.getCell(9).getStringCellValue()).isEqualTo("—");
+
+            // 旧模板示例使用状态码和布尔值，仍按首列标识跳过，只处理实际填写的两行。
+            example.getCell(8).setCellValue("ON_SALE");
+            example.getCell(9).setCellValue(true);
+            var published = sheet.createRow(2);
+            published.createCell(0).setCellValue("SKU-A");
+            published.createCell(8).setCellValue("在售");
+            published.createCell(9).setCellValue(true);
+            var stopped = sheet.createRow(3);
+            stopped.createCell(0).setCellValue("SKU-B");
+            stopped.createCell(8).setCellValue("OFF_SHELF");
+            stopped.createCell(9).setCellValue(false);
+            book.write(output);
+        }
+        var rows = reader.read("旧模板.xls", output.toByteArray());
+        assertThat(rows).hasSize(2);
+        assertThat(rows.getFirst().patch().status()).isEqualTo(ListingStatus.ON_SALE);
+        assertThat(rows.getFirst().patch().published()).isTrue();
+        assertThat(rows.getLast().patch().status()).isEqualTo(ListingStatus.OFF_SHELF);
+        assertThat(rows.getLast().patch().published()).isFalse();
     }
 
     @Test

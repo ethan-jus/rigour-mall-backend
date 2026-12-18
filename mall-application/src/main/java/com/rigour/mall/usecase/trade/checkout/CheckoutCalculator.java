@@ -156,7 +156,12 @@ public final class CheckoutCalculator {
     }
 
     private static String unit(CheckoutPromotionItem item, ProductUnitLabels units) {
-        return item.unitMode() == SaleUnitMode.CASE ? units.box() : units.base(item.baseUnit());
+        return unitName(item.unitMode(), item.baseUnit(), units);
+    }
+
+    /** 实购和赠品在预结算、合同正文中共用同一套主辅计量单位。 */
+    static String unitName(SaleUnitMode mode, String baseUnit, ProductUnitLabels units) {
+        return mode == SaleUnitMode.CASE ? units.box() : units.base(baseUnit);
     }
 
     private static OrderSubmissionGift gift(CheckoutGiftRule rule, CheckoutWarehouses warehouses) {

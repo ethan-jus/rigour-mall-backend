@@ -13,6 +13,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
+import org.apache.poi.ss.usermodel.BorderStyle;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -115,12 +119,45 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(listedExport.statusCode()).isEqualTo(200);
         assertThat(listedExport.headers().firstValue("X-Export-Count")).contains("1");
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(listedExport.body()))) {
-            assertThat(workbook.getSheetAt(0).getRow(1).getCell(0).getStringCellValue()).isEqualTo("QA-ADMIN-EDIT");
-            assertThat(workbook.getSheetAt(0).getRow(1).getCell(12).getStringCellValue()).isEqualTo("未申请");
+            var sheet = workbook.getSheetAt(0);
+            checkHeader(sheet, "订单编号", "下单俱乐部", "下单用户", "商品明细", "订单金额", "支付方式",
+                    "账期预警", "折扣", "应付金额", "发货仓", "订单状态", "发票");
+            assertThat(sheet.getLastRowNum()).isEqualTo(1);
+            var row = sheet.getRow(1);
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("QA-ADMIN-EDIT");
+            assertThat(row.getCell(1).getStringCellValue()).isEmpty();
+            assertThat(row.getCell(2).getStringCellValue()).isEqualTo("验收订单买家");
+            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("测试巧粉");
+            assertThat(row.getCell(4).getNumericCellValue()).isEqualTo(150);
+            assertThat(row.getCell(5).getStringCellValue()).isEqualTo("现金支付");
+            assertThat(row.getCell(6).getStringCellValue()).isEqualTo("—");
+            assertThat(row.getCell(7).getNumericCellValue()).isEqualTo(9.5);
+            assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(145.50);
+            assertThat(row.getCell(10).getStringCellValue()).isEqualTo("—");
+            assertThat(row.getCell(11).getStringCellValue()).isEqualTo("未申请");
         }
         var itemExport = send("GET", ORDERS + "/export?orderNo=QA-ADMIN-EDIT", token, null, null);
         assertThat(itemExport.statusCode()).isEqualTo(200);
         assertThat(itemExport.headers().firstValue("X-Export-Count")).contains("2");
+        try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(itemExport.body()))) {
+            var sheet = workbook.getSheetAt(0);
+            checkHeader(sheet, "订单编号", "商品名称", "商品编码", "SKU", "规格", "品类", "供应商", "单价", "数量", "折扣", "小计", "发货仓");
+            assertThat(sheet.getLastRowNum()).isEqualTo(3);
+            var row = sheet.getRow(1);
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("QA-ADMIN-EDIT");
+            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("测试巧粉");
+            assertThat(row.getCell(2).getStringCellValue()).isEqualTo("QA-SPU-1");
+            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("QA-SKU-1");
+            assertThat(row.getCell(4).getStringCellValue()).isEqualTo("测试规格");
+            assertThat(row.getCell(7).getNumericCellValue()).isEqualTo(50);
+            assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(2);
+            assertThat(new DataFormatter(java.util.Locale.CHINA).formatCellValue(row.getCell(9))).isEqualTo("9.5 折");
+            // 货款 142.50，运费 3.00。合计应付不能按明细小计求和。
+            assertThat(row.getCell(10).getNumericCellValue() + sheet.getRow(2).getCell(10).getNumericCellValue())
+                    .isEqualTo(142.50);
+            assertThat(sheet.getRow(3).getCell(0).getStringCellValue()).isEqualTo("合计（应付）");
+            assertThat(sheet.getRow(3).getCell(10).getNumericCellValue()).isEqualTo(145.50);
+        }
 
         var restored = body(200, send("POST", SINGLE + "/price-adjustments", token, "restore", Map.of("version", 2, "action", "RESTORE")));
         assertThat(restored.get("discountSource").asString()).isEqualTo("CASH_DEFAULT");
@@ -290,6 +327,19 @@ class AdminOrderOperationsWorkflowTest {
     private JsonNode body(int status, HttpResponse<byte[]> response) {
         assertThat(response.statusCode()).as("HTTP trace %s", response.headers().firstValue("X-Trace-Id")).isEqualTo(status);
         return json.readTree(response.body());
+    }
+
+    private static void checkHeader(XSSFSheet sheet, String... names) {
+        var header = sheet.getRow(0);
+        assertThat(IntStream.range(0, header.getLastCellNum()).mapToObj(i -> header.getCell(i).getStringCellValue()).toList())
+                .containsExactly(names);
+        var style = header.getCell(0).getCellStyle();
+        assertThat(header.getHeightInPoints()).isEqualTo(18);
+        assertThat(style.getFont().getBold()).isTrue();
+        assertThat(style.getFillForegroundXSSFColor().getARGBHex()).isEqualTo("FFEFE9FF");
+        assertThat(style.getFont().getXSSFColor().getARGBHex()).isEqualTo("FF3B2A6B");
+        assertThat(style.getBorderBottom()).isEqualTo(BorderStyle.THIN);
+        assertThat(sheet.getRow(1).getCell(11).getCellStyle().getBorderRight()).isEqualTo(BorderStyle.THIN);
     }
 
     private void seed() {

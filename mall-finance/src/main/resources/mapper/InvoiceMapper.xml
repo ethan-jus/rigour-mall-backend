@@ -18,16 +18,16 @@
                    COALESCE(r.club_code, r.user_no) AS applicant, NULL AS payable_no, r.title, r.tax_no,
                    r.receive_email, r.total_amount, r.invoice_type, r.tax_rate,
                    IF(d.id IS NULL, 'PENDING', 'ISSUED') AS status, d.invoice_no,
-                   v.printed_no, d.issued_at, r.version, v.id IS NOT NULL AS has_file
+                   v.printed_no, d.issued_at, r.version, v.id IS NOT NULL AS has_file, FALSE AS payable_closed
             FROM finance_invoice_request r
             LEFT JOIN finance_invoice_document d ON d.request_no = r.request_no AND d.doc_type = 'BLUE' AND d.deleted = 0
             LEFT JOIN finance_invoice_file_version v ON v.invoice_no = d.invoice_no AND v.deleted = 0 AND v.is_current = 1
             WHERE <include refid="active"/>
             <if test="no != null">AND r.request_no = #{no}</if>
             UNION ALL
-            SELECT p.payable_no, s.created_at, 'SUPPLIER_PAYABLE', COALESCE(s.title, s.supplier_code),
+            SELECT p.payable_no, s.created_at, 'SUPPLIER_PAYABLE', s.supplier_code,
                    p.payable_no, s.title, NULL, NULL, s.invoice_amount, s.invoice_type, s.tax_rate,
-                   'ISSUED', s.invoice_no, v.printed_no, s.issued_at, p.version, v.id IS NOT NULL
+                   'ISSUED', s.invoice_no, v.printed_no, s.issued_at, p.version, v.id IS NOT NULL, p.status = 'CLOSED'
             FROM finance_supplier_invoice s
             JOIN finance_supplier_payable p ON p.payable_no = s.payable_no
                 AND p.supplier_code = s.supplier_code AND p.deleted = 0
@@ -58,7 +58,7 @@
     <select id="rows" resultType="com.rigour.mall.finance.api.invoice.InvoiceRow">
         <include refid="scope"/>
         SELECT request_no, created_at, business_type, applicant, payable_no, title, tax_no, receive_email,
-               total_amount, invoice_type, tax_rate, status, invoice_no, printed_no, issued_at, version, has_file
+               total_amount, invoice_type, tax_rate, status, invoice_no, printed_no, issued_at, version, has_file, payable_closed
         FROM source <include refid="filter"/>
         ORDER BY created_at DESC, request_no DESC LIMIT #{size} OFFSET #{offset}
     </select>

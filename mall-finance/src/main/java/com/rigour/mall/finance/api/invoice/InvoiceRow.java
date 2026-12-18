@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
  * @param requestNo 申请单号，进项按应付单号关联。
  * @param createdAt 申请时间（UTC）。
  * @param businessType 商户订单或供应商账款。
- * @param applicant 申请人或供应商。
+ * @param applicant 申请人的俱乐部编号、会员编号或进项票的供应商编号。
  * @param payableNo 应付单号。
  * @param title 开票抬头。
  * @param taxNo 纳税人识别号。
@@ -24,6 +24,7 @@ import java.time.LocalDateTime;
  * @param issuedAt 票据开具时间（UTC）。
  * @param version 操作版本。
  * @param hasFile 是否有可用原件。
+ * @param payableClosed 关联应付单是否已关闭。销项发票为否。
  */
 public record InvoiceRow(
         String requestNo,
@@ -42,4 +43,5 @@ public record InvoiceRow(
         String printedNo,
         LocalDateTime issuedAt,
         long version,
-        boolean hasFile) {}
+        boolean hasFile,
+        boolean payableClosed) {}

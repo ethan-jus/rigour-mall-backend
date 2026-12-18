@@ -117,7 +117,16 @@
     </select>
     <select id="receivablesOnPage" resultType="com.rigour.mall.finance.api.OrderReceivableFact">
         <include refid="authorizedOrders"/>
-        SELECT o.order_id, f.receivable_no, f.status, f.receivable_amount, f.adjusted_amount, f.received_amount, f.due_date
+        SELECT o.order_id, f.receivable_no, f.status, f.receivable_amount, f.adjusted_amount, f.received_amount, f.due_date,
+               CASE WHEN f.status = 'PAID' AND f.received_amount > 0
+                     AND f.received_amount = f.receivable_amount - f.adjusted_amount THEN (
+                   SELECT MAX(a.allocated_at)
+                   FROM finance_receipt_allocation a JOIN finance_receipt c ON c.receipt_no = a.receipt_no
+                   WHERE a.receivable_no = f.receivable_no
+                     AND <include refid="com.rigour.mall.finance.internal.ledger.LedgerMapper.allocated"/>
+                     AND a.allocated_amount > 0 AND a.allocated_amount &lt;= c.amount - c.unallocated_amount
+                   HAVING SUM(a.allocated_amount) = f.received_amount
+               ) END AS settled_at
         FROM authorized o JOIN finance_receivable f ON <include refid="matchOrder"/>
     </select>
     <select id="financialActivityOrders" resultType="long">

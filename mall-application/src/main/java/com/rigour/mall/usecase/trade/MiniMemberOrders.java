@@ -22,12 +22,14 @@ import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderGoodsSummary;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPaymentCandidate;
+import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderReadFilters;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -129,12 +131,30 @@ public class MiniMemberOrders {
 
     private static MiniOrderSummary summary(CheckoutBuyer buyer, OrderHead head, OrderGoodsSummary goods,
                                          OrderPaymentStatus payment, OrderReceivableFact bill, OrderInvoiceRead invoice) {
+        Boolean released = head.settlementMode() == OrderSettlementMode.CREDIT
+                ? head.paymentStage() == OrderPaymentStage.RELEASED : null;
+        BigDecimal outstanding = Boolean.TRUE.equals(released) ? outstandingAmount(bill) : null;
         return new MiniOrderSummary(head.orderNo(), head.version(), head.clubCode(), buyer.userNo().equals(head.userNo()),
                 utc(head.createdAt()), head.settlementMode(), payment, head.displayStatus(),
                 invoice == null ? InvoiceStatus.NOT_APPLIED : invoice.status(), head.payableAmount(),
                 bill == null ? null : bill.dueDate(), utc(head.payExpireAt()), goods == null ? null : goods.productName(),
                 goods == null ? 0 : goods.quantity(), goods == null ? 0 : goods.lineCount(),
-                head.termCode(), head.creditDays());
+                head.termCode(), head.creditDays(), released, outstanding,
+                outstanding != null && outstanding.signum() == 0 ? utc(bill.settledAt()) : null);
+    }
+
+    /** 历史部分核销只展示剩余金额。状态与余额矛盾时不向会员展示错误的应还数。 */
+    static BigDecimal outstandingAmount(OrderReceivableFact bill) {
+        if (bill == null || bill.adjustedAmount().signum() < 0 || bill.receivedAmount().signum() < 0) return null;
+        var due = bill.receivableAmount().subtract(bill.adjustedAmount());
+        if (due.signum() <= 0) return null;
+        var balance = due.subtract(bill.receivedAmount());
+        return switch (bill.status()) {
+            case "PAID" -> balance.signum() == 0 ? balance : null;
+            case "OPEN" -> bill.receivedAmount().signum() == 0 ? balance : null;
+            case "PARTIAL_PAID" -> balance.signum() > 0 && bill.receivedAmount().signum() > 0 ? balance : null;
+            default -> null;
+        };
     }
 
     /** 只使用成交时的商品行、默认仓和地址。负责人代查不下发他人收货地址或发票原件。 */

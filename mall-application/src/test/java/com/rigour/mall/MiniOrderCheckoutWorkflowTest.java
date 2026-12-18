@@ -315,6 +315,9 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(mine.get("canCancel").asBoolean()).isTrue();
         assertThat(mine.at("/order/termCode").isNull()).isTrue();
         assertThat(mine.at("/order/creditDays").isNull()).isTrue();
+        assertThat(mine.at("/order/creditReleased").isNull()).isTrue();
+        assertThat(mine.at("/order/outstandingAmount").isNull()).isTrue();
+        assertThat(mine.at("/order/settledAt").isNull()).isTrue();
         assertThat(mine.get("items").size()).isEqualTo(3);
         assertThat(mine.at("/address/receiverPhone").asString()).contains("****");
         assertThat(body(200, send("GET", path + "/logistics", null, buyerToken, null)).isEmpty()).isTrue();
