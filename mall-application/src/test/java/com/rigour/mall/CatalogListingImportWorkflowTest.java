@@ -152,6 +152,12 @@ class CatalogListingImportWorkflowTest {
         assertThat(response(409, send("DELETE", LISTINGS + "/" + listed + "?version=4", null, token, "delete-history"))
                 .get("code").asString()).isEqualTo("LISTING_NOT_DELETABLE");
 
+        // 已有图片的草稿只提示缺描述，发布失败不能改变草稿版本。
+        jdbc.update("UPDATE catalog_listing SET description = '   ' WHERE sale_product_no = ?", draft);
+        var missingDescription = response(409, send("PATCH", LISTINGS + "/" + draft + "/status",
+                Map.of("status", "ON_SALE", "version", 1), token, "draft-no-description"));
+        assertThat(missingDescription.get("detail").asString()).contains("商品描述").doesNotContain("图");
+
         String previousDraft = "SAL-1797232514125-2";
         jdbc.update("UPDATE catalog_listing SET previous_sale_product_no = ? WHERE sale_product_no = ?", previousDraft, draft);
         String deletePath = LISTINGS + "/" + draft + "?version=1";
@@ -321,8 +327,9 @@ class CatalogListingImportWorkflowTest {
         assertThat(reread.get("images").size()).isZero();
         response(400, send("PUT", path, Map.of("saleUnitMode", "SINGLE", "boxQty", 1, "status", "ON_SALE",
                 "description", "赛事台呢", "imageFileKeys", List.of(), "version", 2), token, "no-image-publish"));
-        response(409, send("PATCH", path + "/status", Map.of("status", "ON_SALE", "version", 2),
+        var missingImage = response(409, send("PATCH", path + "/status", Map.of("status", "ON_SALE", "version", 2),
                 token, "no-image-status"));
+        assertThat(missingImage.get("detail").asString()).contains("在售商品图片").doesNotContain("描述");
         response(400, send("PUT", LISTINGS + "/" + number("IMPORT-SKU-B"), body, token, "reject-empty-gallery"));
 
         // 无图草稿可覆盖描述和箱规，已有图集不能通过导入清空。
@@ -373,7 +380,7 @@ class CatalogListingImportWorkflowTest {
         assertThat(result.get("skippedCount").asInt()).isOne();
         assertThat(result.get("failedCount").asInt()).isOne();
         assertThat(result.at("/errors/0/rowNumber").asInt()).isEqualTo(4);
-        assertThat(result.at("/errors/0/message").asString()).contains("在售商品图片");
+        assertThat(result.at("/errors/0/message").asString()).contains("在售商品图片").doesNotContain("描述");
         assertThat(importCsv(token, changes, "CREATE_OR_UPDATE", "OVERWRITE", "ten-overwrite")).isEqualTo(result);
         var updated = response(200, send("GET", path, null, token, null));
         assertThat(updated.get("version").asLong()).isEqualTo(snapshot.version() + 1);

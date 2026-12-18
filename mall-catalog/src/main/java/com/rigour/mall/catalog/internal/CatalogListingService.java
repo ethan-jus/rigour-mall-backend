@@ -455,8 +455,13 @@ class CatalogListingService implements ListingCatalog {
             // 状态按钮和十列导入共用此路径。编辑发布则校验本次提交的最终图集，允许移除过期旧图。
             if (!replacingImages) {
                 var images = mapper.images(List.of(row.saleProductNo()));
-                if (clean(row.description()) == null || images.isEmpty()) {
-                    throw BizException.stateConflict("发布前请填写商品描述并维护至少一张在售商品图片");
+                if (clean(row.description()) == null) {
+                    throw BizException.stateConflict(images.isEmpty()
+                            ? "发布前请填写商品描述并维护至少一张在售商品图片"
+                            : "发布前请填写商品描述");
+                }
+                if (images.isEmpty()) {
+                    throw BizException.stateConflict("发布前请上传至少一张在售商品图片");
                 }
                 try {
                     images.forEach(image -> imageUrls.requirePublicImageReference(image.fileKey()));
