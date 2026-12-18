@@ -2,6 +2,7 @@ package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
+import com.rigour.mall.aftersale.api.AfterSaleCases;
 import com.rigour.mall.aftersale.api.OrderAfterSaleRead;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.aftersale.api.OrderAfterSaleReads;
@@ -109,6 +110,7 @@ public class ManageOrderQueries {
     private final FinanceLedgers ledgers;
     private final OrderAfterSaleReads afterSale;
     private final AfterSaleQueries saleQueries;
+    private final AfterSaleCases cases;
     private final OrderContractReads contract;
     private final CosObjectStorage storage;
     private final OrderContractFiles files;
@@ -120,7 +122,8 @@ public class ManageOrderQueries {
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
                        OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files,
                        SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment,
-                       AfterSaleQueries saleQueries) {
+                       AfterSaleQueries saleQueries, AfterSaleCases cases) {
+        this.cases = cases;
         this.saleQueries = saleQueries;
         this.fulfillment = fulfillment;
         this.dictionaries = dictionaries;
@@ -144,6 +147,13 @@ public class ManageOrderQueries {
     public OrderListPage list(Actor actor, OrderListCriteria request) {
         authorize(actor);
         PageResponse.validate(request.page(), request.size());
+        if (request.afterSalePendingReview()) {
+            AdminOrderPermissions.require(actor, AdminOrderPermissions.AFTER_SALE);
+        }
+        boolean reviewsVisible = AdminOrderPermissions.allowed(actor, AdminOrderPermissions.AFTER_SALE);
+        long pendingReviews = 0;
+        long involvedOrders = 0;
+        Map<String, Integer> pageReviews = new java.util.HashMap<>();
         long offset = (long) (request.page() - 1) * request.size();
         var filters = filters(request);
         // 精确统计必须覆盖全部匹配单。仅保留目标页的结果，每批只查当前游标内的财务事实。
@@ -158,9 +168,21 @@ public class ManageOrderQueries {
         while (true) {
             var batch = trade.paymentCandidates(filters, cursor == null ? null : cursor.createdAt(),
                     cursor == null ? 0 : cursor.id(), PAYMENT_BATCH_SIZE);
-            for (var match : OrderPaymentMatch.matches(finance, filters, batch)) {
+            var matches = OrderPaymentMatch.matches(finance, filters, batch);
+            var counts = reviewCounts(matches, reviewsVisible);
+            for (var match : matches) {
+                String orderNo = match.order().orderNo();
+                int count = counts.getOrDefault(orderNo, 0);
+                if (request.afterSalePendingReview() && count == 0) {
+                    continue;
+                }
+                if (count > 0) {
+                    pendingReviews += count;
+                    involvedOrders++;
+                }
                 if (total >= offset && selected.size() < request.size()) {
                     selected.add(match);
+                    if (reviewsVisible) pageReviews.put(orderNo, count);
                 }
                 total++;
                 payable = payable.add(match.order().payableAmount());
@@ -189,8 +211,18 @@ public class ManageOrderQueries {
             cursor = batch.getLast();
         }
         var stats = new OrderListStats(total, payable, waitingCash + waitingCredit, paidCash + paidCredit,
-                waitingCash, waitingCredit, paidCash, paidCredit);
-        return new OrderListPage(stats, rows(actor, selected), total, request.page(), request.size());
+                waitingCash, waitingCredit, paidCash, paidCredit, reviewsVisible ? pendingReviews : null,
+                reviewsVisible ? involvedOrders : null);
+        return new OrderListPage(stats, rows(actor, selected, pageReviews), total, request.page(), request.size());
+    }
+
+    /** 只批读当前已授权的候选订单。多仓多商品的同一张售后申请只计一次，不能以在办订单数代替待审单数。 */
+    private Map<String, Integer> reviewCounts(List<OrderPaymentMatch> matches, boolean visible) {
+        if (!visible || matches.isEmpty()) return Map.of();
+        var numbers = matches.stream().map(match -> match.order().orderNo()).toList();
+        return cases.items(numbers).stream().filter(item -> "PENDING_REVIEW".equals(item.status()))
+                .collect(Collectors.groupingBy(AfterSaleCases.Item::orderNo, Collectors.mapping(
+                        AfterSaleCases.Item::no, Collectors.collectingAndThen(Collectors.toSet(), Set::size))));
     }
 
     OrderReadFilters filters(OrderListCriteria request) {
@@ -212,18 +244,25 @@ public class ManageOrderQueries {
 
     /** 独立短事务读取一批导出候选，按筛选前的订单游标推进。 */
     @Transactional(readOnly = true)
-    public OrderExportBatch exportBatch(Actor actor, OrderReadFilters filters,
+    public OrderExportBatch exportBatch(Actor actor, OrderReadFilters filters, boolean reviewOnly,
                                        LocalDateTime before, long beforeId) {
         AdminOrderPermissions.require(actor, AdminOrderPermissions.EXPORT);
+        if (reviewOnly) AdminOrderPermissions.require(actor, AdminOrderPermissions.AFTER_SALE);
         var batch = trade.paymentCandidates(filters, before, beforeId, 100);
         if (batch.isEmpty()) {
             return new OrderExportBatch(List.of(), before, beforeId, false);
         }
-        return new OrderExportBatch(rows(actor, OrderPaymentMatch.matches(finance, filters, batch)),
+        var matches = OrderPaymentMatch.matches(finance, filters, batch);
+        var counts = reviewCounts(matches, reviewOnly);
+        if (reviewOnly) {
+            matches = matches.stream().filter(m -> counts.containsKey(m.order().orderNo())).toList();
+        }
+        return new OrderExportBatch(rows(actor, matches, counts),
                 batch.getLast().createdAt(), batch.getLast().id(), batch.size() == 100);
     }
 
-    private List<OrderListRow> rows(Actor actor, List<OrderPaymentMatch> matches) {
+    private List<OrderListRow> rows(Actor actor, List<OrderPaymentMatch> matches,
+                                    Map<String, Integer> counts) {
         if (matches.isEmpty()) {
             return List.of();
         }
@@ -282,7 +321,7 @@ public class ManageOrderQueries {
                     operations.actions(actor, row, related, discount), row.version(), row.displayStatus(),
                     utc(row.closedAt()),
                     payments.get(row.orderNo()).status().name(),
-                    enumName(row.paymentStage()), row.termCode(), row.creditDays(), dueDate);
+                    enumName(row.paymentStage()), row.termCode(), row.creditDays(), dueDate, counts.get(row.orderNo()));
         }).toList();
     }
 
@@ -332,7 +371,7 @@ public class ManageOrderQueries {
         var logistics = logistics(party, lines, tasks, shipments, trade.acceptances(id), names, locations, display);
         var receipts = finance.collections(order.orderNo());
         var cash = order.settlementMode() == OrderSettlementMode.CASH ? finance.cashPayment(order.orderNo()) : null;
-        var refunds = finance.latestRefund(order.orderNo());
+
         var invoice = finance.invoices(orderKey).stream().findFirst().orElse(null);
         var agreement = order.settlementMode() == OrderSettlementMode.CREDIT ? contract.agreement(order.orderNo()) : null;
         var receivable = finance.receivablesOnPage(orderKey).stream().findFirst().orElse(null);
@@ -347,13 +386,8 @@ public class ManageOrderQueries {
                         ? agreement.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant() : utc(order.payExpireAt());
         var ledger = receipts == null ? null : ledgers.receivableByOrder(order.orderNo(), false);
         boolean confirmed = ledger != null && ledgers.confirmed(ledger.accountNo());
-        var payment = new OrderPayment(paymentStatus,
-                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due,
-                refunds == null ? "NOT_REQUIRED" : switch (refunds.status()) {
-                    case "SUCCEEDED" -> "SUCCESS";
-                    case "FAILED" -> "FAILED";
-                    default -> "PROCESSING";
-                }, refunds == null ? null : refunds.refundNo());
+        var payment = payment(actor, order.orderNo(), paymentStatus,
+                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due, requests);
 
         var invoiceView = invoiceView(order, invoice, pendingAfterSale, confirmed);
         String status = enumName(order.displayStatus());
@@ -491,6 +525,33 @@ public class ManageOrderQueries {
             return OrderItemStatus.SIGNED;
         }
         return item.shippedQty() > 0 ? OrderItemStatus.PENDING_SIGN : OrderItemStatus.PENDING_OUTBOUND;
+    }
+
+    private OrderPayment payment(Actor actor, String orderNo, String status, String financialStatus, Instant due,
+                                 List<OrderAfterSale> requests) {
+        if (!AdminOrderPermissions.allowed(actor, AdminOrderPermissions.AFTER_SALE)) {
+            var latest = finance.latestRefund(orderNo);
+            return new OrderPayment(status, financialStatus, due,
+                    latest == null ? "NOT_REQUIRED" : refundStatus(latest.status()),
+                    latest == null ? null : latest.refundNo(), null);
+        }
+        var related = requests.stream().map(OrderAfterSale::afterSaleNo).collect(Collectors.toSet());
+        var history = finance.refunds(orderNo).stream()
+                .map(r -> new OrderPayment.Refund(r.refundNo(),
+                        related.contains(r.afterSaleNo()) ? r.afterSaleNo() : null, r.amount(), r.currency(),
+                        refundStatus(r.status()), "SUCCEEDED".equals(r.status()) ? utc(r.refundedAt()) : null))
+                .toList();
+        var latest = history.isEmpty() ? null : history.getFirst();
+        return new OrderPayment(status, financialStatus, due,
+                latest == null ? "NOT_REQUIRED" : latest.status(), latest == null ? null : latest.refundNo(), history);
+    }
+
+    private static String refundStatus(String raw) {
+        return switch (raw) {
+            case "SUCCEEDED" -> "SUCCESS";
+            case "FAILED" -> "FAILED";
+            default -> "PROCESSING";
+        };
     }
 
     private static List<OrderAfterSale> afterSaleViews(List<OrderAfterSaleRead> requests,

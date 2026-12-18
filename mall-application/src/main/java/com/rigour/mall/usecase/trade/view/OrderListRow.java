@@ -33,6 +33,7 @@ import java.util.List;
  * @param termCode 成交锁定的账期档位。
  * @param creditDays 成交锁定的账期自然日数。
  * @param dueDate 财务应收或有效合同的账期到期日。
+ * @param pendingReviewCount 本订单待审核售后单数，无售后查看权限时为空。
  */
 public record OrderListRow(
         @Schema(description = "已保存的订单业务编号。新销售单使用 DD 加十进制雪花 ID，历史单返回原编号。",
@@ -61,4 +62,5 @@ public record OrderListRow(
         @Schema(description = "现金结算或账期授权放行的订单分组。") String paymentStage,
         @Schema(description = "成交锁定的账期档位，现金单为空。") String termCode,
         @Schema(description = "成交锁定的账期自然日数。") Integer creditDays,
-        @Schema(description = "按北京时间的账期到期日期，优先采用真实财务应收日期。") LocalDate dueDate) {}
+        @Schema(description = "按北京时间的账期到期日期，优先采用真实财务应收日期。") LocalDate dueDate,
+        @Schema(description = "待审核的售后单数，每张申请只计一次，无售后查看权限时为空。") Integer pendingReviewCount) {}

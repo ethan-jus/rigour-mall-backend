@@ -40,10 +40,13 @@ public class LedgerCommands {
     private final StaffPlatform staff;
     private final LedgerEvidence evidence;
     private final CreditRepayments repayments;
+    private final ReceivableReturns returns;
 
     LedgerCommands(FinanceLedgers ledgers, TradeOrderReads orders, TradeOrderAdministration orderWrites,
-                   AdminOrderIdempotency requests, StaffPlatform staff, LedgerEvidence evidence, CreditRepayments repayments) {
+                   AdminOrderIdempotency requests, StaffPlatform staff, LedgerEvidence evidence,
+                   CreditRepayments repayments, ReceivableReturns returns) {
         this.repayments = repayments;
+        this.returns = returns;
         this.ledgers = ledgers;
         this.orders = orders;
         this.orderWrites = orderWrites;
@@ -104,6 +107,7 @@ public class LedgerCommands {
             throw BizException.stateConflict("应收单关联订单已变化，请刷新核对");
         }
         var heads = orders.heads(orderNos).stream().collect(Collectors.toMap(OrderHead::orderNo, Function.identity()));
+        var pendingReturns = returns.pending(balances.values(), heads);
         var payments = ledgers.transactions(orderNos, true).stream().collect(Collectors.groupingBy(LedgerTransaction::orderNo));
         var postings = new ArrayList<LedgerPosting>();
         for (var item : items) {
@@ -116,6 +120,9 @@ public class LedgerCommands {
             }
             if (!LedgerPolicy.collectible(row, order, matches)) {
                 throw BizException.stateConflict("订单未放行、已结清或渠道流水与实际应收不匹配，请核对后再确认");
+            }
+            if (pendingReturns.contains(row.orderNo())) {
+                throw BizException.stateConflict((batch ? row.accountNo() + "：" : "") + ReceivableReturns.BLOCK_REASON);
             }
             if (LedgerPolicy.unpaid(row).compareTo(item.amount()) != 0) {
                 throw BizException.badRequest(batch ? "items[" + postings.size() + "].amount" : "amount",

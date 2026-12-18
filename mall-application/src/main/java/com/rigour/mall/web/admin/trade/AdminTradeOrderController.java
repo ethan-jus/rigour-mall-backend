@@ -67,10 +67,12 @@ public class AdminTradeOrderController {
             @RequestParam(required = false) OrderPaymentStage paymentStage,
             @Parameter(description = "账期应收状态，OUTSTANDING 待结清，SETTLED 已结清")
             @RequestParam(required = false) OrderCollectionGroup collectionGroup,
+            @Parameter(description = "仅返回含待审核售后申请的订单，需订单售后全局查看权限")
+            @RequestParam(defaultValue = "false") boolean afterSalePendingReview,
             @Parameter(description = "从 1 开始的页码") @RequestParam(defaultValue = "1") int page,
             @Parameter(description = "单页 1 至 100 条") @RequestParam(defaultValue = "20") int size) {
         var result = useCase.list(actor, new OrderListCriteria(keyword, settlementMode, displayStatus, paymentStatus,
-                orderDate, paymentStage, collectionGroup, page, size));
+                orderDate, paymentStage, collectionGroup, afterSalePendingReview, page, size));
         OrderRequestLogFilter.result(request, Map.of("page", result.page(), "size", result.size(),
                 "itemCount", result.items().size(), "total", result.total()));
         return result;

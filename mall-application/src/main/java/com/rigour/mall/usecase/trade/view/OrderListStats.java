@@ -14,6 +14,8 @@ import java.math.BigDecimal;
  * @param waitingCreditOrderCount 待支付账期单数。
  * @param releasedCashOrderCount 已支付现金单数。
  * @param releasedCreditOrderCount 实际已结清账期单数。
+ * @param pendingReviewCount 待审核售后单数，按售后单号去重。
+ * @param pendingReviewOrderCount 涉及的销售订单数。
  */
 public record OrderListStats(
         @Schema(description = "符合筛选的订单数。") long orderCount,
@@ -23,4 +25,6 @@ public record OrderListStats(
         @Schema(description = "待支付现金单数。") long waitingCashOrderCount,
         @Schema(description = "待支付账期单数。") long waitingCreditOrderCount,
         @Schema(description = "已支付现金单数。") long releasedCashOrderCount,
-        @Schema(description = "实际已结清账期单数。") long releasedCreditOrderCount) {}
+        @Schema(description = "实际已结清账期单数。") long releasedCreditOrderCount,
+        @Schema(description = "当前筛选下待审核的售后单数，无售后查看权限时为空。") Long pendingReviewCount,
+        @Schema(description = "当前筛选下有待审核售后的订单数，无售后查看权限时为空。") Long pendingReviewOrderCount) {}

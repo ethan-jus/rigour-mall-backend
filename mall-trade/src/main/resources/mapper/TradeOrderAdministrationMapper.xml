@@ -147,6 +147,6 @@
     <insert id="logRelease">
         INSERT INTO trade_order_status_log (id,order_no,from_status,to_status,operator_type,remark,occurred_at)
         VALUES (#{id},#{o.orderNo},#{o.workflowStatus},'TO_SHIP','SYSTEM',
-                IF(#{o.settlementMode}='CASH','微信全额到账，订单放行','合同签署及授信核验通过，订单放行'),UTC_TIMESTAMP(6))
+                IF(#{o.settlementMode}='CASH','微信全额到账，订单放行','合同签署及授信核验通过，订单放行'),#{occurredAt})
     </insert>
 </mapper>

@@ -35,6 +35,21 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no LIKE 'DD-RC-%'", Integer.class)).isZero();
         assertThat(used(1)).isEqualTo(260);
         jdbc.update("UPDATE credit_account SET used_amount=120 WHERE id=79402");
+        // 账款版本没有变化，提交前新增的在办退货仍须拦住整批，不能先释放其他订单的授信。
+        jdbc.update("""
+                INSERT INTO aftersale_request(id,aftersale_no,order_no,user_no,club_code,aftersale_type,status,reason_code)
+                VALUES (79910,'SH-RC-1','DD-RC-1','RC-USER','RC-1','EXCHANGE','APPROVED','QA'),
+                       (79911,'SH-RC-4','DD-RC-4','RC-USER','RC-2','RETURN_REFUND','INSPECTING','QA')
+                """);
+        jdbc.update("""
+                INSERT INTO aftersale_request_item(id,aftersale_no,order_item_id,sku_code,applied_qty,progress)
+                VALUES (79912,'SH-RC-1',1,'SKU-EX',1,'WAITING'),(79913,'SH-RC-4',4,'SKU-RE',1,'DONE')
+                """);
+        post(token, "batch-confirm", "returning", request, 409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt", Integer.class)).isZero();
+        assertThat(used(1)).isEqualTo(260);
+        assertThat(used(2)).isEqualTo(120);
+        jdbc.update("UPDATE aftersale_request SET status='CANCELLED' WHERE id=79911");
         post(token, "batch-confirm", "after", request, 200);
         post(token, "batch-confirm", "after", request, 200);
         post(token, "batch-confirm", "other", request, 409);

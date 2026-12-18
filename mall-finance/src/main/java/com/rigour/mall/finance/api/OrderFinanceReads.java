@@ -20,6 +20,9 @@ public interface OrderFinanceReads {
     /** 读取商城现金订单 CNY 已到账流水。 */
     OrderCashPaymentRead cashPayment(String orderNo);
 
+    /** 按订单号查询商城退款明细，按创建时间和主键倒序。 */
+    List<OrderRefundHistory> refunds(String orderNo);
+
     /** 读取订单最近退款流水，未退款时为空。 */
     OrderRefundRead latestRefund(String orderNo);
 

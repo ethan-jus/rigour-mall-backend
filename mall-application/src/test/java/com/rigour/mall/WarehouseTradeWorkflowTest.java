@@ -24,6 +24,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -75,7 +77,11 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
         seedPayment(sale.get("warehouseCode").asString(), gift.get("warehouseCode").asString());
 
         assertThat(tasks(sale).get("total").asInt()).isZero();
+        Instant beforeRelease = Instant.now().truncatedTo(ChronoUnit.MICROS);
         assertThat(releases.releaseCash(ORDER, PAYMENT)).isTrue();
+        Instant afterRelease = Instant.now();
+        assertThat(orders.events(ORDER_ID)).singleElement().satisfies(event ->
+                assertThat(event.occurredAt().toInstant(ZoneOffset.UTC)).isBetween(beforeRelease, afterRelease));
         assertThat(releases.releaseCash(ORDER, PAYMENT)).isFalse();
         assertThat(orders.find(ORDER).workflowStatus()).isEqualTo(OrderWorkflowStatus.TO_SHIP);
         assertThat(admin.read("trade/orders/" + ORDER).at("/fulfillment/stage").asString()).isEqualTo("NOT_STARTED");

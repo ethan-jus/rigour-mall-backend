@@ -10,6 +10,7 @@ import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.usecase.trade.ManageOrderQueries;
 import com.rigour.mall.usecase.trade.OrderListCriteria;
+import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,7 +75,7 @@ class AdminOrderReadWorkflowTest {
         assertThat(get(ORDERS, null).statusCode()).isEqualTo(401);
         var limited = new Actor(new Access(8L, "qa", "局部权限", 1, false, List.of(), Set.of(), Set.of(),
                 Map.of("orders", Scope.SELF)), "127.0.0.1");
-        var empty = new OrderListCriteria(null, null, null, null, null, null, null, 1, 20);
+        var empty = new OrderListCriteria(null, null, null, null, null, null, null, false, 1, 20);
         assertThatThrownBy(() -> queries.list(limited, empty)).isInstanceOfSatisfying(BizException.class,
                 failure -> assertThat(failure.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
         assertThatThrownBy(() -> queries.detail(limited, HISTORICAL_ORDER_NO, null)).isInstanceOfSatisfying(BizException.class,
@@ -209,6 +211,10 @@ class AdminOrderReadWorkflowTest {
                     .containsExactly("NOT_APPLIED", "PENDING", "ISSUED");
         }
         assertInvoiceFacts(token);
+        assertThat(api.get("paths").get(ORDERS).at("/get/parameters").toString()).contains("afterSalePendingReview");
+        assertThat(api.get("paths").get(ORDERS + "/export").at("/get/parameters").toString())
+                .contains("afterSalePendingReview");
+        assertThat(api.at("/components/schemas/OrderPayment/properties/refunds").isMissingNode()).isFalse();
 
         // 取消退出履约，已收款事实仍然有效。未收款即取消才计入已取消。
         jdbc.update("UPDATE trade_order SET status='CANCELLED' WHERE order_no IN (?, 'QA-ORDER-WAITING')", HISTORICAL_ORDER_NO);
@@ -257,6 +263,7 @@ class AdminOrderReadWorkflowTest {
         assertThat(lastPage.at("/stats/releasedCashOrderCount").asLong()).isEqualTo(1);
         assertOrderNumber(lastPage.at("/items/0/orderNo"), "QA-BATCH-1");
 
+        assertAfterSaleQueue(token);
         // 业务编号不匹配时，不能读取其他用户、俱乐部、收货人或应收单的信息。
         jdbc.update("UPDATE trade_order SET user_no='UNKNOWN-USER',club_code='UNKNOWN-CLUB' WHERE order_no=?", NEW_ORDER_NO);
         jdbc.update("UPDATE trade_order_address_snapshot SET order_no='UNKNOWN-ORDER' WHERE order_no=?", NEW_ORDER_NO);
@@ -269,6 +276,66 @@ class AdminOrderReadWorkflowTest {
 
         assertThat(output.getOut()).contains("operation=订单列表", "operation=订单详情", "orderNo=" + NEW_ORDER_NO)
                 .doesNotContain("13800000000", "街道测试门牌", token);
+    }
+
+    private void assertAfterSaleQueue(String token) throws Exception {
+        var reader = new Actor(new Access(8L, "qa", "仅订单", 1, false, List.of(), Set.of(), Set.of(),
+                Map.of("orders", Scope.ALL)), "127.0.0.1");
+        var restricted = new OrderListCriteria(null, null, null, null, null, null, null, true, 1, 10);
+        assertThatThrownBy(() -> queries.list(reader, restricted)).isInstanceOfSatisfying(BizException.class,
+                failure -> assertThat(failure.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+        // 第一批游标内没有命中。第二批的一笔订单挂两张待审申请，跨行不能多计。
+        jdbc.update("""
+                INSERT INTO aftersale_request (id,aftersale_no,order_no,user_no,aftersale_type,status,reason_code)
+                VALUES (38101,'QA-QUEUE-1','QA-BATCH-1','QA-BUYER','RETURN_REFUND','PENDING_REVIEW','QA'),
+                       (38102,'QA-QUEUE-2','QA-BATCH-1','QA-BUYER','EXCHANGE','PENDING_REVIEW','QA'),
+                       (38103,'QA-QUEUE-3','QA-BATCH-2','QA-BUYER','RETURN_REFUND','INSPECTING','QA')
+                """);
+        jdbc.update("""
+                INSERT INTO aftersale_request_item (id,aftersale_no,order_item_id,shipment_no,sku_code,applied_qty)
+                VALUES (38104,'QA-QUEUE-1',38201,'QA-SHIP-A','QA-1',1),
+                       (38105,'QA-QUEUE-1',38202,'QA-SHIP-B','QA-2',1),
+                       (38106,'QA-QUEUE-2',38203,'QA-SHIP-C','QA-3',1),
+                       (38107,'QA-QUEUE-3',38204,'QA-SHIP-D','QA-4',1)
+                """);
+        var query = "?keyword=QA-BATCH-&afterSalePendingReview=true";
+        var filtered = body(200, get(ORDERS + query + "&size=1", token));
+        assertThat(filtered.get("total").asLong()).isEqualTo(1);
+        assertThat(filtered.at("/stats/pendingReviewCount").asLong()).isEqualTo(2);
+        assertThat(filtered.at("/stats/pendingReviewOrderCount").asLong()).isOne();
+        assertThat(filtered.at("/items/0/pendingReviewCount").asInt()).isEqualTo(2);
+        assertThat(filtered.at("/items/0/orderNo").asString()).isEqualTo("QA-BATCH-1");
+        assertThat(body(200, get(ORDERS + query + "&paymentStatus=UNPAID", token)).get("total").asLong()).isZero();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + ORDERS + "/export" + query))
+                .header("Authorization", "Bearer " + token).GET().build();
+        var file = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(file.statusCode()).isEqualTo(200);
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(file.body()))) {
+            var sheet = book.getSheetAt(0);
+            assertThat(sheet.getLastRowNum()).isOne();
+            assertThat(sheet.getRow(1).getCell(0).getStringCellValue()).isEqualTo("QA-BATCH-1");
+        }
+        jdbc.update("""
+                INSERT INTO finance_refund_txn
+                    (id,refund_no,payment_txn_no,order_no,aftersale_no,channel,refund_amount,status,refunded_at,created_at)
+                VALUES (38108,'QA-R-1','QA-BATCH-PAY','QA-BATCH-1','QA-QUEUE-1','WECHAT',8,'SUCCEEDED',
+                        '2026-12-17 11:00:00','2026-12-17 10:00:00'),
+                       (38109,'QA-R-2','QA-BATCH-PAY','QA-BATCH-1','QA-QUEUE-3','WECHAT',5,'FAILED',
+                        NULL,'2026-12-17 10:00:00')
+                """);
+        var payment = body(200, get(ORDERS + "/QA-BATCH-1", token)).get("payment");
+        assertThat(payment.get("refundStatus").asString()).isEqualTo("FAILED");
+        assertThat(payment.get("refundNo").asString()).isEqualTo("QA-R-2");
+        assertThat(payment.get("refunds").size()).isEqualTo(2);
+        assertThat(payment.at("/refunds/0/afterSaleNo").isNull()).isTrue();
+        assertThat(payment.at("/refunds/1/afterSaleNo").asString()).isEqualTo("QA-QUEUE-1");
+        assertThat(payment.at("/refunds/1/status").asString()).isEqualTo("SUCCESS");
+        assertThat(payment.at("/refunds/1/refundedAt").asString()).isEqualTo("2026-12-17T11:00:00Z");
+        assertThat(queries.detail(reader, "QA-BATCH-1", null).payment().refunds()).isNull();
+        var visible = queries.list(reader, new OrderListCriteria("QA-BATCH-1", null, null, null, null,
+                null, null, false, 1, 10));
+        assertThat(visible.stats().pendingReviewCount()).isNull();
+        assertThat(visible.items().getFirst().pendingReviewCount()).isNull();
     }
 
     private void assertInvoiceFacts(String token) throws Exception {

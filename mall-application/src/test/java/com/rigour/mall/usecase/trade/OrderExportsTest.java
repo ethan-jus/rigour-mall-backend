@@ -84,14 +84,14 @@ class OrderExportsTest {
 
     @Test
     void streamsAcrossBatchesWithOneDictionaryAndRiskSnapshot() throws IOException {
-        var criteria = new OrderListCriteria(NUMBER, null, null, null, null, null, null, 1, 100);
+        var criteria = new OrderListCriteria(NUMBER, null, null, null, null, null, null, false, 1, 100);
         var filters = new OrderReadFilters(NUMBER, List.of(), List.of(), null, null, null, null, null, null, null);
         var cursor = LocalDateTime.of(2026, 5, 1, 0, 0);
         var row = credit("PAID", LocalDate.of(2026, 5, 8));
         when(queries.filters(criteria)).thenReturn(filters);
-        when(queries.exportBatch(STAFF, filters, null, 0)).thenReturn(
+        when(queries.exportBatch(STAFF, filters, false, null, 0)).thenReturn(
                 new OrderExportBatch(Collections.nCopies(100, row), cursor, 20, true));
-        when(queries.exportBatch(STAFF, filters, cursor, 20)).thenReturn(new OrderExportBatch(List.of(row), null, 0, false));
+        when(queries.exportBatch(STAFF, filters, false, cursor, 20)).thenReturn(new OrderExportBatch(List.of(row), null, 0, false));
         when(terms.read()).thenReturn(new AccountSettings(1, null, null, 1, "COD", List.of(), RISK));
         when(dictionaries.orderLabels()).thenReturn(LABELS);
         try (var file = service.prepare(STAFF, criteria, null); var workbook = read(file)) {
@@ -144,7 +144,7 @@ class OrderExportsTest {
         return new OrderListRow(NUMBER, Instant.parse("2026-04-30T16:00:00Z"), "俱乐部", "买家",
                 new OrderGoods("=测试商品", 1, "件", null, 1), BigDecimal.ONE, "CREDIT", 10000, "NONE",
                 BigDecimal.ONE, List.of("甲仓", "乙仓"), null, InvoiceStatus.ISSUED, List.of(), 1,
-                null, null, payment, null, "COD", 7, due);
+                null, null, payment, null, "COD", 7, due, null);
     }
 
     private static XSSFWorkbook read(OrderExportFile file) throws IOException {

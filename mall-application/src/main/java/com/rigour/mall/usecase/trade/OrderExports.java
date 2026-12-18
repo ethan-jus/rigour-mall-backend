@@ -82,7 +82,7 @@ public class OrderExports {
         long beforeId = 0;
         OrderExportBatch batch;
         do {
-            batch = orders.exportBatch(actor, filters, before, beforeId);
+            batch = orders.exportBatch(actor, filters, criteria.afterSalePendingReview(), before, beforeId);
             before = batch.before();
             beforeId = batch.beforeId();
             for (var item : batch.rows()) {

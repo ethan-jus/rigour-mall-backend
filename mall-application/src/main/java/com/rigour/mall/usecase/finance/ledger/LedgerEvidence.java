@@ -31,14 +31,16 @@ public class LedgerEvidence {
     private final TradeOrderReads orders;
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
+    private final ReceivableReturns returns;
 
     LedgerEvidence(FinanceFiles storage, FinanceLedgers ledgers, TradeOrderReads orders,
-                   StringRedisTemplate redis, ObjectMapper json) {
+                   StringRedisTemplate redis, ObjectMapper json, ReceivableReturns returns) {
         this.storage = storage;
         this.ledgers = ledgers;
         this.orders = orders;
         this.redis = redis;
         this.json = json;
+        this.returns = returns;
     }
 
     /** 账款业务权限和状态先于 COS 写入验证。上传不占用账款事务，也不变更金额。 */
@@ -59,6 +61,9 @@ public class LedgerEvidence {
         if (!supplier && (row.orderNo() == null || !LedgerPolicy.collectible(row, orders.find(row.orderNo()),
                 ledgers.transactions(List.of(row.orderNo()), false)))) {
             throw BizException.stateConflict("只有已放行且待全额确认的账期订单可以上传收款凭证");
+        }
+        if (!supplier && returns.pending(row.orderNo())) {
+            throw BizException.stateConflict(ReceivableReturns.BLOCK_REASON);
         }
         String name = image.getOriginalFilename();
         if (name == null || name.isBlank() || name.length() > 200 || name.contains("/") || name.contains("\\")

@@ -129,6 +129,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         upload(token, AR + "/AR-CREDIT", 409);
         verifyNoInteractions(storage);
         jdbc.update("UPDATE trade_order SET status='COMPLETED' WHERE order_no='DD-QA-CREDIT'");
+        verifyPendingReturn(admin, token);
         var voucher = upload(token, AR + "/AR-CREDIT");
         var credit = Map.of("receivableNo", "AR-CREDIT", "version", 1, "transactionNo", "BK-QA-001", "amount", 180,
                 "fileKeys", List.of(voucher));
@@ -198,6 +199,32 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(reversed.at("/account/transactionNo").isNull()).isTrue();
         assertThat(reversed.at("/account/transactionAmount").isNull()).isTrue();
         assertThat(reversed.path("history").isEmpty()).isTrue();
+    }
+
+    private void verifyPendingReturn(Browser admin, String token) throws Exception {
+        var path = AR + "/AR-CREDIT";
+        jdbc.update("""
+                INSERT INTO aftersale_request (id,aftersale_no,order_no,user_no,club_code,aftersale_type,status,reason_code)
+                VALUES (39670,'SH-EX','DD-QA-CREDIT','QA-LEDGER-USER','CLUB-QA','EXCHANGE','APPROVED','QA'),
+                       (39671,'SH-RE','DD-QA-CREDIT','QA-LEDGER-USER','CLUB-QA','RETURN_REFUND','PENDING_REVIEW','QA'),
+                       (39672,'SH-CS','DD-QA-CASH','QA-LEDGER-USER',NULL,'RETURN_REFUND','PENDING_REVIEW','QA')
+                """);
+        jdbc.update("""
+                INSERT INTO aftersale_request_item(id,aftersale_no,order_item_id,sku_code,applied_qty)
+                VALUES (39673,'SH-EX',1,'SKU-EX',1),(39674,'SH-RE',2,'SKU-RE',1),(39675,'SH-CS',3,'SKU-CS',1)
+                """);
+        var blocked = admin.read(path).path("account");
+        assertThat(blocked.path("canConfirm").asBoolean()).isFalse();
+        assertThat(blocked.path("confirmBlockReason").asString()).contains("退货");
+        assertThat(admin.read(AR + "?keyword=AR-CREDIT").at("/items/0")).isEqualTo(blocked);
+        upload(token, path, 409);
+        verifyNoInteractions(storage);
+        var attempt = post(token, path + "/confirm", "returning", confirmation(1, "BK-QA-001", 180), 409);
+        assertThat(attempt.path("detail").asString()).contains("退货");
+        assertThat(count("finance_receipt")).isZero();
+        // 退货驳回后，仍有等额换货的账期单可以上传凭证、确认收款。现金单仍按真实到账自动核销。
+        jdbc.update("UPDATE aftersale_request SET status='REJECTED' WHERE id=39671");
+        assertThat(admin.read(path).at("/account/canConfirm").asBoolean()).isTrue();
     }
 
     private void verifyCash(Browser admin) throws Exception {
