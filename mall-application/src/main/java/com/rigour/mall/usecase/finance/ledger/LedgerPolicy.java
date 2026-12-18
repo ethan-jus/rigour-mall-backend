@@ -68,6 +68,7 @@ final class LedgerPolicy {
             return "账款与订单所属俱乐部不匹配";
         }
         if (balance.paidAmount().signum() > 0) return "已有收款记录，请核对收款历史";
+        if (balance.status() == LedgerStatus.PARTIAL_PAID) return "部分收款状态与已收金额不符，请核对收款历史";
         if (!open(balance) || balance.amount().compareTo(order.payableAmount()) > 0) return "请核对应收余额与订单金额";
         if (payments.size() > 1) return "存在多笔到账流水，请先核对";
         if (payments.isEmpty()) return null;

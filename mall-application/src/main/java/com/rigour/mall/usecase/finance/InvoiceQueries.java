@@ -12,6 +12,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.OrderIdentityReads;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.supply.api.LedgerSupplyReads;
 import java.math.BigDecimal;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -34,14 +35,16 @@ public class InvoiceQueries {
     private final OrderClubReads clubs;
     private final OrderIdentityReads buyers;
     private final StaffPlatform staff;
+    private final LedgerSupplyReads supply;
 
     InvoiceQueries(FinanceInvoices invoices, FinanceFiles files, OrderClubReads clubs,
-                   OrderIdentityReads buyers, StaffPlatform staff) {
+                   OrderIdentityReads buyers, StaffPlatform staff, LedgerSupplyReads supply) {
         this.invoices = invoices;
         this.files = files;
         this.clubs = clubs;
         this.buyers = buyers;
         this.staff = staff;
+        this.supply = supply;
     }
 
     @Transactional(readOnly = true)
@@ -95,7 +98,7 @@ public class InvoiceQueries {
                 continue;
             }
             amount = amount.add(row.amount());
-            rates.merge(row.taxRate() == null ? "—" : row.taxRate(), row.count(), Long::sum);
+            rates.merge(TaxRateCount.display(row.taxRate()), row.count(), Long::sum);
         }
         var taxes = rates.entrySet().stream().map(e -> new TaxRateCount(e.getKey(), e.getValue())).toList();
         return new InvoiceStats(orders, suppliers, amount, taxes);
@@ -139,18 +142,28 @@ public class InvoiceQueries {
             clubs.clubs(codes).forEach(c -> names.put(c.clubCode(), c.name()));
             buyers.buyers(codes).forEach(b -> names.putIfAbsent(b.userNo(), b.displayName()));
         }
+        // 申请方使用供应商档案简称，票面抬头始终保留登记时的快照。
+        var supplierCodes = rows.stream().filter(r -> r.payableNo() != null)
+                .map(InvoiceRow::applicant).distinct().toList();
+        Map<String, String> suppliers = new HashMap<>();
+        if (!supplierCodes.isEmpty()) {
+            supply.suppliers(supplierCodes).forEach(s -> suppliers.put(s.supplierCode(),
+                    s.shortName() == null || s.shortName().isBlank() ? s.name() : s.shortName()));
+        }
         var result = new ArrayList<InvoiceView>();
         for (var r : rows) {
             var actions = (r.status() == InvoiceStatus.PENDING
                     ? List.of("invoicePending.edit", "invoicePending.delete", "invoicePending.issue")
                     : List.of("invoiceDone.preview", "invoiceDone.replace")).stream()
+                    .filter(code -> !r.payableClosed() || !"invoiceDone.replace".equals(code))
                     .filter(code -> InvoicePolicy.allowed(actor, code)).toList();
             var history = detail && actions.contains("invoiceDone.preview") ? invoices.files(r.invoiceNo()).stream()
                     .map(f -> new InvoiceFileView(f.versionNo(), f.fileName(), files.url(f.fileRef()),
                             f.uploadedAt().toInstant(ZoneOffset.UTC), f.printedNo(),
                             f.issuedAt() == null ? null : f.issuedAt().toInstant(ZoneOffset.UTC), f.current())).toList() : List.<InvoiceFileView>of();
             result.add(new InvoiceView(r.requestNo(), r.createdAt().toInstant(ZoneOffset.UTC), r.businessType(),
-                    r.payableNo() == null ? names.getOrDefault(r.applicant(), r.applicant()) : r.applicant(),
+                    r.payableNo() == null ? names.getOrDefault(r.applicant(), r.applicant())
+                            : suppliers.getOrDefault(r.applicant(), r.title() == null ? r.applicant() : r.title()),
                     r.payableNo(), r.title(), r.taxNo(), r.receiveEmail(), r.totalAmount(), r.invoiceType(), r.taxRate(),
                     r.status(), r.printedNo(), r.issuedAt() == null ? null : r.issuedAt().toInstant(ZoneOffset.UTC),
                     r.version(), r.hasFile(), byRequest.getOrDefault(r.requestNo(), List.of()), actions, history));

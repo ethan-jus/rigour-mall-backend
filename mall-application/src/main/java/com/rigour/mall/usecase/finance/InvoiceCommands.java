@@ -8,6 +8,7 @@ import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.finance.api.invoice.InvoiceRow;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
+import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
@@ -185,6 +186,8 @@ public class InvoiceCommands {
         if (bill == null) {
             if ("INV_SUPPLIER".equals(action)) throw BizException.notFound("供应商账款不存在");
             invoices.lock(no, input.version());
+        } else if (bill.status() == LedgerStatus.CLOSED) {
+            throw BizException.stateConflict("供应商账款已关闭，不能上传或替换发票原件");
         } else if (bill.version() != input.version()) {
             throw BizException.versionConflict("应付账款发生变化，请刷新");
         }

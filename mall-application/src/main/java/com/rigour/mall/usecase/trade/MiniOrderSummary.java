@@ -27,8 +27,12 @@ import java.time.LocalDate;
  * @param lineCount 购买行数。
  * @param termCode 成交时的账期档位编码，现金单或未留存档位时为空。
  * @param creditDays 成交时的账期天数，现金单或未留存天数时为空。
+ * @param creditReleased 账期单是否已放行，现金单为空。放行不能代替合同签署凭证。
+ * @param outstandingAmount 已放行账期的实际未收金额（元），非账期、未放行或应收异常时为空。
+ * @param settledAt 账期足额结清的最后有效核销时间，未结清或无有效核销凭据时为空。
  */
 public record MiniOrderSummary(String orderNo, long version, String clubCode, boolean mine, Instant createdAt,
         OrderSettlementMode settlementMode, OrderPaymentStatus paymentStatus, OrderFulfillmentStatus orderStatus,
         InvoiceStatus invoiceStatus, BigDecimal payableAmount, LocalDate dueDate, Instant paymentDeadlineAt,
-        String productName, long quantity, long lineCount, String termCode, Integer creditDays) {}
+        String productName, long quantity, long lineCount, String termCode, Integer creditDays,
+        Boolean creditReleased, BigDecimal outstandingAmount, Instant settledAt) {}

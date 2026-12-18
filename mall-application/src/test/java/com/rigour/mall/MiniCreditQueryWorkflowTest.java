@@ -89,6 +89,10 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         get(owner, CONTRACT, 404);
         get(personal, CONTRACT, 404);
         var preview = get(manager, CONTRACT, 200);
+        var waiting = get(manager, "/orders?keyword=DD-QA-CREDIT", 200).at("/items/0");
+        assertThat(waiting.get("creditReleased").asBoolean()).isFalse();
+        assertThat(waiting.get("outstandingAmount").isNull()).isTrue();
+        assertThat(waiting.get("settledAt").isNull()).isTrue();
         assertThat(preview.path("status").asString()).isEqualTo("PENDING_SIGN");
         assertThat(preview.path("effectiveAt").asString()).isEqualTo("2026-12-14T16:30:00Z");
         assertThat(preview.path("creditDays").asInt()).isEqualTo(7);
@@ -134,7 +138,9 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         }
         var response = http.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as(path + " " + response.body()).isEqualTo(status);
-        if (status == 200) {
+        if (status == 200 && path.startsWith("/orders?")) {
+            assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
+        } else if (status == 200) {
             assertThat(response.headers().firstValue("Cache-Control")).contains("private, no-store");
         }
         return json.readTree(response.body());

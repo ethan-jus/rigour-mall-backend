@@ -3,7 +3,6 @@ package com.rigour.mall.usecase.trade.checkout;
 import com.rigour.mall.catalog.api.dto.Image;
 import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
-import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.ContractTemplate;
 import com.rigour.mall.contract.api.SignedCheckoutAgreement;
@@ -121,7 +120,7 @@ public class MiniCheckout {
             if (text == null) {
                 throw BizException.stateConflict("账期合同已变更，请重新选择支付方式");
             }
-            preview = preview(facts, text, now, orderId, false);
+            preview = preview(facts, text, now, orderId, false, units);
         }
         var ticket = tickets.issue(intent, facts, now.toInstant(ZoneOffset.UTC), orderId,
                 preview == null ? null : preview.agreementDigest());
@@ -132,9 +131,9 @@ public class MiniCheckout {
     }
 
     private CreditContractPreview preview(CheckoutFacts facts, CheckoutContracts.TemplateText text,
-            LocalDateTime now, long id, boolean lock) {
+            LocalDateTime now, long id, boolean lock, ProductUnitLabels units) {
         var authority = contracts.authority(facts.club().clubCode(), facts.buyer().userNo(), lock);
-        return CreditContractPreview.of(facts, text, now, id, authority, channel.ready() && archive.ready() && receipts.ready(), tickets);
+        return CreditContractPreview.of(facts, text, now, id, authority, channel.ready() && archive.ready() && receipts.ready(), tickets, units);
     }
 
     /** 仅对未成交、本会员的俱乐部报价发起验证。服务端选择收件人。 */
@@ -179,7 +178,8 @@ public class MiniCheckout {
     private SigningPage signingPage(CheckoutFacts facts, QuoteTicket ticket, LocalDateTime now, boolean lock) {
         var text = contracts.preview(facts.template());
         if (text == null || ticket.orderId() == null) throw BizException.stateConflict("请重新预结算并确认合同");
-        var current = preview(facts, text, now, ticket.orderId(), lock);
+        // 正文与报价共用字典展示名，签约前有相关单位更名时要求重新阅读，现金提交无需读合同字典。
+        var current = preview(facts, text, now, ticket.orderId(), lock, dictionaries.productUnits());
         if (!current.signable()) throw BizException.stateConflict(current.signBlockReason());
         if (!current.agreementDigest().equals(ticket.agreementDigest())) {
             throw BizException.stateConflict("合同或签约信息已变化，请重新预结算并签署");
@@ -366,7 +366,7 @@ public class MiniCheckout {
             var cover = key == null ? null : new Image(key, images.publicImageUrl(key).orElse(null), 0);
             items.add(new QuotedItem(offer.offerId(), item.saleProductNo(), item.skuCode(), item.productName(),
                     item.skuSpec(), offer.categoryName(), cover,
-                    offer.saleUnitMode() == SaleUnitMode.CASE ? units.box() : units.base(offer.baseUnit()), item.saleQuantity(),
+                    CheckoutCalculator.unitName(offer.saleUnitMode(), offer.baseUnit(), units), item.saleQuantity(),
                     item.packQuantity(), item.quantity(), item.unitPrice(), item.lineDiscountAmount(),
                     item.linePayableAmount(), item.catalogVersion(), item.defaultWarehouseCode()));
         }

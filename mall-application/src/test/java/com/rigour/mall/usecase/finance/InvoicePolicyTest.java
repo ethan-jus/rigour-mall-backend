@@ -59,7 +59,7 @@ class InvoicePolicyTest {
     }
 
     @Test
-    void totalsKeepCentsAndSeparateMissingRates() {
+    void totalsKeepCentsAndDefaultMissingRatesToZero() {
         var groups = List.of(
                 new InvoiceGroup("MERCHANT_ORDER", "13%", 2, new BigDecimal("200.90")),
                 new InvoiceGroup("SUPPLIER_PAYABLE", "13%", 1, new BigDecimal("10.21")),
@@ -73,6 +73,20 @@ class InvoicePolicyTest {
         assertThat(supplier.supplierCount()).isOne();
         assertThat(supplier.totalAmount()).isEqualByComparingTo("10.21");
         assertThat(supplier.taxRates()).containsExactly(new TaxRateCount("13%", 1));
-        assertThat(stats.taxRates()).containsExactlyInAnyOrder(new TaxRateCount("13%", 3), new TaxRateCount("—", 1));
+        assertThat(stats.taxRates()).containsExactlyInAnyOrder(new TaxRateCount("13%", 3), new TaxRateCount("0%", 1));
+    }
+
+    @Test
+    void combinesMissingAndExplicitZeroWithoutChangingHistoricalRateLabels() {
+        var groups = List.of(new InvoiceGroup("MERCHANT_ORDER", "0%", 1, BigDecimal.ONE),
+                new InvoiceGroup("MERCHANT_ORDER", null, 2, BigDecimal.TEN),
+                new InvoiceGroup("SUPPLIER_PAYABLE", " ", 1, BigDecimal.ONE),
+                new InvoiceGroup("SUPPLIER_PAYABLE", "—", 1, BigDecimal.ONE),
+                new InvoiceGroup("SUPPLIER_PAYABLE", "免税", 1, BigDecimal.ONE));
+        assertThat(InvoiceQueries.summarize(groups, null).taxRates()).containsExactlyInAnyOrder(
+                new TaxRateCount("0%", 5), new TaxRateCount("免税", 1));
+        assertThat(InvoiceQueries.summarize(groups, "MERCHANT_ORDER").taxRates())
+                .containsExactly(new TaxRateCount("0%", 3));
+        assertThat(InvoiceQueries.summarize(List.of(), null).taxRates()).isEmpty();
     }
 }

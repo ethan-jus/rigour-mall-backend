@@ -5,12 +5,12 @@ import com.rigour.mall.catalog.api.dto.Actions;
 import com.rigour.mall.catalog.api.dto.Filters;
 import com.rigour.mall.catalog.api.dto.Listing;
 import com.rigour.mall.catalog.api.dto.ListingPage;
-import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -19,10 +19,11 @@ import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.FillPatternType;
-import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.springframework.stereotype.Service;
 
 /** 按在售清单口径分批读取商品及运营字段，并生成 Excel 工作簿。 */
@@ -52,8 +53,10 @@ public class ListingExports {
             // 小工作簿使用普通 ZIP，避免强制 ZIP64 的数据描述符无法通过导入端的流式校验。
             workbook.setZip64Mode(Zip64Mode.AsNeeded);
             workbook.setCompressTempFiles(true);
-            var headerStyle = headerStyle(workbook);
+            var dataStyle = ListingWorkbook.tableStyle(workbook);
+            var headerStyle = headerStyle(workbook, dataStyle);
             var moneyStyle = workbook.createCellStyle();
+            moneyStyle.cloneStyleFrom(dataStyle);
             moneyStyle.setDataFormat(workbook.createDataFormat().getFormat("0.00"));
             Sheet sheet = sheet(workbook, headerStyle, 1);
             int nextRow = 1;
@@ -77,7 +80,8 @@ public class ListingExports {
                         sheet = sheet(workbook, headerStyle, ++sheetNumber);
                         nextRow = 1;
                     }
-                    writeRow(sheet.createRow(nextRow++), listing, metrics.get(listing.skuCode()), moneyStyle, labels);
+                    writeRow(sheet.createRow(nextRow++), listing, metrics.get(listing.skuCode()),
+                            dataStyle, moneyStyle, labels);
                 }
             }
             if (exported.size() != firstTotal) {
@@ -99,12 +103,15 @@ public class ListingExports {
         return BizException.stateConflict("导出期间商品清单发生变化，请重新导出。");
     }
 
-    private static CellStyle headerStyle(SXSSFWorkbook workbook) {
-        var style = workbook.createCellStyle();
-        var font = workbook.createFont();
+    private static CellStyle headerStyle(SXSSFWorkbook workbook, CellStyle dataStyle) {
+        var style = workbook.getXSSFWorkbook().createCellStyle();
+        style.cloneStyleFrom(dataStyle);
+        style.setAlignment(HorizontalAlignment.CENTER);
+        var font = workbook.getXSSFWorkbook().createFont();
         font.setBold(true);
+        font.setColor(new XSSFColor(HexFormat.of().parseHex("3B2A6B")));
         style.setFont(font);
-        style.setFillForegroundColor(IndexedColors.LAVENDER.getIndex());
+        style.setFillForegroundColor(new XSSFColor(HexFormat.of().parseHex("EFE9FF")));
         style.setFillPattern(FillPatternType.SOLID_FOREGROUND);
         return style;
     }
@@ -122,26 +129,24 @@ public class ListingExports {
         return sheet;
     }
 
-    private static void writeRow(Row row, Listing listing, ListingOperationalData metrics, CellStyle money,
-                                 Map<String, Map<String, String>> labels) {
+    private static void writeRow(Row row, Listing listing, ListingOperationalData metrics,
+                                 CellStyle dataStyle, CellStyle money, Map<String, Map<String, String>> labels) {
         text(row, 0, listing.productName());
         text(row, 1, listing.categoryName());
         numeric(row, 2, listing.baseSalePrice());
-        row.getCell(2).setCellStyle(money);
         numeric(row, 3, metrics == null ? null : metrics.costPrice());
-        row.getCell(3).setCellStyle(money);
         String unit = listing.baseUnit();
         text(row, 4, unit == null ? null : labels.getOrDefault("product_unit", Map.of()).getOrDefault(unit, unit));
         text(row, 5, metrics == null ? null : metrics.supplierName());
         numeric(row, 6, metrics == null || metrics.stockQuantity() == null
                 ? null : BigDecimal.valueOf(metrics.stockQuantity()));
         numeric(row, 7, BigDecimal.valueOf(metrics == null ? 0 : metrics.totalSalesQuantity()));
-        var status = listing.status();
-        String publishing = status == ListingStatus.ON_SALE ? "PUBLISHED" : "UNPUBLISHED";
-        text(row, 8, status == null ? "—" : labels.getOrDefault("catalog_listing_status", Map.of())
-                .getOrDefault(status.name(), "—"));
-        text(row, 9, status == null ? "—" : labels.getOrDefault("catalog_listing_publishing_status", Map.of())
-                .getOrDefault(publishing, "—"));
+        text(row, 8, ListingWorkbook.statusLabel(listing.status(), labels));
+        text(row, 9, ListingWorkbook.publishingLabel(listing.status(), labels));
+        for (var cell : row) {
+            int column = cell.getColumnIndex();
+            cell.setCellStyle(column == 2 || column == 3 ? money : dataStyle);
+        }
     }
 
     private static void text(Row row, int index, String value) {
