@@ -84,6 +84,8 @@ public class AfterSaleCommands {
     /** 与签收、发票共用交易行锁，等待锁后重新读取占量。只缓存售后编号，不缓存授权数据。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Result apply(AfterSaleAccess access, String orderNo, String key, Apply form) {
+        // 缺少代申请权限时，不查订单是否存在，也不持有其交易锁。
+        AfterSaleAccess.require(access.mini() || access.sales("Apply"));
         lock(orderNo);
         var order = queries.order(access, orderNo);
         var options = queries.options(access, orderNo);

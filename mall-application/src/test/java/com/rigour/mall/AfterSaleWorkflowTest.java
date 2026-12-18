@@ -32,6 +32,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -122,6 +123,28 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
 
     private Apply apply(Type type, int quantity) {
         return new Apply(type, "破损", null, List.of(new Selection(45401 + base, quantity)), List.of());
+    }
+
+    @Test
+    void warehouseViewerCannotProbeOrdersViaSalesOperations() throws Exception {
+        long unit = jdbc.queryForObject("SELECT iam_unit_id FROM supply_warehouse WHERE id=?", Long.class, warehouseId);
+        admin.write("POST", "system/roles", Map.of("code", "AF_READ", "name", "本仓售后查看",
+                "enabled", true, "grants", List.of(grant("warehouseDetail", "UNIT"),
+                        grant("warehouseDetail.afterSale", "UNIT"))), 201);
+        admin.write("POST", "system/accounts", account("af-reader", unit, "AF_READ"), 201);
+        var reader = new Browser();
+        reader.login("af-reader", EMPLOYEE_PASSWORD, 200);
+        String scope = "?warehouseId=" + warehouseId;
+        var form = apply(Type.EXCHANGE, 1);
+        String no = commands.apply(buyer, order, "private", form).afterSaleNo();
+        var view = reader.read(pathPrefix + "/" + no + scope);
+        assertThat(view.get("allowedActions").size()).isOne();
+        assertThat(view.path("customer").asString("")).isEmpty();
+        assertThat(reader.get(pathPrefix + "/options" + scope).statusCode()).isEqualTo(403);
+        assertThat(reader.get("orders/NO-ORDER/after-sales/options" + scope).statusCode()).isEqualTo(403);
+        var viewer = AfterSaleAccess.admin(new Actor(staff.access("af-reader"), "127.0.0.1"), warehouseId);
+        assertThatThrownBy(() -> commands.apply(viewer, "NO-ORDER", "wrong", form))
+                .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.httpStatus()).isEqualTo(403));
     }
 
     @Test

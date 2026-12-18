@@ -81,8 +81,8 @@ public class AfterSaleQueries {
 
     @Transactional(readOnly = true)
     public AfterSaleView.Options options(AfterSaleAccess access, String orderNo) {
-        var order = order(access, orderNo);
         AfterSaleAccess.require(access.mini() || access.sales("Apply"));
+        var order = order(access, orderNo);
         var candidates = data.load(List.of(orderNo)).origins().values().stream()
                 .filter(o -> access.visible(o.delivery()) && o.delivery().active())
                 .map(AfterSaleQueries::goods)
