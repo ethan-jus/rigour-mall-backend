@@ -174,7 +174,7 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("INSERT INTO finance_invoice_order(id,request_no,order_no,applied_amount) VALUES (45602,'KP45601','DD45201',240)");
         assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_return_line", Long.class)).isZero();
-        jdbc.update("UPDATE finance_invoice_request SET status='CANCELLED' WHERE id=45601");
+        verifyIssuedInvoiceBlocksSettlement(no);
         var version = jdbc.queryForObject("SELECT version FROM trade_order WHERE order_no=?", Long.class, order);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order WHERE order_no=? AND refund_status IS NULL
@@ -289,6 +289,44 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForObject("SELECT SUM(amount) FROM finance_return_line", BigDecimal.class)).isEqualByComparingTo("80");
     }
 
+    /** 模拟票务侧登记及红冲，同一验收单仅在原票足额冲回后方可进入实际退款流程。 */
+    private void verifyIssuedInvoiceBlocksSettlement(String no) {
+        jdbc.update("UPDATE finance_invoice_request SET status='ISSUED' WHERE id=45601");
+        assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
+        jdbc.update("""
+                INSERT INTO finance_invoice_document(id,request_no,doc_type,invoice_no,amount)
+                VALUES (45605,'KP45601','BLUE','FP45605',240)
+                """);
+        // 即使尚未同步蓝票逐单分摊，也不能先行退款。
+        assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
+        jdbc.update("""
+                INSERT INTO finance_invoice_document_order(id,invoice_no,order_no,allocated_amount)
+                VALUES (45606,'FP45605','DD45201',240)
+                """);
+        assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
+        jdbc.update("UPDATE finance_invoice_order SET deleted=1 WHERE request_no='KP45601'");
+        assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
+        jdbc.update("UPDATE finance_invoice_order SET deleted=0 WHERE request_no='KP45601'");
+        jdbc.update("UPDATE finance_invoice_document SET status='RED_REVERSED' WHERE id=45605");
+        assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
+        jdbc.update("""
+                INSERT INTO finance_invoice_document(id,request_no,doc_type,invoice_no,amount,red_for_invoice_no)
+                VALUES (45607,'KP45601','RED','FP45607',-80,'FP45605')
+                """);
+        assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_return_line", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn", Long.class)).isZero();
+        jdbc.update("UPDATE finance_invoice_document SET amount=-240 WHERE id=45607");
+    }
+
+    /** 用本轮持久化时间验证回执下界，避免把另一条语句的取时当作任务开始时间。 */
+    private Instant startedAt(String refundNo, int attempt) {
+        return jdbc.queryForObject("""
+                SELECT created_at FROM finance_order_refund_attempt
+                WHERE refund_no=? AND attempt_no=? AND deleted=0
+                """, java.time.LocalDateTime.class, refundNo, attempt).toInstant(java.time.ZoneOffset.UTC);
+    }
+
     private Instant databaseNow() {
         return jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", java.time.LocalDateTime.class)
                 .toInstant(java.time.ZoneOffset.UTC);
@@ -309,7 +347,12 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         var original = task.attempt();
         assertThat(task.amount()).isEqualByComparingTo("240");
         progress("PENDING", 240, 0, version + 1);
-        var accepted = databaseNow();
+        var accepted = startedAt(task.refundNo(), 1);
+        assertThatThrownBy(() -> refunds.processing(original, accepted.minusNanos(1000)))
+                .isInstanceOf(BizException.class).hasMessageContaining("时间");
+        assertThatThrownBy(() -> refunds.processing(original, databaseNow().plusSeconds(3600)))
+                .isInstanceOf(BizException.class).hasMessageContaining("时间");
+        progress("PENDING", 240, 0, version + 1);
         refunds.processing(original, accepted);
         refunds.processing(original, accepted);
         assertThat(buyer.progress(45101, order).getFirst().settlementStatus()).isEqualTo("PROCESSING");
@@ -333,7 +376,9 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         assertThatThrownBy(() -> refunds.confirm(order, task.refundNo(), task.paymentNo(), task.amount(), "WX-OLD", databaseNow()))
                 .isInstanceOf(BizException.class);
         progress("PENDING", 240, 0, version + 4);
-        var time = databaseNow();
+        var time = startedAt(task.refundNo(), 2);
+        assertThatThrownBy(() -> refunds.confirm(retry.attempt(), "WX-ALL", time.minusNanos(1000)))
+                .isInstanceOf(BizException.class).hasMessageContaining("时间");
         refunds.confirm(retry.attempt(), "WX-ALL", time);
         refunds.confirm(retry.attempt(), "WX-ALL", time);
         assertThatThrownBy(() -> refunds.fail(retry.attempt(), "REJECTED", databaseNow())).isInstanceOf(BizException.class);

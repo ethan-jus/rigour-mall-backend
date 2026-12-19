@@ -10,13 +10,17 @@ import com.rigour.mall.supply.api.OrderFulfillment.Create;
 import com.rigour.mall.supply.api.OrderFulfillment.Line;
 import com.rigour.mall.supply.api.OrderFulfillment.Stage;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
+import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.Acceptance;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.AcceptedLine;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
+import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.finance.ledger.CashPaymentSettlement;
+import com.rigour.mall.usecase.finance.returns.ReturnSettlement;
 import com.rigour.mall.usecase.finance.returns.SalesReturns;
 import com.rigour.mall.usecase.trade.MiniMemberOrders;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -44,6 +48,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
     private static final long BUYER = 96101;
     @Autowired MiniMemberOrders orders;
+    @Autowired TradeOrderReads reads;
     @Autowired StringRedisTemplate tokens;
     @Autowired TradeOrderAdministration administration;
     @Autowired TradeOrderAcceptances signatures;
@@ -438,6 +443,104 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
         return admin.send(task.path() + "/fulfillment-tasks/" + task.taskNo() + "/shipments", "POST",
                 Map.of("requestKey", "ship-" + task.no(), "version", 1, "carrierName", "模拟快递",
                         "trackingNo", "WAY" + task.no())).statusCode();
+    }
+
+    /** 只在隔离库模拟仓库锁定和公共售后授权。不能用整单撤销，也不能把未发件记作签收、退货入库。 */
+    @Test
+    void partialStopOnlyRefundsConfirmedUnshippedQuantityAndNeverReleasesTheShippedPart() {
+        String no = seed(96251, "WH-STOP");
+        jdbc.update("UPDATE trade_order SET status='PARTIAL_SHIPPED' WHERE order_no=?", no);
+        jdbc.update("""
+                UPDATE trade_order_item SET ordered_qty=100,unit_price=1,sale_quantity=100,shipped_qty=60
+                WHERE order_no=?
+                """, no);
+        jdbc.update("""
+                INSERT INTO trade_order_gift(id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty,default_warehouse_code)
+                VALUES (96251,?,'ZP96251','CHECK-A','同款赠品',1,'WH-STOP')
+                """, no);
+        var detail = orders.detail(BUYER, no);
+        long version = detail.order().version();
+        assertThat(detail.canCancel()).isFalse();
+        assertThatThrownBy(() -> orders.act(BUYER, no, version, "not-full", true)).isInstanceOf(BizException.class);
+        var lock = new StopReceipt(no, version, true, 40, 1);
+        for (var invalid : List.of(new StopReceipt(no, version, false, 40, 1),
+                new StopReceipt("DD96252", version, true, 40, 1), new StopReceipt(no, version + 1, true, 40, 1),
+                new StopReceipt(no, version, true, 41, 1), new StopReceipt(no, version, true, 40, 0))) {
+            assertThatThrownBy(() -> simulateStop(no, invalid, false)).isInstanceOf(BizException.class);
+        }
+        assertThatThrownBy(() -> simulateStop(no, lock, true)).isInstanceOf(IllegalStateException.class);
+        assertThat(returns.entries(no)).isEmpty();
+        assertThat(orders.detail(BUYER, no).refundStatus()).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn WHERE order_no=?", Long.class, no)).isZero();
+
+        var attempt = simulateStop(no, lock, false);
+        assertThat(orders.detail(BUYER, no).refundingAmount()).isEqualByComparingTo("32.00");
+        refunds.fail(attempt, "NOT_SENT", now());
+        var retry = refunds.retry(attempt).attempt();
+        assertThat(retry.refundNo()).isEqualTo(attempt.refundNo());
+        assertThatThrownBy(() -> refunds.confirm(attempt, "WX-OLD-STOP", now())).isInstanceOf(BizException.class);
+        var paidAt = now();
+        refunds.confirm(retry, "WX-PART-96251", paidAt);
+        refunds.confirm(retry, "WX-PART-96251", paidAt);
+        assertThatThrownBy(() -> simulateStop(no, lock, false)).isInstanceOf(BizException.class);
+        var after = orders.detail(BUYER, no);
+        assertThat(after.order().orderStatus().name()).isEqualTo("PARTIAL_OUTBOUND");
+        assertThat(after.order().paymentStatus()).isEqualTo(OrderPaymentStatus.PAID);
+        assertThat(after.refundStatus()).isEqualTo("PARTIAL");
+        assertThat(after.refundingAmount()).isZero();
+        assertThat(after.refundedAmount()).isEqualByComparingTo("32.00");
+        assertThat(returns.entries(no)).hasSize(1);
+        assertThat(returns.parts(no)).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT r.received_amount-f.refund_amount FROM finance_receivable r
+                JOIN finance_refund_txn f ON f.order_no=r.order_no
+                JOIN trade_order_item i ON i.order_no=r.order_no
+                WHERE r.order_no=? AND f.status='SUCCEEDED' AND r.received_amount=89
+                  AND i.shipped_qty=60 AND i.accepted_qty=0
+                """, BigDecimal.class, no)).isEqualByComparingTo("57.00");
+    }
+
+    /** 固定样本的两行同号，必须分别确认。真实仓库尚无锁定未出库余量的接口。 */
+    private record StopReceipt(String order, long version, boolean locked, int goods, int gifts) {}
+
+    private SalesReturns.Attempt simulateStop(String no, StopReceipt stop, boolean rollback) {
+        return transactions.execute(tx -> {
+            administration.lockOrder(no);
+            var head = reads.find(no);
+            var lines = reads.lines(head.id());
+            assertThat(lines).extracting(line -> line.itemKind()).containsExactlyInAnyOrder("SALE", "GIFT");
+            var item = lines.stream().filter(l -> "SALE".equals(l.itemKind())).findFirst().orElseThrow();
+            var gift = lines.stream().filter(l -> "GIFT".equals(l.itemKind())).findFirst().orElseThrow();
+            if (!stop.locked() || !no.equals(stop.order()) || stop.version() != head.version()
+                    || head.workflowStatus() != OrderWorkflowStatus.PARTIAL_SHIPPED
+                    || item.quantity() - item.shippedQty() != stop.goods()
+                    || gift.quantity() - gift.shippedQty() != stop.gifts() || !returns.entries(no).isEmpty()) {
+                throw BizException.stateConflict("未确认全部剩余行停发或状态已改变");
+            }
+            var originals = returns.payments(no);
+            assertThat(originals).hasSize(1);
+            var payment = originals.getFirst();
+            assertThat(payment.priceVersion()).isEqualTo(head.pricingVersion());
+            assertThat(payment.amount()).isEqualByComparingTo(head.payableAmount());
+            var none = ReturnSettlement.Processed.NONE;
+            var quote = ReturnSettlement.estimate(new ReturnSettlement.Order(no, head.pricingVersion(),
+                    head.settlementMode(), head.payableAmount(), payment.amount(), none, ReturnSettlement.Credit.NONE),
+                    List.of(new ReturnSettlement.Line(no, item.id(), head.pricingVersion(), item.skuCode(),
+                            item.saleQuantity(), 1, item.quantity(), item.subtotal().add(item.lineDiscountAmount()),
+                            item.subtotal(), stop.goods(), none)),
+                    new ReturnSettlement.Freight(head.freightAmount(), BigDecimal.ZERO, none));
+            // 模拟公共售后批准仅退未发的商品，运费未获核准。使用真实退款任务、回执和订单进度事务。
+            assertThat(quote.refund()).isEqualByComparingTo("32.00");
+            var entry = new OrderReturns.Entry(96251, no, "SH96251", "AR96251", "REFUND_CASH",
+                    quote.refund(), "PENDING", "TK96251", payment.number(), null, null, null);
+            assertThat(returns.reserve(96251, entry)).isOne();
+            assertThat(returns.startAttempt(96251, entry.refundNo(), 1)).isOne();
+            assertThat(returns.addEntry(entry)).isOne();
+            var attempt = new SalesReturns.Attempt(no, entry.refundNo(), payment.number(), quote.refund(), 1);
+            refunds.processing(attempt, now());
+            if (rollback) throw new IllegalStateException("模拟停发回执事务失败");
+            return attempt;
+        });
     }
 
     private String seed(long id, String warehouse) {

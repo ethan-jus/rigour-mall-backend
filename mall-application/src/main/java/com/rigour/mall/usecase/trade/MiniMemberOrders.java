@@ -69,6 +69,7 @@ public class MiniMemberOrders {
     private final MemberOrders members;
     private final TradeOrderAdministration writes;
     private final OrderFinanceReads finance;
+    private final InvoiceEligibility invoiceEligibility;
     private final OrderReceivables receivables;
     private final FinanceLedgers ledgers;
     private final OrderSupplyReads supply;
@@ -87,7 +88,7 @@ public class MiniMemberOrders {
                      OrderAfterSaleReads afterSales, CosObjectStorage images, AdminOrderIdempotency retries,
                      PaymentTerms terms, OrderContractReads contracts, OrderOperatingPolicy policy,
                      SalesReturns refunds, ObjectProvider<OrderFulfillment> fulfillment, TradeOrderRefunds progress,
-                     MiniOrderSignatures signatures,
+                     MiniOrderSignatures signatures, InvoiceEligibility invoiceEligibility,
                      @Value("${mall.finance.refund.cancellation.enabled:false}") boolean paidCancellationEnabled) {
         this.paidCancellationEnabled = paidCancellationEnabled;
         this.signatures = signatures;
@@ -103,6 +104,7 @@ public class MiniMemberOrders {
         this.members = members;
         this.writes = writes;
         this.finance = finance;
+        this.invoiceEligibility = invoiceEligibility;
         this.receivables = receivables;
         this.ledgers = ledgers;
         this.supply = supply;
@@ -255,7 +257,7 @@ public class MiniMemberOrders {
                         sales.getOrDefault(new OrderLineKey(line.itemKind(), line.id()), List.of())),
                 line.defaultWarehouseCode(), line.packQty(), line.baseUnitSnapshot(), line.categoryNameSnapshot())).toList();
         boolean confirmed = warnings.confirmed().containsKey(order.orderNo());
-        boolean eligible = summary.mine() && invoice == null && InvoiceEligibility.evaluate(order,
+        boolean eligible = summary.mine() && invoice == null && invoiceEligibility.preview(order,
                 !afterSales.pendingOrders(key).isEmpty(), warnings.confirmed().get(no),
                 warnings.payments().getOrDefault(no, List.of()), signed, warnings.refunds().get(order.id()), bill).reason() == null;
         var refund = progress.find(no);

@@ -16,7 +16,7 @@
     <sql id="singleOrder">
         order_no = #{orderNo} AND deleted = 0
     </sql>
-    <!-- 订单和档案按相同的申请号、订单号、票号核对。红票已开出但原票状态尚未回写时也必须排除。 -->
+    <!-- 订单和档案按相同的申请号、订单号、票号核对。全额红冲后即使原票状态尚未回写也必须排除。 -->
     <sql id="invoiceDocument">
         LEFT JOIN (
             finance_invoice_document_order a
@@ -26,11 +26,9 @@
     <sql id="invoiceStatus">
         CASE
             WHEN r.status NOT IN ('PENDING', 'NEED_SUPPLEMENT', 'ISSUED') THEN NULL
-            WHEN d.status = 'ISSUED' AND NOT EXISTS (
-                SELECT 1 FROM finance_invoice_document red
-                WHERE red.red_for_invoice_no = d.invoice_no AND red.doc_type = 'RED'
-                  AND red.status = 'ISSUED' AND red.deleted = 0
-            ) THEN 'ISSUED'
+            WHEN d.status = 'ISSUED'
+                 AND <include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>
+                 THEN 'ISSUED'
             WHEN d.id IS NULL AND r.status IN ('PENDING', 'NEED_SUPPLEMENT') THEN 'PENDING'
         END
     </sql>

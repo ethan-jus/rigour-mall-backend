@@ -63,6 +63,10 @@ public final class CheckoutCalculator {
         if (choice != null && picked == null) {
             throw unavailable(lock, "所选赠品已失效或未满足赠送条件，请重新选择赠品");
         }
+        // 实购和赠品都需要能完整冻结成交单位，禁止成交后从已变更的商品档案推算。
+        if (picked != null && (picked.gift().baseUnit() == null || picked.gift().baseUnit().isBlank())) {
+            throw unavailable(lock, "赠品基础单位缺失，请联系客服核对");
+        }
         var options = rules.stream().map(rule -> option(rule, goods, quantities, picked, units)).toList();
         var warehouses = CheckoutWarehouses.resolve(supply, json, city, now, lock);
         // 实购和赠品一次批量取名。没有供应商的商品保留空快照，不依赖下单后的主档。
@@ -88,6 +92,9 @@ public final class CheckoutCalculator {
         }
         if (!line.skuCode().equals(offer.skuCode())) {
             throw unavailable(lock, "所选规格与在售商品不符，请重新选择规格");
+        }
+        if (offer.baseUnit() == null || offer.baseUnit().isBlank()) {
+            throw unavailable(lock, "商品基础单位缺失，请联系客服核对");
         }
         if (offer.packQty() < 1 || offer.baseUnitPrice().signum() <= 0) {
             throw unavailable(lock, "商品的包装数量或售价异常，请联系客服");
@@ -150,6 +157,9 @@ public final class CheckoutCalculator {
     private static int remaining(CheckoutPromotionItem condition, Map<String, Integer> quantities) {
         if (condition == null) {
             return 0;
+        }
+        if (condition.packQty() <= 0) {
+            throw BizException.stateConflict("促销条件的包装数量异常，请联系客服核对");
         }
         int bought = quantities.getOrDefault(condition.skuCode(), 0) / condition.packQty();
         return Math.max(condition.quantity() - bought, 0);

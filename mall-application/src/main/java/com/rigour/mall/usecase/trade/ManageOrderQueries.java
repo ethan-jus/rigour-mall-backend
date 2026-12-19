@@ -107,6 +107,7 @@ public class ManageOrderQueries {
     private final OrderSupplyReads supply;
     private final OrderFulfillmentQuery fulfillment;
     private final OrderFinanceReads finance;
+    private final InvoiceEligibility invoiceEligibility;
     private final FinanceLedgers ledgers;
     private final OrderAfterSaleReads afterSale;
     private final AfterSaleQueries saleQueries;
@@ -121,7 +122,7 @@ public class ManageOrderQueries {
                        OrderCatalogReads catalog, OrderSupplyReads supply, OrderFinanceReads finance, FinanceLedgers ledgers,
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
                        OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files,
-                       SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment,
+                       SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment, InvoiceEligibility invoiceEligibility,
                        AfterSaleQueries saleQueries, AfterSaleCases cases) {
         this.cases = cases;
         this.saleQueries = saleQueries;
@@ -133,6 +134,7 @@ public class ManageOrderQueries {
         this.catalog = catalog;
         this.supply = supply;
         this.finance = finance;
+        this.invoiceEligibility = invoiceEligibility;
         this.ledgers = ledgers;
         this.afterSale = afterSale;
         this.contract = contract;
@@ -398,7 +400,7 @@ public class ManageOrderQueries {
                 ? index(contract.agreementsOnPage(orderKey), OrderAgreementFact::orderId)
                 : Map.<Long, OrderAgreementFact>of();
         var warning = warnings.describe(order, paymentStatus, receivable, agreements);
-        var invoiceView = invoiceView(invoice, invoice != null ? null : InvoiceEligibility.evaluate(order, pendingAfterSale,
+        var invoiceView = invoiceView(invoice, invoice != null ? null : invoiceEligibility.preview(order, pendingAfterSale,
                 warnings.confirmed().get(order.orderNo()), warnings.payments().getOrDefault(order.orderNo(), List.of()),
                 agreements, warnings.refunds().get(order.id()), receivable).reason());
         String status = enumName(order.displayStatus());

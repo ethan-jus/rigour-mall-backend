@@ -92,18 +92,40 @@ public class InvoiceEligibility {
         var refunds = finance.refundsOnPage(scope).stream()
                 .collect(Collectors.toMap(OrderRefundSummary::orderId, Function.identity()));
         var used = invoices.reserved(numbers, excluding).stream()
-                .collect(Collectors.toMap(InvoiceReservation::orderNo, InvoiceReservation::amount));
+                .collect(Collectors.toMap(InvoiceReservation::orderNo, Function.identity()));
         Map<String, BigDecimal> result = new HashMap<>();
         for (var head : heads) {
             var no = head.orderNo();
             var decision = evaluate(head, pending.contains(head.id()), confirmed.get(no), payments.getOrDefault(no, List.of()),
                     signed, refunds.get(head.id()), unpaid.get(head.id()));
-            if (decision.reason() != null) throw BizException.stateConflict(decision.reason());
-            var free = decision.amount().subtract(used.getOrDefault(no, BigDecimal.ZERO));
-            if (free.signum() <= 0) throw BizException.stateConflict(InvoiceBlockReason.NO_BALANCE);
-            result.put(no, free);
+            var available = subtractReserved(decision, used.get(no));
+            if (available.reason() != null) throw BizException.stateConflict(available.reason());
+            result.put(no, available.amount());
         }
         return result;
+    }
+
+    /** 订单明细未查到可展示票据时仍需核实申请占用。正式提交在锁定订单后批量复核。 */
+    public Decision preview(OrderHead head, boolean pendingAfterSale, LedgerBalance bill,
+                            List<LedgerTransaction> entries, Map<Long, OrderAgreementFact> signed,
+                            OrderRefundSummary refund, OrderReceivableFact receivable) {
+        var decision = evaluate(head, pendingAfterSale, bill, entries, signed, refund, receivable);
+        if (decision.reason() != null) return decision;
+        var used = invoices.reserved(List.of(head.orderNo()), null).stream().findFirst().orElse(null);
+        return subtractReserved(decision, used);
+    }
+
+    /** 撤销与退货重试同样保留未解除的开票占用。不能仅检查有完整展示资料的发票。 */
+    public boolean blocksRefund(OrderHead head) {
+        return !invoices.reserved(List.of(head.orderNo()), null).isEmpty()
+                || !finance.invoices(Map.of(head.id(), head.orderNo())).isEmpty();
+    }
+
+    private static Decision subtractReserved(Decision decision, InvoiceReservation used) {
+        if (decision.reason() != null || used == null) return decision;
+        if (!used.allocationValid()) return Decision.blocked(InvoiceBlockReason.ALLOCATION);
+        var free = decision.amount().subtract(used.amount());
+        return free.signum() <= 0 ? Decision.blocked(InvoiceBlockReason.NO_BALANCE) : new Decision(free, null);
     }
 
     /** 单笔净额和拦截原因。前台提示、申请与登记共用，写入前还要加锁并减去已有申请占用。 */
@@ -113,7 +135,7 @@ public class InvoiceEligibility {
         }
     }
 
-    public static Decision evaluate(OrderHead head, boolean pendingAfterSale, LedgerBalance bill,
+    private static Decision evaluate(OrderHead head, boolean pendingAfterSale, LedgerBalance bill,
                                     List<LedgerTransaction> entries, Map<Long, OrderAgreementFact> signed,
                                     OrderRefundSummary refund, OrderReceivableFact receivable) {
         if (head.displayStatus() != OrderFulfillmentStatus.COMPLETED) {

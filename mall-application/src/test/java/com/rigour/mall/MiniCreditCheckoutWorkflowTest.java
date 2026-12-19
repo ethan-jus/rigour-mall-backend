@@ -572,6 +572,77 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='PENDING_SIGN'")).isZero();
         assertThat(count("SELECT COUNT(*) FROM finance_receivable WHERE status='OPEN' AND received_amount=0")).isEqualTo(4);
         assertThat(cartQuantity()).isEqualTo(1);
+        verifyChannelRepayment(token);
+    }
+
+    /** 复用本人签约的 15 天订单。模拟消息服务和微信流水，财务仍由有权用户确认到账。 */
+    private void verifyChannelRepayment(String token) throws Exception {
+        String no = jdbc.queryForObject("SELECT order_no FROM trade_order WHERE credit_term_code='NET15' AND status='TO_SHIP'",
+                String.class);
+        String ar = jdbc.queryForObject("SELECT receivable_no FROM finance_receivable WHERE order_no=?", String.class, no);
+        var login = post(200, "/api/admin/v1/auth/login", Map.of("username", "qa-credit-checkout", "password", PASSWORD), null, null);
+        String admin = login.get("accessToken").asString();
+        String path = "/api/admin/v1/finance/receivables/" + ar;
+        var version = get(200, path, admin).at("/account/version").asLong();
+        var before = get(200, ORDERS + "/" + no, token).get("order");
+        assertThat(before.get("mine").asBoolean()).isTrue();
+        assertThat(before.get("reminderDue").asBoolean()).isTrue();
+        assertThat(new BigDecimal(before.get("outstandingAmount").asString())).isEqualByComparingTo("20");
+        var receipt = new java.util.HashSet<String>();
+        var channel = org.mockito.Mockito.mock(ReminderChannel.class);
+        String key = no + "/" + before.get("dueDate").asString();
+        when(channel.send(key)).thenReturn(false, true);
+        assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
+        assertThat(receipt).isEmpty();
+        assertThat(notifyIfDue(token, no, receipt, channel)).isTrue();
+        assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
+        verify(channel, times(2)).send(key);
+
+        // 仅模拟渠道边界。等待结果或金额不符时不可收款，也不能因消息任务超时再次催款。
+        String serial = "QA-ONLINE-39799";
+        var body = Map.of("version", version, "amount", 20, "transactionNo", serial);
+        jdbc.update("""
+                INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,price_version_no)
+                VALUES(39799,'ZF39799',?,'WECHAT',?,20,'PROCESSING',1)
+                """, no, serial);
+        post(409, path + "/confirm", body, admin, "online-wait");
+        receipt.clear();
+        assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
+        jdbc.update("UPDATE finance_payment_txn SET paid_at=UTC_TIMESTAMP(6),amount=19.99,status='SUCCEEDED' WHERE id=39799");
+        post(409, path + "/confirm", body, admin, "online-short");
+        assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
+        assertThat(usedCredit()).isEqualByComparingTo("90.00");
+        assertThat(count("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no='QA-ONLINE-39799'")).isZero();
+        jdbc.update("UPDATE finance_payment_txn SET amount=20 WHERE id=39799");
+        post(409, path + "/confirm", Map.of("version", version, "amount", 20, "transactionNo", "QA-OTHER"),
+                admin, "online-wrong");
+        assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
+        var posted = post(200, path + "/confirm", body, admin, "online-paid");
+        assertThat(post(200, path + "/confirm", body, admin, "online-paid")).isEqualTo(posted);
+        post(409, path + "/confirm", body, admin, "online-stale");
+        var result = get(200, ORDERS + "/" + no, token).get("order");
+        assertThat(result.get("paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(result.get("orderStatus")).isEqualTo(before.get("orderStatus"));
+        assertThat(result.get("dueDate")).isEqualTo(before.get("dueDate"));
+        assertThat(new BigDecimal(result.get("outstandingAmount").asString())).isZero();
+        assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
+        verifyNoMoreInteractions(channel);
+        assertThat(usedCredit()).isEqualByComparingTo("70.00");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finance_receipt r JOIN finance_receipt_allocation a ON a.receipt_no=r.receipt_no
+                WHERE r.pay_channel='WECHAT' AND r.bank_serial_no=? AND a.receivable_no=? AND a.allocated_amount=20
+                """, Integer.class, serial, ar)).isOne();
+    }
+
+    private interface ReminderChannel {
+        boolean send(String key);
+    }
+
+    /** 测试替身按同一条通知回执去重。重投读取最新订单，不使用投递前缓存的提醒资格。 */
+    private boolean notifyIfDue(String token, String no, java.util.Set<String> delivered, ReminderChannel channel) throws Exception {
+        var current = get(200, ORDERS + "/" + no, token).get("order");
+        String key = no + "/" + current.get("dueDate").asString();
+        return current.get("reminderDue").asBoolean() && !delivered.contains(key) && channel.send(key) && delivered.add(key);
     }
 
     /** 未到期、未出库时允许提前全额还款。勿把放行、还款和签收混同。 */
