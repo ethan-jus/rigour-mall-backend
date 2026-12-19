@@ -109,9 +109,9 @@
             LEFT JOIN finance_invoice_document d ON d.request_no = r.request_no AND d.doc_type = 'BLUE' AND d.deleted = 0
             WHERE o.deleted = 0 AND o.order_no IN
             <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
-            <!-- 已开申请即使蓝票缺失、被软删或先回写已红冲，也要保留占用，直到核实有效全额红票。 -->
-            AND r.deleted = 0 AND (r.status = 'ISSUED' OR
-                (r.status IN ('PENDING', 'NEED_SUPPLEMENT') AND (d.id IS NULL OR d.status = 'ISSUED')))
+            <!-- 蓝票先标为已红冲时，申请仍可能处于待开、待补或已开。
+                 无论申请回写顺序如何，只有核实唯一有效全额红票才能解除占用。 -->
+            AND r.deleted = 0 AND r.status IN ('PENDING', 'NEED_SUPPLEMENT', 'ISSUED')
             AND <include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>
             <if test="excluding != null">AND r.request_no != #{excluding}</if>
             GROUP BY o.order_no

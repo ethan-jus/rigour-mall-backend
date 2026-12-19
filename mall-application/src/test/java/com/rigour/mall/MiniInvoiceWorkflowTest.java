@@ -157,6 +157,12 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertHiddenReservation(member, no);
         jdbc.update("UPDATE finance_invoice_document SET deleted=0,status='RED_REVERSED' WHERE invoice_no='FP3979'");
         assertHiddenReservation(member, no);
+        // 模拟异步红冲先回写了蓝票状态。申请状态滞后也不能当作没有占用。
+        for (String stage : List.of("PENDING", "NEED_SUPPLEMENT")) {
+            jdbc.update("UPDATE finance_invoice_request SET status=? WHERE request_no=?", stage, no);
+            assertHiddenReservation(member, no);
+        }
+        jdbc.update("UPDATE finance_invoice_request SET status='ISSUED' WHERE request_no=?", no);
         jdbc.update("UPDATE finance_invoice_document SET status='ISSUED' WHERE invoice_no='FP3979'");
         verifyReversal(member, no, foreign);
         get(member, path, 404);
@@ -252,20 +258,41 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
                             ? InvoiceBlockReason.REFUND_PENDING : InvoiceBlockReason.REFUND_FAILED);
         }
         jdbc.update("""
-                UPDATE finance_refund_txn SET refunded_at=UTC_TIMESTAMP(6),
+                UPDATE finance_refund_txn SET refunded_at=UTC_TIMESTAMP(6)-INTERVAL 20 SECOND,
                     channel_refund_no='WX-REFUND-3940',refund_amount=180 WHERE id=3940
                 """);
         assertThat(canApply(member)).isFalse();
         assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.FULL_REFUND);
+        // 原支付串单或丢失时不得忽略退款并再次按全额开票。
+        for (String source : List.of("ZF3922", "ZF3999")) {
+            jdbc.update("UPDATE finance_refund_txn SET payment_txn_no=? WHERE id=3940", source);
+            assertThat(canApply(member)).as(source).isFalse();
+            assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.REFUND_FAILED);
+        }
+        jdbc.update("UPDATE finance_refund_txn SET payment_txn_no='ZF3923' WHERE id=3940");
+        jdbc.update("UPDATE finance_payment_txn SET deleted=1 WHERE txn_no='ZF3923'");
+        assertThat(canApply(member)).isFalse();
+        assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.REFUND_FAILED);
+        jdbc.update("UPDATE finance_payment_txn SET deleted=0 WHERE txn_no='ZF3923'");
         jdbc.update("UPDATE finance_refund_txn SET refund_amount=60.01 WHERE id=3940");
         jdbc.update("""
                 INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status,
                     refunded_at,channel_refund_no)
-                VALUES (3941,'TK3941','ZF3923','DD3923','WECHAT',120,'SUCCEEDED',UTC_TIMESTAMP(6),'WX-REFUND-3941')
+                VALUES (3941,'TK3941','ZF3923','DD3923','WECHAT',120,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 10 SECOND,'WX-REFUND-3941')
                 """);
         assertThat(canApply(member)).isFalse();
         assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.REFUND_FAILED);
-        jdbc.update("UPDATE finance_refund_txn SET refund_amount=10.01 WHERE id=3941");
+        // 有效回执固定在实付之后、核对之前，另测未来回执及早于实付的异常时序。
+        jdbc.update("UPDATE finance_refund_txn SET refund_amount=10.01,refunded_at=UTC_TIMESTAMP(6)+INTERVAL 1 DAY WHERE id=3941");
+        assertThat(canApply(member)).isFalse();
+        assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.REFUND_FAILED);
+        jdbc.update("""
+                UPDATE finance_refund_txn SET refunded_at=(
+                    SELECT paid_at FROM finance_payment_txn WHERE txn_no='ZF3923')-INTERVAL 1 MICROSECOND WHERE id=3941
+                """);
+        assertThat(canApply(member)).isFalse();
+        assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.REFUND_FAILED);
+        jdbc.update("UPDATE finance_refund_txn SET refunded_at=UTC_TIMESTAMP(6)-INTERVAL 10 SECOND WHERE id=3941");
         assertThat(canApply(member)).isTrue();
         String request = apply(member, List.of("DD3922", "DD3923"));
         var detail = get(member, "/" + request, 200);
@@ -296,7 +323,7 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("UPDATE finance_payment_txn SET amount=160 WHERE id=3926");
         jdbc.update("""
                 INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,unallocated_amount,status,received_at)
-                VALUES (3943,'SK3943','CL-INV','WECHAT','WX-MI3926',160,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                VALUES (3943,'SK3943','CL-INV','WECHAT','WX-MI3926',160,0,'CONFIRMED',UTC_TIMESTAMP(6)-INTERVAL 30 SECOND)
                 """);
         jdbc.update("""
                 INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
@@ -305,7 +332,7 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status,
                     refunded_at,channel_refund_no)
-                VALUES (3945,'TK3945','ZF3926','DD3926','WECHAT',10,'SUCCEEDED',UTC_TIMESTAMP(6),'WX-REFUND-3945')
+                VALUES (3945,'TK3945','ZF3926','DD3926','WECHAT',10,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 10 SECOND,'WX-REFUND-3945')
                 """);
         jdbc.update("UPDATE finance_payment_txn SET price_version_no=2 WHERE id=3926");
         assertThat(apply(member, order, 409)).contains("账期收款流水");
