@@ -175,8 +175,8 @@ public class AdminInvoiceController {
 
     @PostMapping(value = "/{requestNo}/file", consumes = "multipart/form-data")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "financeInvoiceReplace", summary = "销项发票原件替换",
-            description = "替换后保留历史版本。")
+    @Operation(operationId = "financeInvoiceReplace", summary = "替换已开发票原件",
+            description = "支持销项及进项发票，替换后保留历史版本。发票台账可传单个 PDF 或图片。")
     public InvoiceMutation replace(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
                                    @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
                                    @RequestParam long version, @RequestParam(required = false) String invoiceNo,

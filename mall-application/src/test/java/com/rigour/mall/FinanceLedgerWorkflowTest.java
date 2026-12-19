@@ -538,7 +538,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO supply_supplier(id,supplier_code,name,short_name,tax_rate,invoice_type,settlement_mode)
-                VALUES (39641,'SUP-QA','洛阳台球器材厂','洛阳器材','13%','SPECIAL','月结 30 天')
+                VALUES (39641,'SUP-QA','洛阳台球器材厂','洛阳器材','13%','增值税专用发票','月结 30 天')
                 """);
         jdbc.update("""
                 INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount,due_date)

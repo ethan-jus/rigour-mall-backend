@@ -224,6 +224,15 @@ class AdminOrderReadWorkflowTest {
                 .contains("afterSalePendingReview");
         assertThat(api.at("/components/schemas/OrderPayment/properties/refunds").isMissingNode()).isFalse();
 
+        // 核对无回执样本。未放行保持原型占位，订单结束后不再产生待签收提示。
+        assertThat(body(200, get(ORDERS + "/DD36204", token)).at("/logistics/signStatus").asString()).isEqualTo("WAITING");
+        for (var state : List.of("COMPLETED", "CLOSED", "CANCELLED")) {
+            jdbc.update("UPDATE trade_order SET status=? WHERE order_no='DD36204'", state);
+            var noReceipt = body(200, get(ORDERS + "/DD36204", token));
+            assertThat(noReceipt.at("/logistics/signStatus").isNull()).as(state).isTrue();
+            assertThat(noReceipt.at("/logistics/signedAt").isNull()).isTrue();
+        }
+
         // 取消退出履约，已收款事实仍然有效。未收款即取消才计入已取消。
         jdbc.update("UPDATE trade_order SET status='CANCELLED' WHERE order_no IN (?, 'DD36204')", HISTORICAL_ORDER_NO);
         var canceledPaid = body(200, get(ORDERS + "/" + HISTORICAL_ORDER_NO, token));

@@ -70,6 +70,12 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         when(storage.upload(anyString(), anyString(), anyString(), anyLong(), any()))
                 .thenAnswer(call -> "local/invoice/" + UUID.randomUUID() + ".png");
         when(storage.sign(anyString())).thenAnswer(call -> "https://test.invalid/" + UUID.randomUUID());
+        // 绕过原件选择器直传时也必须先检查 PDF，无效文件不得写入私桶。
+        for (var invalid : List.of("%PDF-1.7\ntruncated", "%PDF-3.0\n%%EOF", "%PDF-2.0\n%%EOF\nother")) {
+            assertThat(pdf(token, path + "/issue", 2, invalid, 400)).contains("PDF 内容不完整");
+        }
+        // 通过格式验证的样本仍须校验申请版本。
+        pdf(token, path + "/issue", 1, "%PDF-1.7\n" + " ".repeat(4096) + "%%EOF\r\n", 409);
         // 单笔挂错同金额订单也必须拦截；经办财务与申请会员本就不同。
         jdbc.update("UPDATE finance_invoice_request SET user_no='OTHER' WHERE request_no=?", no);
         assertThat(upload(token, path + "/issue", 2, null, null, 409)).contains("申请人或俱乐部");
@@ -434,6 +440,17 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
                         : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
         var result = http.send(req, HttpResponse.BodyHandlers.ofString());
         assertThat(result.statusCode()).as(result.body()).isEqualTo(status);
+    }
+
+    /** 原件上传接口允许 PDF，供应商账款入口只允许图片。 */
+    private String pdf(String token, String path, int version, String content, int expected) throws Exception {
+        var req = HttpRequest.newBuilder(uri(path + "?version=" + version)).header("Authorization", "Bearer " + token)
+                .header("Idempotency-Key", UUID.randomUUID().toString()).header("Content-Type", "multipart/form-data; boundary=invoice")
+                .POST(HttpRequest.BodyPublishers.ofString("--invoice\r\nContent-Disposition: form-data; name=\"file\"; filename=\"invoice.pdf\"\r\n"
+                        + "Content-Type: application/pdf\r\n\r\n" + content + "\r\n--invoice--\r\n")).build();
+        var result = http.send(req, HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).as(path + " " + result.body()).isEqualTo(expected);
+        return result.body();
     }
 
     private void upload(String token, String path, int version) throws Exception {

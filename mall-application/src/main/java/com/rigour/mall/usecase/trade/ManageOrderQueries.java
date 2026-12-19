@@ -370,7 +370,7 @@ public class ManageOrderQueries {
                 canViewPlans && progress.hasUrgentPlans() ? fulfillment.readLinks(actor, order.orderNo()) : List.of());
         var items = lineViews(order, lines, shipments, shipmentLines, relatedAfterSales, focusAfterSaleNo, labels, display);
         var names = items.stream().flatMap(item -> item.warehouseNames().stream()).distinct().toList();
-        var logistics = logistics(party, lines, tasks, shipments, trade.acceptances(id), names, locations, display);
+        var logistics = logistics(order, party, lines, tasks, shipments, trade.acceptances(id), names, locations, display);
         var receipts = finance.collections(order.orderNo());
         var cash = order.settlementMode() == OrderSettlementMode.CASH ? finance.cashPayment(order.orderNo()) : null;
 
@@ -592,7 +592,8 @@ public class ManageOrderQueries {
         };
     }
 
-    private static OrderLogistics logistics(OrderParty party, List<OrderReadLine> lines, List<OrderWarehouseTask> tasks,
+    private static OrderLogistics logistics(OrderHead order, OrderParty party, List<OrderReadLine> lines,
+                                             List<OrderWarehouseTask> tasks,
                                              List<OrderDeliveryShipment> shipments, List<OrderAcceptance> acceptances,
                                              List<String> defaults, List<DispatchWarehouse> locations, OrderDetailLabels display) {
         var byShipment = index(acceptances, OrderAcceptance::shipmentNo);
@@ -612,7 +613,16 @@ public class ManageOrderQueries {
         String route = warehouseNames.isEmpty() ? null : warehouseNames.stream()
                 .map(name -> routeWarehouse(name, routeNames.getOrDefault(name, List.of()))).collect(Collectors.joining("、"))
                 + (party.receiverName() == null ? "" : " → " + party.receiverName());
-        return new OrderLogistics(route, null, whollySigned ? "SIGNED" : acceptances.isEmpty() ? "WAITING" : "PART_SIGNED",
+        // 已结束的订单没有回执时，不能用履约进度补造签收事实，也不能继续显示待签收。
+        String signStatus = whollySigned ? "SIGNED" : "PART_SIGNED";
+        if (acceptances.isEmpty()) {
+            signStatus = switch (order.workflowStatus()) {
+                case CANCELLED, CLOSED, COMPLETED -> null;
+                case null -> null;
+                default -> "WAITING";
+            };
+        }
+        return new OrderLogistics(route, null, signStatus,
                 whollySigned ? utc(acceptances.getLast().acceptedAt()) : null,
                 whollySigned && acceptances.size() == 1 ? acceptances.getFirst().acceptanceNo() : null, legs,
                 taskNumbers.size() == 1 ? taskNumbers.getFirst() : null, warehouseNames, null, null);

@@ -21,6 +21,7 @@ import com.rigour.mall.usecase.media.UploadType;
 import com.rigour.mall.usecase.trade.AdminOrderIdempotency;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -157,6 +158,7 @@ public class InvoiceCommands {
             throw BizException.badRequest("file", "文件扩展名和实际内容不符，请重新选择发票原件");
         }
         if (date != null && date.isAfter(LocalDate.now(ZONE))) throw BizException.badRequest("issuedAt", "开票日期不能晚于今天");
+        if (type == UploadType.PDF) validatePdf(file);
         var input = new InvoiceUpload(invoiceNo, date, number != null, dateText != null,
                 type.displayName(file), hash(file), version);
         // 先完成权限、版本、原单与资格校验。幂等重放或校验失败不写对象存储。
@@ -227,6 +229,20 @@ public class InvoiceCommands {
             }));
         } catch (DuplicateKeyException e) {
             throw BizException.duplicate("发票号码或原件版本重复，请刷新核对");
+        }
+    }
+
+    /** 与原件选择器一致，在上传私桶及写库前拒绝版本头异常或缺少结束标记的截断文件。 */
+    private static void validatePdf(MultipartFile file) {
+        try (var input = file.getInputStream()) {
+            String header = new String(input.readNBytes(8), StandardCharsets.ISO_8859_1);
+            input.skipNBytes(Math.max(0, file.getSize() - 8 - 3072));
+            String tail = new String(input.readNBytes(3072), StandardCharsets.ISO_8859_1);
+            if (!header.matches("%PDF-[12]\\.[0-9]") || !tail.stripTrailing().endsWith("%%EOF")) {
+                throw BizException.badRequest("file", "PDF 内容不完整，请重新选择原件");
+            }
+        } catch (IOException e) {
+            throw BizException.badRequest("file", "无法读取 PDF，请重新选择原件");
         }
     }
 
