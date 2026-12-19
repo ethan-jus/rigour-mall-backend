@@ -61,7 +61,7 @@ class PayableController {
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financePayableList", summary = "供应商应付账款列表",
-            description = "统计保留关键词和结算方式，不限付款和进项票状态。每页 1 至 100 条。")
+            description = "卡片按全部筛选条件汇总所有匹配账款，各付款状态笔数仅忽略付款状态。每页 1 至 100 条。")
     @GetMapping
     LedgerPage<PayableRow> list(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @RequestParam(required = false) String keyword,

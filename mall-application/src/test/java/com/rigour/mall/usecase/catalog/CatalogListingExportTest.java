@@ -30,6 +30,8 @@ import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class CatalogListingExportTest {
     private static final Actions READ_ONLY = new Actions(false, false, false);
@@ -53,7 +55,7 @@ class CatalogListingExportTest {
                 "catalog_listing_publishing_status", Map.of("PUBLISHED", "已公开", "UNPUBLISHED", "未公开")));
         when(operations.metrics(FIRST_PAGE)).thenReturn(Map.of(
                 "SKU-1", new ListingOperationalData("SKU-1", "S-1", "+供应商",
-                        new BigDecimal("45.50"), 17L, false, 9_000_000_000_000_001L)));
+                        new BigDecimal("45.50"), 17L, false, 9_000_000_000_000_001L, 12L)));
 
         var output = new ByteArrayOutputStream();
         try (var file = exports.prepare(READ_ONLY)) {
@@ -75,6 +77,9 @@ class CatalogListingExportTest {
             assertThat(workbook.getFontAt(style.getFontIndex()).getBold()).isTrue();
             assertThat(sheet.getPhysicalNumberOfRows()).isEqualTo(102);
             var first = sheet.getRow(1);
+            assertThat(first.getLastCellNum()).isEqualTo((short) 10);
+            assertThat(first.getCell(0).getCellComment().getString().getString()).contains("SKU-1", "蓝色");
+            assertThat(sheet.getRow(101).getCell(0).getCellComment().getString().getString()).contains("SKU-101", "蓝色");
             for (var cell : first) {
                 assertThat(cell.getCellStyle().getBorderBottom()).isEqualTo(BorderStyle.THIN);
             }
@@ -148,16 +153,16 @@ class CatalogListingExportTest {
         when(dictionaries.listingLabels()).thenReturn(Map.of(
                 "product_unit", Map.of("卷", "标准卷", "盒", "整盒"),
                 "catalog_listing_unit_mode", Map.of("SINGLE", "整盒", "CASE", "每箱"),
-                "catalog_listing_status", Map.of("ON_SALE", "正在售卖"),
-                "catalog_listing_publishing_status", Map.of("PUBLISHED", "公开展示")));
+                "catalog_listing_status", Map.of("ON_SALE", "正在售卖", "PENDING", "等待发布"),
+                "catalog_listing_publishing_status", Map.of("PUBLISHED", "公开展示", "UNPUBLISHED", "未展示")));
         var reader = new ListingWorkbook(dictionaries);
         var data = new ByteArrayOutputStream();
         try (var book = WorkbookFactory.create(new ByteArrayInputStream(reader.template()))) {
             var sheet = book.getSheetAt(0);
             var example = sheet.getRow(1);
             assertThat(example.getCell(4).getStringCellValue()).isEqualTo("标准卷");
-            assertThat(example.getCell(8).getStringCellValue()).isEqualTo("正在售卖");
-            assertThat(example.getCell(9).getStringCellValue()).isEqualTo("公开展示");
+            assertThat(example.getCell(8).getStringCellValue()).isEqualTo("等待发布");
+            assertThat(example.getCell(9).getStringCellValue()).isEqualTo("未展示");
             var box = sheet.createRow(2);
             box.createCell(0).setCellValue("SKU-A");
             box.createCell(4).setCellValue("每箱");
@@ -207,6 +212,44 @@ class CatalogListingExportTest {
         assertThat(rows.getFirst().patch().published()).isTrue();
         assertThat(rows.getLast().patch().status()).isEqualTo(ListingStatus.OFF_SHELF);
         assertThat(rows.getLast().patch().published()).isFalse();
+    }
+
+    @ParameterizedTest(name = "{0} 导入 {1} 个非空数据行")
+    @CsvSource({"xls,500", "xls,501", "xlsx,500", "xlsx,501"})
+    void limitsExcelImportsToFiveHundredDataRows(String extension, int count) throws Exception {
+        var output = new ByteArrayOutputStream();
+        try (var book = WorkbookFactory.create("xlsx".equals(extension))) {
+            var sheet = book.createSheet("在售商品");
+            var header = sheet.createRow(0);
+            for (int column = 0; column < ListingWorkbook.TEMPLATE_COLUMNS.size(); column++) {
+                header.createCell(column).setCellValue(ListingWorkbook.TEMPLATE_COLUMNS.get(column));
+            }
+            // 保留模板示例行和空白行，确保只统计实际填写的商品行。
+            sheet.createRow(1).createCell(0).setCellValue(ListingWorkbook.SAMPLE_LABEL);
+            sheet.createRow(2).createCell(0).setCellValue(" ");
+            for (int i = 1; i <= count; i++) {
+                sheet.createRow(i + 2).createCell(0).setCellValue("台球杆" + i);
+            }
+            book.write(output);
+        }
+
+        var reader = new ListingWorkbook(dictionaries);
+        String filename = "在售商品." + extension;
+        if (count > 500) {
+            assertThatThrownBy(() -> reader.read(filename, output.toByteArray()))
+                    .isInstanceOfSatisfying(BizException.class, failure ->
+                            assertThat(failure.errorCode()).isEqualTo(ErrorCode.INVALID_PARAMETER))
+                    .hasMessage("每次最多导入 500 个非空数据行");
+            return;
+        }
+        var rows = reader.read(filename, output.toByteArray());
+        assertThat(rows).hasSize(500);
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            assertThat(row.error()).isNull();
+            assertThat(row.rowNumber()).isEqualTo(i + 4);
+            assertThat(row.productReference()).isEqualTo("台球杆" + (i + 1));
+        }
     }
 
     @Test

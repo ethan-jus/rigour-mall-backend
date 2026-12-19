@@ -19,10 +19,16 @@ import com.rigour.mall.usecase.aftersale.AfterSaleForms.Type;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
 import com.rigour.mall.usecase.finance.returns.BuyerReturns;
 import com.rigour.mall.usecase.finance.returns.SalesReturns;
+import com.rigour.mall.usecase.trade.ManageOrderQueries;
+import com.rigour.mall.usecase.trade.MiniMemberOrders;
+import com.rigour.mall.usecase.trade.OrderListCriteria;
+import com.rigour.mall.trade.api.OrderPaymentStatus;
+import com.rigour.mall.trade.api.OrderSettlementMode;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import org.apache.ibatis.session.SqlSession;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -34,6 +40,9 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
     private static final long RECEIPT_LINE = 68401;
 
     @Autowired BuyerReturns buyer;
+    @Autowired MiniMemberOrders memberOrders;
+    @Autowired ManageOrderQueries adminOrders;
+    @Autowired SqlSession sql;
     @Autowired SalesReturns settlement;
     @Autowired StaffPlatform staff;
     @Autowired AfterSaleCommands commands;
@@ -114,16 +123,67 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             assertThat(task.amount()).isEqualByComparingTo("33.33");
         }
         assertBalance("33.33", "66.67", "OPEN", 1);
+        assertNetRefundAfterReduction();
         var rest = List.of(new Selection(RECEIPT_LINE, 2));
         assertThat(buyer.estimate(BUYER, ORDER, rest).adjustmentAmount()).isEqualByComparingTo("66.67");
         var second = inspect(warehouse, rest, "last");
         assertThat(settlement.settle(ORDER, second).amount()).isEqualByComparingTo("66.67");
         assertThat(settlement.settle(ORDER, first).amount()).isEqualByComparingTo("33.33");
         assertBalance("100", "0", "CLOSED", 2);
+        var detail = memberOrders.detail(BUYER, ORDER);
+        assertThat(detail.order().paymentStatus()).isEqualTo(OrderPaymentStatus.CANCELED);
+        assertThat(detail.order().outstandingAmount()).isZero();
+        assertThat(detail.order().settledAt()).isNull();
+        assertThat(detail.order().reminderDue()).isFalse();
+        assertThat(detail.financeConfirmed()).isFalse();
+        assertThat(detail.canApplyInvoice()).isFalse();
+        for (var status : OrderPaymentStatus.values()) {
+            var page = memberOrders.page(BUYER, false, null, ORDER, OrderSettlementMode.CREDIT, status, null, 1, 10);
+            assertThat(page.total()).isEqualTo(status == OrderPaymentStatus.CANCELED ? 1 : 0);
+        }
         assertThat(buyer.progress(BUYER, ORDER)).hasSize(2).allSatisfy(row -> {
             assertThat(row.settlementStatus()).isEqualTo("COMPLETED");
             assertThat(row.refundAmount()).isZero();
             assertThat(row.refundNo()).isNull();
+        });
+    }
+
+    /** 原应收 100，先退一件冲减 33.33，收余款 66.67 后的退款进度只能以实际核销为准。 */
+    private void assertNetRefundAfterReduction() {
+        var actor = new Actor(staff.access("developer"), "127.0.0.1");
+        var filter = new OrderListCriteria(ORDER, null, null, null, null, null, null, false, 1, 10);
+        transactions.executeWithoutResult(tx -> {
+            jdbc.update("UPDATE finance_receivable SET received_amount=66.67,status='PAID' WHERE order_no=?", ORDER);
+            jdbc.update("""
+                    INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                    VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',66.67,'SUCCEEDED',UTC_TIMESTAMP(6),1)
+                    """);
+            jdbc.update("""
+                    INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,
+                        unallocated_amount,status,received_at)
+                    VALUES (68503,'SK68503','CLUB68601','WECHAT','WX68502',66.67,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                    """);
+            jdbc.update("""
+                    INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
+                    VALUES (68504,'SK68503','AR68501',66.67,'ALLOCATE')
+                    """);
+            jdbc.update("""
+                    INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,
+                        status,refunded_at,channel_refund_no)
+                    VALUES (68505,'TK68505','ZF68502','DD68201','WECHAT',20,'SUCCEEDED',UTC_TIMESTAMP(6),'WX-R68505')
+                    """);
+            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).contains("已部分退款");
+            jdbc.update("UPDATE finance_refund_txn SET refund_amount=66.67 WHERE id=68505");
+            // JDBC 模拟外部回执后清除当前事务中 MyBatis 的前一次查询结果。
+            sql.clearCache();
+            var warning = adminOrders.detail(actor, ORDER, null).order().paymentWarning();
+            assertThat(warning).contains("已全额退款").doesNotContain("已部分退款", "支付渠道流水异常");
+            assertThat(adminOrders.list(actor, filter).items().getFirst().paymentWarning()).isEqualTo(warning);
+            jdbc.update("UPDATE finance_receipt_allocation SET allocated_amount=65 WHERE id=68504");
+            sql.clearCache();
+            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning())
+                    .contains("缺少有效收款记录").doesNotContain("已全额退款", "已部分退款");
+            tx.setRollbackOnly();
         });
     }
 
@@ -143,6 +203,10 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void assertBalance(String reduced, String used, String status, int count) {
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order WHERE order_no=? AND refund_status IS NULL
+                    AND refunding_amount IS NULL AND refunded_amount IS NULL
+                """, Long.class, ORDER)).as("未付款冲减不属于原路退款").isOne();
         assertThat(jdbc.queryForObject("SELECT status FROM finance_receivable WHERE order_no=?", String.class, ORDER))
                 .isEqualTo(status);
         assertThat(jdbc.queryForObject("SELECT adjusted_amount FROM finance_receivable WHERE order_no=?",

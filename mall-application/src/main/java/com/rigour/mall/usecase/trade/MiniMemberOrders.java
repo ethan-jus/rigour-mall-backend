@@ -17,6 +17,7 @@ import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.CheckoutBuyer;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.integration.cos.CosObjectStorage;
+import com.rigour.mall.supply.api.OrderFulfillment;
 import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.trade.api.MemberOrders;
 import com.rigour.mall.trade.api.OrderAddress;
@@ -31,7 +32,12 @@ import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.trade.api.TradeOrderRefunds;
+import com.rigour.mall.usecase.finance.InvoiceEligibility;
 import com.rigour.mall.usecase.finance.ledger.CreditEvidence;
+import com.rigour.mall.usecase.finance.returns.SalesReturns;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -69,12 +75,25 @@ public class MiniMemberOrders {
     private final OrderAfterSaleReads afterSales;
     private final CosObjectStorage images;
     private final AdminOrderIdempotency retries;
+    private final SalesReturns refunds;
+    private final TradeOrderRefunds progress;
+    private final MiniOrderSignatures signatures;
+    private final boolean paidCancellationEnabled;
+    private final ObjectProvider<OrderFulfillment> fulfillment;
 
     MiniMemberOrders(CheckoutBuyerReads buyers, CheckoutCustomerReads clubs, TradeOrderReads orders,
                      MemberOrders members, TradeOrderAdministration writes, OrderFinanceReads finance,
                      OrderReceivables receivables, FinanceLedgers ledgers, OrderSupplyReads supply,
                      OrderAfterSaleReads afterSales, CosObjectStorage images, AdminOrderIdempotency retries,
-                     PaymentTerms terms, OrderContractReads contracts, OrderOperatingPolicy policy) {
+                     PaymentTerms terms, OrderContractReads contracts, OrderOperatingPolicy policy,
+                     SalesReturns refunds, ObjectProvider<OrderFulfillment> fulfillment, TradeOrderRefunds progress,
+                     MiniOrderSignatures signatures,
+                     @Value("${mall.finance.refund.cancellation.enabled:false}") boolean paidCancellationEnabled) {
+        this.paidCancellationEnabled = paidCancellationEnabled;
+        this.signatures = signatures;
+        this.progress = progress;
+        this.refunds = refunds;
+        this.fulfillment = fulfillment;
         this.contracts = contracts;
         this.policy = policy;
         this.terms = terms;
@@ -116,19 +135,26 @@ public class MiniMemberOrders {
         var today = LocalDate.now(BEIJING);
         var pending = mode == OrderSettlementMode.CREDIT && payment == OrderPaymentStatus.UNPAID
                 ? new MiniPendingCreditPage(offset, size, today) : null;
-        OrderPaymentCandidate cursor = null;
-        while (true) {
-            var batch = members.candidates(managed ? null : buyer.userNo(), codes, filters,
-                    cursor == null ? null : cursor.createdAt(), cursor == null ? 0 : cursor.id(), BATCH);
-            for (var row : OrderPaymentMatch.matches(finance, filters, batch)) {
-                if (pending != null) pending.add(row);
-                else if (count >= offset && matches.size() < size) matches.add(row);
-                count++;
+        if (payment == null) {
+            var current = members.page(managed ? null : buyer.userNo(), codes, filters, offset, size);
+            count = current.total();
+            matches.addAll(OrderPaymentMatch.matches(finance, filters, current.items()));
+        } else {
+            // 需要财务事实判定的支付筛选，仍须先筛选再分页，避免漏掉其他批次的匹配订单。
+            OrderPaymentCandidate cursor = null;
+            while (true) {
+                var batch = members.candidates(managed ? null : buyer.userNo(), codes, filters,
+                        cursor == null ? null : cursor.createdAt(), cursor == null ? 0 : cursor.id(), BATCH);
+                for (var row : OrderPaymentMatch.matches(finance, filters, batch)) {
+                    if (pending != null) pending.add(row);
+                    else if (count >= offset && matches.size() < size) matches.add(row);
+                    count++;
+                }
+                if (batch.size() < BATCH) break;
+                cursor = batch.getLast();
             }
-            if (batch.size() < BATCH) break;
-            cursor = batch.getLast();
+            if (pending != null) matches.addAll(pending.rows());
         }
-        if (pending != null) matches.addAll(pending.rows());
         if (matches.isEmpty()) return PageResponse.of(List.of(), count, page, size);
         var numbers = matches.stream().collect(Collectors.toMap(m -> m.order().id(), m -> m.order().orderNo()));
         var goods = orders.goods(List.copyOf(numbers.keySet())).stream()
@@ -183,7 +209,7 @@ public class MiniMemberOrders {
                 bill == null ? null : bill.dueDate(), utc(head.payExpireAt()), goods == null ? null : goods.productName(),
                 goods == null ? 0 : goods.quantity(), goods == null ? 0 : goods.lineCount(),
                 head.termCode(), head.creditDays(), released, outstanding,
-                outstanding != null && outstanding.signum() == 0 ? utc(bill.settledAt()) : null,
+                payment == OrderPaymentStatus.PAID && outstanding != null && outstanding.signum() == 0 ? utc(bill.settledAt()) : null,
                 remindDate == null ? null : remindDays, remindDate, reminderDue, head.pricingVersion(),
                 OrderOperatingPolicy.discountSource(head));
     }
@@ -192,6 +218,7 @@ public class MiniMemberOrders {
     static BigDecimal outstandingAmount(OrderReceivableFact bill) {
         if (bill == null || bill.adjustedAmount().signum() < 0 || bill.receivedAmount().signum() < 0) return null;
         var due = bill.receivableAmount().subtract(bill.adjustedAmount());
+        if (OrderPaymentMatch.fullyReduced(bill, bill.receivableAmount())) return due;
         if (due.signum() <= 0) return null;
         var balance = due.subtract(bill.receivedAmount());
         return switch (bill.status()) {
@@ -209,11 +236,12 @@ public class MiniMemberOrders {
         var key = Map.of(order.id(), no);
         var invoice = finance.invoices(key).stream().findFirst().orElse(null);
         var bill = finance.receivablesOnPage(key).stream().findFirst().orElse(null);
-        boolean paid = order.settlementMode() == OrderSettlementMode.CASH && !finance.cashPaidOrdersOnPage(key).isEmpty();
-        var payment = OrderPaymentMatch.paymentStatus(order.settlementMode(), order.paymentStage(), order.paidAt(), paid, bill);
+        boolean paid = order.settlementMode() == OrderSettlementMode.CASH && OrderPaymentMatch.matchesCash(order, finance.cashPayment(no));
+        var payment = OrderPaymentMatch.paymentStatus(order.settlementMode(), order.paymentStage(), order.paidAt(), paid, bill, order.payableAmount());
         boolean credit = order.settlementMode() == OrderSettlementMode.CREDIT;
         var warnings = OrderPaymentWarnings.onPage(finance, ledgers, key);
-        var warning = warnings.describe(order, payment.name(), bill, credit ? agreements(key) : Map.of());
+        var signed = credit ? agreements(key) : Map.<Long, OrderAgreementFact>of();
+        var warning = warnings.describe(order, payment.name(), bill, signed);
         var summary = summary(buyer, order, orders.goods(List.of(order.id())).stream().findFirst().orElse(null),
                 payment, bill, invoice, credit && warning == null && payment == OrderPaymentStatus.UNPAID
                         ? terms.checkoutPolicy(false).remindDays() : null, LocalDate.now(BEIJING));
@@ -225,14 +253,18 @@ public class MiniMemberOrders {
                 line.saleUnit(), line.saleQuantity(), line.saleUnitPrice(), line.quantity(), line.shippedQty(),
                 line.acceptedQty(), line.subtotal(), ManageOrderQueries.lineStatus(order, line,
                         sales.getOrDefault(new OrderLineKey(line.itemKind(), line.id()), List.of())),
-                line.defaultWarehouseCode())).toList();
+                line.defaultWarehouseCode(), line.packQty(), line.baseUnitSnapshot(), line.categoryNameSnapshot())).toList();
         boolean confirmed = warnings.confirmed().containsKey(order.orderNo());
-        boolean eligible = summary.mine() && confirmed && warning == null && invoice == null
-                && order.displayStatus() == OrderFulfillmentStatus.COMPLETED && afterSales.pendingOrders(key).isEmpty();
+        boolean eligible = summary.mine() && invoice == null && InvoiceEligibility.evaluate(order,
+                !afterSales.pendingOrders(key).isEmpty(), warnings.confirmed().get(no),
+                warnings.payments().getOrDefault(no, List.of()), signed, warnings.refunds().get(order.id()), bill).reason() == null;
+        var refund = progress.find(no);
         return new MiniOrderDetail(summary, order.goodsAmount(), order.discountAmount(), order.freightAmount(),
-                summary.mine() ? address(order.id()) : null, lines, shipments(order), confirmed,
+                summary.mine() ? address(order.id()) : null, lines, shipments(order, summary.mine()), confirmed,
                 summary.mine() && invoice != null ? invoice.requestNo() : null, eligible,
-                summary.mine() && cancellable(order), summary.mine() && canRemind(order));
+                summary.mine() && (cancellable(order) || stoppable(order, false)), summary.mine() && canRemind(order),
+                refund == null ? null : refund.status(), refund == null ? null : refund.refunding(),
+                refund == null ? null : refund.refunded());
     }
 
     private OrderAddress address(long id) {
@@ -246,20 +278,25 @@ public class MiniMemberOrders {
 
     /** 物流按运单号合并签收事实，未出库不虚构轨迹。 */
     public List<MiniOrderDetail.Shipment> logistics(long buyerId, String no) {
-        return shipments(visible(buyer(buyerId), no));
+        var actor = buyer(buyerId);
+        var order = visible(actor, no);
+        return shipments(order, actor.userNo().equals(order.userNo()));
     }
 
-    private List<MiniOrderDetail.Shipment> shipments(OrderHead order) {
+    private List<MiniOrderDetail.Shipment> shipments(OrderHead order, boolean mine) {
         var accepted = new HashMap<String, Instant>();
         for (var row : orders.acceptances(order.id())) {
             if (row.shipmentNo() != null && row.acceptedAt() != null) accepted.put(row.shipmentNo(), utc(row.acceptedAt()));
         }
-        return supply.shipments(order.orderNo()).stream().map(s -> new MiniOrderDetail.Shipment(s.shipmentNo(),
+        var shipments = supply.shipments(order.orderNo());
+        var pending = mine ? signatures.pending(order, shipments) : Map.<String, List<MiniOrderDetail.ShipmentLine>>of();
+        return shipments.stream().map(s -> new MiniOrderDetail.Shipment(s.shipmentNo(),
                 s.warehouseName(), s.deliveryMode(), s.carrierName(), s.trackingNo(), s.status(), utc(s.shippedAt()),
-                accepted.get(s.shipmentNo()))).toList();
+                accepted.get(s.shipmentNo()), pending.containsKey(s.shipmentNo()),
+                pending.getOrDefault(s.shipmentNo(), List.of()))).toList();
     }
 
-    /** 只操作本人订单。跨单重试、持旧版本或已经发起支付一律不能覆盖新状态。 */
+    /** 本人订单按原版本串行操作。撤单与仓储停发、原路退款任务共用事务，支付服务单独回传结果。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void act(long buyerId, String no, long version, String key, boolean cancel) {
         ManageOrderOperations.requireOrderNumber(no);
@@ -271,15 +308,51 @@ public class MiniMemberOrders {
                     var head = orders.find(no);
                     if (head == null || !no.equals(head.orderNo()) || !buyer.userNo().equals(head.userNo())) throw unavailable();
                     if (head.version() != version) throw BizException.stateConflict("订单已变更，请刷新后重试");
-                    if (cancel) {
-                        if (!cancellable(head)) throw BizException.stateConflict("仅未发起支付、履约或售后的待支付现金订单可取消");
+                    boolean paidCancel = cancel && head.workflowStatus() == OrderWorkflowStatus.TO_SHIP;
+                    if (paidCancel) {
+                        if (!paidCancellationEnabled && head.settlementMode() == OrderSettlementMode.CASH) {
+                            throw BizException.stateConflict("原路退款服务暂不可用，订单未取消");
+                        }
+                        if (!stoppable(head, true)) {
+                            throw BizException.stateConflict("请核对原支付、开票、售后及仓储状态，已出库不可整单取消");
+                        }
+                    } else if (cancel) {
+                        if (!cancellable(head)) throw BizException.stateConflict("该现金订单已发起支付或履约，不能直接取消");
                         receivables.close(no, head.clubCode(), head.payableAmount(), null);
                     } else if (!canRemind(head)) {
                         throw BizException.stateConflict("仅待出库或部分出库的订单可以提醒发货");
                     }
                     members.record(no, version, buyer.userNo(), buyerId, head.workflowStatus(), cancel);
+                    if (paidCancel) refunds.refundCancellation(no);
                     return true;
                 });
+    }
+
+    private boolean stoppable(OrderHead head, boolean stop) {
+        // 退款任务尚无渠道消费者时不能向买家承诺撤单，也不能释放仓储预占。
+        if (!paidCancellationEnabled || !refunds.canCancelPaid(head, stop)) return false;
+        var no = head.orderNo();
+        var warehouse = fulfillment.getIfAvailable();
+        if (warehouse == null || !supply.shipments(no).isEmpty()) return false;
+        var lines = orders.lines(head.id());
+        if (lines.stream().noneMatch(l -> "SALE".equals(l.itemKind()))
+                || lines.stream().anyMatch(l -> l.quantity() <= 0 || l.shippedQty() != 0 || l.acceptedQty() != 0)) return false;
+        var progress = warehouse.getFulfillmentProgress(no);
+        if (progress == null || !no.equals(progress.orderNo()) || progress.lines() == null
+                || progress.lines().stream().anyMatch(l -> l.shippedQty() != 0)) return false;
+        // 未接单时与补推共用订单锁，取消后待推查询不再命中。已接单需由仓库在同一事务释放预占。
+        if (progress.stage() == OrderFulfillment.Stage.NOT_STARTED) return progress.lines().isEmpty();
+        if (progress.stage() != OrderFulfillment.Stage.WAITING_STOCK
+                && progress.stage() != OrderFulfillment.Stage.READY_TO_SHIP) return false;
+        if (progress.lines().isEmpty()) return false;
+        if (stop) {
+            warehouse.cancelFulfillment(new OrderFulfillment.Cancel(no, "cancel-" + no, "下单人撤销未发货现金订单"));
+            var stopped = warehouse.getFulfillmentProgress(no);
+            if (stopped == null || !no.equals(stopped.orderNo()) || stopped.stage() != OrderFulfillment.Stage.CANCELLED) {
+                throw BizException.stateConflict("仓储未确认停发，取消未生效");
+            }
+        }
+        return true;
     }
 
     private boolean cancellable(OrderHead head) {

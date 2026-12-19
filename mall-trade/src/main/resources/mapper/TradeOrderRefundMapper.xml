@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.trade.internal.TradeOrderRefundMapper">
+    <select id="find" resultType="com.rigour.mall.trade.api.TradeOrderRefunds$Snapshot">
+        SELECT refund_status, refunding_amount, refunded_amount FROM trade_order
+        WHERE order_no=#{orderNo} AND deleted=0 AND refund_status IS NOT NULL
+    </select>
+    <update id="save">
+        UPDATE trade_order
+        SET refund_status=CASE WHEN #{refunding} > 0 THEN 'PENDING'
+                               WHEN #{failed} THEN 'FAILED'
+                               WHEN #{refunded} = #{paid} THEN 'REFUNDED' ELSE 'PARTIAL' END,
+            refunding_amount=#{refunding}, refunded_amount=#{refunded}, version=version+1, updated_by=NULL
+        WHERE order_no=#{orderNo} AND version=#{version} AND deleted=0
+          AND (status IN ('TO_SHIP','PARTIAL_SHIPPED','SHIPPED','COMPLETED')
+            OR (status='CANCELLED' AND pay_mode='CASH' AND paid_at IS NOT NULL AND cancelled_at IS NOT NULL
+              AND payable_amount=#{paid} AND (#{failed} OR #{refunding} + #{refunded} = #{paid})))
+          AND #{paid} &lt;= payable_amount AND #{refunding} + #{refunded} &lt;= #{paid}
+          AND (refunded_amount IS NULL OR refunded_amount &lt;= #{refunded})
+    </update>
+</mapper>

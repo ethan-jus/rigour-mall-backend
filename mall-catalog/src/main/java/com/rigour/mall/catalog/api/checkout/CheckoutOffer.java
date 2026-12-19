@@ -28,10 +28,11 @@ import java.math.BigDecimal;
  * @param parentCategoryCode 上级品类编码，无上级为空
  * @param rootCategoryCode 三级品类所属的一级品类编码，无祖级为空
  * @param coverFileKey 当前货架首图对象键，无图时为空。
+ * @param supplierCode 仅用于批量获取成交时的供应商名称，不对会员展示。
  */
 public record CheckoutOffer(
         long listingId, String offerId, long productId, String productCode, long skuId, String skuCode,
         String productName, String skuSpec, String categoryCode, String categoryName, String baseUnit,
         SaleUnitMode saleUnitMode, int packQty, int casePackQty, String skuSaleUom, int skuPackQty,
         int minSaleQty, BigDecimal baseUnitPrice, String catalogVersion, String coverFileKey,
-        String parentCategoryCode, String rootCategoryCode) {}
+        String parentCategoryCode, String rootCategoryCode, String supplierCode) {}

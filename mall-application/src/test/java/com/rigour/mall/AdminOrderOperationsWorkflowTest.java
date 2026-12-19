@@ -78,6 +78,10 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(editable.at("/salesDiscount/options/0/ruleId").asString()).isEqualTo(ruleId);
         assertThat(editable.at("/salesDiscount/options").valueStream().map(o -> o.get("rateBps").asInt()))
                 .containsExactly(9100, 9200, 9300, 9400, 9500, 9600, 9700);
+        for (int rate : List.of(7000, 8000)) {
+            body(409, send("POST", SINGLE + "/price-adjustments", token, "outside-auth-" + rate,
+                    Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", rate)));
+        }
         var outside = body(409, send("POST", SINGLE + "/price-adjustments", token, "outside-sales-brackets",
                 Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9000)));
         body(409, send("POST", SINGLE + "/price-adjustments", token, "wrong-step",

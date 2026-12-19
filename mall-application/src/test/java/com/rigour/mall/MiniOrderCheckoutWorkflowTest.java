@@ -351,7 +351,48 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=? AND to_status='CANCELLED'
                 """, Long.class, orderNo)).isEqualTo(1);
+        verifyClosedPayment(orderNo, buyerToken, adminToken);
         verifyWarehouseFallbacks(buyerToken, purchase);
+    }
+
+    /** 已取消与超时关闭都可能遇到实扣。两个端口的列表、详情和放行事务必须保持同一结论。 */
+    private void verifyClosedPayment(String no, String buyer, String admin) throws Exception {
+        assertThatThrownBy(() -> releases.releaseCash(no, "WX-LATE")).isInstanceOf(BizException.class);
+        jdbc.update("""
+                INSERT INTO finance_payment_txn
+                    (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                SELECT 39898,'ZF39898',order_no,'WECHAT','WX-LATE',payable_amount,'SUCCEEDED',
+                       UTC_TIMESTAMP(6),current_price_version_no FROM trade_order WHERE order_no=?
+                """, no);
+        for (String state : List.of("CANCELLED", "CLOSED")) {
+            if (state.equals("CLOSED")) jdbc.update("UPDATE trade_order SET status='CLOSED' WHERE order_no=?", no);
+            assertThat(releases.releaseCash(no, "WX-LATE")).isFalse();
+            assertThat(releases.releaseCash(no, "WX-LATE")).isFalse();
+            assertThatThrownBy(() -> releases.releaseCash(no, "WX-OTHER")).isInstanceOf(BizException.class);
+            assertState(no, state);
+            assertThat(body(200, send("GET", ORDERS + "/" + no, null, buyer, null))
+                    .at("/order/paymentStatus").asString()).isEqualTo("CANCELED");
+            assertThat(body(200, send("GET", ORDERS + "?keyword=" + no, null, buyer, null))
+                    .at("/items/0/paymentStatus").asString()).isEqualTo("CANCELED");
+            assertThat(body(200, send("GET", ADMIN_ORDERS + "/" + no, null, admin, null))
+                    .at("/payment/paymentStatus").asString()).isEqualTo("CANCELED");
+            assertThat(body(200, send("GET", ADMIN_ORDERS + "?keyword=" + no + "&paymentStatus=PAID", null, admin, null))
+                    .path("total").asLong()).isZero();
+        }
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_admin_request WHERE action_code='REVIEW_CLOSED_PAYMENT'
+                AND request_key='ZF39898' AND JSON_UNQUOTE(result_json)=?
+                """, Long.class, no)).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order o JOIN finance_receivable r ON r.order_no=o.order_no
+                WHERE o.order_no=? AND o.paid_at IS NULL AND r.status='CLOSED' AND r.deleted=1
+                """, Long.class, no)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no='WX-LATE'", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_admin_request WHERE request_key=?
+                  AND action_code IN ('RELEASE_ORDER','CREATE_FULFILLMENT')
+                """, Long.class, no)).isZero();
+        assertThat(dispatcher.dispatch(no)).isFalse();
     }
 
     private void verifyWarehouseFallbacks(String buyerToken, Map<String, Object> purchase) throws Exception {
@@ -410,7 +451,14 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(paths.get(approvals + "send").get("post").at(success).asString()).endsWith("/OrderApprovalChallenge");
         assertThat(paths.get(approvals + "verify").get("post").at(success).asString()).endsWith("/OrderApprovalGrant");
         assertThat(schemas.at("/MiniOrderShipment/properties").propertyNames()).containsExactlyInAnyOrder(
-                "shipmentNo", "warehouseName", "deliveryMode", "carrierName", "trackingNo", "status", "shippedAt", "acceptedAt");
+                "shipmentNo", "warehouseName", "deliveryMode", "carrierName", "trackingNo", "status", "shippedAt", "acceptedAt",
+                "canAccept", "lines");
+        assertThat(schemas.at("/MiniOrderShipment/properties/lines/items/$ref").asString())
+                .endsWith("/MiniOrderShipmentLine");
+        var acceptance = paths.get(ORDERS + "/{orderNo}/shipments/{shipmentNo}/acceptance").get("post");
+        assertThat(acceptance.get("operationId").asString()).isEqualTo("acceptMiniOrderShipment");
+        assertThat(acceptance.at("/security/0/miniBearer").isArray()).isTrue();
+        assertThat(acceptance.get("responses").propertyNames()).contains("204", "400", "401", "404", "409");
         assertThat(schemas.at("/MiniOrderDetail/properties/logistics/items/$ref").asString())
                 .isEqualTo("#/components/schemas/MiniOrderShipment");
         assertThat(api.get("paths").get(ORDERS + "/{orderNo}/logistics").at("/get/responses/200").toString())
@@ -525,13 +573,14 @@ class MiniOrderCheckoutWorkflowTest {
 
     /** 真实下单、到账核销、两仓分批发货和开票。只有支付渠道回执和外部仓库实现由测试侧提供。 */
     private void verifyMixedFulfillment(String orderNo, String buyerToken, String adminToken) throws Exception {
+        // 两笔模拟回执均按下单时刻到账，避免容器时钟短暂回拨造成未来到账的假象。
         String txn = "WX-QA-MULTI";
         assertThatThrownBy(() -> releases.releaseCash(orderNo, txn)).isInstanceOf(BizException.class);
         jdbc.update("""
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
                 SELECT 39892,'ZF39892',order_no,'WECHAT',?,payable_amount-0.01,'SUCCEEDED',
-                       UTC_TIMESTAMP(6),current_price_version_no FROM trade_order WHERE order_no=?
+                       created_at,current_price_version_no FROM trade_order WHERE order_no=?
                 """, txn, orderNo);
         assertThatThrownBy(() -> releases.releaseCash(orderNo, txn)).isInstanceOf(BizException.class);
         jdbc.update("UPDATE finance_payment_txn SET amount=amount+0.01 WHERE id=39892");
@@ -541,7 +590,7 @@ class MiniOrderCheckoutWorkflowTest {
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
                 SELECT 39894,'ZF39894',order_no,'WECHAT','WX-CHECK-AGAIN',payable_amount,'RECONCILE_NEEDED',
-                       UTC_TIMESTAMP(6),current_price_version_no FROM trade_order WHERE order_no=?
+                       created_at,current_price_version_no FROM trade_order WHERE order_no=?
                 """, orderNo);
         assertThatThrownBy(() -> releases.releaseCash(orderNo, txn)).isInstanceOf(BizException.class);
         jdbc.update("UPDATE finance_payment_txn SET status='CLOSED' WHERE id=39894");
@@ -554,6 +603,19 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(dispatcher.dispatch(orderNo)).isFalse();
         assertThat(releases.releaseCash(orderNo, txn)).isTrue();
         assertThat(releases.releaseCash(orderNo, txn)).isFalse();
+        // 尚未接好原路退款渠道时，读写均关闭已付撤销，原订单和仓储待办保持不变。
+        var paidPath = ORDERS + "/" + orderNo;
+        var paidDetail = body(200, send("GET", paidPath, null, buyerToken, null));
+        assertThat(paidDetail.get("canCancel").asBoolean()).isFalse();
+        var cancelUrl = paidPath + "/cancel?version=" + paidDetail.at("/order/version").asLong();
+        assertThat(body(409, send("POST", cancelUrl, null, buyerToken, "qa-refunds-unavailable")).toString())
+                .contains("原路退款服务暂不可用");
+        assertState(orderNo, "TO_SHIP");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn WHERE order_no=?", Long.class, orderNo)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=? AND to_status='TO_SHIP'
+                """, Long.class, orderNo)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no=?", Long.class, txn)).isOne();
         assertThatThrownBy(() -> releases.releaseCash(orderNo, "WX-OTHER")).isInstanceOf(BizException.class);
         verify(warehouse, never()).createFulfillment(any());
         assertThat(orderCommands.pendingFulfillments(null, 50)).containsExactly(orderNo);
@@ -676,10 +738,11 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(conflict.at("/order/paymentStatus").asString()).isEqualTo("PAID");
         assertThat(conflict.at("/order/paymentWarning").asString()).contains("支付渠道流水异常");
         assertThat(conflict.at("/invoice/blockedReason").asString())
-                .isEqualTo(com.rigour.mall.usecase.finance.InvoiceBlockReason.CASH);
+                .isEqualTo(com.rigour.mall.usecase.finance.InvoiceBlockReason.CASH_MULTIPLE);
         assertThat(body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null))
                 .get("canApplyInvoice").asBoolean()).isFalse();
-        body(409, send("POST", invoices, request, buyerToken, "qa-conflicting-payment"));
+        assertThat(body(409, send("POST", invoices, request, buyerToken, "qa-conflicting-payment")).get("detail").asString())
+                .isEqualTo(conflict.at("/invoice/blockedReason").asString());
         jdbc.update("UPDATE finance_payment_txn SET status='CLOSED' WHERE id=39894");
         // 应收金额已足额核销，但核销凭据与微信到账号不同，列表、详情、开票提交必须一致。
         jdbc.update("UPDATE finance_receipt SET bank_serial_no='WX-DIFFERENT' WHERE bank_serial_no=?", txn);

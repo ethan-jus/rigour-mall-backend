@@ -6,6 +6,7 @@ import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerHistoryLine;
+import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.finance.api.ledger.OpenReceivable;
 import com.rigour.mall.foundation.BizException;
@@ -118,25 +119,18 @@ public class LedgerQueries {
         }
         LOG.info("查询账款，员工={}，菜单={}，状态={}，关键字长度={}，页码={}，每页={}，导出={}",
                 actor.access().id(), menu, filter.status(), keyword.length(), filter.page(), filter.size(), sink != null);
-        var totals = new LedgerTotals();
+        var totals = new LedgerTotals(filter.status());
         long offset = ((long) filter.page() - 1) * filter.size();
         // 默认查询和状态页签在库内分页，只有涉及跨模块字段的筛选和导出才遍历明细。
         if (sink == null && keyword.isEmpty() && (filter.payMode() == null || filter.payMode().isBlank())
                 && (filter.settlementMode() == null || filter.settlementMode().isBlank())) {
             boolean receivable = "receivables".equals(menu);
-            var groups = finance.groups(receivable);
-            groups.forEach(group -> totals.addGroup(group, receivable));
-            if (receivable) {
-                addOutstandingCredit(totals);
-            }
-            long count = totals.count(filter.status());
             Boolean pendingInvoice = byInvoice ? "PENDING".equals(invoiceStatus) : null;
-            if (pendingInvoice != null) {
-                // 沿用与卡片相同的进项票判定，先在库内分页，仅对本页查询供应商与采购明细。
-                long pending = groups.stream()
-                        .filter(g -> filter.status() == null || g.status() == filter.status())
-                        .mapToLong(g -> g.pending()).sum();
-                count = pendingInvoice ? pending : count - pending;
+            // 进项票条件同时限制页签和卡片，按账款状态一次分组即可获得匹配总数及各状态金额。
+            finance.groups(receivable, pendingInvoice).forEach(group -> totals.addGroup(group, receivable));
+            long count = totals.count();
+            if (receivable && count > 0 && filter.status() != LedgerStatus.CLOSED) {
+                addOutstandingCredit(totals, filter.status());
             }
             List<T> items = offset >= count ? List.of()
                     : project.apply(finance.page(receivable, filter.status(), pendingInvoice, offset, filter.size()));
@@ -155,12 +149,11 @@ public class LedgerQueries {
                 if (!matches(row, filter, keyword)) {
                     continue;
                 }
-                // 统计卡片保留原账款范围，列表和导出再按付款与进项票状态筛选。
-                totals.accept(row);
                 if (byInvoice && row instanceof PayableRow payable && !invoiceStatus.equals(payable.invoiceStatus().name())) {
                     continue;
                 }
-                if (filter.status() != null && row.status() != filter.status()) {
+                // 先应用非页签筛选，再统计各状态笔数，只有当前状态命中的行参与卡片和分页。
+                if (!totals.accept(row)) {
                     continue;
                 }
                 if (sink != null) {
@@ -179,11 +172,11 @@ public class LedgerQueries {
         return new LedgerPage<>(page, total, filter.page(), filter.size(), totals.summary());
     }
 
-    private void addOutstandingCredit(LedgerTotals totals) {
+    private void addOutstandingCredit(LedgerTotals totals, LedgerStatus status) {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         Long before = null;
         while (true) {
-            var batch = finance.outstanding(before, BATCH);
+            var batch = finance.outstanding(status, before, BATCH);
             if (batch.isEmpty()) return;
             var numbers = batch.stream().map(OpenReceivable::orderNo).toList();
             var heads = trade.heads(numbers).stream().collect(Collectors.toMap(OrderHead::orderNo, Function.identity()));

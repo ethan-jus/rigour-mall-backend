@@ -34,6 +34,16 @@ interface OrderReturnsMapper extends OrderReturns {
     int reduce(@Param("entry") Entry entry, @Param("version") long version);
 
     @Override
+    int startAttempt(@Param("id") long id, @Param("refundNo") String refundNo, @Param("attemptNo") int attemptNo);
+
+    @Override
+    int recordAttempt(@Param("entry") Entry entry, @Param("attemptNo") int attemptNo, @Param("status") String status,
+                      @Param("failureCode") String failureCode, @Param("time") LocalDateTime time);
+
+    @Override
+    int changeStatus(@Param("entry") Entry entry, @Param("status") String status);
+
+    @Override
     int complete(@Param("entry") Entry entry, @Param("channelNo") String channelNo, @Param("refundedAt") LocalDateTime refundedAt);
 
 }

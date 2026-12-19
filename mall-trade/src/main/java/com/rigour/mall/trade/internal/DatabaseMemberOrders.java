@@ -30,6 +30,16 @@ class DatabaseMemberOrders implements MemberOrders {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public CandidatePage page(String userNo, List<String> clubs, OrderReadFilters filters, long offset, int size) {
+        if (filters.paymentStatus() != null || filters.collectionGroup() != null || offset < 0 || size <= 0) {
+            throw new IllegalArgumentException("财务筛选不可先按订单分页");
+        }
+        long total = db.count(userNo, clubs, filters);
+        return new CandidatePage(total, offset >= total ? List.of() : db.page(userNo, clubs, filters, offset, size));
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(String orderNo, long version, String userNo, long buyerId, OrderWorkflowStatus from, boolean cancel) {
         if (db.change(orderNo, version, userNo, from, cancel) != 1

@@ -183,6 +183,6 @@ class MiniCatalogQueriesTest {
 
     private static CheckoutPromotionItem item(String sku, int quantity, SaleUnitMode mode, int pack) {
         return new CheckoutPromotionItem(1, sku, 2, "SP001", "竞技台呢", "标准", "ROLL",
-                quantity, mode, pack, 1, "GREEN", null, null);
+                quantity, mode, pack, 1, "GREEN", null, null, "台呢", null);
     }
 }

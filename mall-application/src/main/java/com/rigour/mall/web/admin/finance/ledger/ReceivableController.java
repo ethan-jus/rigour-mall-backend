@@ -61,7 +61,7 @@ class ReceivableController {
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeReceivableList", summary = "订单应收账款列表",
-            description = "统计保留业务筛选，忽略状态页签。每页 1 至 100 条。confirmBlockReason 说明当前账款的收款限制，操作权限另行校验。")
+            description = "卡片按全部筛选条件汇总所有匹配账款，各收款状态笔数仅忽略收款状态。每页 1 至 100 条。confirmBlockReason 说明当前账款的收款限制，操作权限另行校验。")
     @GetMapping
     LedgerPage<ReceivableRow> list(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @RequestParam(required = false) String keyword,

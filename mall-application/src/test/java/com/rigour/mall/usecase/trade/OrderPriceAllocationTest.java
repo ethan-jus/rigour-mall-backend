@@ -62,6 +62,6 @@ class OrderPriceAllocationTest {
     private static OrderSubmissionItem item(long id, BigDecimal gross, String net) {
         var amount = new BigDecimal(net);
         return new OrderSubmissionItem(id, id, id, "SAL-170000000000" + id, "P" + id, "S" + id, "商品", "规格",
-                "SINGLE", 1, 1, 1, gross, gross.subtract(amount), amount, "1", null, null);
+                "SINGLE", 1, 1, 1, gross, gross.subtract(amount), amount, "1", null, null, "件", "耗材", null);
     }
 }

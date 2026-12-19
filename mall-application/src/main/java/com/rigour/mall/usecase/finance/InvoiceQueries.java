@@ -20,10 +20,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 财务页签按业务分类计数，明细、金额和税率按所选业务过滤。列表不签发原件地址。 */
@@ -72,9 +74,18 @@ public class InvoiceQueries {
         return InvoicePolicy.filter(status, keyword, business, type);
     }
 
-    public List<InvoiceView> exportRows(Actor actor, InvoiceQuery query, long offset) {
+    /** 所有批次共享同一只读快照，期间新增、撤销或登记都不会使后续页偏移。返回后才写 HTTP。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public long exportRows(Actor actor, InvoiceQuery query, Consumer<InvoiceView> append) {
         InvoicePolicy.require(actor, InvoicePolicy.menu(query.status()) + ".export");
-        return views(actor, invoices.page(query, offset, 500), false);
+        int size = 500;
+        long count = 0;
+        while (true) {
+            var rows = views(actor, invoices.page(query, count, size), false);
+            rows.forEach(append);
+            count += rows.size();
+            if (rows.size() < size) return count;
+        }
     }
 
     public void exported(Actor actor, InvoiceQuery query, long count) {

@@ -1,7 +1,12 @@
 package com.rigour.mall.usecase.finance;
 
 import com.rigour.mall.aftersale.api.OrderAfterSaleReads;
+import com.rigour.mall.contract.api.OrderAgreementFact;
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.OrderFinanceReads;
+import com.rigour.mall.finance.api.OrderReceivableFact;
+import com.rigour.mall.finance.api.OrderRefundSummary;
+import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
 import com.rigour.mall.finance.api.invoice.InvoiceReservation;
@@ -10,6 +15,7 @@ import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderHead;
+import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.trade.api.OrderSettlementMode;
@@ -27,7 +33,7 @@ import org.springframework.stereotype.Service;
 
 /** 申请和出票共用同一资格检查，按单号固定顺序加锁，跨主体合并一律拒绝。 */
 @Service
-class InvoiceEligibility {
+public class InvoiceEligibility {
     private final TradeOrderReads orders;
     private final TradeOrderAdministration writes;
     private final OrderAfterSaleReads afterSales;
@@ -66,10 +72,7 @@ class InvoiceEligibility {
             if (!Objects.equals(first.clubCode(), head.clubCode()) || !first.userNo().equals(head.userNo())) {
                 throw BizException.stateConflict("仅支持同一申请人、同一采购主体合开");
             }
-            if (head.displayStatus() != OrderFulfillmentStatus.COMPLETED) throw BizException.stateConflict(InvoiceBlockReason.unfinished(head));
         }
-        Map<Long, String> scope = heads.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
-        if (!afterSales.pendingOrders(scope).isEmpty()) throw BizException.stateConflict(InvoiceBlockReason.AFTER_SALE);
         return heads;
     }
 
@@ -80,38 +83,91 @@ class InvoiceEligibility {
                 .collect(Collectors.groupingBy(LedgerTransaction::orderNo));
         var signed = contracts.load(heads, true);
         var scope = heads.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
-        if (!finance.refundsOnPage(scope).isEmpty()) {
-            throw BizException.stateConflict("订单涉及退款，请核实退款及可开票净额");
-        }
+        // 未核销的账期单中也包括已全额冲减的订单，只补查缺失的账款，不按单循环查库。
+        var missing = heads.stream().filter(h -> h.settlementMode() == OrderSettlementMode.CREDIT && !confirmed.containsKey(h.orderNo()))
+                .collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
+        var unpaid = missing.isEmpty() ? Map.<Long, OrderReceivableFact>of() : finance.receivablesOnPage(missing).stream()
+                .collect(Collectors.toMap(OrderReceivableFact::orderId, Function.identity()));
+        var pending = afterSales.pendingOrders(scope);
+        var refunds = finance.refundsOnPage(scope).stream()
+                .collect(Collectors.toMap(OrderRefundSummary::orderId, Function.identity()));
         var used = invoices.reserved(numbers, excluding).stream()
                 .collect(Collectors.toMap(InvoiceReservation::orderNo, InvoiceReservation::amount));
         Map<String, BigDecimal> result = new HashMap<>();
         for (var head : heads) {
-            var bill = confirmed.get(head.orderNo());
-            if (bill == null) throw BizException.stateConflict(InvoiceBlockReason.unconfirmed(head));
-            if (!LedgerPolicy.matchesAmount(bill, head) || !Objects.equals(head.clubCode(), bill.clubCode())) {
-                throw BizException.stateConflict("收款记录与订单信息不一致，请联系财务核对后再申请开票");
-            }
-            var entries = payments.getOrDefault(head.orderNo(), List.of());
-            if (head.settlementMode() == OrderSettlementMode.CASH) {
-                if (!LedgerPolicy.cashMatched(bill, head, entries) || bill.receiptNo() == null
-                        || !entries.getFirst().transactionNo().equals(bill.receiptTransactionNo())) {
-                    throw BizException.stateConflict("微信到账与原单核销不一致或涉及退款，请核对后再申请开票");
-                }
-            } else {
-                String reason = CreditEvidence.warning(head, bill.dueDate(), signed);
-                if (reason != null) throw BizException.stateConflict(reason);
-                if (head.paymentStage() != com.rigour.mall.trade.api.OrderPaymentStage.RELEASED
-                        || entries.size() > 1 || !entries.isEmpty() && (!entries.getFirst().verified()
-                        || !Objects.equals(entries.getFirst().transactionNo(), bill.receiptTransactionNo()))) {
-                    throw BizException.stateConflict("原单未放行或账期收款流水待核实");
-                }
-            }
-            var free = bill.amount().subtract(used.getOrDefault(head.orderNo(), BigDecimal.ZERO));
+            var no = head.orderNo();
+            var decision = evaluate(head, pending.contains(head.id()), confirmed.get(no), payments.getOrDefault(no, List.of()),
+                    signed, refunds.get(head.id()), unpaid.get(head.id()));
+            if (decision.reason() != null) throw BizException.stateConflict(decision.reason());
+            var free = decision.amount().subtract(used.getOrDefault(no, BigDecimal.ZERO));
             if (free.signum() <= 0) throw BizException.stateConflict(InvoiceBlockReason.NO_BALANCE);
-            result.put(head.orderNo(), free);
+            result.put(no, free);
         }
         return result;
+    }
+
+    /** 单笔净额和拦截原因。前台提示、申请与登记共用，写入前还要加锁并减去已有申请占用。 */
+    public record Decision(BigDecimal amount, String reason) {
+        private static Decision blocked(String reason) {
+            return new Decision(BigDecimal.ZERO, reason);
+        }
+    }
+
+    public static Decision evaluate(OrderHead head, boolean pendingAfterSale, LedgerBalance bill,
+                                    List<LedgerTransaction> entries, Map<Long, OrderAgreementFact> signed,
+                                    OrderRefundSummary refund, OrderReceivableFact receivable) {
+        if (head.displayStatus() != OrderFulfillmentStatus.COMPLETED) {
+            return Decision.blocked(InvoiceBlockReason.unfinished(head));
+        }
+        if (refund != null && refund.pending()) return Decision.blocked(InvoiceBlockReason.REFUND_PENDING);
+        if (refund != null && refund.failed()) return Decision.blocked(InvoiceBlockReason.REFUND_FAILED);
+        if (pendingAfterSale) return Decision.blocked(InvoiceBlockReason.AFTER_SALE);
+        if (bill == null) {
+            if (head.settlementMode() == OrderSettlementMode.CREDIT && receivable != null
+                    && "CLOSED".equals(receivable.status()) && receivable.receivedAmount().signum() == 0
+                    && receivable.adjustedAmount().compareTo(receivable.receivableAmount()) == 0
+                    && CreditEvidence.matchesBill(head, receivable.clubCode(), receivable.receivableAmount(), BigDecimal.ZERO)) {
+                return Decision.blocked(InvoiceBlockReason.CREDIT_ADJUSTED);
+            }
+            return Decision.blocked(InvoiceBlockReason.unconfirmed(head));
+        }
+        if (!LedgerPolicy.matchesAmount(bill, head) || !Objects.equals(head.clubCode(), bill.clubCode())) {
+            return Decision.blocked("收款记录与订单信息不一致，请联系财务核对后再申请开票");
+        }
+        // 账期退货已冲减应收。现金原核销不变，只扣除同一原支付已成功退回的金额。
+        var returned = refund == null ? BigDecimal.ZERO : refund.refundedAmount();
+        if (returned.signum() < 0 || returned.compareTo(bill.amount()) > 0) {
+            return Decision.blocked(InvoiceBlockReason.REFUND_FAILED);
+        }
+        if (head.settlementMode() == OrderSettlementMode.CASH) {
+            if (entries.size() > 1) return Decision.blocked(InvoiceBlockReason.CASH_MULTIPLE);
+            boolean matched = returned.signum() > 0
+                    ? LedgerPolicy.cashEvidence(bill, head, entries) && entries.getFirst().originalReceipt()
+                    : LedgerPolicy.cashMatched(bill, head, entries);
+            if (!matched || bill.receiptNo() == null || !entries.getFirst().transactionNo().equals(bill.receiptTransactionNo())) {
+                return Decision.blocked(InvoiceBlockReason.CASH_MISMATCH);
+            }
+        } else {
+            String reason = CreditEvidence.warning(head, bill.dueDate(), signed);
+            if (reason != null) return Decision.blocked(reason);
+            if (head.paymentStage() != OrderPaymentStage.RELEASED) return Decision.blocked("账期订单尚未放行");
+            // 账期线下核销可无在线流水。发生在线退款时必须能追溯到同一笔足额核销。
+            if (entries.size() > 1 || entries.isEmpty() && returned.signum() > 0
+                    || !entries.isEmpty() && !creditPaymentMatches(head, bill, entries.getFirst(), returned.signum() > 0)) {
+                return Decision.blocked("账期收款流水与原单核销不一致，请核对后再申请开票");
+            }
+        }
+        var net = bill.amount().subtract(returned);
+        return net.signum() == 0 ? Decision.blocked(InvoiceBlockReason.FULL_REFUND) : new Decision(net, null);
+    }
+
+    private static boolean creditPaymentMatches(OrderHead order, LedgerBalance bill, LedgerTransaction entry, boolean refunded) {
+        return (refunded ? entry.originalReceipt() : entry.verified())
+                && bill.receiptNo() != null && FinanceNumber.validExternalSerial(entry.transactionNo())
+                && entry.transactionNo().equals(bill.receiptTransactionNo()) && order.orderNo().equals(entry.orderNo())
+                && entry.amount().compareTo(bill.amount()) == 0 && entry.pricingVersion() != null
+                && entry.pricingVersion().equals(order.pricingVersion()) && entry.paidAt() != null && entry.checkedAt() != null
+                && !entry.paidAt().isBefore(order.createdAt()) && !entry.paidAt().isAfter(entry.checkedAt());
     }
 
     List<InvoiceAllocation> recheck(InvoiceRow request) {

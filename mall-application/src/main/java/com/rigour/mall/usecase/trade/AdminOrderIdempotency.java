@@ -2,6 +2,7 @@ package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.trade.api.AdminOrderRequestFact;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -26,6 +27,22 @@ public class AdminOrderIdempotency {
 
     /** 调用方开启事务并完成鉴权，按业务动作隔离订单与财务写请求。同键异参拒绝处理。 */
     public <T> T run(long actorId, String action, String key, Object request, Class<T> type, Supplier<T> operation) {
+        var reserved = reserve(actorId, action, key, request);
+        if (reserved.resultJson() != null) {
+            return json.readValue(reserved.resultJson(), type);
+        }
+        T result = operation.get();
+        trade.completeRequest(actorId, action, key, json.writeValueAsString(result));
+        return result;
+    }
+
+    /** 预检复用原幂等规则。调用方须回滚本次短事务，未完成的请求不会留下占位记录。 */
+    public <T> T replay(long actorId, String action, String key, Object request, Class<T> type) {
+        var reserved = reserve(actorId, action, key, request);
+        return reserved.resultJson() == null ? null : json.readValue(reserved.resultJson(), type);
+    }
+
+    private AdminOrderRequestFact reserve(long actorId, String action, String key, Object request) {
         if (key == null || !REQUEST_KEY.matcher(key).matches()) {
             throw BizException.badRequest("Idempotency-Key", "提交请求号无效，请刷新页面后重新提交");
         }
@@ -37,12 +54,7 @@ public class AdminOrderIdempotency {
         if (!hash.equals(reserved.requestHash())) {
             throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于不同操作内容，请刷新并核对原操作结果");
         }
-        if (reserved.resultJson() != null) {
-            return json.readValue(reserved.resultJson(), type);
-        }
-        T result = operation.get();
-        trade.completeRequest(actorId, action, key, json.writeValueAsString(result));
-        return result;
+        return reserved;
     }
 
     private static String digest(byte[] request) {

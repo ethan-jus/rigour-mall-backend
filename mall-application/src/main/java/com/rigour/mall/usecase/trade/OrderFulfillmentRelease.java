@@ -72,6 +72,11 @@ public class OrderFulfillmentRelease {
             if (order == null || !no.equals(order.orderNo()) || order.settlementMode() != mode) {
                 throw BizException.stateConflict("订单编号或支付方式不符");
             }
+            if (mode == OrderSettlementMode.CASH && order.paidAt() == null
+                    && (order.workflowStatus() == OrderWorkflowStatus.CANCELLED
+                        || order.workflowStatus() == OrderWorkflowStatus.CLOSED)) {
+                return recordClosedPayment(order, evidence);
+            }
             boolean pending = order.workflowStatus() == expected;
             // 同一单放行后即使已经出库、签收，原通知重试也不再次核销、占库存或触发备货。
             retries.run(0L, "RELEASE_ORDER", no, List.of(no, mode.name(), evidence), String.class, () -> {
@@ -88,6 +93,23 @@ public class OrderFulfillmentRelease {
                     ex instanceof BizException biz ? biz.errorCode() : ex.getClass().getSimpleName());
             throw ex;
         }
+    }
+
+    // 未放行即关单后，支付方可能才通知扣款。按商户流水单独留痕，不复用放行键，不复活应收或生成仓储任务。
+    private boolean recordClosedPayment(OrderHead order, String evidence) {
+        var receipts = finance.collectionTransactions(List.of(order.orderNo()), true).stream()
+                .filter(p -> evidence.equals(p.transactionNo()) && p.verified() && "WECHAT".equals(p.channel())
+                        && p.paymentTxnNo() != null && !p.paymentTxnNo().isBlank() && p.amount().signum() > 0
+                        && p.paidAt() != null && !p.paidAt().isAfter(p.checkedAt()))
+                .toList();
+        if (receipts.size() != 1) throw BizException.stateConflict("找不到唯一的已到账流水");
+        var txn = receipts.getFirst();
+        retries.run(0L, "REVIEW_CLOSED_PAYMENT", txn.paymentTxnNo(),
+                List.of(order.orderNo(), evidence, txn.amount(), txn.paidAt()), String.class, () -> {
+                    LOG.warn("已关闭订单收到扣款通知，保留原单状态并转财务核对，订单号={}", order.orderNo());
+                    return order.orderNo();
+                });
+        return false;
     }
 
     private String settleAndEnqueue(OrderHead order, String evidence) {

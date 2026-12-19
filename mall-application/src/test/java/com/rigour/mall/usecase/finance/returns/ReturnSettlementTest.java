@@ -213,7 +213,7 @@ class ReturnSettlementTest {
 
     private static CheckoutPromotionItem sku(String code, int boxes) {
         return new CheckoutPromotionItem(1, code, 2, "PRODUCT", "商品", "规格", "件",
-                boxes, SaleUnitMode.CASE, 3, 1, null, null, null);
+                boxes, SaleUnitMode.CASE, 3, 1, null, null, null, "耗材", null);
     }
 
     private static Credit reserved(int released) {

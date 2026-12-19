@@ -1,9 +1,12 @@
 package com.rigour.mall.usecase.trade;
 
+import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.TemplateManagement;
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.credit.api.AccountSettings;
 import com.rigour.mall.credit.api.PaymentTerms;
 import java.util.LinkedHashMap;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,17 +16,35 @@ public class PaymentSettings {
     private final PaymentTerms terms;
     private final TemplateManagement templates;
 
-    PaymentSettings(PaymentTerms terms, TemplateManagement templates) {
+    private final CheckoutContracts contracts;
+
+    PaymentSettings(PaymentTerms terms, TemplateManagement templates, CheckoutContracts contracts) {
+        this.contracts = contracts;
         this.terms = terms;
         this.templates = templates;
     }
 
     @Transactional
     public AccountSettings save(PaymentTerms.Change change, long actor) {
+        var before = terms.read();
         var titles = new LinkedHashMap<String, String>();
         for (var item : terms.save(change, actor)) titles.put(item.templateCode(), item.name() + "采购合同");
         if (!titles.isEmpty()) templates.ensureProfiles(titles, actor);
-        return terms.read();
+        var after = terms.read();
+        var previous = before.modes().stream().collect(Collectors.toMap(AccountSettings.Mode::termCode, m -> m));
+        for (var mode : after.modes()) {
+            if (!mode.enabled() || "CASH".equals(mode.termCode())) continue;
+            var old = previous.get(mode.termCode());
+            if (old == null) throw BizException.badRequest("modes", "新增账期须先停用保存，待合同生效后启用");
+            boolean preferred = mode.termCode().equals(after.defaultTermCode())
+                    && !mode.termCode().equals(before.defaultTermCode());
+            // 存量未配好合同的档位不会阻止维护其他值，实际报价与下单仍独立复核。
+            if (old.enabled() && old.days() == mode.days() && !preferred) continue;
+            if (mode.templateCode() == null || contracts.active(mode.templateCode(), true) == null) {
+                throw BizException.stateConflict(mode.name() + "缺少生效合同，请先配置合同，再启用或设为默认");
+            }
+        }
+        return after;
     }
 
     @Transactional

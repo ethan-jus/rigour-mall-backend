@@ -31,7 +31,8 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,6 +40,8 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -125,18 +128,21 @@ public class InvoiceCommands {
         return row;
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public InvoiceMutation issue(Actor actor, String no, String key, MultipartFile file, long version,
                                  String number, String dateText) {
         InvoicePolicy.require(actor, "invoicePending.issue");
         return upload(actor, no, key, "INV_ISSUE", file, version, number, dateText);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public InvoiceMutation supplier(Actor actor, String no, String key, MultipartFile file, long version,
                                     String number, String dateText) {
         InvoicePolicy.require(actor, "payables.invoice");
         return upload(actor, no, key, "INV_SUPPLIER", file, version, number, dateText);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public InvoiceMutation replace(Actor actor, String no, String key, MultipartFile file, long version,
                                    String number, String dateText) {
         InvoicePolicy.require(actor, "invoiceDone.replace");
@@ -161,27 +167,43 @@ public class InvoiceCommands {
         if (type == UploadType.PDF) validatePdf(file);
         var input = new InvoiceUpload(invoiceNo, date, number != null, dateText != null,
                 type.displayName(file), hash(file), version);
-        // 先完成权限、版本、原单与资格校验。幂等重放或校验失败不写对象存储。
-        var uploaded = new AtomicReference<String>();
+        var request = List.of(no, input);
+        // 短事务只做幂等和业务预检。回滚占位并释放全部行锁后再传原件。
+        var replay = tx.execute(status -> {
+            status.setRollbackOnly();
+            var prior = retries.replay(actor.access().id(), action, key, request, InvoiceMutation.class);
+            if (prior == null) prepare(actor, no, action, input);
+            return prior;
+        });
+        if (replay != null) return replay;
+
+        String ref = files.upload("invoice", file);
+        var attached = new AtomicBoolean();
+        boolean committed = false;
         try {
-            return write(actor, no, action, key, List.of(no, input), () -> register(actor, no, action, input, () -> {
-                String ref = files.upload("invoice", file);
-                uploaded.set(ref);
-                return ref;
-            }));
-        } catch (RuntimeException e) {
-            if (uploaded.get() != null) files.discard(uploaded.get());
-            throw e;
+            var result = write(actor, no, action, key, request, () -> {
+                // 上传期间可能已改版、退款、撤销或被同键请求抢先登记，必须按当前事实复核。
+                String note = prepare(actor, no, action, input).apply(ref);
+                attached.set(true);
+                return note;
+            });
+            committed = true;
+            return result;
+        } finally {
+            if (!committed || !attached.get()) files.discard(ref);
         }
     }
 
-    private String register(Actor actor, String no, String action, InvoiceUpload input, Supplier<String> store) {
+    /** 预检与提交共享校验，只有最终加锁复核成功后才使用本次独立上传的文件键。 */
+    private Function<String, String> prepare(Actor actor, String no, String action, InvoiceUpload input) {
         long user = actor.access().id();
         if ("INV_ISSUE".equals(action)) {
             var row = pending(no, input.version());
             var rows = eligibility.recheck(row);
-            invoices.issue(row, rows, source(input, store.get(), null), user);
-            return "登记开票";
+            return ref -> {
+                invoices.issue(row, rows, source(input, ref, null), user);
+                return "登记开票";
+            };
         }
         var bill = ledgers.payable(no, true);
         if (bill == null) {
@@ -195,8 +217,10 @@ public class InvoiceCommands {
         var existing = invoices.find(no);
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
             if (existing.version() != input.version()) throw BizException.versionConflict("发票已更新，请刷新后核对最新记录");
-            invoices.replace(existing, source(input, store.get(), existing), user);
-            return "替换发票原件";
+            return ref -> {
+                invoices.replace(existing, source(input, ref, existing), user);
+                return "替换发票原件";
+            };
         }
         if (!"INV_SUPPLIER".equals(action) || bill == null) throw BizException.stateConflict("未找到已开票记录");
         var supplier = supply.suppliers(List.of(bill.supplierCode())).stream().findFirst()
@@ -205,8 +229,10 @@ public class InvoiceCommands {
                 : InvoicePolicy.supplierType(supplier.invoiceType(),
                         dictionaries.options(List.of("invoice_type", "finance_invoice_type")));
         var profile = new InvoiceProfile(supplier.name(), null, null, type, supplier.taxRate());
-        invoices.supplier(no, input.version(), profile, source(input, store.get(), null), user);
-        return "登记供应商发票";
+        return ref -> {
+            invoices.supplier(no, input.version(), profile, source(input, ref, null), user);
+            return "登记供应商发票";
+        };
     }
 
     /** 内部编号仅用于关联原件和订单。旧客户端换件未传字段时沿用原值，显式留空才清除。 */

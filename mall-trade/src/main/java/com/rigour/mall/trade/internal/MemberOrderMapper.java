@@ -13,6 +13,11 @@ interface MemberOrderMapper {
     List<OrderPaymentCandidate> candidates(@Param("userNo") String userNo, @Param("clubs") List<String> clubs,
                                            @Param("filters") OrderReadFilters filters, @Param("before") LocalDateTime before,
                                            @Param("beforeId") long beforeId, @Param("size") int size);
+    long count(@Param("userNo") String userNo, @Param("clubs") List<String> clubs,
+               @Param("filters") OrderReadFilters filters);
+    List<OrderPaymentCandidate> page(@Param("userNo") String userNo, @Param("clubs") List<String> clubs,
+                                     @Param("filters") OrderReadFilters filters, @Param("offset") long offset,
+                                     @Param("size") int size);
     int change(@Param("no") String orderNo, @Param("version") long version, @Param("userNo") String userNo,
                @Param("from") OrderWorkflowStatus from, @Param("cancel") boolean cancel);
     int logAction(@Param("id") long id, @Param("no") String orderNo, @Param("buyerId") long buyerId,

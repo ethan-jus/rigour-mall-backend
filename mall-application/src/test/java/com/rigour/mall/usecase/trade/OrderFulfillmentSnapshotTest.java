@@ -39,7 +39,7 @@ class OrderFulfillmentSnapshotTest {
     @Test
     void rejectsATaskSharedAcrossWarehousesAndAllowsSeparateTasks() {
         var sources = List.of(line("SALE", 0), new OrderReadLine(5, ID, "赠品", null, 3, 0, 0, null, null,
-                "GIFT", "SP", "SKU", null, null, "HQ", null, null, null, null));
+                "GIFT", "SP", "SKU", null, null, "HQ", null, null, null, null, null, null, null, null));
         for (String sameTask : List.of("TASK", "task")) {
             var other = new LineProgress("GIFT", ID, sameTask, "HQ", 3, 3, 0, 0, null);
             var invalid = progress(Stage.READY_TO_SHIP, READY, other);
@@ -55,7 +55,7 @@ class OrderFulfillmentSnapshotTest {
     void logSummaryLimitsSamplesButCountsAllQuantitiesAndHidesInvalidIdentifiers() {
         var sources = java.util.stream.LongStream.range(1, 11).mapToObj(id ->
                 new OrderReadLine(5, id, "客户信息", null, 3, 1, 0, null, null,
-                        "SALE", "SP", "SKU", null, null, "WH", null, null, null, null)).toList();
+                        "SALE", "SP", "SKU", null, null, "WH", null, null, null, null, null, null, null, null)).toList();
         var details = sources.stream().map(source -> new LineProgress("SALE", source.id(), "TASK", "WH",
                 3, 1, 1, 1, source.id() == 1 ? "PLAN" : "异常\n内容")).toList();
         var snapshot = read(sources, new Progress(ORDER, Stage.PARTIAL_SHIPPED, details));
@@ -128,7 +128,7 @@ class OrderFulfillmentSnapshotTest {
     @Test
     void acceptsSixtyShippedWhileFortyStillMissingThenReservedAtTheLocalWarehouse() {
         var order = List.of(new OrderReadLine(5, ID, "商品", null, 100, 60, 0, null, null,
-                "SALE", "SP", "SKU", null, null, "WH", null, null, null, null));
+                "SALE", "SP", "SKU", null, null, "WH", null, null, null, null, null, null, null, null));
         var waiting = new LineProgress("SALE", ID, "TASK", "WH", 100, 0, 40, 60, "PLAN");
         var arrived = new LineProgress("SALE", ID, "TASK", "WH", 100, 40, 0, 60, "PLAN");
         assertThat(read(order, progress(Stage.PARTIAL_SHIPPED, waiting))).isNotNull();
@@ -152,6 +152,6 @@ class OrderFulfillmentSnapshotTest {
 
     private static OrderReadLine line(String kind, int shipped) {
         return new OrderReadLine(5, ID, "商品", null, 3, shipped, 0, null, null,
-                kind, "SP", "SKU", null, null, "WH", null, null, null, null);
+                kind, "SP", "SKU", null, null, "WH", null, null, null, null, null, null, null, null);
     }
 }

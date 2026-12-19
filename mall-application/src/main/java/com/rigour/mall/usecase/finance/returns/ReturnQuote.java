@@ -94,7 +94,10 @@ final class ReturnQuote {
         require("REFUND_CASH".equals(e.kind()) && e.refundNo() != null && e.refundAmount() != null
                 && e.amount().compareTo(e.refundAmount()) == 0
                 && (done && "SUCCEEDED".equals(e.refundStatus())
-                    || "PENDING".equals(e.status()) && "PENDING".equals(e.refundStatus())), "退款记录状态或金额不符");
+                    || "PENDING".equals(e.status()) && ("PENDING".equals(e.refundStatus())
+                        || "PROCESSING".equals(e.refundStatus()) || "FAILED".equals(e.refundStatus()))),
+                "退款记录状态或金额不符");
+        // 失败未出款，但原分摊仍锁定给同一 TK 重试，不能再分配给另一张售后单。
         return done ? new Processed(ZERO, amount, ZERO, ZERO) : new Processed(ZERO, ZERO, ZERO, amount);
     }
 }

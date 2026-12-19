@@ -211,6 +211,8 @@ class CatalogListingWorkflowTest {
         int publishedBefore = matched.at("/stats/publishedCategoryCount").asInt();
         assertThat(publishedBefore).isPositive();
         assertThat(row.get("totalSalesQuantity").asLong()).isEqualTo(27);
+        assertThat(row.get("netSalesQuantity").asLong()).isEqualTo(27);
+        verifyNetSales(token, number);
         assertThat(row.get("allowedActions").toString()).doesNotContain("DELETE");
         assertThat(row.get("coverImage").get("url").asString()).isEqualTo(coverUrl);
         JsonNode editOptions = response(200, send("GET", ADMIN + "/products/options?saleProductNo=" + number
@@ -677,6 +679,49 @@ class CatalogListingWorkflowTest {
                     (922, 'QA-PRODUCT', 'QA-SKU-RED', '红色', 12.50, 6, 'BOX', 1),
                     (923, 'QA-PRODUCT-HIDDEN', 'QA-SKU-HIDDEN', '黑色', 18.50, 1, 'PIECE', 1)
                 """);
+    }
+
+    private void verifyNetSales(String token, String number) throws Exception {
+        jdbc.update("UPDATE trade_order SET current_price_version_no=1 WHERE order_no='DD939'");
+        jdbc.update("UPDATE trade_order SET status='CANCELLED',paid_at=UTC_TIMESTAMP(6),cancelled_at=UTC_TIMESTAMP(6) WHERE order_no='DD940'");
+        jdbc.update("""
+                INSERT INTO trade_order
+                    (id, order_no, order_type, pay_mode, user_no, goods_amount, payable_amount, status, current_price_version_no)
+                VALUES (951, 'DD951', 'CLUB', 'CREDIT', 'QA-MEMBER-01', 102.50, 102.50, 'COMPLETED', 1)
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_item (id, order_no, sale_product_no, product_code, sku_code, spu_name_snapshot,
+                    sku_spec_snapshot, ordered_qty, unit_price, line_payable_amount)
+                SELECT 952, 'DD951', sale_product_no, product_code, sku_code, '测试蓝球', '蓝色', 10, 10.25, 102.50
+                FROM catalog_listing WHERE sale_product_no=?
+                """, number);
+        jdbc.update("""
+                INSERT INTO finance_return_line(id,order_no,aftersale_no,item_id,price_version_no,return_qty,amount)
+                VALUES (961,'DD939','SH1',941,1,2,20.50), (962,'DD939','SH2',941,1,3,30.75),
+                       (963,'DD939','SH3',941,1,1,10.25), (964,'DD951','SH4',952,1,4,41.00)
+                """);
+        jdbc.update("""
+                INSERT INTO finance_after_sale_adjustment
+                    (id,order_no,aftersale_no,receivable_no,adjust_type,amount,status,refund_no,processed_at)
+                VALUES (971,'DD939','SH1','AR1','REFUND_CASH',20.50,'PENDING','TK981',NULL),
+                       (972,'DD939','SH2','AR1','REFUND_CASH',30.75,'PENDING','TK982',NULL),
+                       (973,'DD939','SH3','AR1','REFUND_CASH',10.25,'PENDING','TK983',NULL),
+                       (974,'DD951','SH4','AR2','REDUCE_RECEIVABLE',41.00,'COMPLETED',NULL,UTC_TIMESTAMP(6))
+                """);
+        jdbc.update("""
+                INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,aftersale_no,channel,refund_amount,reason,status)
+                VALUES (981,'TK981','ZF1','DD939','SH1','WECHAT',20.50,'测试退款','PROCESSING'),
+                       (982,'TK982','ZF1','DD939','SH2','WECHAT',30.75,'测试退款','FAILED'),
+                       (983,'TK983','ZF1','DD939','SH3','WECHAT',10.25,'测试退款','PENDING')
+                """);
+        var list = response(200, send("GET", LISTINGS + "?supplierCode=QA-SUPPLY-01", null, token, null)).at("/items/0");
+        assertThat(list.get("totalSalesQuantity").asLong()).isEqualTo(37);
+        assertThat(list.get("netSalesQuantity").asLong()).isEqualTo(33);
+        jdbc.update("UPDATE finance_after_sale_adjustment SET status='COMPLETED',processed_at=UTC_TIMESTAMP(6) WHERE id=971");
+        jdbc.update("UPDATE finance_refund_txn SET status='SUCCEEDED',channel_refund_no='WX-981',refunded_at=UTC_TIMESTAMP(6) WHERE id=981");
+        var detail = response(200, send("GET", LISTINGS + "/" + number, null, token, null));
+        assertThat(detail.get("totalSalesQuantity").asLong()).isEqualTo(37);
+        assertThat(detail.get("netSalesQuantity").asLong()).isEqualTo(31);
     }
 
     private void seedOperations(String saleProductNo) {

@@ -75,6 +75,9 @@ erDiagram
         decimal freight_amount "DECIMAL(18,2)，成交运费金额（人民币元），可空"
         varchar(64) credit_term_code "建单时冻结的账期档位编码，现金单为空，可空"
         int credit_term_days "建单时冻结的账期天数，现金单为空，可空"
+        varchar(24) refund_status "原路退款 PENDING、FAILED、PARTIAL 或 REFUNDED，未记录时为空"
+        decimal refunding_amount "DECIMAL(18,2)，原路退款在途金额，元，可空"
+        decimal refunded_amount "DECIMAL(18,2)，累计成功退款，不含应收冲减，元，可空"
         tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
     }
 
@@ -83,6 +86,9 @@ erDiagram
         varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
         varchar(160) spu_name_snapshot "下单时商品名称快照"
         varchar(255) sku_spec_snapshot "下单时规格快照"
+        varchar(64) base_unit_snapshot "成交时基础计量单位，可空"
+        varchar(160) category_name_snapshot "成交时品类名称，可空"
+        varchar(255) supplier_name_snapshot "成交时供应商名称，可空"
         int pieces_per_box "下单时箱规换算件数"
         int ordered_qty "订购件数"
         int shipped_qty "累计实发件数"
@@ -149,6 +155,14 @@ erDiagram
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
         varchar(160) gift_name_snapshot "赠品名称快照"
+        varchar(64) product_code "成交赠品商品编码，可空"
+        varchar(255) sku_spec_snapshot "成交赠品规格摘要，可空"
+        varchar(64) base_unit_snapshot "成交时基础计量单位，可空"
+        varchar(160) category_name_snapshot "成交时品类名称，可空"
+        varchar(255) supplier_name_snapshot "成交时供应商名称，可空"
+        varchar(24) sale_unit "赠送单位 SINGLE 单个或 CASE 整箱"
+        int sale_quantity "按赠送单位计量的数量"
+        int pieces_per_box "每赠送单位的基础件数，单个为 1"
         int planned_qty "应赠件数"
         int delivered_qty "已发件数"
         datetime(6) created_at "创建时间(UTC)"
@@ -348,3 +362,9 @@ erDiagram
 | `aftersale_request_item` | `aftersale_no` → `aftersale_request.aftersale_no`<br>`shipment_no` → `supply_shipment.shipment_no`<br>`sku_code` → `catalog_sku.sku_code` | `idx_aftersale_request_item_aftersale_no (aftersale_no)`<br>`idx_aftersale_request_item_shipment_no (shipment_no)`<br>`idx_aftersale_request_item_sku_code (sku_code)` |
 | `aftersale_event` | `aftersale_no` → `aftersale_request.aftersale_no` | `idx_afs_event_req (aftersale_no, id)`<br>`idx_aftersale_event_aftersale_no (aftersale_no)` |
 | `aftersale_evidence` | `aftersale_no` → `aftersale_request.aftersale_no` | `idx_afs_evid_req (aftersale_no, stage)`<br>`idx_aftersale_evidence_aftersale_no (aftersale_no)` |
+
+## 成交快照与退款进度
+
+新单按建单时的实购、赠品来源行保存快照。赠送单位、数量与箱规须同时提供，单位数乘每单位件数等于应赠件数。历史缺失的快照不按现行主档回填。
+
+退款以原支付业务号、订单号和退款号关联，渠道尝试另按退款号和轮次唯一。订单保存进度及在途、成功金额，三项同时为空表示未记录。原路退款与账期未收冲减分开记录。在途加成功金额不得高于成交应付。核准入账、渠道回执或确认失败后重试时，同一事务重算订单进度。详见[退货、撤销及回写](../business/账期与售后.md)及[财务表](09-finance.md)。

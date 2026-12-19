@@ -83,19 +83,38 @@
         SELECT receivable_amount, adjusted_amount, received_amount, due_date
         FROM finance_receivable WHERE <include refid="singleOrder"/>
     </select>
+    <sql id="cashFacts">
+        f.order_no, SUM(f.amount) AS paid_amount, MAX(f.paid_at) AS paid_at,
+        COUNT(*) AS payments, MAX(f.price_version_no) AS pricing_version,
+        MAX(f.channel_txn_no) AS channel_transaction_no, UTC_TIMESTAMP(6) AS checked_at
+    </sql>
+    <sql id="cashCriteria">
+        f.biz_type = 'SALES_ORDER' AND f.status = 'SUCCEEDED' AND f.currency = 'CNY'
+        AND f.channel = 'WECHAT'
+    </sql>
     <select id="cashPayment" resultType="com.rigour.mall.finance.api.OrderCashPaymentRead">
-        SELECT SUM(amount) AS paid_amount, MAX(paid_at) AS paid_at
-        FROM finance_payment_txn
-        WHERE biz_type = 'SALES_ORDER' AND <include refid="singleOrder"/> AND status = 'SUCCEEDED' AND currency = 'CNY'
-        HAVING COUNT(*) &gt; 0
+        SELECT <include refid="cashFacts"/> FROM finance_payment_txn f
+        WHERE f.order_no = #{orderNo} AND f.deleted = 0 AND <include refid="cashCriteria"/>
+        GROUP BY f.order_no
     </select>
     <!-- 支付流水也承载鹰眼续约，退款必须同时匹配原交易号、业务类型和订单号。 -->
     <sql id="salesRefund">
         JOIN finance_payment_txn p ON p.txn_no = f.payment_txn_no AND p.order_no = f.order_no
             AND p.biz_type = 'SALES_ORDER' AND p.deleted = 0
     </sql>
+    <!-- 原交易与渠道回执必须同时成立。异常记录保留用于核对，不显示成功或计入可开票净额。 -->
+    <sql id="validRefundReceipt">
+        f.status = 'SUCCEEDED' AND f.currency = 'CNY' AND f.refund_amount > 0
+            AND p.status='SUCCEEDED' AND p.currency='CNY' AND f.channel=p.channel
+            AND f.refund_amount &lt;= p.amount AND f.refunded_at BETWEEN p.paid_at AND UTC_TIMESTAMP(6)
+            AND COALESCE(TRIM(f.channel_refund_no), '') != ''
+    </sql>
+    <sql id="checkedRefundStatus">
+        CASE WHEN <include refid="validRefundReceipt"/> THEN 'SUCCEEDED'
+             WHEN f.status='SUCCEEDED' THEN 'INVALID_RECEIPT' ELSE f.status END
+    </sql>
     <select id="refunds" resultType="com.rigour.mall.finance.api.OrderRefundHistory">
-        SELECT f.refund_no, f.aftersale_no, f.refund_amount, f.currency, f.status, f.refunded_at
+        SELECT f.refund_no, f.aftersale_no, f.refund_amount, f.currency, <include refid="checkedRefundStatus"/> AS status, f.refunded_at
         FROM finance_refund_txn f
         <include refid="salesRefund"/>
         WHERE f.order_no = #{orderNo} AND f.deleted = 0
@@ -104,20 +123,20 @@
     <select id="refundsOnPage" resultType="com.rigour.mall.finance.api.OrderRefundSummary">
         <include refid="authorizedOrders"/>
         SELECT o.order_id,
-               SUM(CASE WHEN f.status = 'SUCCEEDED' AND f.currency = 'CNY' AND f.refund_amount > 0
-                        THEN f.refund_amount ELSE 0 END) AS refunded_amount,
-               MAX(f.status = 'PENDING') AS pending,
-               MAX(f.status NOT IN ('SUCCEEDED','PENDING') OR f.currency != 'CNY'
+               SUM(CASE WHEN <include refid="validRefundReceipt"/> THEN f.refund_amount ELSE 0 END) AS refunded_amount,
+               MAX(f.status IN ('PENDING','PROCESSING')) AS pending,
+               MAX(f.status NOT IN ('SUCCEEDED','PENDING','PROCESSING') OR f.currency != 'CNY'
                    OR f.channel != p.channel OR p.status != 'SUCCEEDED' OR p.currency != 'CNY'
                    OR f.refund_amount &lt;= 0 OR f.refund_amount > p.amount
-                   OR (f.status = 'SUCCEEDED' AND (f.refunded_at IS NULL OR f.refunded_at &lt; p.paid_at
+                   OR (f.status = 'SUCCEEDED' AND (p.paid_at IS NULL OR f.refunded_at IS NULL
+                       OR f.refunded_at > UTC_TIMESTAMP(6) OR f.refunded_at &lt; p.paid_at
                        OR COALESCE(TRIM(f.channel_refund_no), '') = ''))) AS failed
         FROM authorized o JOIN finance_refund_txn f ON <include refid="matchOrder"/>
         <include refid="salesRefund"/>
         GROUP BY o.order_id
     </select>
     <select id="latestRefund" resultType="com.rigour.mall.finance.api.OrderRefundRead">
-        SELECT f.refund_no, f.status FROM finance_refund_txn f
+        SELECT f.refund_no, <include refid="checkedRefundStatus"/> AS status FROM finance_refund_txn f
         <include refid="salesRefund"/>
         WHERE f.order_no = #{orderNo} AND f.deleted = 0
         ORDER BY f.created_at DESC, f.id DESC LIMIT 1
@@ -127,10 +146,12 @@
         SELECT o.order_id FROM authorized o JOIN finance_receivable f ON <include refid="matchOrder"/>
         WHERE f.status = 'PAID'
     </select>
-    <select id="cashPaidOrdersOnPage" resultType="long">
+    <select id="cashPaymentsOnPage" resultType="com.rigour.mall.finance.api.OrderCashPaymentRead">
         <include refid="authorizedOrders"/>
-        SELECT DISTINCT o.order_id FROM authorized o JOIN finance_payment_txn f ON <include refid="matchOrder"/>
-        WHERE f.biz_type = 'SALES_ORDER' AND f.status = 'SUCCEEDED' AND f.currency = 'CNY'
+        SELECT <include refid="cashFacts"/>
+        FROM authorized o JOIN finance_payment_txn f ON <include refid="matchOrder"/>
+        WHERE <include refid="cashCriteria"/>
+        GROUP BY f.order_no
     </select>
     <select id="outstandingOrdersOnPage" resultType="long">
         <include refid="authorizedOrders"/>

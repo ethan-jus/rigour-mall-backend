@@ -16,9 +16,10 @@ import org.apache.ibatis.annotations.Param;
 /** 账款读模型及带状态和版本条件的核销操作。 */
 @Mapper
 interface LedgerMapper {
-    List<LedgerGroup> groups(@Param("receivable") boolean receivable);
+    List<LedgerGroup> groups(@Param("receivable") boolean receivable, @Param("pendingInvoice") Boolean pendingInvoice);
 
-    List<OpenReceivable> outstanding(@Param("before") Long before, @Param("limit") int limit);
+    List<OpenReceivable> outstanding(@Param("status") LedgerStatus status, @Param("before") Long before,
+                                     @Param("limit") int limit);
 
     List<LedgerBalance> receivables(@Param("numbers") List<String> numbers, @Param("orderNo") String orderNo,
                                     @Param("before") Long before, @Param("limit") int limit, @Param("lock") boolean lock,

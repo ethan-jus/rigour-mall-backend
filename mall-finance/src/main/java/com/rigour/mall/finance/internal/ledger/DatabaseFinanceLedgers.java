@@ -44,8 +44,8 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     }
 
     @Override
-    public List<LedgerGroup> groups(boolean receivable) {
-        return ledger.groups(receivable);
+    public List<LedgerGroup> groups(boolean receivable, Boolean pendingInvoice) {
+        return ledger.groups(receivable, pendingInvoice);
     }
 
     @Override
@@ -55,8 +55,8 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     }
 
     @Override
-    public List<OpenReceivable> outstanding(Long before, int size) {
-        return ledger.outstanding(before, size);
+    public List<OpenReceivable> outstanding(LedgerStatus status, Long before, int size) {
+        return ledger.outstanding(status, before, size);
     }
 
     @Override

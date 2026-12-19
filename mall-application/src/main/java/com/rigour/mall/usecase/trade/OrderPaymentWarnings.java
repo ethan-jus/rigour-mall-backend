@@ -10,6 +10,7 @@ import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.usecase.finance.ledger.CreditEvidence;
 import com.rigour.mall.usecase.finance.ledger.LedgerPolicy;
 import java.util.ArrayList;
@@ -51,16 +52,25 @@ record OrderPaymentWarnings(Map<Long, OrderRefundSummary> refunds, Map<String, L
         var refund = refunds.get(order.id());
         boolean refunded = refund != null && refund.refundedAmount().signum() > 0;
         boolean pending = refund != null && refund.pending();
+        var channel = payments.getOrDefault(order.orderNo(), List.of());
+        boolean matched = channel.size() == 1 && matches(order, bill, receipt, channel.getFirst(), refunded, pending);
         if (pending) notes.add("退款处理中");
-        if (refunded) {
-            int comparison = refund.refundedAmount().compareTo(order.payableAmount());
+        // 先冲减再收款的账期单以核销实收为准。无唯一原支付或核销不符时，不能用订单原价推断全退。
+        boolean verifiedRefund = refunded && paid && matched && (!credit || receipt != null && bill != null
+                && receipt.accountNo().equals(bill.receivableNo()) && "PAID".equals(bill.status())
+                && receipt.paidAmount().compareTo(bill.receivedAmount()) == 0
+                && CreditEvidence.matchesBill(order, bill.clubCode(), bill.receivableAmount(), receipt.paidAmount()));
+        if (verifiedRefund) {
+            int comparison = refund.refundedAmount().compareTo(channel.getFirst().amount());
             notes.add(comparison < 0 ? "已部分退款" : comparison == 0 ? "已全额退款" : "退款金额超出实付");
         }
-        if (refund != null && refund.failed()) notes.add("退款渠道异常");
-        var channel = payments.getOrDefault(order.orderNo(), List.of());
+        if (refund != null && (refund.failed() || refunded && !verifiedRefund)) notes.add("退款渠道异常");
         if (channel.isEmpty()) {
             if (!credit && paid) notes.add("缺少可核验的微信支付流水");
-        } else if (channel.size() != 1 || !matches(order, bill, receipt, channel.getFirst(), refunded || pending)) {
+        } else if (!credit && !paid && order.paymentStage() == null
+                && channel.stream().anyMatch(p -> p.verified() && p.paidAt() != null)) {
+            notes.add("订单已关闭，渠道扣款待核对");
+        } else if (!matched) {
             notes.add("支付渠道流水异常");
         } else if (!paid && !refunded && !pending) {
             notes.add("渠道已到账，尚未核销");
@@ -69,20 +79,28 @@ record OrderPaymentWarnings(Map<Long, OrderRefundSummary> refunds, Map<String, L
     }
 
     private static boolean matches(OrderHead order, OrderReceivableFact bill, LedgerBalance receipt,
-                                   LedgerTransaction payment, boolean refunding) {
+                                   LedgerTransaction payment, boolean refunded, boolean pending) {
         boolean cash = order.settlementMode() == OrderSettlementMode.CASH;
+        if (!order.orderNo().equals(payment.orderNo())) return false;
         if (receipt != null) {
-            if (receipt.receiptNo() == null || !Objects.equals(payment.transactionNo(), receipt.receiptTransactionNo())) {
-                return false;
-            }
-            if (cash && !refunding) return LedgerPolicy.cashMatched(receipt, order, List.of(payment));
+            if (receipt.receiptNo() == null || !Objects.equals(payment.transactionNo(), receipt.receiptTransactionNo())
+                    || !order.orderNo().equals(receipt.orderNo()) || !Objects.equals(order.clubCode(), receipt.clubCode())
+                    || !LedgerPolicy.matchesAmount(receipt, order) || receipt.amount().signum() <= 0
+                    || receipt.amount().compareTo(receipt.paidAmount()) != 0
+                    || payment.amount().compareTo(receipt.paidAmount()) != 0) return false;
+            // 已付撤销后原放行状态已结束。退款失败也只复核原支付，不用“能否再次核销”判断。
+            boolean cancelledPaid = order.workflowStatus() == OrderWorkflowStatus.CANCELLED
+                    && order.closedAt() != null && order.paidAt() != null;
+            if (cash && !refunded && !pending && !cancelledPaid) return LedgerPolicy.cashMatched(receipt, order, List.of(payment));
         }
         var expected = cash || bill == null ? order.payableAmount() : bill.receivableAmount().subtract(bill.adjustedAmount());
-        // 渠道核销查询会排除退款中的交易，不据此将正常退款再标记为渠道异常。
-        return (refunding || payment.verified()) && (!cash || "WECHAT".equals(payment.channel()))
+        // 历史现金单可有原交易及有效退款回执但缺少核销。保留缺少收款提示，不把它当成已核销。
+        boolean original = (refunded || pending) && payment.originalReceipt();
+        boolean historical = cash && refunded && receipt == null;
+        return (payment.verified() || original || historical) && (!cash || "WECHAT".equals(payment.channel()))
                 && FinanceNumber.validExternalSerial(payment.transactionNo())
                 && payment.amount().compareTo(expected) == 0
-                && payment.pricingVersion() != null && payment.pricingVersion().equals(order.pricingVersion())
+                && (historical || payment.pricingVersion() != null) && Objects.equals(payment.pricingVersion(), order.pricingVersion())
                 && payment.paidAt() != null && order.createdAt() != null && !payment.paidAt().isBefore(order.createdAt())
                 && payment.checkedAt() != null && !payment.paidAt().isAfter(payment.checkedAt())
                 && (!cash || order.payExpireAt() == null || !payment.paidAt().isAfter(order.payExpireAt()));

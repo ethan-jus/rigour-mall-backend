@@ -11,4 +11,10 @@ public record QuotedGift(
         @Schema(description = "赠送的销售单位数量。")
         int quantity,
         @Schema(description = "赠品销售单位。")
-        String unitName) {}
+        String unitName,
+        @Schema(description = "赠品规格。")
+        String skuSpec,
+        @Schema(description = "每个赠送单位包含的基础件数。")
+        int packQty,
+        @Schema(description = "赠品基础单位名称。")
+        String baseUnit) {}

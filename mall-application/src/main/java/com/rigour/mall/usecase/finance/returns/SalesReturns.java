@@ -9,25 +9,32 @@ import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.finance.api.OrderReturns;
 import com.rigour.mall.finance.api.OrderReturns.Entry;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
+import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PrefixedId;
+import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPaymentStage;
+import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.trade.api.TradeOrderRefunds;
 import com.rigour.mall.usecase.finance.ledger.CreditEvidence;
 import com.rigour.mall.usecase.finance.ledger.LedgerPolicy;
-import com.rigour.mall.trade.api.OrderSettlementMode;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 商城退货清算。仅供公共售后在验收后调用，会员、管理端都不能直接发起资金划转。 */
@@ -39,6 +46,7 @@ public class SalesReturns {
     private final CreditEvidence contracts;
     private final TradeOrderReads orders;
     private final TradeOrderAdministration locks;
+    private final TradeOrderRefunds progress;
     private final AfterSaleCases cases;
     private final FinanceLedgers ledgers;
     private final OrderFinanceReads finance;
@@ -48,7 +56,8 @@ public class SalesReturns {
 
     SalesReturns(TradeOrderReads orders, TradeOrderAdministration locks, AfterSaleCases cases,
                  FinanceLedgers ledgers, OrderFinanceReads finance, OrderReturns returns,
-                 ReturnCredits credit, IdGenerator ids, CreditEvidence contracts) {
+                 ReturnCredits credit, IdGenerator ids, CreditEvidence contracts, TradeOrderRefunds progress) {
+        this.progress = progress;
         this.contracts = contracts;
         this.orders = orders;
         this.locks = locks;
@@ -62,7 +71,14 @@ public class SalesReturns {
 
     /** 供售后、支付适配器使用。待处理时按原 TK 发起或查单，切勿根据超时重建退款。 */
     public record Instruction(String orderNo, String afterSaleNo, String refundNo, String paymentNo,
-                              BigDecimal amount, String status) {}
+                              BigDecimal amount, String status, int attemptNo) {
+        public Attempt attempt() {
+            return new Attempt(orderNo, refundNo, paymentNo, amount, attemptNo);
+        }
+    }
+
+    /** 轮次只用于渠道结果关联。对外幂等键始终是同一个 TK，超时必须查单。 */
+    public record Attempt(String orderNo, String refundNo, String paymentNo, BigDecimal amount, int attemptNo) {}
 
     ReturnSettlement.Estimate quote(String no, Map<Long, Integer> selected, boolean lock) {
         var order = orders.find(no);
@@ -87,8 +103,8 @@ public class SalesReturns {
         var lines = orders.lines(order.id());
         if (lock) {
             require(lines.stream().noneMatch(line -> "GIFT".equals(line.itemKind())), "含赠品订单须先复核赠品退回或豁免");
-            require(finance.invoices(Map.of(order.id(), no)).isEmpty(), "须先处理关联发票或开票申请");
         }
+        require(finance.invoices(Map.of(order.id(), no)).isEmpty(), "须先处理关联发票或开票申请");
         return ReturnQuote.calculate(order, lines, balance, credit.find(no, lock), returns.entries(no),
                 returns.parts(no), selected);
     }
@@ -101,7 +117,7 @@ public class SalesReturns {
         require(head != null && CASE.matches(head.no(), head.id()) && orderNo.equals(head.orderNo())
                 && "RETURN_REFUND".equals(head.type()), "未找到对应的退货退款单");
         for (var e : returns.entries(orderNo)) {
-            if (e.afterSaleNo().equals(afterSaleNo)) return instruction(e);
+            if (Objects.equals(e.afterSaleNo(), afterSaleNo)) return instruction(e);
         }
         require("INSPECTING".equals(head.status()), "退货尚未验收");
         var selected = new HashMap<Long, Integer>();
@@ -121,19 +137,11 @@ public class SalesReturns {
         var balance = ledgers.receivableByOrder(orderNo, true);
         boolean refund = quote.refund().signum() > 0;
         long id = ids.nextId();
-        String paymentNo = null;
-        if (refund) {
-            var payments = returns.payments(orderNo);
-            require(payments.size() == 1, "原路退款需要唯一的微信实付凭据，线下收款请交财务复核");
-            var p = payments.getFirst();
-            require(PAYMENT.matches(p.number(), p.id()) && FinanceNumber.validExternalSerial(p.channelNo())
-                    && p.channelNo().equals(balance.receiptTransactionNo()) && p.amount().compareTo(balance.paidAmount()) == 0
-                    && Objects.equals(p.priceVersion(), quote.priceVersion()), "支付流水、实收金额或成交版本不符");
-            paymentNo = p.number();
-        }
+        var payment = refund ? originalPayment(orderNo, balance) : null;
         var entry = new Entry(ids.nextId(), orderNo, afterSaleNo, balance.accountNo(),
                 refund ? "REFUND_CASH" : "REDUCE_RECEIVABLE", quote.available(),
-                refund ? "PENDING" : "COMPLETED", refund ? REFUND.format(id) : null, paymentNo, null, null, null);
+                refund ? "PENDING" : "COMPLETED", refund ? REFUND.format(id) : null,
+                refund ? payment.number() : null, null, null, null);
         for (var line : quote.lines()) {
             if (selected.containsKey(line.itemId())) {
                 require(returns.addPart(new OrderReturns.Part(ids.nextId(), orderNo, afterSaleNo, line.itemId(),
@@ -141,42 +149,216 @@ public class SalesReturns {
             }
         }
         if (refund) {
-            require(returns.reserve(id, entry) == 1, "退款任务保存失败");
+            require(returns.reserve(id, entry) == 1 && returns.startAttempt(ids.nextId(), entry.refundNo(), 1) == 1,
+                    "退款任务保存失败");
         } else {
             require(quote.release().compareTo(entry.amount()) == 0 && returns.reduce(entry, balance.version()) == 1,
                     "原账款已变更");
             credit.release(orderNo, afterSaleNo, quote.release());
         }
         require(returns.addEntry(entry) == 1, "财务处理记录保存失败");
+        if (refund) saveProgress(orderNo, payment, balance);
         return instruction(entry);
     }
 
     private static Instruction instruction(Entry e) {
-        return new Instruction(e.orderNo(), e.afterSaleNo(), e.refundNo(), e.paymentNo(), e.amount(), e.status());
+        String status = "PENDING".equals(e.status()) && e.refundStatus() != null ? e.refundStatus() : e.status();
+        int number = e.refundNo() == null ? 0 : e.attemptNo() == null ? 1 : e.attemptNo();
+        return new Instruction(e.orderNo(), e.afterSaleNo(), e.refundNo(), e.paymentNo(), e.amount(), status, number);
     }
 
-    /** 仅供支付服务验签且确认成功后回写。无公开回调入口，重复结果必须与首次凭据一致。 */
+    /** 兼容原首轮回执，不能当作任何重试轮次的凭据。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void confirm(String orderNo, String refundNo, String paymentNo, BigDecimal amount,
                         String channelNo, Instant refundedAt) {
-        require(REFUND.parse(refundNo).isPresent() && PAYMENT.parse(paymentNo).isPresent()
-                && FinanceNumber.validExternalSerial(channelNo) && refundedAt != null
-                && locks.lockOrder(orderNo) != null, "退款凭据无效");
-        var result = returns.entries(orderNo).stream().filter(e -> refundNo.equals(e.refundNo())).findFirst().orElse(null);
-        require(result != null && paymentNo.equals(result.paymentNo()) && "REFUND_CASH".equals(result.kind())
-                && result.amount().compareTo(ReturnSettlement.money(amount)) == 0
-                && result.refundAmount() != null && result.refundAmount().compareTo(amount) == 0, "原退款与回执不符");
-        if ("COMPLETED".equals(result.status())) {
-            require("SUCCEEDED".equals(result.refundStatus()) && channelNo.equals(result.channelNo()), "同一退款回执不一致");
+        confirm(new Attempt(orderNo, refundNo, paymentNo, amount, 1), channelNo, refundedAt);
+    }
+
+    /** 仅供支付服务验签成功后调用。重复结果必须与首次凭据一致。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void confirm(Attempt attempt, String channelNo, Instant refundedAt) {
+        require(FinanceNumber.validExternalSerial(channelNo), "退款渠道凭据无效");
+        handle(attempt, "SUCCEEDED", channelNo, null, refundedAt);
+    }
+
+    /** 已受理未出款，禁止重复发起。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void processing(Attempt attempt, Instant acceptedAt) {
+        handle(attempt, "PROCESSING", null, null, acceptedAt);
+    }
+
+    /** 仅接受支付服务查证未出款的明确失败，超时或通知丢失不能走此方法。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void fail(Attempt attempt, String failureCode, Instant failedAt) {
+        require(FinanceNumber.validExternalSerial(failureCode) && failureCode.length() <= 64, "退款失败凭据无效");
+        handle(attempt, "FAILED", null, failureCode, failedAt);
+    }
+
+    /** 同一明确失败轮次重试一次，复用原金额、分摊和商户退款单号。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Instruction retry(Attempt failed) {
+        var entry = locked(failed);
+        var current = instruction(entry);
+        if (current.attemptNo() == failed.attemptNo() + 1) return current;
+        require(current.attemptNo() == failed.attemptNo() && "FAILED".equals(current.status())
+                && "FAILED".equals(entry.attemptStatus()) && entry.notifiedAt() != null
+                && FinanceNumber.validExternalSerial(entry.failureCode()), "仅已核实的失败轮次允许重试");
+        var order = orders.find(entry.orderNo());
+        require(order != null && finance.invoices(Map.of(order.id(), entry.orderNo())).isEmpty(),
+                "须先处理关联发票或开票申请");
+        var balance = confirmedBalance(entry);
+        var payment = originalPayment(entry.orderNo(), balance);
+        require(returns.changeStatus(entry, "PENDING") == 1
+                && returns.startAttempt(ids.nextId(), entry.refundNo(), Math.addExact(failed.attemptNo(), 1)) == 1,
+                "退款重试状态已改变");
+        saveProgress(entry.orderNo(), payment, balance);
+        return new Instruction(entry.orderNo(), entry.afterSaleNo(), entry.refundNo(), entry.paymentNo(),
+                entry.amount(), "PENDING", failed.attemptNo() + 1);
+    }
+
+    private Entry locked(Attempt attempt) {
+        require(attempt != null && attempt.attemptNo() > 0 && REFUND.parse(attempt.refundNo()).isPresent()
+                && PAYMENT.parse(attempt.paymentNo()).isPresent() && locks.lockOrder(attempt.orderNo()) != null,
+                "退款凭据无效");
+        var entry = returns.entries(attempt.orderNo()).stream()
+                .filter(e -> attempt.refundNo().equals(e.refundNo())).findFirst().orElse(null);
+        require(entry != null && attempt.orderNo().equals(entry.orderNo()) && attempt.paymentNo().equals(entry.paymentNo())
+                && ("REFUND_CASH".equals(entry.kind()) || "CANCEL_REFUND".equals(entry.kind()))
+                && entry.amount().signum() > 0 && entry.amount().compareTo(ReturnSettlement.money(attempt.amount())) == 0
+                && entry.refundAmount() != null && entry.refundAmount().compareTo(attempt.amount()) == 0
+                && (entry.attemptNo() == null || Objects.equals(entry.refundStatus(), entry.attemptStatus())),
+                "原退款与回执不符");
+        return entry;
+    }
+
+    private LedgerBalance confirmedBalance(Entry entry) {
+        var balance = ledgers.receivableByOrder(entry.orderNo(), true);
+        require(balance != null && balance.accountNo().equals(entry.receivableNo())
+                && ledgers.confirmed(balance.accountNo()) && !returns.unresolved(entry.orderNo()), "原收款已变更");
+        return balance;
+    }
+
+    private void handle(Attempt attempt, String status, String channelNo, String code, Instant at) {
+        var entry = locked(attempt);
+        require(at != null && instruction(entry).attemptNo() == attempt.attemptNo(), "退款回执轮次或时间不符");
+        var time = LocalDateTime.ofInstant(at, ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        boolean success = "SUCCEEDED".equals(status);
+        if (status.equals(entry.refundStatus())) {
+            require(success ? "COMPLETED".equals(entry.status()) && channelNo.equals(entry.channelNo())
+                            && time.equals(entry.refundedAt())
+                        : "PENDING".equals(entry.status()) && time.equals(entry.notifiedAt())
+                            && Objects.equals(code, entry.failureCode()), "同一退款回执不一致");
             return;
         }
-        var paid = returns.payments(orderNo);
-        var time = LocalDateTime.ofInstant(refundedAt, ZoneOffset.UTC);
-        require(paid.size() == 1 && paymentNo.equals(paid.getFirst().number())
-                && PAYMENT.matches(paymentNo, paid.getFirst().id()) && !time.isBefore(paid.getFirst().paidAt())
-                && paid.getFirst().amount().compareTo(amount) >= 0, "原付款已变更或退款时间早于付款");
-        require("PENDING".equals(result.status()) && "PENDING".equals(result.refundStatus())
-                && returns.complete(result, channelNo, time) == 2,
+        require("PENDING".equals(entry.status()) && ("PENDING".equals(entry.refundStatus())
+                || "PROCESSING".equals(entry.refundStatus())), "退款状态已改变");
+        var balance = confirmedBalance(entry);
+        var payment = originalPayment(entry.orderNo(), balance);
+        require(attempt.paymentNo().equals(payment.number()) && !time.isBefore(payment.paidAt()),
+                "原付款已变更或退款时间早于付款");
+        // 旧待处理任务仅在收到第一轮真实结果时补记，不回填历史已完成单。
+        if (entry.attemptNo() == null) {
+            require(returns.startAttempt(ids.nextId(), entry.refundNo(), 1) == 1, "原退款任务状态已改变");
+        }
+        require(returns.recordAttempt(entry, attempt.attemptNo(), status, code, time) == 1, "退款回执时间或轮次不符");
+        require(success ? returns.complete(entry, channelNo, time) == 2 : returns.changeStatus(entry, status) == 1,
                 "退款状态已改变");
+        saveProgress(entry.orderNo(), payment, balance);
+    }
+
+    /** 未发货现金单必须已由唯一原支付核销。详情只读预判，撤销事务内按订单、应收、流水顺序重新加锁。 */
+    public boolean canCancelPaid(OrderHead order, boolean lock) {
+        if (order.workflowStatus() != OrderWorkflowStatus.TO_SHIP || order.settlementMode() != OrderSettlementMode.CASH
+                || order.closedAt() != null || order.completedAt() != null || order.paidAt() == null) return false;
+        var no = order.orderNo();
+        var bill = ledgers.receivableByOrder(no, lock);
+        if (bill == null || bill.status() != LedgerStatus.PAID || bill.paidAmount().compareTo(order.payableAmount()) != 0
+                || !ledgers.confirmed(bill.accountNo()) || !finance.invoices(Map.of(order.id(), no)).isEmpty()
+                || !cases.heads(no).isEmpty() || !returns.entries(no).isEmpty() || returns.unresolved(no)
+                || !finance.refunds(no).isEmpty()) return false;
+        var transactions = ledgers.collectionTransactions(List.of(no), lock);
+        return LedgerPolicy.cashMatched(bill, order, transactions)
+                && transactions.getFirst().transactionNo().equals(bill.receiptTransactionNo());
+    }
+
+    /** 调用方已持有原订单锁、确认仓储停发并登记本人撤销，任一步失败均随外层事务回滚。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Instruction refundCancellation(String no) {
+        var order = orders.find(no);
+        require(order != null && no.equals(order.orderNo()) && order.workflowStatus() == OrderWorkflowStatus.CANCELLED
+                && order.settlementMode() == OrderSettlementMode.CASH && order.paidAt() != null
+                && order.closedAt() != null && order.completedAt() == null && returns.entries(no).isEmpty()
+                && finance.invoices(Map.of(order.id(), no)).isEmpty() && cases.heads(no).isEmpty()
+                && !returns.unresolved(no) && finance.refunds(no).isEmpty(), "当前订单不允许重复撤销或退款");
+        var balance = ledgers.receivableByOrder(no, true);
+        require(balance != null && balance.status() == LedgerStatus.PAID && ledgers.confirmed(balance.accountNo())
+                && balance.paidAmount().compareTo(order.payableAmount()) == 0, "原收款已变更");
+        var payment = originalPayment(no, balance);
+        long id = ids.nextId();
+        var entry = new Entry(ids.nextId(), no, null, balance.accountNo(), "CANCEL_REFUND", payment.amount(),
+                "PENDING", REFUND.format(id), payment.number(), null, null, null);
+        require(returns.reserve(id, entry) == 1 && returns.startAttempt(ids.nextId(), entry.refundNo(), 1) == 1
+                && returns.addEntry(entry) == 1, "撤单退款任务保存失败");
+        saveProgress(no, payment, balance);
+        return instruction(entry);
+    }
+
+    private OrderReturns.Payment originalPayment(String orderNo, LedgerBalance balance) {
+        var payments = returns.payments(orderNo);
+        require(payments.size() == 1, "原路退款需要唯一的微信实付凭据，线下收款请交财务复核");
+        var p = payments.getFirst();
+        require(PAYMENT.matches(p.number(), p.id()) && FinanceNumber.validExternalSerial(p.channelNo())
+                && p.channelNo().equals(balance.receiptTransactionNo()) && p.amount().compareTo(balance.paidAmount()) == 0,
+                "支付流水或实收金额不符");
+        return p;
+    }
+
+    /** 在同一订单锁内按售后调整与退款流水重新汇总。冲减应收不出款，异常关联不推进订单。 */
+    private void saveProgress(String orderNo, OrderReturns.Payment payment, LedgerBalance balance) {
+        var order = orders.find(orderNo);
+        require(order != null && orderNo.equals(order.orderNo()) && order.pricingVersion() != null
+                && order.pricingVersion().equals(payment.priceVersion()) && LedgerPolicy.matchesAmount(balance, order),
+                "原订单、成交版本或应收已变更");
+        var entries = returns.entries(orderNo);
+        boolean cancellation = order.workflowStatus() == OrderWorkflowStatus.CANCELLED;
+        require(cancellation ? order.settlementMode() == OrderSettlementMode.CASH && order.paidAt() != null
+                    && order.closedAt() != null && entries.size() == 1 && entries.getFirst().afterSaleNo() == null
+                    && entries.getFirst().amount().compareTo(payment.amount()) == 0
+                    && order.payableAmount().compareTo(payment.amount()) == 0
+                : order.paymentStage() == OrderPaymentStage.RELEASED && order.closedAt() == null,
+                "原订单不允许此退款");
+        BigDecimal pending = BigDecimal.ZERO;
+        BigDecimal succeeded = BigDecimal.ZERO;
+        BigDecimal failed = BigDecimal.ZERO;
+        var numbers = new HashSet<String>();
+        for (var entry : entries) {
+            if ("REDUCE_RECEIVABLE".equals(entry.kind()) && entry.refundNo() == null) continue;
+            require((cancellation ? "CANCEL_REFUND" : "REFUND_CASH").equals(entry.kind())
+                    && balance.accountNo().equals(entry.receivableNo())
+                    && (entry.attemptNo() == null || Objects.equals(entry.refundStatus(), entry.attemptStatus()))
+                    && REFUND.parse(entry.refundNo()).isPresent() && numbers.add(entry.refundNo())
+                    && payment.number().equals(entry.paymentNo()) && entry.amount().signum() > 0
+                    && entry.refundAmount() != null && entry.amount().compareTo(entry.refundAmount()) == 0,
+                    "退款流水与原订单不符");
+            if ("COMPLETED".equals(entry.status())) {
+                require("SUCCEEDED".equals(entry.refundStatus()) && entry.refundedAt() != null
+                        && FinanceNumber.validExternalSerial(entry.channelNo()), "退款记录状态或渠道凭据不符");
+                succeeded = succeeded.add(entry.amount());
+                continue;
+            }
+            require("PENDING".equals(entry.status()) && entry.channelNo() == null && entry.refundedAt() == null,
+                    "未完成退款的状态或凭据不符");
+            if ("FAILED".equals(entry.refundStatus())) {
+                require("FAILED".equals(entry.attemptStatus()) && entry.notifiedAt() != null, "退款失败依据缺失");
+                failed = failed.add(entry.amount());
+            } else {
+                require("PENDING".equals(entry.refundStatus()) || "PROCESSING".equals(entry.refundStatus()),
+                        "退款处理状态不符");
+                pending = pending.add(entry.amount());
+            }
+        }
+        require(pending.add(succeeded).add(failed).compareTo(balance.paidAmount()) <= 0, "累计退款超过原实收");
+        require(progress.save(new TradeOrderRefunds.Progress(orderNo, order.version(), balance.paidAmount(),
+                pending, succeeded, failed.signum() > 0)) == 1, "原订单退款进度已变更");
     }
 }
