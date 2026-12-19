@@ -123,10 +123,10 @@ class AdminCashOrderRuleController {
     }
 
     private static void recordInput(CashOrderRuleRequest body) {
-        LOG.info("现金规则入参 traceId={} version={} enabled={} provinceCount={} cityCount={} discountRateBps={}"
+        LOG.info("现金规则入参 traceId={} version={} enabled={} provinceCount={} cityCount={}"
                         + " salesMinRateBps={} salesMaxRateBps={} minOrderAmount={} validFrom={} validTo={}",
                 MDC.get("orderTraceId"), body.version(), body.enabled(), body.provinceCodes() == null ? 0 : body.provinceCodes().size(),
-                body.cityCodes() == null ? 0 : body.cityCodes().size(), body.discountRateBps(),
+                body.cityCodes() == null ? 0 : body.cityCodes().size(),
                 body.salesMinRateBps(), body.salesMaxRateBps(), body.minOrderAmount(), body.validFrom(), body.validTo());
     }
 

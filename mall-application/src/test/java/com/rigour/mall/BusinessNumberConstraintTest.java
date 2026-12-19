@@ -22,9 +22,14 @@ class BusinessNumberConstraintTest {
             INSERT INTO finance_receivable (id, receivable_no, order_no, receivable_amount)
             VALUES (?, ?, ?, 100)
             """;
-    private static final String DISCOUNT = """
+    private static final String LEGACY_DISCOUNT = """
             INSERT INTO catalog_cash_discount_rule (id, rule_code, name, discount_rate, valid_from)
             VALUES (?, ?, '现金活动', 0.95, '2026-01-01')
+            """;
+    private static final String SALES_RULE = """
+            INSERT INTO catalog_cash_discount_rule (id, rule_code, name, min_order_amount,
+                sales_min_rate_bps, sales_max_rate_bps, valid_from, valid_to)
+            VALUES (?, ?, '销售授权', 100, 7000, 8000, '2026-01-01', '2099-01-01')
             """;
     private static final String TERM = """
             INSERT INTO credit_payment_term_option (id, term_code, term_name, credit_days, contract_template_code)
@@ -37,7 +42,7 @@ class BusinessNumberConstraintTest {
         Flyway.configure().dataSource(source).target("202612181900").load().migrate();
         var jdbc = new JdbcTemplate(source);
         jdbc.update(RECEIVABLE, 701, "AR700", "DD700");
-        jdbc.update(DISCOUNT, 702, "WINTER");
+        jdbc.update(LEGACY_DISCOUNT, 702, "WINTER");
         jdbc.update(TERM, 703, "OLD7", "CT-OLD7");
         jdbc.update(TERM, 704, "OLD-NO-TEMPLATE", null);
         jdbc.update("""
@@ -89,7 +94,7 @@ class BusinessNumberConstraintTest {
                 """)).isOne();
         assertThat(jdbc.update("""
                 UPDATE catalog_cash_discount_rule SET name = '现金折扣'
-                WHERE id = 702 AND rule_code = 'WINTER'
+                WHERE id = 702 AND rule_code = 'WINTER' AND discount_rate = 0.95
                 """)).isOne();
         assertThat(jdbc.update("""
                 UPDATE credit_payment_term_option SET version = version + 1
@@ -115,13 +120,33 @@ class BusinessNumberConstraintTest {
         rejects(jdbc, "UPDATE credit_payment_term_option SET term_code = 'OTHER' WHERE id = 704");
     }
 
+    private static void verifySalesRules(JdbcTemplate jdbc) {
+        rejects(jdbc, SALES_RULE, 712, "CUSTOM");
+        rejects(jdbc, SALES_RULE, 712, "cd712");
+        rejects(jdbc, LEGACY_DISCOUNT, 712, "CD712");
+        assertThat(jdbc.update(SALES_RULE, 712, "CD712")).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM catalog_cash_discount_rule
+                WHERE id=712 AND discount_rate=1 AND enabled=0
+                """, Integer.class)).isOne();
+        for (String assignment : new String[] {
+                "discount_rate=0.8", "sales_min_rate_bps=NULL", "sales_max_rate_bps=NULL",
+                "sales_min_rate_bps=NULL, sales_max_rate_bps=NULL", "sales_min_rate_bps=900",
+                "sales_max_rate_bps=10100", "sales_min_rate_bps=7050", "sales_max_rate_bps=8050",
+                "sales_min_rate_bps=8100", "min_order_amount=0", "valid_to=NULL", "valid_to=valid_from"
+        }) {
+            rejects(jdbc, "UPDATE catalog_cash_discount_rule SET " + assignment + " WHERE id=712");
+        }
+        assertThat(jdbc.update("""
+                UPDATE catalog_cash_discount_rule SET sales_min_rate_bps=1000, sales_max_rate_bps=10000 WHERE id=712
+                """)).isOne();
+    }
+
     private static void verifyGeneratedNumbers(JdbcTemplate jdbc) {
         rejects(jdbc, RECEIVABLE, 711, "AR711", "DD00711");
         rejects(jdbc, RECEIVABLE, 711, "AR710", "DD710");
         assertThat(jdbc.update(RECEIVABLE, 711, "AR711", "DD710")).isOne();
-        rejects(jdbc, DISCOUNT, 712, "CUSTOM");
-        rejects(jdbc, DISCOUNT, 712, "cd712");
-        assertThat(jdbc.update(DISCOUNT, 712, "CD712")).isOne();
+        verifySalesRules(jdbc);
         rejects(jdbc, TERM, 713, "TERM713", "CT-TERM-713");
         rejects(jdbc, TERM, 713, "ZQ713", null);
         rejects(jdbc, TERM, 713, "ZQ713", "MB714");

@@ -15,7 +15,6 @@ import java.time.LocalDateTime;
  * @param cityCodesJson 市级区划编码的JSON，空列表表示省内全域。
  * @param provinceCodesJson 收货省码列表的 JSON，空列表为全国。
  * @param minOrderAmount 折前金额门槛，人民币元。
- * @param discountRate 自动现金折扣十进制倍率。
  * @param salesMinRateBps 手动折扣最低倍率基点。
  * @param salesMaxRateBps 手动折扣最高倍率基点。
  * @param validFrom 生效开始时间，UTC。
@@ -27,6 +26,6 @@ import java.time.LocalDateTime;
  */
 @TableName("catalog_cash_discount_rule")
 public record CashOrderRuleRow(@TableId(type = IdType.INPUT) Long id, String ruleCode, String name,
-                              String provinceCodesJson, String cityCodesJson, BigDecimal minOrderAmount, BigDecimal discountRate,
+                              String provinceCodesJson, String cityCodesJson, BigDecimal minOrderAmount,
                               Integer salesMinRateBps, Integer salesMaxRateBps, LocalDateTime validFrom,
                               LocalDateTime validTo, boolean enabled, long version, Long createdBy, Long updatedBy) {}

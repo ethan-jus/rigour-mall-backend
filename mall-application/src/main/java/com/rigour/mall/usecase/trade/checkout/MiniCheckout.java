@@ -337,7 +337,7 @@ public class MiniCheckout {
         if (address == null) {
             throw BizException.notFound("收货地址不存在或不可用，请重新选择收货地址");
         }
-        var prices = calculator.calculate(intent, address.provinceCode(), address.cityCode(), club == null ? null : club.levelDiscountRate(),
+        var prices = calculator.calculate(intent, address.cityCode(), club == null ? null : club.levelDiscountRate(),
                 policy.cashRate(), choice, now, lock, units);
         CreditConditions term = null;
         ContractTemplate template = null;

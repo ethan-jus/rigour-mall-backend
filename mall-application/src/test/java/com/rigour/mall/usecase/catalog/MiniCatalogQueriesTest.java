@@ -12,7 +12,6 @@ import static org.mockito.Mockito.when;
 
 import com.rigour.mall.catalog.api.CheckoutCatalog;
 import com.rigour.mall.catalog.api.ListingCatalog;
-import com.rigour.mall.catalog.api.checkout.CheckoutCashDiscountRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutPromotionItem;
 import com.rigour.mall.catalog.api.dto.MiniProductDetail;
@@ -22,6 +21,7 @@ import com.rigour.mall.catalog.api.dto.ProductSearch;
 import com.rigour.mall.catalog.api.enums.CatalogSort;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.catalog.api.promotion.PromotionRuleType;
+import com.rigour.mall.credit.api.PaymentTerms;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.integration.cos.CosObjectStorage;
@@ -32,7 +32,6 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import com.rigour.mall.credit.api.PaymentTerms;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.QueryTimeoutException;
@@ -60,12 +59,12 @@ class MiniCatalogQueriesTest {
 
     @Test
     void boxMinimumIsRoundedUpAndEligiblePromotionsUseOriginalTotal() {
-        var rates = List.of(discount("37", "0.8"), discount("0", "0.9"), discount("38", "0.5"));
+        var baseRate = new BigDecimal("0.8");
         var trigger = item("CLOTH", 4, SaleUnitMode.CASE, 6);
         var gift = item("BONUS", 1, SaleUnitMode.SINGLE, 1);
         var gifts = List.of(new CheckoutGiftRule(1, "GIFT1", "四箱买赠", PromotionRuleType.PRODUCT_GIFT,
                 new BigDecimal("37"), 1, trigger, gift));
-        var estimate = MiniCatalogQueries.estimate(OFFER, STOCK, null, UNITS, BigDecimal.ONE, rates, Set.of("TABLE"), gifts);
+        var estimate = MiniCatalogQueries.estimate(OFFER, STOCK, null, UNITS, baseRate, Set.of("TABLE"), gifts);
         assertThat(estimate.quantity()).isEqualTo(3);
         assertThat(estimate.minOrderQuantity()).isEqualTo(3);
         assertThat(estimate.headquartersOnly()).isTrue();
@@ -82,23 +81,59 @@ class MiniCatalogQueriesTest {
         assertThat(progress.remainingAmount()).isZero();
         assertThat(progress.unitName()).isEqualTo("整箱");
         assertThat(progress.giftUnit()).isEqualTo("卷");
-        var reached = MiniCatalogQueries.estimate(OFFER, STOCK, 4, UNITS, BigDecimal.ONE, rates, Set.of("CLOTH"), gifts);
+        var reached = MiniCatalogQueries.estimate(OFFER, STOCK, 4, UNITS, baseRate, Set.of("CLOTH"), gifts);
         assertThat(reached.promotions().getFirst().eligible()).isTrue();
         assertThat(reached.headquartersOnly()).isTrue();
-        assertThat(reached.cashAmount()).isEqualByComparingTo("25.14");
+        assertThat(reached.cashRate()).isEqualByComparingTo(baseRate);
+        assertThat(reached.cashAmount()).isEqualByComparingTo("40.22");
+    }
+
+    @Test
+    void listAndDetailUseOnlyCurrentBaseRateRegardlessOfRegionOrQuantity() {
+        var request = new ProductSearch(null, null, CatalogSort.DEFAULT, 1, 10);
+        var number = OFFER.offerId();
+        when(listings.publishedProducts(request, List.of()))
+                .thenReturn(PageResponse.of(List.of(card(number)), 1, 1, 10));
+        when(listings.publishedProduct(number)).thenReturn(new MiniProductDetail(number, "SP001", "赛事绿",
+                "GREEN", "台呢", OFFER.listPrice(), "商品描述", List.of(), List.of(OFFER), true, null));
+        when(mapper.stock(null, 0, List.of(number))).thenReturn(List.of(STOCK));
+        when(mapper.validRegion("410000", "410300")).thenReturn(true);
+        when(dictionaries.productUnits()).thenReturn(UNITS);
+        when(payment.checkoutPolicy(false)).thenReturn(
+                new PaymentTerms.CheckoutPolicy(new BigDecimal("0.8"), BigDecimal.ZERO, 3),
+                new PaymentTerms.CheckoutPolicy(new BigDecimal("0.8"), BigDecimal.ZERO, 3),
+                new PaymentTerms.CheckoutPolicy(BigDecimal.ONE, BigDecimal.ZERO, 3));
+
+        var card = queries.products(request, "410000", "410300").items().getFirst().purchase();
+        assertThat(card.cashAmount()).isEqualByComparingTo("30.17");
+        verifyNoInteractions(rules);
+        var detail = queries.product(number, 4, null, null).purchase();
+        assertThat(detail.cashRate()).isEqualByComparingTo(card.cashRate());
+        assertThat(detail.cashAmount()).isEqualByComparingTo("40.22");
+        var afterDisable = queries.product(number, 4, "410000", "410300").purchase();
+        assertThat(afterDisable.cashAmount()).isEqualByComparingTo("50.28");
+        assertThat(afterDisable.savedAmount()).isZero();
+    }
+
+    @Test
+    void invalidBaseRateIsRejectedBeforeQuotation() {
+        for (var rate : List.of(BigDecimal.ZERO, new BigDecimal("-0.1"), new BigDecimal("1.0001"))) {
+            assertThatThrownBy(() -> MiniCatalogQueries.estimate(OFFER, STOCK, 3, UNITS, rate, null, List.of()))
+                    .isInstanceOf(BizException.class).hasMessageContaining("现金折扣配置异常");
+        }
     }
 
     @Test
     void missingFactsAreNotReportedAsZeroStockOrRegionalShipment() {
         var stock = new MiniListingStock("SAL03001", null, false, 1, 6, "GREEN", null, null);
-        var estimate = MiniCatalogQueries.estimate(OFFER, stock, 1, UNITS, BigDecimal.ONE, List.of(), null, List.of());
+        var estimate = MiniCatalogQueries.estimate(OFFER, stock, 1, UNITS, BigDecimal.ONE, null, List.of());
         assertThat(estimate.stockQuantity()).isNull();
         assertThat(estimate.headquartersOnly()).isNull();
         assertThat(estimate.cashRate()).isEqualByComparingTo("1");
         assertThat(estimate.cashAmount()).isEqualByComparingTo("12.57");
         assertThat(estimate.savedAmount()).isZero();
         assertThat(estimate.promotions()).isEmpty();
-        assertThatThrownBy(() -> MiniCatalogQueries.estimate(OFFER, STOCK, 2, UNITS, BigDecimal.ONE, List.of(), null, List.of()))
+        assertThatThrownBy(() -> MiniCatalogQueries.estimate(OFFER, STOCK, 2, UNITS, BigDecimal.ONE, null, List.of()))
                 .isInstanceOf(BizException.InvalidField.class).hasMessageContaining("起订量为 3整箱");
     }
 
@@ -167,7 +202,7 @@ class MiniCatalogQueriesTest {
         assertThat(page.items().getLast().purchase().stockQuantity()).isNull();
         assertThat(page.items().getFirst().defaultOffer().baseUnit()).isEqualTo("卷");
         verify(mapper).stock(request, 2, List.of());
-        verify(rules).cashDiscountRules(eq(null), eq(null), any(), eq(false));
+        verify(payment).checkoutPolicy(false);
         verify(dictionaries).productUnits();
         verify(supply).headquartersCategories(any(), eq(false));
         verifyNoMoreInteractions(mapper, rules, supply, dictionaries);
@@ -175,10 +210,6 @@ class MiniCatalogQueriesTest {
 
     private static Product card(String number) {
         return new Product(number, "SP001", "赛事绿", "GREEN", "台呢", OFFER.listPrice(), null, true, OFFER, null);
-    }
-
-    private static CheckoutCashDiscountRule discount(String minimum, String multiplier) {
-        return new CheckoutCashDiscountRule(1, "DISCOUNT", "现金优惠", new BigDecimal(minimum), new BigDecimal(multiplier), 1);
     }
 
     private static CheckoutPromotionItem item(String sku, int quantity, SaleUnitMode mode, int pack) {

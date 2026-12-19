@@ -1,7 +1,6 @@
 package com.rigour.mall.catalog.internal;
 
 import com.rigour.mall.catalog.api.CheckoutCatalog;
-import com.rigour.mall.catalog.api.checkout.CheckoutCashDiscountRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutOffer;
 import com.rigour.mall.catalog.api.checkout.CheckoutPromotionItem;
@@ -54,12 +53,6 @@ final class CheckoutCatalogService implements CheckoutCatalog {
             }
         }
         return List.copyOf(rules);
-    }
-
-    @Override
-    public List<CheckoutCashDiscountRule> cashDiscountRules(String provinceCode, String cityCode, LocalDateTime nowUtc, boolean lock) {
-        requireWriteTransaction(lock);
-        return List.copyOf(mapper.cashDiscountRules(provinceCode, cityCode, nowUtc, lock));
     }
 
     private static void requireWriteTransaction(boolean lock) {

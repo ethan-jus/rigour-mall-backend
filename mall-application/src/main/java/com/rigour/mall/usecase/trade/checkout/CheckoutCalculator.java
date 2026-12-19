@@ -1,7 +1,6 @@
 package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.catalog.api.CheckoutCatalog;
-import com.rigour.mall.catalog.api.checkout.CheckoutCashDiscountRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutOffer;
 import com.rigour.mall.catalog.api.checkout.CheckoutPromotionItem;
@@ -40,7 +39,7 @@ public final class CheckoutCalculator {
         this.catalog = catalog;
     }
 
-    CheckoutPricing calculate(OrderIntention intent, String province, String city, BigDecimal levelRate,
+    CheckoutPricing calculate(OrderIntention intent, String city, BigDecimal levelRate,
             BigDecimal baseRate, String choice, LocalDateTime now, boolean lock, ProductUnitLabels units) {
         var requested = intent.items();
         var offers = catalog.offers(requested.stream().map(PurchaseLine::offerId).toList(), lock)
@@ -51,7 +50,7 @@ public final class CheckoutCalculator {
             throw BizException.badRequest("items", "商品总金额超出允许范围，请调整购买数量");
         }
         BigDecimal rate = intent.settlementMode() == OrderSettlementMode.CASH
-                ? bestRate(goods, levelRate, baseRate, catalog.cashDiscountRules(province, city, now, lock)) : BigDecimal.ONE;
+                ? bestRate(levelRate, baseRate) : BigDecimal.ONE;
         BigDecimal payable = money(goods.multiply(rate));
         if (payable.signum() <= 0) {
             throw BizException.stateConflict("优惠后应付金额不足一分，请调整购买数量或联系客服");
@@ -105,20 +104,17 @@ public final class CheckoutCalculator {
         return new OfferAmount(offer, line.quantity(), (int) units, price, price.multiply(BigDecimal.valueOf(line.quantity())));
     }
 
-    /** 公共估价和成交沿用相同的优惠择优规则。 */
-    public static BigDecimal bestRate(BigDecimal goods, BigDecimal levelRate, BigDecimal baseRate,
-                                      List<CheckoutCashDiscountRule> rules) {
-        // 只取最低应付倍率。基础折扣关闭时倍率为 1，账期单不进入本方法。
-        BigDecimal best = (levelRate == null ? BigDecimal.ONE : levelRate).min(baseRate);
-        for (var rule : rules) {
-            if (goods.compareTo(rule.minOrderAmount()) >= 0) {
-                best = best.min(rule.discountRate());
-            }
-        }
-        if (best.signum() <= 0 || best.compareTo(BigDecimal.ONE) > 0) {
+    /** 现金单仅在已启用的基础折扣和有效俱乐部等级折扣中择优。销售授权区间只用于主动改价。 */
+    public static BigDecimal bestRate(BigDecimal levelRate, BigDecimal baseRate) {
+        // 基础折扣关闭时由配置服务返回 1。匿名或无有效等级时只有基础折扣。
+        if (!validRate(baseRate) || (levelRate != null && !validRate(levelRate))) {
             throw BizException.stateConflict("现金折扣配置异常，请联系客服核对");
         }
-        return best;
+        return (levelRate == null ? BigDecimal.ONE : levelRate).min(baseRate);
+    }
+
+    private static boolean validRate(BigDecimal rate) {
+        return rate != null && rate.signum() > 0 && rate.compareTo(BigDecimal.ONE) <= 0;
     }
 
     // 按固定行序对累计应付取整到分，再取前后差，避免逐行舍入令整单差一分或末行负数。

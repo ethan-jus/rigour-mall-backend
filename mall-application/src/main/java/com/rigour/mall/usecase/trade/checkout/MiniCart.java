@@ -230,10 +230,10 @@ public class MiniCart {
                 }
             }
         }
-        // 未绑定收货地址，仅估算全国现金折扣及等级优惠。下单以预结算重新核价为准。
+        // 购物车仅按基础折扣和本次采购主体的等级估价。下单以预结算重新核价为准。
         var now = LocalDateTime.now(ZoneOffset.UTC);
-        var rate = selected == 0 ? BigDecimal.ONE : CheckoutCalculator.bestRate(goods, scope.levelRate(),
-                subjects.policy(false).cashRate(), catalog.cashDiscountRules(null, null, now, false));
+        var rate = selected == 0 ? BigDecimal.ONE : CheckoutCalculator.bestRate(scope.levelRate(),
+                subjects.policy(false).cashRate());
         var payable = goods.multiply(rate).setScale(2, RoundingMode.HALF_UP);
         var options = new ArrayList<PromotionChoice>();
         if (!quantities.isEmpty()) {

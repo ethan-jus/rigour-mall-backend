@@ -12,7 +12,7 @@ public record CartView(
         @Schema(description = "有效商品销售单位总数。") long totalQuantity,
         @Schema(description = "已勾选的有效商品销售单位总数。") long selectedQuantity,
         @Schema(description = "已选商品折前总价（元）。") BigDecimal goodsAmount,
-        @Schema(description = "预估现金优惠（元），仅计全国及等级优惠中更高的一项。") BigDecimal discountAmount,
+        @Schema(description = "预估现金优惠（元），基础现金折扣与俱乐部等级折扣择优，不叠加。") BigDecimal discountAmount,
         @Schema(description = "预估现金应付（元），不含运费。") BigDecimal payableAmount,
         @Schema(description = "预估现金折扣系数，1 表示无优惠。") BigDecimal discountRate,
         @Schema(description = "已勾选商品的赠品门槛与差额，实际选择在预结算时确认。") List<PromotionChoice> promotionOptions) {

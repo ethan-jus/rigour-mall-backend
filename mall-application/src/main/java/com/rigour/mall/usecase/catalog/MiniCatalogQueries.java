@@ -2,7 +2,6 @@ package com.rigour.mall.usecase.catalog;
 
 import com.rigour.mall.catalog.api.CheckoutCatalog;
 import com.rigour.mall.catalog.api.ListingCatalog;
-import com.rigour.mall.catalog.api.checkout.CheckoutCashDiscountRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
 import com.rigour.mall.catalog.api.dto.MiniGiftProgress;
 import com.rigour.mall.catalog.api.dto.MiniProductDetail;
@@ -37,7 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 每次读取同一事务快照，商品、库存、公开活动与单位均按页批量取数，不能跨用户缓存地区估价。 */
+/** 每次读取同一事务快照，商品、库存、公开估价与单位均按页批量取数。 */
 @Service
 public class MiniCatalogQueries {
     private static final Logger LOG = LoggerFactory.getLogger(MiniCatalogQueries.class);
@@ -82,14 +81,13 @@ public class MiniCatalogQueries {
         var stock = rows.stream().collect(Collectors.toMap(MiniListingStock::saleProductNo, Function.identity()));
         var now = LocalDateTime.now(ZoneOffset.UTC);
         var baseRate = payment.checkoutPolicy(false).cashRate();
-        var rates = rules.cashDiscountRules(provinceCode, cityCode, now, false);
         var direct = directCategories(now);
         var units = dictionaries.productUnits();
         var items = page.items().stream().map(product -> links.attach(product, units,
                 estimate(product.defaultOffer(), stock.get(product.saleProductNo()), null,
-                        units, baseRate, rates, direct, List.of()))).toList();
-        LOG.info("小程序选品估价 traceId={} 排序={} 省码={} 市码={} 页码={} 本页数量={} 现金规则数={}",
-                MDC.get("catalogTraceId"), search.sort(), provinceCode, cityCode, page.page(), items.size(), rates.size());
+                        units, baseRate, direct, List.of()))).toList();
+        LOG.info("小程序选品估价 traceId={} 排序={} 省码={} 市码={} 页码={} 本页数量={}",
+                MDC.get("catalogTraceId"), search.sort(), provinceCode, cityCode, page.page(), items.size());
         return PageResponse.of(items, page.total(), page.page(), page.size());
     }
 
@@ -106,7 +104,7 @@ public class MiniCatalogQueries {
         var now = LocalDateTime.now(ZoneOffset.UTC);
         var units = dictionaries.productUnits();
         var result = estimate(offer, rows.isEmpty() ? null : rows.getFirst(), quantity, units,
-                payment.checkoutPolicy(false).cashRate(), rules.cashDiscountRules(provinceCode, cityCode, now, false), directCategories(now),
+                payment.checkoutPolicy(false).cashRate(), directCategories(now),
                 rules.giftRules(List.of(offer.skuCode()), now, false));
         LOG.info("小程序详情估价 traceId={} 在售编号={} 省码={} 市码={} 数量={} 折前={} 现金参考价={} 赠品规则数={}",
                 MDC.get("catalogTraceId"), product.saleProductNo(), provinceCode, cityCode, result.quantity(),
@@ -163,7 +161,7 @@ public class MiniCatalogQueries {
     }
 
     static MiniPurchase estimate(Offer offer, MiniListingStock stock, Integer requested, ProductUnitLabels units,
-                                 BigDecimal baseRate, List<CheckoutCashDiscountRule> rates, Set<String> direct, List<CheckoutGiftRule> gifts) {
+                                 BigDecimal baseRate, Set<String> direct, List<CheckoutGiftRule> gifts) {
         if (stock == null) {
             throw BizException.notFound("商品不存在或已下架，请返回商品列表重新选择");
         }
@@ -182,8 +180,8 @@ public class MiniCatalogQueries {
         if (original.precision() > 18) {
             throw BizException.badRequest("quantity", "商品总金额超出允许范围，请减少购买数量后重试");
         }
-        // 匿名目录不包含个人或俱乐部优惠，买赠资格和现金门槛均按折前金额计算。
-        var rate = CheckoutCalculator.bestRate(original, null, baseRate, rates);
+        // 匿名目录只展示基础现金折扣。买赠资格按折前金额计算。
+        var rate = CheckoutCalculator.bestRate(null, baseRate);
         var cash = money(original.multiply(rate));
         var quantities = Map.of(offer.skuCode(), (int) (quantity * offer.packQty()));
         var progress = gifts.stream().map(rule -> {
