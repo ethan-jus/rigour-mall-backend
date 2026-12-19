@@ -114,9 +114,11 @@ class CatalogListingImportWorkflowTest {
 
         String listed = number("IMPORT-SKU-A");
         String draft = number("IMPORT-SKU-C");
-        assertThat(listed).matches("SAL-[0-9]{13}");
-        assertThat(draft).matches("SAL-[0-9]{13}");
-        assertThat(Long.parseLong(draft.substring(4))).isEqualTo(Long.parseLong(listed.substring(4)) + 1L);
+        assertThat(listed).isNotEqualTo(draft);
+        for (var number : List.of(listed, draft)) {
+            assertThat(number).matches("ZS[1-9][0-9]{0,18}").isEqualTo(jdbc.queryForObject(
+                    "SELECT CONCAT('ZS',id) FROM catalog_listing WHERE sale_product_no=?", String.class, number));
+        }
         assertThat(jdbc.queryForObject("SELECT description FROM catalog_listing WHERE sale_product_no = ?",
                 String.class, listed)).isEqualTo("原始描述");
         JsonNode candidates = response(200, send("GET", CATALOG + "/products/options?scene=PROMOTION",
@@ -162,6 +164,13 @@ class CatalogListingImportWorkflowTest {
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM catalog_listing_image WHERE sale_product_no = ? AND deleted = 1",
                 Long.class, draft)).isEqualTo(1);
+        // 上传旧版覆盖文件时原草稿已被删除，不能套用旧版本和图文重新生成货架。
+        byte[] orphan = fill(legacy, List.of(
+                List.of("IMPORT-SKU-C", "CASE", "6", "已删草稿", "catalog/test-c.png", "", "1")));
+        var orphanResult = response(200, upload(token, orphan, "CREATE_OR_UPDATE", "OVERWRITE", "missing-original"));
+        assertThat(orphanResult.get("createdCount").asInt()).isZero();
+        assertThat(orphanResult.get("failedCount").asInt()).isOne();
+        assertThat(orphanResult.at("/errors/0/message").asString()).contains("当前版本");
         byte[] recreate = fill(legacy, List.of(
                 List.of("IMPORT-SKU-C", "CASE", "6", "重新上架", "catalog/test-c.png", "", "")));
         assertThat(response(200, upload(token, recreate, "CREATE_ONLY", "SKIP", "batch-recreate"))
@@ -368,6 +377,20 @@ class CatalogListingImportWorkflowTest {
         assertThat(denied.at("/errors/0/message").asString()).contains("权限");
         assertThat(response(200, send("GET", path, null, token, null))).isEqualTo(before);
 
+        // 规格在导入前已失效。仅改单位或描述也不能绕过启用、起订和计价条件。
+        jdbc.update("UPDATE catalog_sku SET min_sale_qty=0 WHERE sku_code='IMPORT-SKU-B'");
+        var brokenCsv = importCsv(token, csv("IMPORT-SKU-B,,,,整箱,,,,,"),
+                "CREATE_OR_UPDATE", "OVERWRITE", "reject-invalid-sku");
+        assertThat(brokenCsv.get("failedCount").asInt()).isOne();
+        assertThat(brokenCsv.get("updatedCount").asInt()).isZero();
+        var brokenExcel = fill(legacyTemplate(), List.of(
+                List.of("IMPORT-SKU-B", "CASE", "12", "不应生效", "catalog/test-b.png", "", "1")));
+        var failedExcel = response(200, upload(token, brokenExcel, "CREATE_OR_UPDATE", "OVERWRITE", "reject-invalid-update"));
+        assertThat(failedExcel.get("failedCount").asInt()).isOne();
+        assertThat(failedExcel.get("updatedCount").asInt()).isZero();
+        jdbc.update("UPDATE catalog_sku SET min_sale_qty=? WHERE sku_code='IMPORT-SKU-B'", before.get("minSaleQty").asInt());
+        assertThat(response(200, send("GET", path, null, token, null))).isEqualTo(before);
+
         var result = importCsv(token, changes, "CREATE_OR_UPDATE", "OVERWRITE", "ten-overwrite");
         assertThat(result.get("updatedCount").asInt()).isEqualTo(2);
         assertThat(result.get("skippedCount").asInt()).isOne();
@@ -389,7 +412,7 @@ class CatalogListingImportWorkflowTest {
         // 保留批量匹配时的旧版本模拟另一操作员抢先提交，禁止覆盖新版本及其图集。
         assertThatThrownBy(() -> catalog.importPrototypeRow(1, snapshot,
                 new ListingImportPatch("IMPORT-SKU-B", SaleUnitMode.SINGLE, null, null),
-                new Actions(true, true, false), 0)).isInstanceOf(BizException.class).hasMessageContaining("已被更新");
+                new Actions(true, true, false))).isInstanceOf(BizException.class).hasMessageContaining("已被更新");
         var noChange = importCsv(token, csv("IMPORT-SKU-B,,,,件,,,,,"), "CREATE_OR_UPDATE", "OVERWRITE", "ten-same");
         assertThat(noChange.get("skippedCount").asInt()).isOne();
         assertThat(response(200, send("GET", path, null, token, null))).isEqualTo(updated);

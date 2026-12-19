@@ -26,7 +26,7 @@
 
     <sql id="receivableColumns">
         SELECT r.id, r.receivable_no AS account_no, r.order_no, r.club_code, NULL AS supplier_code,
-               NULL AS purchase_no, r.receivable_amount - r.adjusted_amount AS amount,
+               NULL AS purchase_no, r.receivable_amount AS original_amount, r.receivable_amount - r.adjusted_amount AS amount,
                r.received_amount AS paid_amount, r.due_date, r.status, r.version,
                <!-- 逐单取最后核销时间，固定走应收单号索引，避免统计信息滞后时每条应收都扫描全部分摊。 -->
                (SELECT MAX(a.allocated_at) FROM finance_receipt_allocation a
@@ -44,7 +44,17 @@
                     JOIN finance_receipt c ON c.receipt_no = a.receipt_no
                     WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>)
                END AS receipt_transaction_no,
-               NULL AS last_payment_no, NULL AS invoice_no, NULL AS printed_no, NULL AS invoice_issued_at
+               CASE WHEN r.status = 'PAID' AND r.received_amount > 0
+                         AND r.received_amount = r.receivable_amount - r.adjusted_amount THEN
+                   (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(
+                       CASE WHEN a.allocated_amount = r.received_amount
+                                 AND a.allocated_amount &lt;= c.amount - c.unallocated_amount
+                            THEN c.receipt_no END) END
+                    FROM finance_receipt_allocation a FORCE INDEX (idx_finance_receipt_allocation_receivable_no)
+                    JOIN finance_receipt c ON c.receipt_no = a.receipt_no
+                    WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>)
+               END AS receipt_no,
+               NULL AS last_payment_no, NULL AS invoice_no, NULL AS printed_no, NULL AS invoice_issued_at, TRUE AS payment_consistent
         FROM finance_receivable r
     </sql>
 
@@ -53,7 +63,7 @@
         WHERE r.order_no IN
         <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
           AND <include refid="fullyConfirmed"/>
-        ORDER BY r.id DESC FOR UPDATE
+        ORDER BY r.id DESC <if test="lock">FOR UPDATE</if>
     </select>
 
     <sql id="validSupplierInvoice">
@@ -77,7 +87,8 @@
     </select>
     <select id="outstanding" resultType="com.rigour.mall.finance.api.ledger.OpenReceivable">
         SELECT id, order_no, receivable_amount - adjusted_amount - received_amount AS unpaid, due_date,
-               status IN ('OPEN','PARTIAL_PAID') AND received_amount >= 0 AS open
+               status IN ('OPEN','PARTIAL_PAID') AND received_amount >= 0 AS open,
+               club_code, receivable_amount AS original_amount, receivable_amount - adjusted_amount AS amount
         FROM finance_receivable WHERE deleted = 0 AND status != 'CLOSED'
           AND receivable_amount - adjusted_amount != received_amount
         <if test="before != null">AND id &lt; #{before}</if>
@@ -100,10 +111,19 @@
 
     <select id="payables" resultType="com.rigour.mall.finance.api.ledger.LedgerBalance">
         SELECT p.id, p.payable_no AS account_no, NULL AS order_no, NULL AS club_code, p.supplier_code,
-               p.purchase_receipt_no AS purchase_no, p.payable_amount AS amount, p.paid_amount, p.due_date,
-               p.status, p.version, t.paid_at AS confirmed_at, NULL AS receipt_transaction_no,
+               p.purchase_receipt_no AS purchase_no, p.payable_amount AS original_amount, p.payable_amount AS amount, p.paid_amount, p.due_date,
+               p.status, p.version, t.paid_at AS confirmed_at, NULL AS receipt_transaction_no, NULL AS receipt_no,
                t.payment_no AS last_payment_no,
-               inv.invoice_no, v.printed_no, inv.issued_at AS invoice_issued_at
+               inv.invoice_no, v.printed_no, inv.issued_at AS invoice_issued_at,
+               <!-- 总额一致仍需逐笔核对归属，不能只看最新一笔付款。 -->
+               ((p.status='OPEN' AND p.paid_amount=0
+                  OR p.status='PARTIAL_PAID' AND p.paid_amount>0 AND p.paid_amount &lt; p.payable_amount
+                  OR p.status='PAID' AND p.paid_amount=p.payable_amount)
+                AND (SELECT COALESCE(SUM(s.amount),0)=p.paid_amount
+                            AND COUNT(*)=COUNT(CASE WHEN s.supplier_code=p.supplier_code AND s.amount>0
+                                AND s.paid_at IS NOT NULL AND TRIM(s.bank_serial_no)!='' THEN 1 END)
+                     FROM finance_supplier_payment s
+                     WHERE s.payable_no=p.payable_no AND s.deleted=0)) AS payment_consistent
         FROM finance_supplier_payable p
         LEFT JOIN finance_supplier_invoice inv ON inv.id = (
             SELECT i.id FROM finance_supplier_invoice i
@@ -157,11 +177,8 @@
 
     <select id="transactions" resultType="com.rigour.mall.finance.api.ledger.LedgerTransaction">
         SELECT p.order_no, p.channel_txn_no AS transaction_no, p.channel, p.amount,
-               p.price_version_no AS pricing_version, p.paid_at, UTC_TIMESTAMP(6) AS checked_at
-        FROM finance_payment_txn p
-        WHERE <include refid="settleablePayment"/>
-          AND p.order_no IN
-          <foreach collection="orders" item="no" open="(" separator="," close=")">#{no}</foreach>
+               p.price_version_no AS pricing_version, p.paid_at, UTC_TIMESTAMP(6) AS checked_at,
+               CASE WHEN <include refid="settleablePayment"/>
           AND (NOT EXISTS (SELECT 1 FROM finance_receipt c WHERE c.bank_serial_no = p.channel_txn_no)
                OR EXISTS (
                    SELECT 1 FROM finance_receipt c
@@ -170,7 +187,16 @@
                    WHERE c.bank_serial_no = p.channel_txn_no AND c.pay_channel = p.channel
                      AND r.order_no = p.order_no AND r.deleted = 0 AND r.status = 'PAID'
                      AND a.allocated_amount = p.amount AND <include refid="allocated"/>
-               ))
+               )) THEN 1 ELSE 0 END AS verified, p.txn_no AS payment_txn_no,
+               (p.status='SUCCEEDED' AND p.currency='CNY' AND p.channel='WECHAT'
+                AND p.paid_at &lt;= UTC_TIMESTAMP(6) AND EXISTS (
+                    SELECT 1 FROM finance_refund_txn f WHERE f.payment_txn_no=p.txn_no
+                    AND f.order_no=p.order_no AND f.deleted=0 AND f.status IN ('PENDING','SUCCEEDED')
+                )) AS original_receipt
+        FROM finance_payment_txn p
+        WHERE p.biz_type = 'SALES_ORDER' AND p.deleted = 0 AND p.status IN ('PENDING','PROCESSING','SUCCEEDED','RECONCILE_NEEDED')
+          AND p.order_no IN
+          <foreach collection="orders" item="no" open="(" separator="," close=")">#{no}</foreach>
         ORDER BY p.order_no, p.id
         <if test="lock">FOR UPDATE</if>
     </select>
@@ -217,13 +243,15 @@
         SELECT EXISTS (SELECT 1 FROM finance_payment_txn WHERE channel_txn_no IN
             <foreach collection="serials" item="no" open="(" separator="," close=")">#{no}</foreach>)
     </select>
+    <!-- 仅整单核销。历史部分到账仅供核对，付款仍按供应商余额支持分批。 -->
     <update id="receive">
         UPDATE finance_receivable
         SET status = 'PAID', received_amount = received_amount + #{post.amount}, version = version + 1,
             updated_by = #{post.actorId}, updated_at = UTC_TIMESTAMP(6)
         WHERE receivable_no = #{post.balance.accountNo} AND version = #{post.balance.version}
-          AND deleted = 0 AND status IN ('OPEN', 'PARTIAL_PAID')
-          AND receivable_amount - adjusted_amount - received_amount = #{post.amount} AND #{post.amount} > 0
+          AND order_no = #{post.balance.orderNo} AND club_code &lt;=> #{post.balance.clubCode}
+          AND deleted = 0 AND status = 'OPEN' AND received_amount = 0
+          AND receivable_amount - adjusted_amount = #{post.amount} AND #{post.amount} > 0
     </update>
     <update id="pay">
         UPDATE finance_supplier_payable
@@ -231,6 +259,7 @@
             paid_amount = paid_amount + #{post.amount}, version = version + 1,
             updated_by = #{post.actorId}, updated_at = UTC_TIMESTAMP(6)
         WHERE payable_no = #{post.balance.accountNo} AND version = #{post.balance.version}
+          AND supplier_code = #{post.balance.supplierCode}
           AND deleted = 0 AND status IN ('OPEN', 'PARTIAL_PAID')
           AND payable_amount - paid_amount >= #{post.amount} AND #{post.amount} > 0
     </update>

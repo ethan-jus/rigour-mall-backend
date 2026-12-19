@@ -63,6 +63,7 @@ CREATE TABLE `trade_order` (
     `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间(UTC)',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_trade_order_order_no` (`order_no`),
+    CONSTRAINT `chk_trade_order_number` CHECK (id > 0 AND CAST(order_no AS BINARY) = CAST(CONCAT('DD', id) AS BINARY)),
     UNIQUE KEY `uk_trade_order_idempotency_key` (`idempotency_key`),
     KEY `idx_order_user` (`user_id`, `status`, `id`),
     KEY `idx_order_club` (`club_id`, `status`, `id`),

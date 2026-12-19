@@ -23,7 +23,6 @@ import tools.jackson.databind.ObjectMapper;
 /** 维护当前现金折扣规则并保留已有销售订单的历史引用。 */
 @Service
 class DatabaseCashOrderRules implements CashOrderRules {
-    private static final Pattern RULE_CODE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
     private static final Pattern PROVINCE = Pattern.compile("[0-9]{2}0000");
     private static final Pattern CITY = Pattern.compile("[0-9]{4}00");
 
@@ -63,16 +62,19 @@ class DatabaseCashOrderRules implements CashOrderRules {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public CashOrderRule create(long actorId, CashRuleDraft draft) {
-        long id = ids.nextId();
-        String code = draft.ruleCode() == null || draft.ruleCode().isBlank() ? "CD" + id : draft.ruleCode().strip();
-        if (!RULE_CODE.matcher(code).matches()) {
-            throw BizException.badRequest("ruleCode", "规则编码须以字母或数字开头，最多 64 位，仅支持英文字母、数字、下划线和短横线");
+        if (draft.ruleCode() != null && !draft.ruleCode().isBlank()) {
+            throw BizException.badRequest("ruleCode", "新增现金折扣规则由系统生成编号，请勿填写规则编码");
         }
+        long id = ids.nextId();
+        if (id <= 0) {
+            throw BizException.stateConflict("现金折扣规则编号生成失败，请重试");
+        }
+        String code = CatalogBusinessCode.CASH_RULE.format(id);
         var row = row(id, code, actorId, 1L, null, draft);
         try {
             mapper.insert(row);
         } catch (DuplicateKeyException failure) {
-            throw BizException.duplicate("现金折扣规则编码已存在，请更换编码或留空自动生成");
+            throw BizException.duplicate("现金折扣规则编号冲突，请重试");
         }
         return find(id);
     }

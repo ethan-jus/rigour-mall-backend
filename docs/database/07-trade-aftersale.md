@@ -4,7 +4,8 @@
 
 ## 1. 核心设计要点
 
-- **报价版本与改价闭环**：`trade_order_price_version` 冻结每次报价与销售特权调价的规则、操作人、折扣与应付金额；现金支付必须绑定当前有效报价版本，改价前须先核查关闭旧支付单。
+- **报价与改价**　`trade_order_price_version` 冻结系统报价、销售改价或恢复首版时的折扣与应付。基础折扣、等级、地区活动对现金择优，账期不参与。有支付尝试或其他下游事实不得直接改价。销售档位按当前规则授权，支付核对成交版本。
+- **订单和合同关联**　订单使用 `DD + 本单正数主键`。账期先签再建，`HT` 合同号与订单号共用数字部分，留存成交期限、应收及占额。重复提交复用首次结果。退货按实购行和成交版本核对[退货分摊与退款](09-finance.md)。
 - **独立快照防篡改**：收货地址（`trade_order_address_snapshot`）、商品明细价格与箱规（`trade_order_item`）、赠品（`trade_order_gift`）均在下单时冻结快照，不随主档后续变更漂移。
 - **补齐提醒发货记录**：`trade_order` 记录 `last_reminded_at`（或独立节流），支持小程序「提醒发货」功能。
 - **售后与履约解耦**：客户自主申请与销售后台代办统一进入 `aftersale_request`，剩余可退换量 = 有效签收量 - 办理中占用 - 已结案处理量。
@@ -309,6 +310,7 @@ erDiagram
 ## 3. 关键索引与删除策略
 
 - `trade_cart_item` 按 `user_no`、`club_code` 和 `sku_code` 判重。个人采购的 `club_code` 为非空字符串字段，默认值是空串。
+- `trade_order` 的 `chk_trade_order_number` 约束要求 `id > 0`，且 `order_no` 按字节等于大写 `DD` 拼接该行主键的十进制表示。适用于所有写入途径及逻辑删除行。
 - `trade_order` 按 `user_no` 关联下单会员，按 `club_code` 关联采购俱乐部，个人订单的俱乐部编码为空。`policy_version` 冻结交易策略版本。`order_no` 与 `current_price_version_no` 共同定位当前报价版本。
 - `aftersale_request` 通过 `order_no` 追溯销售订单。申请明细、附件和事件均以 `aftersale_no` 关联申请。
 - [V202612152060](../../mall-application/src/main/resources/db/migration/V202612152060__trade_price_comment_and_cart_index.sql) 先核对购物车普通索引和唯一索引的列、次序、类型与可见性，再移除重复的普通索引。报价 `original_amount` 保存商品折前总额，不含运费。还原调价前应付金额时按订单号取上一版 `adjusted_amount`。
@@ -334,10 +336,10 @@ erDiagram
 |---|---|---|
 | `trade_cart_item` | `user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code`<br>`sale_product_no` → `catalog_listing.sale_product_no`<br>`sku_code` → `catalog_sku.sku_code` | 唯一 `uk_cart_user_club_sku (user_no, club_code, sku_code)`<br>`idx_trade_cart_item_club_code (club_code)`<br>`idx_trade_cart_item_sale_product_no (sale_product_no)`<br>`idx_trade_cart_item_sku_code (sku_code)` |
 | `trade_order` | `user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code`<br>`policy_version` → `trade_policy_version.policy_version`<br>`(order_no, current_price_version_no)` → `trade_order_price_version.(order_no, version_no)`<br>`credit_term_code` → `credit_payment_term_option.term_code` | 唯一 `uk_trade_order_order_no (order_no)`<br>`idx_order_club (club_code, status, id)`<br>`idx_order_expire (status, pay_expire_at)`<br>`idx_order_sales (sales_owner_id, status, id)`<br>`idx_order_user (user_no, status, id)`<br>`idx_trade_order_club_code (club_code, created_at)`<br>`idx_trade_order_created_id (created_at DESC, id DESC)`<br>`idx_trade_order_policy_version (policy_version)`<br>`idx_trade_order_user_no (user_no, created_at)` |
-| `trade_order_item` | `order_no` → `trade_order.order_no`<br>`sale_product_no` → `catalog_listing.sale_product_no`<br>`product_code` → `catalog_spu.code`<br>`sku_code` → `catalog_sku.sku_code` | `idx_trade_order_item_order_no (order_no)`<br>`idx_trade_order_item_sku_order (sku_code, order_no)` |
+| `trade_order_item` | `order_no` → `trade_order.order_no`<br>`sale_product_no` → `catalog_listing.sale_product_no`<br>`product_code` → `catalog_spu.code`<br>`sku_code` → `catalog_sku.sku_code` | `idx_trade_order_item_order_no (order_no)`<br>`idx_trade_order_item_sku_order (sku_code, order_no)`<br>`idx_order_item_listing_no (sale_product_no)` |
 | `trade_order_address_snapshot` | `order_no` → `trade_order.order_no` | 唯一 `uk_trade_order_address_snapshot_order_no (order_no)` |
 | `trade_order_price_version` | `order_no` → `trade_order.order_no`<br>`sales_rule_code` → `catalog_cash_discount_rule.rule_code` | 唯一 `uk_trade_order_price_version_order_no (order_no, version_no)`<br>`idx_trade_order_price_version_sales_rule_code (sales_rule_code)` |
-| `trade_order_gift` | `order_no` → `trade_order.order_no`<br>`rule_no` → `catalog_promo_gift_rule.rule_no`<br>`sku_code` → `catalog_sku.sku_code` | `idx_trade_order_gift_order_no (order_no)` |
+| `trade_order_gift` | `order_no` → `trade_order.order_no`<br>`rule_no` → `catalog_promo_gift_rule.rule_no`<br>`sku_code` → `catalog_sku.sku_code` | `idx_trade_order_gift_order_no (order_no)`<br>`idx_order_gift_rule_no (rule_no)` |
 | `trade_order_status_log` | `order_no` → `trade_order.order_no` | `idx_order_log_order (order_no, id)`<br>`idx_trade_order_status_log_order_no (order_no)` |
 | `trade_club_order_verification` | `order_no` → `trade_order.order_no`<br>`club_code` → `customer_club.club_code`<br>`buyer_no` → `identity_user.user_no` | 唯一 `uk_trade_club_order_verification_challenge_no (challenge_no)`<br>唯一 `uk_trade_club_verification_approval_token_hash (approval_token_hash)`<br>`idx_club_verify_club (club_code, status)`<br>`idx_trade_club_order_verification_buyer_no (buyer_no)`<br>`idx_trade_club_order_verification_club_code (club_code)`<br>`idx_trade_club_order_verification_order_no (order_no)` |
 | `trade_delivery_acceptance` | `order_no` → `trade_order.order_no`<br>`shipment_no` → `supply_shipment.shipment_no` | 唯一 `uk_trade_delivery_acceptance_shipment_no (shipment_no)`<br>`idx_trade_delivery_acceptance_order_no (order_no)`<br>唯一 `uk_trade_acceptance_no (acceptance_no)` |

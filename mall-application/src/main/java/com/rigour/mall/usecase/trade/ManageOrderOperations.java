@@ -4,6 +4,7 @@ import com.rigour.mall.finance.api.ledger.OrderReceivables;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.trade.api.OrderHead;
+import com.rigour.mall.trade.api.OrderPriceBaseLine;
 import com.rigour.mall.trade.api.OrderPriceChangeLine;
 import com.rigour.mall.trade.api.OrderSalesAdjustment;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
@@ -119,7 +120,7 @@ public class ManageOrderOperations {
         int nextPriceVersion = Math.addExact(order.pricingVersion(), 1);
         var adjustment = new OrderSalesAdjustment(order.id(), order.orderNo(), order.version(), nextPriceVersion, actor.access().id(),
                 restore, order.goodsAmount(), rate, amount, discount, ruleId, ruleCode, ruleName, command.reason(),
-                allocate(order, netGoods));
+                allocate(trade.lockPriceLines(order.id()), order.goodsAmount(), netGoods, restore ? rate : null));
         long adjustmentId = trade.adjustPrice(adjustment);
         receivables.reprice(orderNo, order.clubCode(), order.payableAmount(), amount, actor.access().id());
         String source = discount.signum() == 0 ? "NONE" : restore ? "CASH_DEFAULT" : "SALES_OVERRIDE";
@@ -127,19 +128,26 @@ public class ManageOrderOperations {
                 order.version() + 1, rate == null ? null : rate.movePointRight(4).intValueExact(), source);
     }
 
-    private List<OrderPriceChangeLine> allocate(OrderHead order, BigDecimal netGoods) {
-        var snapshot = trade.lockPriceLines(order.id());
+    static List<OrderPriceChangeLine> allocate(List<OrderPriceBaseLine> snapshot, BigDecimal goodsAmount,
+                                               BigDecimal netGoods, BigDecimal initialRate) {
         BigDecimal gross = snapshot.stream().map(line -> line.grossAmount()).reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (snapshot.isEmpty() || gross.compareTo(order.goodsAmount()) != 0
+        if (snapshot.isEmpty() || gross.compareTo(goodsAmount) != 0
                 || snapshot.stream().anyMatch(line -> line.grossAmount().signum() <= 0)) {
             throw BizException.stateConflict("订单商品原价无法核对，不能分摊销售折扣");
         }
+        // 恢复时沿用首版累计原价乘折扣率的分币顺序，避免先取整整单、再反推行折扣。
+        // 历史报价没有精确折扣率时保留按已保存总额分摊的方式。
+        boolean restoreQuote = initialRate != null && initialRate.signum() > 0
+                && initialRate.compareTo(BigDecimal.ONE) <= 0
+                && gross.multiply(initialRate).setScale(2, RoundingMode.HALF_UP).compareTo(netGoods) == 0;
         var items = new ArrayList<OrderPriceChangeLine>(snapshot.size());
         BigDecimal cumulative = BigDecimal.ZERO;
         BigDecimal paid = BigDecimal.ZERO;
         for (var line : snapshot) {
             cumulative = cumulative.add(line.grossAmount());
-            BigDecimal nextPaid = cumulative.multiply(netGoods).divide(gross, 2, RoundingMode.HALF_UP);
+            BigDecimal nextPaid = restoreQuote
+                    ? cumulative.multiply(initialRate).setScale(2, RoundingMode.HALF_UP)
+                    : cumulative.multiply(netGoods).divide(gross, 2, RoundingMode.HALF_UP);
             BigDecimal linePayable = nextPaid.subtract(paid);
             items.add(new OrderPriceChangeLine(line.id(), linePayable, line.grossAmount().subtract(linePayable)));
             paid = nextPaid;
@@ -152,6 +160,9 @@ public class ManageOrderOperations {
             throw BizException.notFound("订单不存在");
         }
         var order = reads.find(number);
+        if (order == null || !number.equals(order.orderNo())) {
+            throw BizException.notFound("订单不存在");
+        }
         if (order.version() != version) {
             throw BizException.versionConflict("订单已变化，请刷新后重试");
         }

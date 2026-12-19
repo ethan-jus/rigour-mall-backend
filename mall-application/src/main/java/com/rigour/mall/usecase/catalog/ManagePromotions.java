@@ -20,6 +20,7 @@ public class ManagePromotions {
     public static final String EDIT = "onSale.edit";
     public static final String STATUS = "onSale.status";
     public static final String DELETE = "onSale.delete";
+    private static final String PROMOTIONS = "onSale.promotions";
     private static final String CREATE = "onSale.create";
     private static final String MODULE = "买赠促销";
 
@@ -32,12 +33,12 @@ public class ManagePromotions {
     }
 
     public PromotionPage list(Actor actor, PromotionFilters filters) {
-        requireAll(actor, ManageListings.PAGE);
+        requirePromotionAccess(actor);
         return catalog.list(filters);
     }
 
     public PromotionRule detail(Actor actor, String ruleNo) {
-        requireAll(actor, ManageListings.PAGE);
+        requirePromotionAccess(actor);
         return catalog.detail(ruleNo);
     }
 
@@ -54,7 +55,7 @@ public class ManagePromotions {
     @Transactional
     public PromotionSaved update(Actor actor, String ruleNo, long version, PromotionEdit edit, String key) {
         authorize(actor, EDIT);
-        var result = catalog.update(actor.access().id(), ruleNo, version, edit, key);
+        var result = catalog.update(actor.access().id(), ruleNo, version, edit, mayChangeStatus(actor), key);
         if (!result.replayed()) {
             staff.record(actor, MODULE, "编辑买赠规则", result.result().ruleNo(), true);
         }
@@ -73,7 +74,7 @@ public class ManagePromotions {
     @Transactional
     public PromotionSaved saveDefault(Actor actor, long version, PromotionDefaultEdit edit, String key) {
         authorize(actor, EDIT);
-        var result = catalog.saveDefault(actor.access().id(), version, edit, key);
+        var result = catalog.saveDefault(actor.access().id(), version, edit, mayChangeStatus(actor), key);
         if (!result.replayed() && result.result() != null) {
             staff.record(actor, MODULE, edit.enabled() ? "保存默认满额赠" : "关闭默认满额赠",
                     result.result().ruleNo(), true);
@@ -91,9 +92,19 @@ public class ManagePromotions {
         return result.result();
     }
 
+    private static boolean mayChangeStatus(Actor actor) {
+        return actor.access().permissions().get(STATUS) == Scope.ALL;
+    }
+
     private static void authorize(Actor actor, String operation) {
-        requireAll(actor, ManageListings.PAGE);
+        requirePromotionAccess(actor);
         requireAll(actor, operation);
+    }
+
+    /** 查看或维护买赠都必须拥有全局在售页面和买赠入口权限，写入另查具体动作。 */
+    private static void requirePromotionAccess(Actor actor) {
+        requireAll(actor, ManageListings.PAGE);
+        requireAll(actor, PROMOTIONS);
     }
 
     private static void requireAll(Actor actor, String permission) {

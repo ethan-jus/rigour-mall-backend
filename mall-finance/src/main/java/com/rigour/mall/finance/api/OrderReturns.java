@@ -1,0 +1,45 @@
+package com.rigour.mall.finance.api;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/** 销售退货的分摊和清算记录。写入方须在同一事务内先锁销售订单，再锁原应收。 */
+public interface OrderReturns {
+    /** 财务调减或原路退款。退款凭据只在服务间传递。 */
+    record Entry(long id, String orderNo, String afterSaleNo, String receivableNo, String kind,
+                 BigDecimal amount, String status, String refundNo, String paymentNo, String channelNo,
+                 String refundStatus, BigDecimal refundAmount) {}
+    /** 每次实际处理的商品基础件数及分摊额。 */
+    record Part(long id, String orderNo, String afterSaleNo, long itemId, int priceVersion,
+                int quantity, BigDecimal amount) {}
+    /** 原支付任务，金额以人民币元表示。 */
+    record Payment(long id, String number, String channelNo, Integer priceVersion, BigDecimal amount, LocalDateTime paidAt) {}
+
+    /** 按原单读取全部未删除调整，含在途。 */
+    List<Entry> entries(String orderNo);
+
+    /** 按原单读取全部有效分摊行。 */
+    List<Part> parts(String orderNo);
+
+    /** 核对原始支付，退款中的原支付仍应可追溯。 */
+    List<Payment> payments(String orderNo);
+
+    /** 必须没有无法归到已知调整的支付退款或分期应收。 */
+    boolean unresolved(String orderNo);
+
+    /** 新增分摊行，返回写入行数。 */
+    int addPart(Part part);
+
+    /** 新增财务调整，返回写入行数。 */
+    int addEntry(Entry entry);
+
+    /** 建立待退款任务，同一 TK 用于对外幂等。 */
+    int reserve(long id, Entry entry);
+
+    /** 仅冲减未收款的净应收。 */
+    int reduce(Entry entry, long version);
+
+    /** 落原路退款成功凭据，同时标记调整已完成。 */
+    int complete(Entry entry, String channelNo, LocalDateTime refundedAt);
+}

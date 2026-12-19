@@ -9,7 +9,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 /**
- * 采购单据摘要，只提供可展示的状态和金额。
+ * 订单摘要，只提供可展示的状态和金额。
  * @param orderNo 销售订单编号。
  * @param version 取消或催发货时提交的订单版本。
  * @param clubCode 采购俱乐部编码，个人单为空。
@@ -29,10 +29,16 @@ import java.time.LocalDate;
  * @param creditDays 成交时的账期天数，现金单或未留存天数时为空。
  * @param creditReleased 账期单是否已放行，现金单为空。放行不能代替合同签署凭证。
  * @param outstandingAmount 已放行账期的实际未收金额（元），非账期、未放行或应收异常时为空。
+ * @param remindDays 当前配置的提前提醒天数，0 表示到期当日，不适用时为空。
+ * @param remindDate 北京时间提醒开始日期，不早于下单日，无需提醒时为空。
+ * @param reminderDue 今天是否处于提醒窗口（含到期日），不代表发送过短信。
+ * @param pricingVersion 当前成交报价版本，历史单缺失时为空。
+ * @param discountSource 成交折扣来源，NONE 无折扣、CASH_DEFAULT 自动现金优惠、SALES_OVERRIDE 销售调价。
  * @param settledAt 账期足额结清的最后有效核销时间，未结清或无有效核销凭据时为空。
  */
 public record MiniOrderSummary(String orderNo, long version, String clubCode, boolean mine, Instant createdAt,
         OrderSettlementMode settlementMode, OrderPaymentStatus paymentStatus, OrderFulfillmentStatus orderStatus,
         InvoiceStatus invoiceStatus, BigDecimal payableAmount, LocalDate dueDate, Instant paymentDeadlineAt,
         String productName, long quantity, long lineCount, String termCode, Integer creditDays,
-        Boolean creditReleased, BigDecimal outstandingAmount, Instant settledAt) {}
+        Boolean creditReleased, BigDecimal outstandingAmount, Instant settledAt, Integer remindDays,
+        LocalDate remindDate, boolean reminderDue, Integer pricingVersion, String discountSource) {}

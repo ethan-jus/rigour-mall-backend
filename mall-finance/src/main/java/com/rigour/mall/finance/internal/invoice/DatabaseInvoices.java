@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.internal.invoice;
 
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
 import com.rigour.mall.finance.api.invoice.InvoiceAttachment;
@@ -9,6 +10,7 @@ import com.rigour.mall.finance.api.invoice.InvoiceQuery;
 import com.rigour.mall.finance.api.invoice.InvoiceReservation;
 import com.rigour.mall.finance.api.invoice.InvoiceRow;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
+import com.rigour.mall.finance.internal.FinanceAmounts;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
@@ -68,7 +70,8 @@ public class DatabaseInvoices implements FinanceInvoices {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void apply(String no, String userNo, String clubCode, InvoiceProfile p, List<InvoiceAllocation> items, long actor) {
-        BigDecimal total = items.stream().map(InvoiceAllocation::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        FinanceNumber.INVOICE_REQUEST.requireGenerated(no);
+        BigDecimal total = FinanceAmounts.invoiceTotal(no, items);
         changed(mapper.insert(new InvoiceRequestRow(ids.nextId(), no, userNo, clubCode, p.title(), p.taxNo(),
                 p.receiveEmail(), p.invoiceType(), p.taxRate(), total, "PENDING", actor, actor)));
         allocate(items, actor, null);
@@ -90,6 +93,9 @@ public class DatabaseInvoices implements FinanceInvoices {
     @Transactional(propagation = Propagation.MANDATORY)
     public void issue(InvoiceRow row, List<InvoiceAllocation> items, InvoiceSource source, long actor) {
         checkNumber(source);
+        if (FinanceAmounts.invoiceTotal(row.requestNo(), items).compareTo(row.totalAmount()) != 0) {
+            throw BizException.stateConflict("开票分摊与申请金额不一致");
+        }
         changed(mapper.updateRequest(row, null, actor, "ISSUED"));
         changed(documents.insert(new InvoiceDocumentRow(ids.nextId(), row.requestNo(), source.invoiceNo(),
                 row.totalAmount(), source.issuedAt(), actor, actor)));
@@ -121,7 +127,10 @@ public class DatabaseInvoices implements FinanceInvoices {
     }
 
     private void checkNumber(InvoiceSource source) {
-        if (mapper.existsNumber(source.invoiceNo())) throw BizException.duplicate("该发票号码已登记");
+        FinanceNumber.INVOICE.requireGenerated(source.invoiceNo());
+        if (mapper.existsNumber(source.invoiceNo())) {
+            throw BizException.duplicate("该发票内部编号已登记");
+        }
     }
 
     private void allocate(List<InvoiceAllocation> items, long actor, String invoice) {

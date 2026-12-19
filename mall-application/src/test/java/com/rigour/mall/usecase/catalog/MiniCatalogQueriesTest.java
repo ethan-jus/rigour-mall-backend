@@ -32,6 +32,8 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.rigour.mall.credit.api.PaymentTerms;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.QueryTimeoutException;
 import tools.jackson.databind.ObjectMapper;
@@ -47,8 +49,14 @@ class MiniCatalogQueriesTest {
     private final MiniListingMapper mapper = mock(MiniListingMapper.class);
     private final OrderSupplyReads supply = mock(OrderSupplyReads.class);
     private final SystemDictionaries dictionaries = mock(SystemDictionaries.class);
+    private final PaymentTerms payment = mock(PaymentTerms.class);
     private final MiniCatalogQueries queries = new MiniCatalogQueries(listings,
-            new ListingImageLinks(mock(CosObjectStorage.class)), rules, mapper, supply, dictionaries, new ObjectMapper());
+            new ListingImageLinks(mock(CosObjectStorage.class)), rules, mapper, supply, dictionaries, payment, new ObjectMapper());
+
+    @BeforeEach
+    void defaultCheckoutPolicy() {
+        when(payment.checkoutPolicy(false)).thenReturn(new PaymentTerms.CheckoutPolicy(BigDecimal.ONE, BigDecimal.ZERO, 3));
+    }
 
     @Test
     void boxMinimumIsRoundedUpAndEligiblePromotionsUseOriginalTotal() {
@@ -57,7 +65,7 @@ class MiniCatalogQueriesTest {
         var gift = item("BONUS", 1, SaleUnitMode.SINGLE, 1);
         var gifts = List.of(new CheckoutGiftRule(1, "GIFT1", "四箱买赠", PromotionRuleType.PRODUCT_GIFT,
                 new BigDecimal("37"), 1, trigger, gift));
-        var estimate = MiniCatalogQueries.estimate(OFFER, STOCK, null, UNITS, rates, Set.of("TABLE"), gifts);
+        var estimate = MiniCatalogQueries.estimate(OFFER, STOCK, null, UNITS, BigDecimal.ONE, rates, Set.of("TABLE"), gifts);
         assertThat(estimate.quantity()).isEqualTo(3);
         assertThat(estimate.minOrderQuantity()).isEqualTo(3);
         assertThat(estimate.headquartersOnly()).isTrue();
@@ -74,7 +82,7 @@ class MiniCatalogQueriesTest {
         assertThat(progress.remainingAmount()).isZero();
         assertThat(progress.unitName()).isEqualTo("整箱");
         assertThat(progress.giftUnit()).isEqualTo("卷");
-        var reached = MiniCatalogQueries.estimate(OFFER, STOCK, 4, UNITS, rates, Set.of("CLOTH"), gifts);
+        var reached = MiniCatalogQueries.estimate(OFFER, STOCK, 4, UNITS, BigDecimal.ONE, rates, Set.of("CLOTH"), gifts);
         assertThat(reached.promotions().getFirst().eligible()).isTrue();
         assertThat(reached.headquartersOnly()).isTrue();
         assertThat(reached.cashAmount()).isEqualByComparingTo("25.14");
@@ -83,14 +91,14 @@ class MiniCatalogQueriesTest {
     @Test
     void missingFactsAreNotReportedAsZeroStockOrRegionalShipment() {
         var stock = new MiniListingStock("SAL03001", null, false, 1, 6, "GREEN", null, null);
-        var estimate = MiniCatalogQueries.estimate(OFFER, stock, 1, UNITS, List.of(), null, List.of());
+        var estimate = MiniCatalogQueries.estimate(OFFER, stock, 1, UNITS, BigDecimal.ONE, List.of(), null, List.of());
         assertThat(estimate.stockQuantity()).isNull();
         assertThat(estimate.headquartersOnly()).isNull();
         assertThat(estimate.cashRate()).isEqualByComparingTo("1");
         assertThat(estimate.cashAmount()).isEqualByComparingTo("12.57");
         assertThat(estimate.savedAmount()).isZero();
         assertThat(estimate.promotions()).isEmpty();
-        assertThatThrownBy(() -> MiniCatalogQueries.estimate(OFFER, STOCK, 2, UNITS, List.of(), null, List.of()))
+        assertThatThrownBy(() -> MiniCatalogQueries.estimate(OFFER, STOCK, 2, UNITS, BigDecimal.ONE, List.of(), null, List.of()))
                 .isInstanceOf(BizException.InvalidField.class).hasMessageContaining("起订量为 3整箱");
     }
 

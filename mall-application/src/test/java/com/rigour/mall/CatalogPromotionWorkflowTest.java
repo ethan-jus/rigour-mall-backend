@@ -72,7 +72,6 @@ class CatalogPromotionWorkflowTest {
         String token = send(200, "POST", "/api/admin/v1/auth/login",
                 Map.of("username", "promotion-tester", "password", PASSWORD), null, null)
                 .get("accessToken").asString();
-        verifyPickerPermissions(token);
 
         var empty = send(200, "GET", RULES, null, token, null);
         assertThat(empty.get("defaultPromotion").isNull()).isTrue();
@@ -90,12 +89,17 @@ class CatalogPromotionWorkflowTest {
         var invalidKeyword = send(400, "GET", RULES + "?keyword=" + "a".repeat(101), null, token, null);
         assertThat(invalidKeyword.at("/errors/0/field").asString()).isEqualTo("keyword");
         assertThat(invalidKeyword.get("detail").asString()).contains("关键词", "100");
+        var assigned = new LinkedHashMap<String, Object>(create);
+        assigned.put("ruleNo", "MZ17");
+        send(400, "POST", RULES, assigned, token, "reject-number");
         var saved = send(201, "POST", RULES, create, token, "create-rule");
         assertThat(saved.get("version").asLong()).isEqualTo(1);
         assertThat(send(201, "POST", RULES, create, token, "create-rule")).isEqualTo(saved);
         String ruleNo = saved.get("ruleNo").asString();
-        assertThat(ruleNo).isEqualTo("PR-001");
+        assertThat(ruleNo).matches("MZ[1-9][0-9]{0,18}").isEqualTo(jdbc.queryForObject(
+                "SELECT CONCAT('MZ',id) FROM catalog_promo_gift_rule WHERE rule_no=?", String.class, ruleNo));
         String rulePath = RULES + "/" + ruleNo;
+        String editor = verifyPickerPermissions(token, rulePath);
         String legacyNumber = "PRM-125866570681401344";
         jdbc.update("UPDATE catalog_promo_gift_rule SET legacy_rule_no = ? WHERE rule_no = ?", legacyNumber, ruleNo);
         String legacyRulePath = RULES + "/" + legacyNumber;
@@ -113,6 +117,10 @@ class CatalogPromotionWorkflowTest {
         assertThat(send(409, "PUT", rulePath, edit, token, "stale-rule").get("code").asString())
                 .isEqualTo("VERSION_CONFLICT");
 
+        // 单位与数量分别合法但相乘超出基础件上限，历史异常配置不得生效。
+        jdbc.update("UPDATE catalog_promo_gift_rule_item SET quantity=2147483647 WHERE rule_no=? AND item_role='CONDITION' AND deleted=0", ruleNo);
+        send(409, "PATCH", rulePath + "/status", Map.of("active", true, "version", 2), token, "reject-overflow");
+        jdbc.update("UPDATE catalog_promo_gift_rule_item SET quantity=2 WHERE rule_no=? AND item_role='CONDITION' AND deleted=0", ruleNo);
         var active = send(200, "PATCH", rulePath + "/status", Map.of("active", true, "version", 2), token, "activate-rule");
         assertThat(active.get("status").asString()).isEqualTo("ACTIVE");
         assertThat(active.get("activatedAt").isString()).isTrue();
@@ -123,6 +131,11 @@ class CatalogPromotionWorkflowTest {
         assertThat(filtered.get("activeCount").asLong()).isEqualTo(1);
         assertThat(filtered.get("items").get(0).get("ruleNo").asString()).isEqualTo(ruleNo);
 
+        // 编辑生效中的规则会直接改变赠品，不能只靠编辑权限绕开状态授权。
+        edit.put("version", 3);
+        var restricted = send(200, "GET", rulePath, null, editor, null);
+        assertThat(restricted.get("allowedActions").toString()).doesNotContain("EDIT");
+        send(403, "PUT", rulePath, edit, editor, "deny-live-edit");
         var paused = send(200, "PATCH", rulePath + "/status", Map.of("active", false, "version", 3), token, "pause-rule");
         assertThat(paused.get("status").asString()).isEqualTo("DRAFT");
         assertThat(paused.get("activatedAt").asString()).isEqualTo(active.get("activatedAt").asString());
@@ -130,7 +143,7 @@ class CatalogPromotionWorkflowTest {
                 .isEqualTo("STATE_CONFLICT");
 
         String draftNo = send(201, "POST", RULES, create, token, "second-rule").get("ruleNo").asString();
-        assertThat(draftNo).isEqualTo("PR-002");
+        assertThat(draftNo).matches("MZ[1-9][0-9]{0,18}").isNotEqualTo(ruleNo);
         String draftPath = RULES + "/" + draftNo;
         send(204, "DELETE", draftPath + "?version=1", null, token, "delete-draft");
         send(204, "DELETE", draftPath + "?version=1", null, token, "delete-draft");
@@ -138,8 +151,22 @@ class CatalogPromotionWorkflowTest {
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM catalog_promo_gift_rule_item WHERE deleted = 1 AND rule_no = ?", Integer.class, draftNo))
                 .isEqualTo(2);
-        assertThat(send(201, "POST", RULES, create, token, "after-draft-deletion").get("ruleNo").asString())
-                .isEqualTo("PR-003");
+        var linked = send(201, "POST", RULES, create, token, "after-draft-deletion").get("ruleNo").asString();
+        assertThat(linked).matches("MZ[1-9][0-9]{0,18}").isNotIn(ruleNo, draftNo);
+        // 迁移前的历史订单仍可能指向旧编号。缺少激活时间也必须保护关联。
+        jdbc.update("UPDATE catalog_promo_gift_rule SET legacy_rule_no='PR-007' WHERE rule_no=?", linked);
+        jdbc.update("""
+                INSERT INTO trade_order(id, order_no, order_type, pay_mode, user_no, goods_amount, payable_amount, status)
+                VALUES (963,'DD963','PERSONAL','CASH','PROMO-BUYER',150,150,'COMPLETED')
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_gift(id, order_no, rule_no, sku_code, gift_name_snapshot, planned_qty)
+                VALUES(964,'DD963','PR-007','PROMO-SKU-GIFT','历史赠品',3)
+                """);
+        assertThat(send(200, "GET", RULES + "/" + linked, null, token, null).get("allowedActions").toString())
+                .doesNotContain("DELETE");
+        assertThat(send(409, "DELETE", RULES + "/PR-007?version=1", null, token, "reject-referenced-rule")
+                .get("detail").asString()).contains("订单引用");
 
         var absent = Map.of("enabled", false, "version", 0);
         send(204, "PUT", DEFAULT, absent, token, "close-before-config");
@@ -157,6 +184,11 @@ class CatalogPromotionWorkflowTest {
         send(409, "PUT", DEFAULT, defaultInput, token, "duplicate-default");
 
         send(200, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 1), token, "activate-default");
+        var restrictedDefault = send(200, "GET", defaultPath, null, editor, null);
+        assertThat(restrictedDefault.get("allowedActions").toString()).doesNotContain("DISABLE_DEFAULT", "EDIT");
+        for (boolean enabled : List.of(false, true)) {
+            send(403, "PUT", DEFAULT, Map.of("enabled", enabled, "version", 2), editor, "deny-live-default-" + enabled);
+        }
         var closed = send(200, "PUT", DEFAULT, Map.of("enabled", false, "version", 2), token, "close-default");
         assertThat(closed.get("ruleNo").asString()).isEqualTo(defaultNo);
         var closedConfig = send(200, "GET", defaultPath, null, token, null);
@@ -169,6 +201,10 @@ class CatalogPromotionWorkflowTest {
         assertThat(send(200, "GET", defaultPath, null, token, null).get("status").asString()).isEqualTo("DRAFT");
 
         // 打开选品弹窗后，规格或品类状态可能变化。保存与生效都必须复核。
+        jdbc.update("UPDATE catalog_sku SET pieces_per_box=0 WHERE sku_code='PROMO-SKU-GIFT'");
+        send(409, "POST", RULES, create, token, "bad-gift-pack");
+        send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 4), token, "bad-default-pack");
+        jdbc.update("UPDATE catalog_sku SET pieces_per_box=8 WHERE sku_code='PROMO-SKU-GIFT'");
         jdbc.update("UPDATE catalog_sku SET deleted = 1 WHERE sku_code = 'PROMO-SKU-GIFT'");
         assertThat(send(409, "POST", RULES, create, token, "deleted-gift").get("detail").asString())
                 .contains("赠送商品规格", "重新选择赠品");
@@ -183,13 +219,28 @@ class CatalogPromotionWorkflowTest {
                 .get("code").asString()).isEqualTo("STATE_CONFLICT");
     }
 
-    private void verifyPickerPermissions(String admin) throws Exception {
+    private String verifyPickerPermissions(String admin, String rulePath) throws Exception {
         String creator = pickerUser(admin, "PICK_CREATE", "onSale.create");
         String editor = pickerUser(admin, "PICK_EDIT", "onSale.promotions", "onSale.edit");
         var options = send(200, "GET", SALEABLE, null, creator, null);
         assertThat(options).hasSize(2);
         assertThat(send(200, "GET", SALEABLE, null, editor, null)).isEqualTo(options);
-        send(403, "GET", SALEABLE, null, pickerUser(admin, "PICK_VIEW", "onSale.promotions"), null);
+        String viewer = pickerUser(admin, "PICK_VIEW", "onSale.promotions");
+        send(403, "GET", SALEABLE, null, viewer, null);
+        String oldPicker = "/api/admin/v1/catalog/products/options?scene=";
+        send(403, "GET", oldPicker + "LISTING", null, viewer, null);
+        send(403, "GET", oldPicker + "PROMOTION", null, viewer, null);
+        send(403, "GET", oldPicker + "PROMOTION", null, creator, null);
+        send(403, "GET", oldPicker + "LISTING", null, editor, null);
+        send(200, "GET", oldPicker + "PROMOTION", null, editor, null);
+        send(200, "GET", oldPicker + "LISTING", null, creator, null);
+        // 无买赠入口权限时，有新增货架权限也不能查看或创建促销。
+        send(403, "GET", RULES, null, creator, null);
+        send(403, "GET", rulePath, null, creator, null);
+        send(403, "POST", RULES, Map.of("condition", CONDITION, "gift", GIFT, "minOrderAmount", 100),
+                creator, "deny-promotion-entry");
+        send(200, "GET", RULES, null, viewer, null);
+        send(200, "GET", rulePath, null, viewer, null);
         send(403, "GET", SALEABLE, null, pickerUser(admin, "PICK_LISTING", "onSale.edit"), null);
         // 促销编辑账号能读取赠品，但没有新增货架或新增买赠规则权限。
         send(403, "POST", "/api/admin/v1/catalog/listings", Map.of(
@@ -197,6 +248,7 @@ class CatalogPromotionWorkflowTest {
                 "boxQty", 1, "description", "赠品", "imageFileKeys", List.of("catalog/gift.png")), editor, "deny-listing");
         send(403, "POST", RULES, Map.of("condition", CONDITION, "gift", GIFT, "minOrderAmount", 100),
                 editor, "deny-promotion");
+        return editor;
     }
 
     private String pickerUser(String admin, String code, String... actions) throws Exception {

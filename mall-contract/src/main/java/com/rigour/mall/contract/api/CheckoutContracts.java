@@ -34,19 +34,15 @@ public interface CheckoutContracts {
      */
     ContractTemplate active(String templateCode, boolean lock);
 
+    /** 仅新建账期订单使用。全部字段来自本次锁定复核的报价，金额为人民币元。 */
+    record NewOrder(String orderNo, String contractNo, String clubCode, String userNo, ContractTemplate template,
+                    BigDecimal amount, int days, LocalDate dueDate, String quoteHash) {}
+
     /**
-     * 在创建订单的同一事务内冻结一份待签约合同。
-     *
-     * @param template 下单复核锁定的模板编码、业务版本和内部主键。
-     * @param orderNo 对应销售订单业务编号。
-     * @param contractNo 应用分配的唯一合同业务编号。
-     * @param clubCode 采购俱乐部业务编号。
-     * @param amount 本单应付合同金额，人民币元。
-     * @param days 采用的自然日账期天数。
-     * @param dueDate 从下单日起按商城业务日历确定的到期日期。
+     * 在建单事务中按订单、签署人、模板、金额、期限及报价摘要锁定已签回执。
+     * 不匹配、未签或没有签署快照时返回空，不允许使用历史模板回退逻辑。
      */
-    void createPending(ContractTemplate template, String orderNo, String contractNo,
-                       String clubCode, BigDecimal amount, int days, LocalDate dueDate);
+    SignedCheckoutAgreement lockForCreation(NewOrder order);
 
     /** 在建单事务内按锁定的生效版本写入已签合同与签后文件引用，不修改任何历史合同。 */
     void createSigned(ContractTemplate template, String orderNo, String contractNo, String clubCode,

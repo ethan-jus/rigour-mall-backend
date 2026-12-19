@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.finance.internal.OrderReturnsMapper">
+    <select id="entries" resultType="com.rigour.mall.finance.api.OrderReturns$Entry">
+        SELECT a.id,a.order_no,a.aftersale_no,a.receivable_no,a.adjust_type,a.amount,a.status,a.refund_no,
+               f.payment_txn_no,f.channel_refund_no,f.status AS refund_status,f.refund_amount
+        FROM finance_after_sale_adjustment a
+        LEFT JOIN finance_refund_txn f ON f.refund_no=a.refund_no AND f.order_no=a.order_no
+            AND f.aftersale_no=a.aftersale_no AND f.deleted=0 AND f.channel='WECHAT' AND f.currency='CNY'
+        WHERE a.order_no=#{orderNo} AND a.deleted=0 ORDER BY a.id
+    </select>
+    <select id="parts" resultType="com.rigour.mall.finance.api.OrderReturns$Part">
+        SELECT id,order_no,aftersale_no,item_id,price_version_no,return_qty,amount
+        FROM finance_return_line WHERE order_no=#{orderNo} AND deleted=0 ORDER BY id
+    </select>
+    <select id="payments" resultType="com.rigour.mall.finance.api.OrderReturns$Payment">
+        SELECT id,txn_no,channel_txn_no,price_version_no,amount,paid_at FROM finance_payment_txn
+        WHERE order_no=#{orderNo} AND biz_type='SALES_ORDER' AND deleted=0
+          AND channel='WECHAT' AND currency='CNY' AND status='SUCCEEDED' AND paid_at &lt;= UTC_TIMESTAMP(6)
+        FOR UPDATE
+    </select>
+    <select id="unresolved" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM finance_refund_txn f
+            WHERE f.order_no=#{orderNo} AND f.deleted=0 AND f.status!='FAILED'
+              AND NOT EXISTS (SELECT 1 FROM finance_after_sale_adjustment a
+                  WHERE a.order_no=f.order_no AND a.refund_no=f.refund_no AND a.deleted=0))
+          OR EXISTS (SELECT 1 FROM finance_receivable_part p JOIN finance_receivable r
+            ON r.receivable_no=p.receivable_no WHERE r.order_no=#{orderNo} AND p.deleted=0 AND r.deleted=0)
+          OR EXISTS (SELECT 1 FROM finance_payment_txn p WHERE p.order_no=#{orderNo}
+            AND p.biz_type='SALES_ORDER' AND p.deleted=0 AND (
+                p.status IN ('PENDING','PROCESSING','RECONCILE_NEEDED')
+                OR (p.status='SUCCEEDED' AND NOT EXISTS (
+                    SELECT 1 FROM finance_receivable r WHERE r.order_no=p.order_no AND r.deleted=0
+                    AND r.status='PAID' AND r.received_amount=p.amount))))
+    </select>
+    <insert id="addPart">
+        INSERT INTO finance_return_line(id,order_no,aftersale_no,item_id,price_version_no,return_qty,amount)
+        VALUES(#{part.id},#{part.orderNo},#{part.afterSaleNo},#{part.itemId},#{part.priceVersion},
+               #{part.quantity},#{part.amount})
+    </insert>
+    <insert id="addEntry">
+        INSERT INTO finance_after_sale_adjustment
+            (id,order_no,aftersale_no,receivable_no,adjust_type,amount,status,refund_no,processed_at)
+        VALUES(#{entry.id},#{entry.orderNo},#{entry.afterSaleNo},#{entry.receivableNo},#{entry.kind},
+               #{entry.amount},#{entry.status},#{entry.refundNo},IF(#{entry.status}='COMPLETED',UTC_TIMESTAMP(6),NULL))
+    </insert>
+    <insert id="reserve">
+        INSERT INTO finance_refund_txn
+            (id,refund_no,payment_txn_no,order_no,aftersale_no,channel,refund_amount,reason,status)
+        VALUES(#{id},#{entry.refundNo},#{entry.paymentNo},#{entry.orderNo},#{entry.afterSaleNo},
+               'WECHAT',#{entry.amount},'销售退货退款','PENDING')
+    </insert>
+    <update id="reduce">
+        UPDATE finance_receivable
+        SET status=IF(receivable_amount-adjusted_amount=#{entry.amount},'CLOSED','OPEN'),
+            adjusted_amount=adjusted_amount+#{entry.amount},version=version+1
+        WHERE receivable_no=#{entry.receivableNo} AND order_no=#{entry.orderNo} AND version=#{version}
+          AND received_amount=0 AND status='OPEN' AND deleted=0 AND receivable_amount-adjusted_amount >= #{entry.amount}
+    </update>
+    <update id="complete">
+        UPDATE finance_after_sale_adjustment a JOIN finance_refund_txn f
+          ON f.refund_no=a.refund_no AND f.aftersale_no=a.aftersale_no AND f.order_no=a.order_no
+        SET a.status='COMPLETED',a.processed_at=UTC_TIMESTAMP(6),a.version=a.version+1,
+            f.status='SUCCEEDED',f.channel_refund_no=#{channelNo},f.refunded_at=#{refundedAt},f.version=f.version+1
+        WHERE a.id=#{entry.id} AND a.status='PENDING' AND f.status='PENDING' AND a.deleted=0 AND f.deleted=0
+          AND f.payment_txn_no=#{entry.paymentNo} AND f.refund_amount=#{entry.amount}
+          AND f.created_at &lt;= #{refundedAt} AND #{refundedAt} &lt;= UTC_TIMESTAMP(6)
+          AND f.channel_refund_no IS NULL
+    </update>
+</mapper>

@@ -9,7 +9,7 @@ import java.util.List;
  *
  * @param routeName 按发货仓与收货人快照组装的路线。可唯一核对仓库资料时补充总部仓或城市仓，缺少仓库信息时为空。
  * @param flowNo 可关联时的流向业务单号。
- * @param signStatus WAITING 待签收、PART_SIGNED 部分签收、SIGNED 已签收。
+ * @param signStatus WAITING 待签收、PART_SIGNED 部分签收、SIGNED 已签收。订单结束且无回执时为空。
  * @param signedAt 完整签收后最后一次有效签收时间。
  * @param signatureNo 仅一批且整单签收时返回该批签收回执编号，多批按配送节点查看。
  * @param legs 实际记录支持的配送节点。
@@ -21,7 +21,7 @@ import java.util.List;
 public record OrderLogistics(
         @Schema(description = "按发货仓与收货人快照组装的路线。可唯一核对仓库资料时补充总部仓或城市仓，缺少仓库信息时为空。") String routeName,
         @Schema(description = "可关联时的流向业务单号。") String flowNo,
-        @Schema(description = "WAITING 待签收、PART_SIGNED 部分签收、SIGNED 已签收。") String signStatus,
+        @Schema(description = "WAITING 待签收、PART_SIGNED 部分签收、SIGNED 已签收。订单结束且无回执时为空。", nullable = true) String signStatus,
         @Schema(description = "完整签收后最后一次有效签收时间。") Instant signedAt,
         @Schema(description = "仅一批且整单签收时返回该批签收回执编号，多批按配送节点查看。") String signatureNo,
         @Schema(description = "实际记录支持的配送节点。") List<OrderLogisticsLeg> legs,

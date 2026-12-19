@@ -7,15 +7,22 @@
         WHERE order_no = #{orderNo}
           AND deleted = 0 AND status != 'VOID'
     </select>
-    <select id="agreementsOnPage" resultType="com.rigour.mall.contract.api.OrderAgreementFact">
+    <sql id="orderFacts">
         WITH authorized AS (
             <foreach collection="orders" index="id" item="no" separator=" UNION ALL ">
                 SELECT CAST(#{id} AS UNSIGNED) AS order_id,
                        CAST(#{no} AS CHAR(32) CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_ai_ci AS order_no
             </foreach>
         )
-        SELECT o.order_id, a.status, a.due_date
+        SELECT o.order_id, a.status, a.due_date, a.club_code, a.signer_user_no AS signer,
+               a.contract_amount AS amount, a.signed_at, a.credit_days
         FROM authorized o JOIN contract_order_agreement a
           ON a.order_no = o.order_no AND a.deleted = 0 AND a.status != 'VOID'
+    </sql>
+    <select id="agreementsOnPage" resultType="com.rigour.mall.contract.api.OrderAgreementFact">
+        <include refid="orderFacts"/>
+    </select>
+    <select id="lockAgreements" resultType="com.rigour.mall.contract.api.OrderAgreementFact">
+        <include refid="orderFacts"/> FOR UPDATE
     </select>
 </mapper>

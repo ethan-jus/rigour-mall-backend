@@ -289,6 +289,7 @@ public class ManageOrderQueries {
                 .collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
         var agreements = creditOrders.isEmpty() ? Map.<Long, OrderAgreementFact>of()
                 : index(contract.agreementsOnPage(creditOrders), OrderAgreementFact::orderId);
+        var warnings = OrderPaymentWarnings.onPage(finance, ledgers, numbers);
         var candidates = orders.stream().filter(row -> row.settlementMode() == OrderSettlementMode.CASH && row.paidAt() == null)
                 .collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
         var blocked = operations.blocked(actor, candidates);
@@ -303,7 +304,8 @@ public class ManageOrderQueries {
             String status = enumName(row.displayStatus());
             boolean related = blocked.contains(row.id());
             var discount = operations.discount(actor, row, related, rules, now);
-            var receivable = payments.get(row.orderNo()).receivable();
+            var payment = payments.get(row.orderNo());
+            var receivable = payment.receivable();
             var invoice = invoices.get(row.id());
             var agreement = agreements.get(row.id());
             var dueDate = receivable != null && receivable.dueDate() != null ? receivable.dueDate()
@@ -314,14 +316,14 @@ public class ManageOrderQueries {
                             : new OrderGoods(first.productName(), first.quantity(),
                                     units.base(first.lineCount() == 1 && category != null ? category.baseUnit() : "件"),
                                     category == null ? null : category.categoryName(), first.lineCount()),
-                    row.goodsAmount(), row.settlementMode().name(), discountBps(row), discountSource(row),
+                    row.goodsAmount(), row.settlementMode().name(), discountBps(row), OrderOperatingPolicy.discountSource(row),
                     row.payableAmount(), warehouses(tasks.getOrDefault(row.id(), List.of()),
                             defaultsByOrder.getOrDefault(row.orderNo(), List.of())), status,
                     invoice == null ? InvoiceStatus.NOT_APPLIED : invoice.status(),
                     operations.actions(actor, row, related, discount), row.version(), row.displayStatus(),
                     utc(row.closedAt()),
-                    payments.get(row.orderNo()).status().name(),
-                    enumName(row.paymentStage()), row.termCode(), row.creditDays(), dueDate, counts.get(row.orderNo()));
+                    payment.status().name(), enumName(row.paymentStage()), row.termCode(), row.creditDays(), dueDate,
+                    counts.get(row.orderNo()), warnings.describe(row, payment.status().name(), receivable, agreements));
         }).toList();
     }
 
@@ -368,7 +370,7 @@ public class ManageOrderQueries {
                 canViewPlans && progress.hasUrgentPlans() ? fulfillment.readLinks(actor, order.orderNo()) : List.of());
         var items = lineViews(order, lines, shipments, shipmentLines, relatedAfterSales, focusAfterSaleNo, labels, display);
         var names = items.stream().flatMap(item -> item.warehouseNames().stream()).distinct().toList();
-        var logistics = logistics(party, lines, tasks, shipments, trade.acceptances(id), names, locations, display);
+        var logistics = logistics(order, party, lines, tasks, shipments, trade.acceptances(id), names, locations, display);
         var receipts = finance.collections(order.orderNo());
         var cash = order.settlementMode() == OrderSettlementMode.CASH ? finance.cashPayment(order.orderNo()) : null;
 
@@ -384,12 +386,16 @@ public class ManageOrderQueries {
                 ? receipts.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant()
                 : agreement != null && agreement.dueDate() != null
                         ? agreement.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant() : utc(order.payExpireAt());
-        var ledger = receipts == null ? null : ledgers.receivableByOrder(order.orderNo(), false);
-        boolean confirmed = ledger != null && ledgers.confirmed(ledger.accountNo());
+        var warnings = OrderPaymentWarnings.onPage(finance, ledgers, orderKey);
+        boolean confirmed = warnings.confirmed().containsKey(order.orderNo());
         var payment = payment(actor, order.orderNo(), paymentStatus,
                 confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due, requests);
 
-        var invoiceView = invoiceView(order, invoice, pendingAfterSale, confirmed);
+        var agreements = order.settlementMode() == OrderSettlementMode.CREDIT
+                ? index(contract.agreementsOnPage(orderKey), OrderAgreementFact::orderId)
+                : Map.<Long, OrderAgreementFact>of();
+        var warning = warnings.describe(order, paymentStatus, receivable, agreements);
+        var invoiceView = invoiceView(order, invoice, pendingAfterSale, confirmed, warning);
         String status = enumName(order.displayStatus());
         boolean related = operations.blocked(actor, orderKey).contains(id);
         Instant now = Instant.now();
@@ -410,7 +416,7 @@ public class ManageOrderQueries {
                 operations.actions(actor, order, related, discount), order.version(),
                 order.displayStatus(),
                 utc(order.closedAt()),
-                paymentStatus, enumName(order.paymentStage()));
+                paymentStatus, enumName(order.paymentStage()), warning);
         var logs = timelineLogs(events, party, staff, display);
         var nodes = workflow(order, events, logs, requests, invoiceView, logistics, display,
                 cash == null ? null : utc(cash.paidAt()), agreement == null ? null : utc(agreement.signedAt()));
@@ -586,7 +592,8 @@ public class ManageOrderQueries {
         };
     }
 
-    private static OrderLogistics logistics(OrderParty party, List<OrderReadLine> lines, List<OrderWarehouseTask> tasks,
+    private static OrderLogistics logistics(OrderHead order, OrderParty party, List<OrderReadLine> lines,
+                                             List<OrderWarehouseTask> tasks,
                                              List<OrderDeliveryShipment> shipments, List<OrderAcceptance> acceptances,
                                              List<String> defaults, List<DispatchWarehouse> locations, OrderDetailLabels display) {
         var byShipment = index(acceptances, OrderAcceptance::shipmentNo);
@@ -606,7 +613,16 @@ public class ManageOrderQueries {
         String route = warehouseNames.isEmpty() ? null : warehouseNames.stream()
                 .map(name -> routeWarehouse(name, routeNames.getOrDefault(name, List.of()))).collect(Collectors.joining("、"))
                 + (party.receiverName() == null ? "" : " → " + party.receiverName());
-        return new OrderLogistics(route, null, whollySigned ? "SIGNED" : acceptances.isEmpty() ? "WAITING" : "PART_SIGNED",
+        // 已结束的订单没有回执时，不能用履约进度补造签收事实，也不能继续显示待签收。
+        String signStatus = whollySigned ? "SIGNED" : "PART_SIGNED";
+        if (acceptances.isEmpty()) {
+            signStatus = switch (order.workflowStatus()) {
+                case CANCELLED, CLOSED, COMPLETED -> null;
+                case null -> null;
+                default -> "WAITING";
+            };
+        }
+        return new OrderLogistics(route, null, signStatus,
                 whollySigned ? utc(acceptances.getLast().acceptedAt()) : null,
                 whollySigned && acceptances.size() == 1 ? acceptances.getFirst().acceptanceNo() : null, legs,
                 taskNumbers.size() == 1 ? taskNumbers.getFirst() : null, warehouseNames, null, null);
@@ -736,7 +752,8 @@ public class ManageOrderQueries {
                 ? order.payableAmount().subtract(received).max(BigDecimal.ZERO) : null;
     }
 
-    private static OrderInvoice invoiceView(OrderHead order, OrderInvoiceRead facts, boolean pendingAfterSale, boolean confirmed) {
+    private static OrderInvoice invoiceView(OrderHead order, OrderInvoiceRead facts, boolean pendingAfterSale,
+                                            boolean confirmed, String paymentWarning) {
         if (facts != null) {
             return new OrderInvoice(facts.status(), "MERCHANT_ORDER", facts.invoiceType(), facts.documentType(), utc(facts.appliedAt()),
                     utc(facts.issuedAt()), null, null, null, facts.requestNo(), facts.hasFile());
@@ -744,18 +761,8 @@ public class ManageOrderQueries {
         // 申请条件只解释为什么不能申请，不产生额外的发票状态。
         String reason = order.displayStatus() != OrderFulfillmentStatus.COMPLETED ? InvoiceBlockReason.unfinished(order)
                 : pendingAfterSale ? InvoiceBlockReason.AFTER_SALE
-                : !confirmed ? InvoiceBlockReason.unconfirmed(order) : null;
+                : paymentWarning != null || !confirmed ? InvoiceBlockReason.unconfirmed(order) : null;
         return new OrderInvoice(InvoiceStatus.NOT_APPLIED, null, null, null, null, null, null, null, reason, null, false);
-    }
-
-    private static String discountSource(OrderHead order) {
-        if (order.discountAmount().signum() <= 0) {
-            return "NONE";
-        }
-        if ("SALES_ADJUST".equals(order.discountVersionSource())) {
-            return "SALES_OVERRIDE";
-        }
-        return order.settlementMode() == OrderSettlementMode.CASH ? "CASH_DEFAULT" : "NONE";
     }
 
     private static Integer discountBps(OrderHead order) {

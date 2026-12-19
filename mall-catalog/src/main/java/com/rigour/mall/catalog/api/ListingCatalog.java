@@ -65,20 +65,16 @@ public interface ListingCatalog {
     /** 批量导入事务结束前保存可重放的结果。 */
     void completeImport(long staffId, String requestKey, String resultJson);
 
-    /** 一次领取当前导入所需的连续货架毫秒编号，返回号段起点。 */
-    long reserveImportNumbers(long staffId, int count);
-
-    /** 在行级保存点处理一行。新货架使用预领流水，业务失败时仅回滚该行。 */
+    /** 在行级保存点处理一行。仅真正创建货架时分配主键和编号，失败时仅回滚该行。 */
     ListingImportRowAction importRow(long staffId, ListingImportDraft draft, ListingImportMode mode,
-                                     ListingDuplicateStrategy duplicateStrategy, boolean publishAllowed,
-                                     long listingNumber);
+                                     ListingDuplicateStrategy duplicateStrategy, boolean publishAllowed);
 
     /** 批量解析准确 SKU 编码或商品主档名称，无有效候选的输入不返回。 */
     Map<String, ListingImportSkuResolution> resolveImportSkus(List<String> productReferences);
 
     /** 十列模板按匹配快照新增草稿或覆盖已有货架。状态越权、发布条件不满足或版本冲突只回滚本行。 */
     ListingImportRowAction importPrototypeRow(long staffId, ListingImportSkuResolution match, ListingImportPatch patch,
-                                              Actions actions, long listingNumber);
+                                              Actions actions);
 
     /** 从有效商品、品类及 SKU 查找货架或促销候选。促销场景允许选择已经绑定货架的 SKU。 */
     PageResponse<SkuOption> skuOptions(

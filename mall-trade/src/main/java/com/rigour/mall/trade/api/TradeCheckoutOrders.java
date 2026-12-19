@@ -5,6 +5,12 @@ import java.util.List;
 
 /** 交易域提供的小程序销售单持久化接口。 */
 public interface TradeCheckoutOrders {
+    /** 由应用层适配合同和授信接口，防止其他建单调用方跳过已签合同校验。 */
+    interface SignedCreditVerification {
+        /** 在建单事务中锁定本单合同。缺失、未签、与报价或本单不一致均返回 false。 */
+        boolean matches(String orderNo, OrderSubmissionDraft draft);
+    }
+
     /**
      * 在买家行已锁定的下单事务内读取同一请求首次创建的订单。
      *

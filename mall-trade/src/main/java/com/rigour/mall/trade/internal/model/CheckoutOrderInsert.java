@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.SalesOrderNumber;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
@@ -38,4 +39,10 @@ public record CheckoutOrderInsert(
         OrderSettlementMode payMode, String userNo, String clubCode, Long salesOwnerId,
         String policyVersion, int currentPriceVersionNo, BigDecimal goodsAmount, BigDecimal discountAmount, BigDecimal freightAmount,
         BigDecimal payableAmount, String creditTermCode, Integer creditTermDays, String status, String buyerRemark, String buyerPhoneSnapshot,
-        LocalDateTime payExpireAt, LocalDateTime createdAt) {}
+        LocalDateTime payExpireAt, LocalDateTime createdAt) {
+    public CheckoutOrderInsert {
+        if (id == null || !SalesOrderNumber.fromId(id).equals(orderNo)) {
+            throw new IllegalArgumentException("销售订单编号必须为 DD 加本单正数主键");
+        }
+    }
+}

@@ -41,7 +41,7 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         assertThat(client.read(SETTINGS)).isEqualTo(settings);
         var body = Map.of("version", version,"modes",List.of(cash,cod,net15,net30,seven));
         var saved = client.write("PUT", SETTINGS, body, 200);
-        assertThat(saved.at("/modes/2/termCode").asString()).startsWith("TERM");
+        assertThat(saved.at("/modes/2/termCode").asString()).startsWith("ZQ");
         var template = saved.at("/modes/2/templateCode").asString();
         assertThat(client.read(TEMPLATES + "/" + template).get("readOnly").asBoolean()).isFalse();
         client.write("PUT", SETTINGS, body, 409);

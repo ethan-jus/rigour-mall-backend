@@ -1,8 +1,10 @@
 package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
+import com.rigour.mall.contract.api.ContractNumber;
 import com.rigour.mall.contract.api.CheckoutContracts.SigningAuthority;
 import com.rigour.mall.contract.api.CheckoutContracts.TemplateText;
+import com.rigour.mall.trade.api.SalesOrderNumber;
 import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.usecase.trade.AgreementContent;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -35,15 +37,18 @@ public record CreditContractPreview(
         var days = facts.credit().days();
         var due = dueDate(now, days);
         var price = facts.pricing();
+        String orderNo = SalesOrderNumber.fromId(id);
+        String contractNo = ContractNumber.fromOrderId(id);
         var body = AgreementContent.expand(text.content(), Map.of(
-                "合同编号", "HT" + id, "订单编号", "DD" + id, "账期天数", Integer.toString(days),
+                "合同编号", contractNo, "订单编号", orderNo, "账期天数", Integer.toString(days),
                 "订单金额", "¥" + price.goods().toPlainString(), "应付金额", "¥" + price.payable().toPlainString(),
+                "账期额度", "¥" + facts.credit().creditLimit().toPlainString(), "提醒天数", Integer.toString(facts.remindDays()),
                 "账期到期日", due.toString()));
         String reason = authority == null ? "该采购主体或签署人授权尚未核实，请联系管理员或更换支付方式"
                 : !body.missing().isEmpty() || body.text().isBlank() || text.title().isBlank()
                 ? "合同信息不完整，请联系管理员或更换支付方式"
                 : !signingReady ? "短信或签署服务暂不可用，请稍后重试或更换支付方式" : null;
-        String content = (authority == null ? "" : parties(authority)) + "合同编号 HT" + id + "  订单编号 DD" + id
+        String content = (authority == null ? "" : parties(authority)) + "合同编号 " + contractNo + "  订单编号 " + orderNo
                 + "\n" + facts.credit().termName() + "  到期日 " + due + "\n\n" + body.text() + "\n\n" + details(price, units);
         String digest = reason == null ? tickets.digest(template, text.title(), content, text.sealFileKey()) : null;
         return new CreditContractPreview(template.templateCode(), template.versionNo(), text.title(), content,

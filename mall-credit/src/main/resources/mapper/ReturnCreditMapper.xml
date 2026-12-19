@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.credit.internal.ReturnCreditMapper">
+    <select id="find" resultType="com.rigour.mall.credit.internal.ReturnCreditMapper$Reservation">
+        SELECT r.order_no,r.account_id,a.club_code,r.reserved_amount AS reserved,r.released_amount AS released,
+               r.status,a.used_amount AS used
+        FROM credit_reservation r LEFT JOIN credit_account a ON a.id=r.account_id AND a.deleted=0
+        WHERE r.order_no=#{no} AND r.deleted=0
+        <if test="lock"> FOR UPDATE </if>
+    </select>
+    <select id="previous" resultType="com.rigour.mall.credit.internal.ReturnCreditMapper$Movement">
+        SELECT account_id,order_no,biz_no AS after_sale_no,delta_amount AS delta
+        FROM credit_movement WHERE biz_type='RETURN_RELEASE' AND biz_no=#{no} AND deleted=0 FOR UPDATE
+    </select>
+    <update id="reduce">
+        UPDATE credit_account SET used_amount=used_amount-#{amount},version=version+1
+        WHERE id=#{row.accountId} AND deleted=0 AND used_amount=#{row.used} AND used_amount &gt;= #{amount}
+    </update>
+    <update id="adjust">
+        UPDATE credit_reservation
+        SET status=CASE WHEN released_amount+#{amount}=reserved_amount THEN 'RELEASED' ELSE 'PARTIAL_RELEASED' END,
+            released_amount=released_amount+#{amount},version=version+1
+        WHERE order_no=#{row.orderNo} AND account_id=#{row.accountId} AND deleted=0
+          AND status IN ('RESERVED','PARTIAL_RELEASED') AND released_amount=#{row.released}
+          AND released_amount+#{amount} &lt;= reserved_amount
+    </update>
+    <insert id="append">
+        INSERT INTO credit_movement (id,account_id,order_no,biz_type,biz_no,delta_amount,after_used_amount)
+        VALUES (#{id},#{movement.accountId},#{movement.orderNo},'RETURN_RELEASE',#{movement.afterSaleNo},#{movement.delta},#{balance})
+    </insert>
+</mapper>

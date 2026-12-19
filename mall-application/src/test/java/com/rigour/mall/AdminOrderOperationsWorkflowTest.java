@@ -43,8 +43,8 @@ class AdminOrderOperationsWorkflowTest {
     private static final String PASSWORD = UUID.randomUUID().toString();
     private static final String ORDERS = "/api/admin/v1/trade/orders";
     private static final String RULES = "/api/admin/v1/trade/order-cash-discount-rules";
-    private static final String SINGLE = ORDERS + "/QA-ADMIN-EDIT";
-    private static final String BLOCKED = ORDERS + "/QA-ADMIN-BLOCKED";
+    private static final String SINGLE = ORDERS + "/DD39511";
+    private static final String BLOCKED = ORDERS + "/DD39512";
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry properties) {
@@ -71,51 +71,55 @@ class AdminOrderOperationsWorkflowTest {
 
         var activeRule = configureSalesDiscount(token);
         String ruleId = activeRule.get("id").asString();
-        var firstPage = body(200, send("GET", ORDERS + "?keyword=QA-ADMIN", token, null, null));
+        var firstPage = body(200, send("GET", ORDERS + "?keyword=DD3951", token, null, null));
         assertThat(firstPage.at("/stats/waitingCashOrderCount").asInt()).isEqualTo(2);
         var editable = body(200, send("GET", SINGLE, token, null, null));
         assertThat(editable.at("/salesDiscount/eligible").asBoolean()).isTrue();
         assertThat(editable.at("/salesDiscount/options/0/ruleId").asString()).isEqualTo(ruleId);
         assertThat(editable.at("/salesDiscount/options").valueStream().map(o -> o.get("rateBps").asInt()))
-                .containsExactly(9500, 9600, 9700);
+                .containsExactly(9100, 9200, 9300, 9400, 9500, 9600, 9700);
         var outside = body(409, send("POST", SINGLE + "/price-adjustments", token, "outside-sales-brackets",
-                Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9100)));
+                Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9000)));
+        body(409, send("POST", SINGLE + "/price-adjustments", token, "wrong-step",
+                Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9150)));
         assertThat(outside.get("code").asString()).isEqualTo("STATE_CONFLICT");
         assertThat(outside.get("detail").asString()).contains("从可用档位中选择折扣");
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/eligible").asBoolean()).isFalse();
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/receivable/receivableNo").asString())
-                .isEqualTo("QA-ADMIN-REC");
+                .isEqualTo("AR39551");
         assertThat(editable.at("/salesDiscount/currentRateBps").asInt()).isEqualTo(8000);
         assertThat(editable.at("/salesDiscount/options/0/minOrderAmount").asInt()).isEqualTo(100);
         assertThat(editable.at("/salesDiscount/history").size()).isZero();
-        var apply = Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9500, "reason", "测试销售调整");
+        var apply = Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9100, "reason", "测试销售调整");
         var blocked = body(409, send("POST", BLOCKED + "/price-adjustments", token, "blocked-adjust", apply));
         assertThat(blocked.get("detail").asString()).isNotBlank().isEqualTo(
                 body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/reason").asString());
         assertThat(send("DELETE", BLOCKED + "?version=1", token, "blocked-delete", null).statusCode()).isEqualTo(409);
 
+        body(404, send("POST", SINGLE.replace("/DD", "/dd") + "/price-adjustments", token, "wrong-case", apply));
+        body(404, send("DELETE", SINGLE.replace("/DD", "/dd") + "?version=1", token, "delete-case", null));
         var adjusted = body(200, send("POST", SINGLE + "/price-adjustments", token, "apply", apply));
         assertThat(adjusted.get("discountSource").asString()).isEqualTo("SALES_OVERRIDE");
         assertThat(adjusted.get("pricingVersion").asInt()).isEqualTo(2);
-        assertThat(new BigDecimal(adjusted.get("payableAmount").asString())).isEqualByComparingTo("145.50");
-        assertThat(jdbc.queryForObject("SELECT receivable_amount FROM finance_receivable WHERE order_no='QA-ADMIN-EDIT'",
-                BigDecimal.class)).isEqualByComparingTo("145.50");
+        assertThat(new BigDecimal(adjusted.get("payableAmount").asString())).isEqualByComparingTo("139.50");
+        assertThat(jdbc.queryForObject("SELECT receivable_amount FROM finance_receivable WHERE order_no='DD39511'",
+                BigDecimal.class)).isEqualByComparingTo("139.50");
         var adjustedDetail = body(200, send("GET", SINGLE, token, null, null));
         var discount = adjustedDetail.get("salesDiscount");
-        assertThat(discount.get("currentRateBps").asInt()).isEqualTo(9500);
+        assertThat(discount.get("currentRateBps").asInt()).isEqualTo(9100);
         assertThat(discount.get("savedRuleCode")).isEqualTo(editable.at("/salesDiscount/options/0/ruleCode"));
         assertThat(discount.get("savedRuleName").asString()).isEqualTo("验收·洛阳折扣");
         assertThat(discount.get("savedBy").asString()).isNotBlank();
         assertThat(discount.at("/history/0/beforeRateBps").asInt()).isEqualTo(8000);
-        assertThat(discount.at("/history/0/afterRateBps").asInt()).isEqualTo(9500);
+        assertThat(discount.at("/history/0/afterRateBps").asInt()).isEqualTo(9100);
         assertThat(adjustedDetail.at("/salesDiscount/canRestore").asBoolean()).isTrue();
         assertThat(new BigDecimal(adjustedDetail.at("/salesDiscount/originalPayableAmount").asString())).isEqualByComparingTo("123.00");
         assertThat(body(200, send("POST", SINGLE + "/price-adjustments", token, "apply", apply))).isEqualTo(adjusted);
-        assertThat(jdbc.queryForObject("SELECT SUM(line_payable_amount) FROM trade_order_item WHERE order_no='QA-ADMIN-EDIT'",
-                BigDecimal.class)).isEqualByComparingTo("142.50");
+        assertThat(jdbc.queryForObject("SELECT SUM(line_payable_amount) FROM trade_order_item WHERE order_no='DD39511'",
+                BigDecimal.class)).isEqualByComparingTo("136.50");
         assertThat(send("POST", SINGLE + "/price-adjustments", token, "stale", apply).statusCode()).isEqualTo(409);
 
-        var listedExport = send("GET", ORDERS + "/export?keyword=QA-ADMIN-EDIT", token, null, null);
+        var listedExport = send("GET", ORDERS + "/export?keyword=DD39511", token, null, null);
         assertThat(listedExport.statusCode()).isEqualTo(200);
         assertThat(listedExport.headers().firstValue("X-Export-Count")).contains("1");
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(listedExport.body()))) {
@@ -124,19 +128,19 @@ class AdminOrderOperationsWorkflowTest {
                     "账期预警", "折扣", "应付金额", "发货仓", "订单状态", "发票");
             assertThat(sheet.getLastRowNum()).isEqualTo(1);
             var row = sheet.getRow(1);
-            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("QA-ADMIN-EDIT");
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("DD39511");
             assertThat(row.getCell(1).getStringCellValue()).isEmpty();
             assertThat(row.getCell(2).getStringCellValue()).isEqualTo("验收订单买家");
             assertThat(row.getCell(3).getStringCellValue()).isEqualTo("测试巧粉");
             assertThat(row.getCell(4).getNumericCellValue()).isEqualTo(150);
             assertThat(row.getCell(5).getStringCellValue()).isEqualTo("现金支付");
             assertThat(row.getCell(6).getStringCellValue()).isEqualTo("—");
-            assertThat(row.getCell(7).getNumericCellValue()).isEqualTo(9.5);
-            assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(145.50);
+            assertThat(row.getCell(7).getNumericCellValue()).isEqualTo(9.1);
+            assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(139.50);
             assertThat(row.getCell(10).getStringCellValue()).isEqualTo("—");
             assertThat(row.getCell(11).getStringCellValue()).isEqualTo("未申请");
         }
-        var itemExport = send("GET", ORDERS + "/export?orderNo=QA-ADMIN-EDIT", token, null, null);
+        var itemExport = send("GET", ORDERS + "/export?orderNo=DD39511", token, null, null);
         assertThat(itemExport.statusCode()).isEqualTo(200);
         assertThat(itemExport.headers().firstValue("X-Export-Count")).contains("2");
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(itemExport.body()))) {
@@ -144,40 +148,40 @@ class AdminOrderOperationsWorkflowTest {
             checkHeader(sheet, "订单编号", "商品名称", "商品编码", "SKU", "规格", "品类", "供应商", "单价", "数量", "折扣", "小计", "发货仓");
             assertThat(sheet.getLastRowNum()).isEqualTo(3);
             var row = sheet.getRow(1);
-            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("QA-ADMIN-EDIT");
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("DD39511");
             assertThat(row.getCell(1).getStringCellValue()).isEqualTo("测试巧粉");
             assertThat(row.getCell(2).getStringCellValue()).isEqualTo("QA-SPU-1");
             assertThat(row.getCell(3).getStringCellValue()).isEqualTo("QA-SKU-1");
             assertThat(row.getCell(4).getStringCellValue()).isEqualTo("测试规格");
             assertThat(row.getCell(7).getNumericCellValue()).isEqualTo(50);
             assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(2);
-            assertThat(new DataFormatter(java.util.Locale.CHINA).formatCellValue(row.getCell(9))).isEqualTo("9.5 折");
-            // 货款 142.50，运费 3.00。合计应付不能按明细小计求和。
+            assertThat(new DataFormatter(java.util.Locale.CHINA).formatCellValue(row.getCell(9))).isEqualTo("9.1 折");
+            // 货款 136.50，运费 3.00。合计应付不能按明细小计求和。
             assertThat(row.getCell(10).getNumericCellValue() + sheet.getRow(2).getCell(10).getNumericCellValue())
-                    .isEqualTo(142.50);
+                    .isEqualTo(136.50);
             assertThat(sheet.getRow(3).getCell(0).getStringCellValue()).isEqualTo("合计（应付）");
-            assertThat(sheet.getRow(3).getCell(10).getNumericCellValue()).isEqualTo(145.50);
+            assertThat(sheet.getRow(3).getCell(10).getNumericCellValue()).isEqualTo(139.50);
         }
 
         var restored = body(200, send("POST", SINGLE + "/price-adjustments", token, "restore", Map.of("version", 2, "action", "RESTORE")));
         assertThat(restored.get("discountSource").asString()).isEqualTo("CASH_DEFAULT");
         assertThat(new BigDecimal(restored.get("payableAmount").asString())).isEqualByComparingTo("123.00");
-        assertThat(jdbc.queryForObject("SELECT receivable_amount FROM finance_receivable WHERE order_no='QA-ADMIN-EDIT'",
+        assertThat(jdbc.queryForObject("SELECT receivable_amount FROM finance_receivable WHERE order_no='DD39511'",
                 BigDecimal.class)).isEqualByComparingTo("123.00");
         var history = body(200, send("GET", SINGLE, token, null, null)).get("salesDiscount");
         assertThat(history.get("savedRuleCode").isNull()).isTrue();
         assertThat(history.at("/history/0/action").asString()).isEqualTo("SALES_RESTORE");
         assertThat(history.at("/history/1/action").asString()).isEqualTo("SALES_ADJUST");
-        assertThat(history.at("/history/0/beforePayableAmount").asDouble()).isEqualTo(145.5);
+        assertThat(history.at("/history/0/beforePayableAmount").asDouble()).isEqualTo(139.5);
         assertThat(history.at("/history/0/afterPayableAmount").asDouble()).isEqualTo(123.0);
         assertThat(send("DELETE", SINGLE + "?version=3", token, "delete", null).statusCode()).isEqualTo(204);
         assertThat(send("DELETE", SINGLE + "?version=3", token, "delete", null).statusCode()).isEqualTo(204);
         assertThat(send("GET", SINGLE, token, null, null).statusCode()).isEqualTo(404);
         assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM finance_receivable WHERE order_no='QA-ADMIN-EDIT'
+                SELECT COUNT(*) FROM finance_receivable WHERE order_no='DD39511'
                 AND deleted=1 AND status='CLOSED' AND version=4
                 """, Long.class)).isEqualTo(1L);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_price_version WHERE order_no='QA-ADMIN-EDIT'",
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_price_version WHERE order_no='DD39511'",
                 Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order o
@@ -233,8 +237,15 @@ class AdminOrderOperationsWorkflowTest {
         var unknownCity = new LinkedHashMap<>(ruleDraft);
         unknownCity.put("cityCodes", List.of("419900"));
         assertThat(send("POST", RULES, token, "cash-unknown-city", unknownCity).statusCode()).isEqualTo(400);
+        var suppliedCode = new LinkedHashMap<>(ruleDraft);
+        suppliedCode.put("ruleCode", "CD123");
+        var rejected = body(400, send("POST", RULES, token, "cash-custom-code", suppliedCode));
+        assertThat(rejected.at("/errors/0/field").asString()).isEqualTo("ruleCode");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM catalog_cash_discount_rule WHERE rule_code='CD123'", Integer.class)).isZero();
+        ruleDraft.put("ruleCode", "");
         var firstRule = body(201, send("POST", RULES, token, "cash-create", ruleDraft));
         String ruleId = firstRule.get("id").asString();
+        assertThat(firstRule.get("ruleCode").asString()).isEqualTo("CD" + ruleId);
         assertThat(body(201, send("POST", RULES, token, "cash-create", ruleDraft))).isEqualTo(firstRule);
         assertThat(firstRule.get("enabled").asBoolean()).isFalse();
         assertThat(firstRule.get("salesMinRateBps").asInt()).isEqualTo(9100);
@@ -257,7 +268,7 @@ class AdminOrderOperationsWorkflowTest {
                 Map.of("version", 1, "enabled", true)).statusCode()).isEqualTo(400);
         jdbc.update("UPDATE sys_region SET enabled=1 WHERE region_code='410300'");
 
-        // 规则区间有效，但 9.1–9.2 折与销售档位没有交集。
+        // 销售调整完全按规则授权区间，允许低于原 9.5 折下限。
         editRule.put("salesMaxRateBps", 9200);
         var edited = body(200, send("PUT", path, token, "cash-edit", editRule));
         assertThat(edited.get("enabled").asBoolean()).isFalse();
@@ -265,7 +276,9 @@ class AdminOrderOperationsWorkflowTest {
         var started = body(200, send("PATCH", path + "/status", token, "cash-start", Map.of("version", 2, "enabled", true)));
         assertThat(started.get("enabled").asBoolean()).isTrue();
         assertThat(body(200, send("GET", RULES + "?name=洛阳", token, null, null)).get("activeCount").asInt()).isEqualTo(1);
-        assertNoSalesDiscount(token, "未授权9.5–9.9折");
+        var narrow = body(200, send("GET", SINGLE, token, null, null));
+        assertThat(narrow.at("/salesDiscount/options").valueStream().map(o -> o.get("rateBps").asInt()))
+                .containsExactly(9100, 9200);
 
         // 多省份仅覆盖部分城市。订单收货地洛阳未选时，不能仅凭命中河南省放行。
         editRule.put("version", 3);
@@ -278,13 +291,13 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(partial.get("enabled").asBoolean()).isTrue();
         assertNoSalesDiscount(token, "收货地区");
 
-        // 兼容原省内全选的空市列表，完整 1 至 10 折授权只给出五个销售档位。
+        // 兼容原省内全选的空市列表，完整 1 至 10 折授权每 0.1 折一个销售档位。
         editRule.put("version", 4);
         editRule.put("cityCodes", List.of());
         body(200, send("PUT", path, token, "cash-all-cities", editRule));
         var full = body(200, send("GET", SINGLE, token, null, null));
         assertThat(full.at("/salesDiscount/options").valueStream().map(o -> o.get("rateBps").asInt()))
-                .containsExactly(9500, 9600, 9700, 9800, 9900);
+                .containsExactlyElementsOf(java.util.stream.IntStream.rangeClosed(10, 100).map(i -> i * 100).boxed().toList());
         editRule.put("version", 5);
         editRule.put("cityCodes", List.of("110100", "410300", "610100"));
         editRule.put("salesMinRateBps", 9100);
@@ -347,31 +360,31 @@ class AdminOrderOperationsWorkflowTest {
         jdbc.update("""
                 INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,payable_amount,
                     status,pay_expire_at,current_price_version_no,freight_amount)
-                VALUES (39511,'QA-ADMIN-EDIT','PERSONAL','CASH','QA-ADMIN-BUYER',150,30,123,'PENDING_PAY',
+                VALUES (39511,'DD39511','PERSONAL','CASH','QA-ADMIN-BUYER',150,30,123,'PENDING_PAY',
                         UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,3),
-                       (39512,'QA-ADMIN-BLOCKED','PERSONAL','CASH','QA-ADMIN-BUYER',150,30,123,'PENDING_PAY',
+                       (39512,'DD39512','PERSONAL','CASH','QA-ADMIN-BUYER',150,30,123,'PENDING_PAY',
                         UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1,3)
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_address_snapshot (id,order_no,receiver_name,receiver_phone,province_code,
                     city_code,district_code,detail_address)
-                VALUES (39521,'QA-ADMIN-EDIT','验收收件人','13800000000','410000','410300','410303','验收收货地址'),
-                       (39522,'QA-ADMIN-BLOCKED','验收收件人','13800000000','410000','410300','410303','验收收货地址')
+                VALUES (39521,'DD39511','验收收件人','13800000000','410000','410300','410303','验收收货地址'),
+                       (39522,'DD39512','验收收件人','13800000000','410000','410300','410303','验收收货地址')
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_price_version (id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
-                VALUES (39531,'QA-ADMIN-EDIT',1,'SYSTEM_QUOTE',150,0.8000,123),(39532,'QA-ADMIN-BLOCKED',1,'SYSTEM_QUOTE',150,0.8000,123)
+                VALUES (39531,'DD39511',1,'SYSTEM_QUOTE',150,0.8000,123),(39532,'DD39512',1,'SYSTEM_QUOTE',150,0.8000,123)
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,spu_name_snapshot,sku_spec_snapshot,
                     ordered_qty,unit_price,line_payable_amount,line_discount_amount,sku_code)
-                VALUES (39541,'QA-ADMIN-EDIT','SAL39541','QA-SPU-1','测试巧粉','测试规格',2,50,80,20,'QA-SKU-1'),
-                       (39542,'QA-ADMIN-EDIT','SAL39542','QA-SPU-2','测试擦拭布','测试规格',1,50,40,10,'QA-SKU-2')
+                VALUES (39541,'DD39511','SAL39541','QA-SPU-1','测试巧粉','测试规格',2,50,80,20,'QA-SKU-1'),
+                       (39542,'DD39511','SAL39542','QA-SPU-2','测试擦拭布','测试规格',1,50,40,10,'QA-SKU-2')
                 """);
         jdbc.update("""
                 INSERT INTO finance_receivable (id,receivable_no,order_no,club_code,receivable_amount,received_amount,due_date)
-                VALUES (39551,'QA-ADMIN-REC','QA-ADMIN-BLOCKED',NULL,123,0,'2026-12-30'),
-                       (39552,'AR39552','QA-ADMIN-EDIT',NULL,123,0,NULL)
+                VALUES (39551,'AR39551','DD39512',NULL,123,0,'2026-12-30'),
+                       (39552,'AR39552','DD39511',NULL,123,0,NULL)
                 """);
     }
 }

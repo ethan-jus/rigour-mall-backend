@@ -1,13 +1,15 @@
 package com.rigour.mall.usecase.finance.ledger;
 
 import com.rigour.mall.credit.api.CreditRepayments;
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
+import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.LedgerPosting;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
@@ -33,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class LedgerCommands {
     private static final Logger LOG = LoggerFactory.getLogger(LedgerCommands.class);
+    private final CreditEvidence contracts;
     private final FinanceLedgers ledgers;
     private final TradeOrderReads orders;
     private final TradeOrderAdministration orderWrites;
@@ -44,7 +47,8 @@ public class LedgerCommands {
 
     LedgerCommands(FinanceLedgers ledgers, TradeOrderReads orders, TradeOrderAdministration orderWrites,
                    AdminOrderIdempotency requests, StaffPlatform staff, LedgerEvidence evidence,
-                   CreditRepayments repayments, ReceivableReturns returns) {
+                   CreditRepayments repayments, ReceivableReturns returns, CreditEvidence contracts) {
+        this.contracts = contracts;
         this.repayments = repayments;
         this.returns = returns;
         this.ledgers = ledgers;
@@ -107,8 +111,9 @@ public class LedgerCommands {
             throw BizException.stateConflict("应收单关联订单已变化，请刷新核对");
         }
         var heads = orders.heads(orderNos).stream().collect(Collectors.toMap(OrderHead::orderNo, Function.identity()));
+        var signed = contracts.load(heads.values(), true);
         var pendingReturns = returns.pending(balances.values(), heads);
-        var payments = ledgers.transactions(orderNos, true).stream().collect(Collectors.groupingBy(LedgerTransaction::orderNo));
+        var payments = ledgers.collectionTransactions(orderNos, true).stream().collect(Collectors.groupingBy(LedgerTransaction::orderNo));
         var postings = new ArrayList<LedgerPosting>();
         for (var item : items) {
             var row = balances.get(item.receivableNo());
@@ -118,8 +123,10 @@ public class LedgerCommands {
             if (order != null && order.settlementMode() == OrderSettlementMode.CASH) {
                 throw BizException.stateConflict("现金订单按微信实际到账流水自动核销，请勿手动确认");
             }
-            if (!LedgerPolicy.collectible(row, order, matches)) {
-                throw BizException.stateConflict("订单未放行、已结清或渠道流水与实际应收不匹配，请核对后再确认");
+            String blocked = LedgerPolicy.collectionBlockReason(row, order, matches);
+            if (blocked == null) blocked = CreditEvidence.warning(order, row.dueDate(), signed);
+            if (blocked != null) {
+                throw BizException.stateConflict((batch ? row.accountNo() + "：" : "") + blocked);
             }
             if (pendingReturns.contains(row.orderNo())) {
                 throw BizException.stateConflict((batch ? row.accountNo() + "：" : "") + ReceivableReturns.BLOCK_REASON);
@@ -158,6 +165,9 @@ public class LedgerCommands {
             LOG.info("确认付款，员工={}，账款版本={}，登记金额={}", actor.access().id(), input.version(), input.amount());
             var balance = LedgerPolicy.existing(ledgers.payable(no, true));
             checkVersion(balance, input.version());
+            if (!balance.paymentConsistent() && balance.status() != LedgerStatus.CLOSED) {
+                throw BizException.stateConflict("应付单与付款明细不符，请先核对付款流水");
+            }
             if (!LedgerPolicy.open(balance)) {
                 throw BizException.stateConflict("该应付单已关闭或已结清");
             }
@@ -211,8 +221,7 @@ public class LedgerCommands {
     private static void validate(LedgerConfirmation input, String path) {
         if (input.version() < 1) throw BizException.badRequest(path + "version", "账款版本无效，请刷新后重新提交");
         String no = input.transactionNo();
-        if (no == null || no.isBlank() || no.length() > 128 || no.codePoints().anyMatch(
-                c -> Character.isWhitespace(c) || Character.isSpaceChar(c) || Character.isISOControl(c))) {
+        if (!FinanceNumber.validExternalSerial(no)) {
             throw BizException.badRequest(path + "transactionNo", "请填写 1 至 128 位有效交易流水号，不得包含空白或控制字符");
         }
         BigDecimal amount = input.amount();

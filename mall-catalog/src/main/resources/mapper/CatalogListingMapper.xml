@@ -35,6 +35,15 @@
         AND p.enabled = 1 AND p.deleted = 0 AND p.master_status = 'ACTIVE'
         AND s.status = 'ENABLED' AND s.deleted = 0
     </sql>
+    <!-- 与预结算、加购共用 SKU 基础计价条件。保留零价商品的展示，不能将缺失的箱规或起订量当成 1。 -->
+    <sql id="validSaleTerms">
+        s.sale_uom IN ('PIECE', 'BOX')
+        AND s.pieces_per_box &gt; 0 AND s.min_sale_qty &gt; 0 AND s.base_price &gt;= 0
+    </sql>
+    <sql id="saleableSku">
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
+        AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validSaleTerms"/>
+    </sql>
     <!-- 品类最多三级。上级与商品一起查，提交订单时可在同一条 SQL 中锁定整个品类路径。 -->
     <sql id="categoryAncestors">
         LEFT JOIN catalog_category cp ON cp.code = c.parent_code
@@ -42,7 +51,7 @@
     </sql>
     <!-- 取消发布不改变 enabled。上级缺失、循环引用或超过三级时不对客展示。 -->
     <sql id="visibleCatalogSku">
-        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validCatalogSku"/>
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.saleableSku"/>
         AND c.published = 1
         AND (c.parent_code IS NULL OR (
             cp.enabled = 1 AND cp.status = 'ENABLED' AND cp.published = 1 AND cp.deleted = 0
@@ -102,7 +111,7 @@
         JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
     </sql>
     <sql id="skuOptionsFilters">
-        WHERE <include refid="validCatalogSku"/>
+        WHERE <include refid="saleableSku"/>
         <if test="!includeBoundSkus">
               AND NOT EXISTS (
                 SELECT 1 FROM catalog_listing l
@@ -132,14 +141,13 @@
         <include refid="adminFilters"/>
     </select>
     <select id="stats" resultType="com.rigour.mall.catalog.api.dto.Stats">
-        SELECT COUNT(DISTINCT CASE WHEN l.status = 'ON_SALE' AND <include refid="visibleCatalogSku"/>
-                                  THEN c.id ELSE NULL END) AS published_category_count,
+        SELECT (SELECT COUNT(*) FROM catalog_category
+                WHERE deleted = 0 AND published = 1 AND enabled = 1 AND status = 'ENABLED') AS published_category_count,
                COUNT(*) AS total_count,
                COUNT(CASE WHEN l.status = 'ON_SALE' THEN 1 END) AS on_sale_count,
                COUNT(CASE WHEN l.status = 'OFF_SHELF' THEN 1 END) AS off_shelf_count,
                COUNT(CASE WHEN l.status = 'PENDING' THEN 1 END) AS pending_count
         <include refid="listingTables"/>
-        <include refid="categoryAncestors"/>
         WHERE <include refid="liveChannel"/>
     </select>
     <sql id="listingNumber">
@@ -220,7 +228,7 @@
         WHERE s.sku_code = #{skuCode}
         <choose>
             <when test="requirePublished">AND <include refid="visibleCatalogSku"/></when>
-            <otherwise>AND <include refid="validCatalogSku"/></otherwise>
+            <otherwise>AND <include refid="saleableSku"/></otherwise>
         </choose>
         <if test="productCode != null">
             AND p.code = #{productCode}

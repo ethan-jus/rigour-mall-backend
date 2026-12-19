@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.finance;
 
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
@@ -20,6 +21,7 @@ import com.rigour.mall.usecase.media.UploadType;
 import com.rigour.mall.usecase.trade.AdminOrderIdempotency;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -29,7 +31,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -83,7 +85,7 @@ public class InvoiceCommands {
                     var buyer = buyers.findActiveBuyer(buyerId);
                     if (buyer == null) throw BizException.forbidden("会员已停用");
                     var heads = eligibility.lock(orders, buyer.userNo());
-                    String no = "KP" + ids.nextId();
+                    String no = FinanceNumber.INVOICE_REQUEST.generate(ids.nextId());
                     var available = eligibility.available(heads, null);
                     var rows = heads.stream().map(h -> new InvoiceAllocation(no, h.orderNo(),
                             available.get(h.orderNo()))).toList();
@@ -156,30 +158,29 @@ public class InvoiceCommands {
             throw BizException.badRequest("file", "文件扩展名和实际内容不符，请重新选择发票原件");
         }
         if (date != null && date.isAfter(LocalDate.now(ZONE))) throw BizException.badRequest("issuedAt", "开票日期不能晚于今天");
+        if (type == UploadType.PDF) validatePdf(file);
         var input = new InvoiceUpload(invoiceNo, date, number != null, dateText != null,
                 type.displayName(file), hash(file), version);
-        String ref = files.upload("invoice", file);
-        var saved = new AtomicBoolean();
+        // 先完成权限、版本、原单与资格校验。幂等重放或校验失败不写对象存储。
+        var uploaded = new AtomicReference<String>();
         try {
-            var result = write(actor, no, action, key, List.of(no, input), () -> {
-                String note = register(actor, no, action, input, ref);
-                saved.set(true);
-                return note;
-            });
-            if (!saved.get()) files.discard(ref);
-            return result;
+            return write(actor, no, action, key, List.of(no, input), () -> register(actor, no, action, input, () -> {
+                String ref = files.upload("invoice", file);
+                uploaded.set(ref);
+                return ref;
+            }));
         } catch (RuntimeException e) {
-            files.discard(ref);
+            if (uploaded.get() != null) files.discard(uploaded.get());
             throw e;
         }
     }
 
-    private String register(Actor actor, String no, String action, InvoiceUpload input, String ref) {
+    private String register(Actor actor, String no, String action, InvoiceUpload input, Supplier<String> store) {
         long user = actor.access().id();
         if ("INV_ISSUE".equals(action)) {
             var row = pending(no, input.version());
-            var rows = eligibility.recheck(no, row.totalAmount());
-            invoices.issue(row, rows, source(input, ref, null), user);
+            var rows = eligibility.recheck(row);
+            invoices.issue(row, rows, source(input, store.get(), null), user);
             return "登记开票";
         }
         var bill = ledgers.payable(no, true);
@@ -194,7 +195,7 @@ public class InvoiceCommands {
         var existing = invoices.find(no);
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
             if (existing.version() != input.version()) throw BizException.versionConflict("发票已更新，请刷新后核对最新记录");
-            invoices.replace(existing, source(input, ref, existing), user);
+            invoices.replace(existing, source(input, store.get(), existing), user);
             return "替换发票原件";
         }
         if (!"INV_SUPPLIER".equals(action) || bill == null) throw BizException.stateConflict("未找到已开票记录");
@@ -204,13 +205,13 @@ public class InvoiceCommands {
                 : InvoicePolicy.supplierType(supplier.invoiceType(),
                         dictionaries.options(List.of("invoice_type", "finance_invoice_type")));
         var profile = new InvoiceProfile(supplier.name(), null, null, type, supplier.taxRate());
-        invoices.supplier(no, input.version(), profile, source(input, ref, null), user);
+        invoices.supplier(no, input.version(), profile, source(input, store.get(), null), user);
         return "登记供应商发票";
     }
 
     /** 内部编号仅用于关联原件和订单。旧客户端换件未传字段时沿用原值，显式留空才清除。 */
     private InvoiceSource source(InvoiceUpload input, String ref, InvoiceRow previous) {
-        String code = previous == null ? "FP" + ids.nextId() : previous.invoiceNo();
+        String code = previous == null ? FinanceNumber.INVOICE.generate(ids.nextId()) : previous.invoiceNo();
         String printed = previous != null && !input.numberProvided() ? previous.printedNo() : input.invoiceNo();
         LocalDateTime issued = input.issuedAt() == null ? null
                 : input.issuedAt().atStartOfDay(ZONE).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
@@ -228,6 +229,20 @@ public class InvoiceCommands {
             }));
         } catch (DuplicateKeyException e) {
             throw BizException.duplicate("发票号码或原件版本重复，请刷新核对");
+        }
+    }
+
+    /** 与原件选择器一致，在上传私桶及写库前拒绝版本头异常或缺少结束标记的截断文件。 */
+    private static void validatePdf(MultipartFile file) {
+        try (var input = file.getInputStream()) {
+            String header = new String(input.readNBytes(8), StandardCharsets.ISO_8859_1);
+            input.skipNBytes(Math.max(0, file.getSize() - 8 - 3072));
+            String tail = new String(input.readNBytes(3072), StandardCharsets.ISO_8859_1);
+            if (!header.matches("%PDF-[12]\\.[0-9]") || !tail.stripTrailing().endsWith("%%EOF")) {
+                throw BizException.badRequest("file", "PDF 内容不完整，请重新选择原件");
+            }
+        } catch (IOException e) {
+            throw BizException.badRequest("file", "无法读取 PDF，请重新选择原件");
         }
     }
 

@@ -23,6 +23,9 @@ public interface OrderFinanceReads {
     /** 按订单号查询商城退款明细，按创建时间和主键倒序。 */
     List<OrderRefundHistory> refunds(String orderNo);
 
+    /** 批量汇总已授权商城订单的退款情况，过滤其他业务同号的流水。 */
+    List<OrderRefundSummary> refundsOnPage(Map<Long, String> orders);
+
     /** 读取订单最近退款流水，未退款时为空。 */
     OrderRefundRead latestRefund(String orderNo);
 

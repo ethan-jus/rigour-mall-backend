@@ -17,7 +17,7 @@ import java.util.List;
 /** 后台现金折扣周期规则创建与完整编辑。 */
 public record CashOrderRuleRequest(
         @Schema(description = "编辑时必填的当前并发版本。") @Positive(message = "规则版本号无效，请刷新后重试") Long version,
-        @Schema(description = "创建时可指定业务编号，留空则由服务生成。")
+        @Schema(description = "新增时不传或留空，服务端生成 CD 加规则主键。编辑时不可修改已保存的编号。")
         @Size(max = 64, message = "规则编码不能超过 64 个字符") String ruleCode,
         @Schema(description = "现金折扣规则名称。")
         @NotBlank(message = "请填写折扣规则名称") @Size(max = 120, message = "规则名称不能超过 120 个字符") String ruleName,
@@ -35,7 +35,7 @@ public record CashOrderRuleRequest(
         @Max(value = 10000, message = "自动现金折扣不能超过 10000 个基点") int discountRateBps,
         @Schema(description = "最低销售折扣基点（1 至 10 折，步长 0.1 折），上下限均为空时仅参与自动折扣。",
                 minimum = "1000", maximum = "10000", multipleOf = 100, example = "9100") Integer salesMinRateBps,
-        @Schema(description = "最高销售折扣基点。销售可选档位为授权区间与 9.5 至 9.9 折档位的交集。",
+        @Schema(description = "最高销售折扣基点。按本规则授权范围每 0.1 折一档。",
                 minimum = "1000", maximum = "10000", multipleOf = 100, example = "9900") Integer salesMaxRateBps,
         @Schema(description = "生效开始时点，UTC。") @NotNull(message = "请选择生效时间") Instant validFrom,
         @Schema(description = "失效时点，UTC。新设销售授权必填，可保留历史长期规则。") Instant validTo,

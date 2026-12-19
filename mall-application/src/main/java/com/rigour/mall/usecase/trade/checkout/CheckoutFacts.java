@@ -16,6 +16,7 @@ import com.rigour.mall.trade.api.TradePaymentPolicy;
  * @param credit 可用的账期条款，现金为空
  * @param template 当前生效的合同模板，现金为空
  * @param policy 交易时限策略
+ * @param remindDays 签约本文引用的当前提前提醒天数
  */
 record CheckoutFacts(CheckoutBuyer buyer, CheckoutClub club, CheckoutAddress address, CheckoutPricing pricing,
-                     CreditConditions credit, ContractTemplate template, TradePaymentPolicy policy) {}
+                     CreditConditions credit, ContractTemplate template, TradePaymentPolicy policy, int remindDays) {}

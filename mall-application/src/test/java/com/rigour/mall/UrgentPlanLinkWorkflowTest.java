@@ -22,7 +22,8 @@ import tools.jackson.databind.JsonNode;
 
 /** 同一订单的实购和赠品使用相同长行号、不同发货仓。真实鉴权、履约、审批和详情查询。 */
 class UrgentPlanLinkWorkflowTest extends AdminHttpTestSupport {
-    private static final String ORDER = "DD-LINK-18";
+    private static final long ORDER_ID = 87101L;
+    private static final String ORDER = "DD" + ORDER_ID;
     private static final String DETAIL = "trade/orders/" + ORDER;
     private static final long LINE = 9007199254740993L;
     private final Browser admin = new Browser();
@@ -34,17 +35,19 @@ class UrgentPlanLinkWorkflowTest extends AdminHttpTestSupport {
     @Test
     void casePurchaseKeepsItsOwnUnitAndPriceAlongsideBasePieces() throws Exception {
         admin.login("developer", BOOTSTRAP, 200);
+        long caseId = 87102L;
+        String caseOrder = "DD" + caseId;
         jdbc.update("""
                 INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
                     payable_amount,status,created_at)
-                VALUES (87102,'DD-CASE-24','PERSONAL','CASH','QA-CASE',240,0,240,'PENDING_PAY',UTC_TIMESTAMP())
-                """);
+                VALUES (?,?,'PERSONAL','CASH','QA-CASE',240,0,240,'PENDING_PAY',UTC_TIMESTAMP())
+                """, caseId, caseOrder);
         jdbc.update("""
                 INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,
                     sku_spec_snapshot,ordered_qty,unit_price,line_payable_amount,sale_unit,sale_quantity,sale_unit_price,pieces_per_box)
-                VALUES (87103,'DD-CASE-24','SAL87102','CHECK-GOODS','CHECK-A','巧粉','蓝色',24,10,240,'CASE',2,120,12)
-                """);
-        var item = admin.read("trade/orders/DD-CASE-24").at("/items/0");
+                VALUES (87103,?,'SAL87102','CHECK-GOODS','CHECK-A','巧粉','蓝色',24,10,240,'CASE',2,120,12)
+                """, caseOrder);
+        var item = admin.read("trade/orders/" + caseOrder).at("/items/0");
         assertThat(item.get("quantity").asInt()).isEqualTo(24);
         assertThat(item.get("unitPrice").decimalValue()).isEqualByComparingTo("10");
         assertThat(item.at("/sale/unit").asString()).isEqualTo("CASE");
@@ -183,8 +186,8 @@ class UrgentPlanLinkWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
                     payable_amount,status,created_at,paid_at)
-                VALUES (87101,?,'PERSONAL','CASH','QA-LINK',160,0,160,'TO_SHIP',UTC_TIMESTAMP(),UTC_TIMESTAMP())
-                """, ORDER);
+                VALUES (?,?,'PERSONAL','CASH','QA-LINK',160,0,160,'TO_SHIP',UTC_TIMESTAMP(),UTC_TIMESTAMP())
+                """, ORDER_ID, ORDER);
         jdbc.update("""
                 INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,
                     sku_spec_snapshot,ordered_qty,unit_price,line_payable_amount,default_warehouse_code)

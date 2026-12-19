@@ -12,6 +12,7 @@ import com.rigour.mall.catalog.api.dto.Product;
 import com.rigour.mall.catalog.api.dto.ProductSearch;
 import com.rigour.mall.catalog.api.enums.CatalogSort;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
+import com.rigour.mall.credit.api.PaymentTerms;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.supply.api.OrderSupplyReads;
@@ -47,11 +48,13 @@ public class MiniCatalogQueries {
     private final MiniListingMapper mapper;
     private final OrderSupplyReads supply;
     private final SystemDictionaries dictionaries;
+    private final PaymentTerms payment;
     private final ObjectMapper json;
 
     MiniCatalogQueries(ListingCatalog listings, ListingImageLinks links, CheckoutCatalog rules,
                        MiniListingMapper mapper, OrderSupplyReads supply, SystemDictionaries dictionaries,
-                       ObjectMapper json) {
+                       PaymentTerms payment, ObjectMapper json) {
+        this.payment = payment;
         this.listings = listings;
         this.links = links;
         this.rules = rules;
@@ -78,12 +81,13 @@ public class MiniCatalogQueries {
         var rows = hot ? ranked : mapper.stock(null, 0, page.items().stream().map(Product::saleProductNo).toList());
         var stock = rows.stream().collect(Collectors.toMap(MiniListingStock::saleProductNo, Function.identity()));
         var now = LocalDateTime.now(ZoneOffset.UTC);
+        var baseRate = payment.checkoutPolicy(false).cashRate();
         var rates = rules.cashDiscountRules(provinceCode, cityCode, now, false);
         var direct = directCategories(now);
         var units = dictionaries.productUnits();
         var items = page.items().stream().map(product -> links.attach(product, units,
                 estimate(product.defaultOffer(), stock.get(product.saleProductNo()), null,
-                        units, rates, direct, List.of()))).toList();
+                        units, baseRate, rates, direct, List.of()))).toList();
         LOG.info("小程序选品估价 traceId={} 排序={} 省码={} 市码={} 页码={} 本页数量={} 现金规则数={}",
                 MDC.get("catalogTraceId"), search.sort(), provinceCode, cityCode, page.page(), items.size(), rates.size());
         return PageResponse.of(items, page.total(), page.page(), page.size());
@@ -102,7 +106,7 @@ public class MiniCatalogQueries {
         var now = LocalDateTime.now(ZoneOffset.UTC);
         var units = dictionaries.productUnits();
         var result = estimate(offer, rows.isEmpty() ? null : rows.getFirst(), quantity, units,
-                rules.cashDiscountRules(provinceCode, cityCode, now, false), directCategories(now),
+                payment.checkoutPolicy(false).cashRate(), rules.cashDiscountRules(provinceCode, cityCode, now, false), directCategories(now),
                 rules.giftRules(List.of(offer.skuCode()), now, false));
         LOG.info("小程序详情估价 traceId={} 在售编号={} 省码={} 市码={} 数量={} 折前={} 现金参考价={} 赠品规则数={}",
                 MDC.get("catalogTraceId"), product.saleProductNo(), provinceCode, cityCode, result.quantity(),
@@ -159,7 +163,7 @@ public class MiniCatalogQueries {
     }
 
     static MiniPurchase estimate(Offer offer, MiniListingStock stock, Integer requested, ProductUnitLabels units,
-                                 List<CheckoutCashDiscountRule> rates, Set<String> direct, List<CheckoutGiftRule> gifts) {
+                                 BigDecimal baseRate, List<CheckoutCashDiscountRule> rates, Set<String> direct, List<CheckoutGiftRule> gifts) {
         if (stock == null) {
             throw BizException.notFound("商品不存在或已下架，请返回商品列表重新选择");
         }
@@ -179,7 +183,7 @@ public class MiniCatalogQueries {
             throw BizException.badRequest("quantity", "商品总金额超出允许范围，请减少购买数量后重试");
         }
         // 匿名目录不包含个人或俱乐部优惠，买赠资格和现金门槛均按折前金额计算。
-        var rate = CheckoutCalculator.bestRate(original, null, rates);
+        var rate = CheckoutCalculator.bestRate(original, null, baseRate, rates);
         var cash = money(original.multiply(rate));
         var quantities = Map.of(offer.skuCode(), (int) (quantity * offer.packQty()));
         var progress = gifts.stream().map(rule -> {

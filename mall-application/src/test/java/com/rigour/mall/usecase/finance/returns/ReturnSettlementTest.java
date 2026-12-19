@@ -18,11 +18,50 @@ import com.rigour.mall.usecase.finance.returns.ReturnSettlement.Processed;
 import java.math.BigDecimal;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ReturnSettlementTest {
     private static final BigDecimal ZERO = BigDecimal.ZERO;
     private static final Freight FREE = new Freight(ZERO, ZERO, Processed.NONE);
     private static final Processed NONE = Processed.NONE;
+
+    /** 一箱三件折后 100 元，另一个规格折后 80 元。以手算金额核对实退、冲减与尾差。 */
+    @ParameterizedTest(name = "已退{0}件，再退至{1}件，第二款退{2}件，已办或在途{3}，应处理{4}")
+    @CsvSource({
+            "0,1,0,0,33.33", "0,2,0,0,66.66", "0,3,0,0,100",
+            "0,0,1,0,80", "0,1,1,0,113.33", "0,3,1,0,180",
+            "1,2,0,33.33,33.33", "1,3,0,33.33,66.67", "1,3,1,33.33,146.67",
+            "2,3,0,66.66,33.34", "2,3,1,66.66,113.34", "3,3,1,100,80"
+    })
+    void returnLinesSettleOnceAcrossPaymentAndPostingStates(int prior, int quantity, int other,
+                                                             BigDecimal previous, BigDecimal expected) {
+        // 现金已付、账期已付及账期未付。每一档再区分上次已办和上次在途。
+        for (var mode : List.of(OrderSettlementMode.CASH, OrderSettlementMode.CREDIT)) {
+            for (boolean paid : List.of(true, false)) {
+                if (!paid && mode == OrderSettlementMode.CASH) continue;
+                for (boolean pending : List.of(false, true)) {
+                    var history = new Processed(!paid && !pending ? previous : ZERO, paid && !pending ? previous : ZERO,
+                            !paid && pending ? previous : ZERO, paid && pending ? previous : ZERO);
+                    var released = paid ? n(180) : pending ? ZERO : previous;
+                    var credit = mode == OrderSettlementMode.CASH ? Credit.NONE : new Credit(true, n(180), released);
+                    var order = new Order("DD123", 2, mode, n(180), paid ? n(180) : ZERO, history, credit);
+                    var lines = List.of(
+                            new Line("DD123", 1, 2, "A", 1, 3, 3, n(125), n(100), quantity, history),
+                            new Line("DD123", 2, 2, "B", 1, 1, 1, n(100), n(80), other, NONE));
+                    var result = estimate(order, lines, FREE);
+                    assertThat(result.available()).as("%s 已付=%s 在途=%s 上次件数=%s", mode, paid, pending, prior)
+                            .isEqualByComparingTo(expected);
+                    assertThat(result.refund()).isEqualByComparingTo(paid ? expected : ZERO);
+                    assertThat(result.adjustment()).isEqualByComparingTo(paid ? ZERO : expected);
+                    assertThat(result.release()).isEqualByComparingTo(result.adjustment());
+                    assertThat(result.netReceivedAfter().add(result.unpaidAfter()).add(expected).add(previous))
+                            .isEqualByComparingTo("180");
+                    assertThat(result.remaining().quantities().get("A")).isEqualTo(3 - quantity);
+                }
+            }
+        }
+    }
 
     @Test
     void splitCasesLeaveTheLastCentOnTheFinalUnitAndTreatFreightSeparately() {

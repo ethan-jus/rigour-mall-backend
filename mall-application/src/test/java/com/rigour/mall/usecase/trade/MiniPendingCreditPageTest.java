@@ -62,7 +62,7 @@ class MiniPendingCreditPageTest {
                 stage, null, TODAY.atStartOfDay().plusMinutes(id / 2));
         var bill = new OrderReceivableFact(id, "AR" + id, status, BigDecimal.TEN,
                 adjusted,
-                "PARTIAL_PAID".equals(status) ? BigDecimal.ONE : BigDecimal.ZERO, TODAY.plusDays(days), null);
+                "PARTIAL_PAID".equals(status) ? BigDecimal.ONE : BigDecimal.ZERO, TODAY.plusDays(days), null, null);
         return new OrderPaymentMatch(order, OrderPaymentStatus.UNPAID, bill);
     }
 }

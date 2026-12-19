@@ -23,8 +23,8 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
     private static final String CART = "/api/mini/v1/trade/cart";
     private static final String ITEMS = CART + "/items";
     private static final String ORDERS = "/api/mini/v1/trade/orders";
-    private static final String CASE = "SAL-1780000000801";
-    private static final String PIECE = "SAL-1780000000802";
+    private static final String CASE = "ZS39815";
+    private static final String PIECE = "ZS39816";
     private final HttpClient client = HttpClient.newHttpClient();
     @Autowired StringRedisTemplate tokens;
 
@@ -65,11 +65,24 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         money(line, "unitPrice", "120");
         money(added, "goodsAmount", "240");
         money(added, "payableAmount", "216");
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=1,cash_discount=7.25 WHERE policy_version='ORDER-WARNING'");
+        money(get(member), "payableAmount", "174");
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=0 WHERE policy_version='ORDER-WARNING'");
+        money(get(member), "payableAmount", "216");
         assertThat(added.at("/promotionOptions/0/eligible").asBoolean()).isFalse();
         money(added.at("/promotionOptions/0"), "remainingAmount", "10");
         call(member, "POST", ITEMS, boxes(2), "add", 409);
         assertThat(get(other).get("items").size()).isZero();
         String id = line.get("itemId").asString();
+        // 加购后规格失效，禁止继续加购、增量及勾选，不能进入估价和赠品计算。
+        jdbc.update("UPDATE catalog_sku SET pieces_per_box=0 WHERE sku_code='CHECK-A'");
+        var unavailable = get(member);
+        assertThat(unavailable.at("/items/0/available").asBoolean()).isFalse();
+        assertThat(unavailable.get("promotionOptions")).isEmpty();
+        money(unavailable, "goodsAmount", "0");
+        call(member, "POST", ITEMS, boxes(2), "invalid-pack", 409);
+        patch(member, List.of(Map.of("itemId", id, "version", "1", "quantity", 4)), 409);
+        jdbc.update("UPDATE catalog_sku SET pieces_per_box=12 WHERE sku_code='CHECK-A'");
         var deselect = Map.of("itemId", id, "version", "1", "selected", false);
         patch(other, List.of(deselect), 404);
         call(other, "DELETE", ITEMS + "/" + id + "?version=1", null, null, 404);
@@ -230,17 +243,17 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
                 """, CASE, PIECE);
         jdbc.update("""
                 INSERT INTO catalog_cash_discount_rule(id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,discount_rate,valid_from)
-                VALUES (39817,'CART-NATIONAL','全国九折',NULL,NULL,0,0.9000,'2025-01-01'),
-                       (39818,'CART-LOCAL','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),0,0.8000,'2025-01-01')
+                VALUES (39817,'CD39817','全国九折',NULL,NULL,0,0.9000,'2025-01-01'),
+                       (39818,'CD39818','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),0,0.8000,'2025-01-01')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_promo_gift_rule(id,rule_no,channel_code,rule_type,rule_name,rule_status,min_order_amount,enabled,activated_time)
-                VALUES (39819,'PR-CART','MINI_PROGRAM','PRODUCT_GIFT','折前满额赠','ACTIVE',250,1,'2025-01-01')
+                VALUES (39819,'MZ39819','MINI_PROGRAM','PRODUCT_GIFT','折前满额赠','ACTIVE',250,1,'2025-01-01')
                 """);
         jdbc.update("""
                 INSERT INTO catalog_promo_gift_rule_item(id,rule_no,item_role,sku_code,quantity,unit_mode,pack_qty)
-                VALUES (39820,'PR-CART','CONDITION','CHECK-A',2,'CASE',12),
-                       (39821,'PR-CART','GIFT','CHECK-B',1,'SINGLE',1)
+                VALUES (39820,'MZ39819','CONDITION','CHECK-A',2,'CASE',12),
+                       (39821,'MZ39819','GIFT','CHECK-B',1,'SINGLE',1)
                 """);
     }
 }

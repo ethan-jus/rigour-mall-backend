@@ -10,6 +10,10 @@ import java.time.LocalDate;
  * @param orderNo 关联销售订单编号。
  * @param unpaid 尚未核销金额。
  * @param dueDate 到期日期。
- * @param open 是否仍可登记收款。
+ * @param open 是否仍有待收余额。
+ * @param clubCode 应收所属俱乐部。
+ * @param originalAmount 原始应收，与成交金额匹配后才计算逾期。
+ * @param amount 扣除售后调减的应收净额。
  */
-public record OpenReceivable(long id, String orderNo, BigDecimal unpaid, LocalDate dueDate, boolean open) {}
+public record OpenReceivable(long id, String orderNo, BigDecimal unpaid, LocalDate dueDate, boolean open,
+                             String clubCode, BigDecimal originalAmount, BigDecimal amount) {}

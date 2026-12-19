@@ -6,6 +6,7 @@ import com.rigour.mall.credit.api.PaymentTerms;
 import com.rigour.mall.credit.internal.model.AccountPolicyRow;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -48,6 +49,15 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
     }
 
     @Override
+    public CheckoutPolicy checkoutPolicy(boolean lock) {
+        var checkout = mapper.checkoutPolicy(lock);
+        if (checkout == null) {
+            throw BizException.stateConflict("未找到有效的订单支付设置，请联系管理员");
+        }
+        return checkout;
+    }
+
+    @Override
     public String defaultCode() {
         return policy(false).defaultTermCode();
     }
@@ -56,7 +66,7 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
     @Transactional(readOnly = true)
     public AccountSettings read() {
         var p = policy(false);
-        return new AccountSettings(p.version(), p.cashDiscount(), p.accountLimit(), p.remindDays(),
+        return new AccountSettings(p.version(), p.cashDiscountEnabled(), p.cashDiscount(), p.accountLimit(), p.remindDays(),
                 p.defaultTermCode(), mapper.modes(),
                 new AccountSettings.Risk(p.riskBasis(), p.basisConfirmed(), p.stageOneDays(), p.stageTwoDays()));
     }
@@ -91,6 +101,7 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         if (change.modes() == null || change.modes().size() < 2 || change.modes().size() > 32) {
             throw BizException.badRequest("modes", "请保留现金、货到付款，并最多设置 30 个信用账期");
         }
+        validatePolicy(change);
         if (policy(true).version() != change.version()) throw conflict();
         var remaining = new LinkedHashMap<String, Mode>();
         for (var m : mapper.modes()) remaining.put(m.termCode(), m);
@@ -120,10 +131,9 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
                 throw BizException.badRequest(path + ".days", row + "的天数与其他档位重复，请核对");
             }
             if (code == null) {
-                long id = ids.nextId();
-                code = "TERM" + id;
-                newRows.add(new AccountRuleMapper.NewTerm(id,
-                        new Mode(code, name, count, draft.enabled(), "CT-TERM-" + id)));
+                var term = AccountRuleMapper.NewTerm.create(ids.nextId(), name, count, draft.enabled());
+                code = term.value().termCode();
+                newRows.add(term);
             } else {
                 Mode stored = remaining.remove(code);
                 if (stored == null) {
@@ -150,11 +160,39 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         if (remaining.containsKey("CASH") || remaining.containsKey("COD")) {
             throw BizException.badRequest("modes", "现金和货到付款为基础支付方式，不能删除");
         }
-        verify(mapper.choose(change.version(), preferred, actor), 1);
+        verify(mapper.choose(change, preferred, actor), 1);
         if (!remaining.isEmpty()) verify(mapper.retire(List.copyOf(remaining.keySet()), actor), remaining.size());
         if (!updates.isEmpty()) verify(mapper.change(updates, actor), updates.size());
         if (!newRows.isEmpty()) verify(mapper.create(newRows, actor), newRows.size());
         return newRows.stream().map(AccountRuleMapper.NewTerm::value).toList();
+    }
+
+    private static void validatePolicy(Change change) {
+        // 兼容仅保存档位的旧客户端，不触碰其未提交的运营参数。
+        var rate = change.cashDiscount();
+        var days = change.remindDays();
+        if (change.cashDiscountEnabled() == null && rate == null && change.accountLimit() == null && days == null) {
+            return;
+        }
+        if (change.cashDiscountEnabled() == null) {
+            throw BizException.badRequest("cashDiscountEnabled", "请选择是否启用基础现金折扣");
+        }
+        if (rate == null || rate.signum() <= 0 || rate.compareTo(BigDecimal.TEN) > 0
+                || rate.stripTrailingZeros().scale() > 2) {
+            throw BizException.badRequest("cashDiscount", "基础现金折扣须为 0.01 至 10 折，最多两位小数");
+        }
+        validateLimit(change.accountLimit());
+        if (days == null || days.signum() < 0 || days.compareTo(BigDecimal.valueOf(30)) > 0
+                || days.stripTrailingZeros().scale() > 0) {
+            throw BizException.badRequest("remindDays", "到期提醒须为 0 至 30 的整数天数");
+        }
+    }
+
+    static void validateLimit(BigDecimal limit) {
+        if (limit == null || limit.signum() < 0 || limit.compareTo(BigDecimal.TEN.pow(16)) >= 0
+                || limit.stripTrailingZeros().scale() > 2) {
+            throw BizException.badRequest("accountLimit", "授信额度须为非负金额，最多16位整数和两位小数");
+        }
     }
 
     private static void verify(int actual, int expected) {

@@ -131,23 +131,16 @@ public final class ListingImports {
         }
 
         var counters = new EnumMap<ListingImportRowAction, Integer>(ListingImportRowAction.class);
-        int numberCount = (int) candidates.values().stream()
-                .filter(row -> row.draft() != null || resolved.get(row.productReference()).saleProductNo() == null)
-                .count();
-        long listingNumber = numberCount == 0 ? 0 : catalog.reserveImportNumbers(staffId, numberCount);
         for (var entry : candidates.entrySet()) {
             ListingWorkbookRow row = entry.getValue();
             try {
                 ListingImportRowAction action;
                 if (row.draft() == null) {
                     action = catalog.importPrototypeRow(staffId, resolved.get(row.productReference()), row.patch(),
-                            actions, listingNumber);
+                            actions);
                 } else {
                     row.draft().imageFileKeys().forEach(management::verifyImage);
-                    action = catalog.importRow(staffId, row.draft(), mode, strategy, actions.changeStatus(), listingNumber);
-                }
-                if (action == ListingImportRowAction.CREATED) {
-                    listingNumber++;
+                    action = catalog.importRow(staffId, row.draft(), mode, strategy, actions.changeStatus());
                 }
                 counters.merge(action, 1, Integer::sum);
             } catch (BizException invalidRow) {

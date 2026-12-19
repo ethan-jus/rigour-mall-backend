@@ -56,13 +56,13 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         seedOrder(3925, "MINI-INV-B");
         recovery.retry();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE created_by IS NULL", Long.class)).isEqualTo(4);
-        assertThat(apply(member, List.of("DD-MI3922", "DD-MI3923"), 409))
+        assertThat(apply(member, List.of("DD3922", "DD3923"), 409))
                 .isEqualTo("订单尚未全部签收，请在全部商品签收后申请开票");
         seedOrder(3926, "MINI-INV-A");
-        jdbc.update("UPDATE trade_order SET pay_mode='CREDIT' WHERE order_no='DD-MI3926'");
-        assertThat(apply(member, List.of("DD-MI3926"), 409))
+        jdbc.update("UPDATE trade_order SET pay_mode='CREDIT' WHERE order_no='DD3926'");
+        assertThat(apply(member, List.of("DD3926"), 409))
                 .isEqualTo("财务尚未确认全额收款，请在收款确认后申请开票");
-        jdbc.update("UPDATE trade_order SET status='COMPLETED', completed_at=UTC_TIMESTAMP(6) WHERE order_no='DD-MI3922'");
+        jdbc.update("UPDATE trade_order SET status='COMPLETED', completed_at=UTC_TIMESTAMP(6) WHERE order_no='DD3922'");
         assertThat(get(null, "", 401).path("detail").asString()).isEqualTo("请先登录小程序");
         assertThat(get(member, "?size=abc", 400).at("/errors/0/field").asString()).isEqualTo("size");
         assertThat(get(member, "?status=INVALID", 400).path("detail").asString()).isEqualTo("状态格式不正确，请核对后重试");
@@ -71,7 +71,7 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         get(member, "?page=0", 400);
         assertThat(get(member, "", 200).path("total").asInt()).isZero();
 
-        String no = apply(member, List.of("DD-MI3922", "DD-MI3923"));
+        String no = apply(member, List.of("DD3922", "DD3923"));
         String path = "/" + no;
         var item = get(member, "?status=PENDING", 200).at("/items/0");
         assertThat(item.path("requestNo").asString()).isEqualTo(no);
@@ -90,22 +90,22 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         transactions.executeWithoutResult(tx -> invoices.issue(invoices.find(no), invoices.allocations(List.of(no)),
                 source("old"), 3901));
         transactions.executeWithoutResult(tx -> invoices.replace(invoices.find(no), source("new"), 3901));
-        String pending = apply(member, List.of("DD-MI3924"));
-        String foreign = apply(other, List.of("DD-MI3925"));
+        String pending = apply(member, List.of("DD3924"));
+        String foreign = apply(other, List.of("DD3925"));
         var second = get(member, "?size=1&page=2", 200);
         assertThat(second.path("total").asInt()).isEqualTo(2);
         assertThat(second.at("/items/0/requestNo").asString()).isEqualTo(no);
         assertThat(get(member, "?status=PENDING", 200).at("/items/0/requestNo").asString()).isEqualTo(pending);
         var issued = get(member, "?status=ISSUED", 200);
         assertThat(issued.path("total").asInt()).isOne();
-        assertThat(issued.toString()).doesNotContain(foreign, "old", "file_key", "FP-MINI-INTERNAL");
+        assertThat(issued.toString()).doesNotContain(foreign, "old", "file_key", "FP3979");
         var current = get(member, path, 200);
         assertThat(current.at("/invoice/hasFile").asBoolean()).isTrue();
         assertThat(current.at("/invoice/invoiceNo").asString()).isEqualTo("new-number");
         assertThat(current.at("/invoice/issuedAt").isNull()).isTrue();
         assertThat(current.path("fileName").asString()).isEqualTo("new.pdf");
         assertThat(current.path("history").size()).isEqualTo(3);
-        assertThat(current.toString()).doesNotContain("old", "file_key", "operator", "remark", "FP-MINI-INTERNAL");
+        assertThat(current.toString()).doesNotContain("old", "file_key", "operator", "remark", "FP3979");
         assertThat(get(other, path + "/original", 404).path("detail").asString()).isEqualTo("开票申请不存在或无权查看");
         get(member, "/" + foreign, 404);
         verifyNoInteractions(storage);
@@ -120,15 +120,15 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(downloaded.body()).containsExactly(1, 2, 3);
         verify(storage).download(eq("invoice/new.pdf"), any());
 
-        jdbc.update("UPDATE finance_invoice_file_version SET deleted=1 WHERE invoice_no='FP-MINI-INTERNAL' AND is_current=1");
+        jdbc.update("UPDATE finance_invoice_file_version SET deleted=1 WHERE invoice_no='FP3979' AND is_current=1");
         var missing = get(member, path, 200);
         assertThat(missing.at("/invoice/status").asString()).isEqualTo("ISSUED");
         assertThat(missing.at("/invoice/hasFile").asBoolean()).isFalse();
         get(member, path + "/original", 404);
-        jdbc.update("UPDATE finance_invoice_file_version SET deleted=0 WHERE invoice_no='FP-MINI-INTERNAL' AND is_current=1");
+        jdbc.update("UPDATE finance_invoice_file_version SET deleted=0 WHERE invoice_no='FP3979' AND is_current=1");
         jdbc.update("""
                 INSERT INTO finance_invoice_document(id,request_no,doc_type,invoice_no,amount,red_for_invoice_no)
-                VALUES (3980,?,'RED','FP-RED-MINI',360,'FP-MINI-INTERNAL')
+                VALUES (3980,?,'RED','FP3980',360,'FP3979')
                 """, no);
         get(member, path, 404);
         get(member, path + "/original", 404);
@@ -140,7 +140,7 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
     }
 
     private InvoiceSource source(String name) {
-        return new InvoiceSource("FP-MINI-INTERNAL", name + "-number", null, name + ".pdf",
+        return new InvoiceSource("FP3979", name + "-number", null, name + ".pdf",
                 json.writeValueAsString(Map.of("file_key", "invoice/" + name + ".pdf", "url", "")));
     }
 
@@ -198,7 +198,7 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void seedOrder(int id, String userNo) {
-        String order = "DD-MI" + id;
+        String order = "DD" + id;
         jdbc.update("""
                 INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
                     payable_amount,status,paid_at,pay_expire_at,current_price_version_no,freight_amount,created_at)
@@ -212,11 +212,11 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,received_amount,status)
                 VALUES (?,?,?,'CL-INV',180,0,'OPEN')
-                """, id, "AR-MI" + id, order);
+                """, id, "AR" + id, order);
         jdbc.update("""
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
                 VALUES (?,?,?,'WECHAT',?,180,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 2 MINUTE,1)
-                """, id, "TX-MI" + id, order, "WX-MI" + id);
+                """, id, "ZF" + id, order, "WX-MI" + id);
     }
 }

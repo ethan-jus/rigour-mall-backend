@@ -6,6 +6,8 @@
 - 订单应收以 `order_no` 关联主单，收款核销以 `receivable_no`、`receipt_no` 分摊，按未冲销的实际核销总额判断结清。财务付款登记以 `payable_no` 关联供应商应付单，凭证按 `payment_no` 关联。
 - 销项申请按 `request_no` 分摊订单并占用可开余额。发票原件由进销项共用，按 `invoice_no` 与 `version_no` 唯一，替换只更换当前版本。未申请从缺少有效票据及申请推导。撤销申请保留原分摊行与经办事件。
 - 单笔收款与付款流水分别唯一。财务线下开票。V202612161150 分开内部编号与选填票面号，进销项共用当前版本票面号码唯一索引。原件版本按内部编号唯一标记当前版。涉及银行流水、原件、收件资料的日志不得包含敏感正文或签名链接。
+- [编号约束](00-overview.md#商城交易编号约束)将 AR、AP 账款号与 SK、FK 收付单号分开。销售支付用 ZF，关联退款用 TK，均按各自主键生成。微信交易号、银行流水和票面号码按真实凭据保留。新增收付必须有合法外部流水。发票号码缺失显示 `-`，未登记的税率在只读展示、统计和表格中按 0% 处理，不改写原票。
+- 账期单收、批收及退货入账均核验原订单与已签合同。现金单凭有效成功支付自动核销。退款时先核实实购行、实签数量、成交版本、折后金额与历史处理额。未收账期冲减应收并同事务释放对应占额，已收且有可核实原微信支付时创建待退款任务。核对步骤详见[退换货与退款](../business/账期与售后.md#退换货与退款)。
 
 
 基于 1207 后台原型（`receivable-vouchers.js`、`supplier-invoices.js`、`invoice-uploads.js`）与小程序原型（`order-invoice.js`）重构，**重点纠偏 12月11日旧 HTML 完全缺失「供应商应付账款、供应商付款凭证与进项发票」的严重遗漏**。
@@ -13,16 +15,17 @@
 ## 1. 核心设计要点
 
 - `finance_payment_txn` 通过 `biz_type` 区分销售订单和鹰眼续约。销售订单存在报价版本时，用 `order_no` 与 `price_version_no` 共同定位该次报价。渠道流水号唯一防重，旧价扣款、关单后扣款或重复扣款需留痕供财务核对并原路退回。
-- **客户应收与核销**：`finance_receivable` 与 `finance_receivable_part` 记录应收及到期明细，账期单按当单金额一次付清；`finance_receipt` + `finance_receipt_allocation` 记录线下/线上收款及逐单核销，支持全额冲回留痕。
+- **客户应收与核销**：`finance_receivable` 与 `finance_receivable_part` 记录应收及到期明细，账期单按冲减后的全部剩余应收一次付清；`finance_receipt` + `finance_receipt_allocation` 记录线下/线上收款及逐单核销，支持全额冲回留痕。
 - **补齐供应商应付闭环（1207 原型 16 供应商账款）**：`finance_supplier_payable`（应付主单）+ `finance_supplier_payment`（分批/全额付款）+ `finance_supplier_payment_voucher`（付款凭证）+ `finance_supplier_invoice`（进项发票原件）。
-- **销项发票管理（1207 原型 17/18 待开票/已开票）**：支持同一俱乐部多单合开，逐单锁定可开余额（订单已完成 + 财务确认全额收款 + 可开余额充足）。
+- **销项发票管理（1207 原型 17/18 待开票/已开票）**：支持同一俱乐部多单合开，逐单锁定可开余额（订单已完成 + 无在办售后 + 财务确认全额收款 + 可开余额充足）。
 
-## 2. 分域 ER 图（18 张表）
+## 2. 分域 ER 图（19 张表）
 
 ```mermaid
 erDiagram
     finance_receivable |o--o{ finance_after_sale_adjustment : "receivable_no 售后调额"
     finance_refund_txn |o--o{ finance_after_sale_adjustment : "refund_no 售后调额"
+    finance_after_sale_adjustment ||--o{ finance_return_line : "aftersale_no 退货分摊"
     finance_invoice_document |o--o{ finance_invoice_document : "red_for_invoice_no 关联发票"
     finance_payment_txn ||--o{ finance_refund_txn : "payment_txn_no 原路退款"
     finance_invoice_request ||--o{ finance_invoice_request_event : "request_no 申请事件"
@@ -97,7 +100,7 @@ erDiagram
         varchar(32) receipt_no UK "收款单号"
         varchar(64) club_code "俱乐部编码，逻辑关联 customer_club.club_code，可空"
         varchar(24) pay_channel "收款方式(WECHAT/BANK_TRANSFER/CASH)"
-        varchar(128) bank_serial_no "银行/财务流水号，可空"
+        varchar(128) bank_serial_no "新增收款填实际交易或银行流水，历史可空"
         decimal amount "DECIMAL(18,2)，实收金额"
         decimal unallocated_amount "DECIMAL(18,2)，待核销余额"
         varchar(32) status "状态(CONFIRMED/REVERSED)"
@@ -137,6 +140,22 @@ erDiagram
         bigint updated_by "BIGINT UNSIGNED，更新人员工ID，未知或无员工时为空，可空"
         datetime(6) updated_at "更新时间（UTC），未知历史值为空，可空"
         tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
+    }
+
+    finance_return_line {
+        bigint id PK "财务退货分摊行主键"
+        varchar(32) order_no "销售订单号 DD"
+        varchar(32) aftersale_no "退货退款售后单号 SH"
+        bigint item_id "原实购行主键"
+        int price_version_no "原成交报价版本"
+        int return_qty "本次验收合格的基础件数"
+        decimal amount "DECIMAL(18,2)，本次折后金额，元"
+        bigint version "并发版本"
+        bigint created_by
+        bigint updated_by
+        datetime created_at
+        datetime updated_at
+        tinyint deleted
     }
 
     finance_after_sale_adjustment {
@@ -180,7 +199,7 @@ erDiagram
         varchar(32) payable_no "应付单号，逻辑关联 finance_supplier_payable.payable_no"
         varchar(64) supplier_code "供应商编码，逻辑关联 supply_supplier.supplier_code"
         decimal amount "DECIMAL(18,2)，本次付款金额"
-        varchar(128) bank_serial_no "银行打款流水号，可空"
+        varchar(128) bank_serial_no "新增付款填实际银行流水，历史可空"
         bigint operator_id "BIGINT UNSIGNED，财务经办员工ID"
         datetime(6) paid_at "付款时间(UTC)"
         bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
@@ -364,6 +383,7 @@ erDiagram
 | `finance_receipt_allocation` | `receipt_no` → `finance_receipt.receipt_no`<br>`receivable_no` → `finance_receivable.receivable_no` | 唯一 `uk_finance_receipt_allocation_reversed_from_id (reversed_from_id)`<br>`idx_finance_receipt_allocation_receipt_no (receipt_no)`<br>`idx_finance_receipt_allocation_receivable_no (receivable_no)` |
 | `finance_receipt_attachment` | `receipt_no` → `finance_receipt.receipt_no` | `idx_finance_receipt_attachment_receipt_no (receipt_no)` |
 | `finance_after_sale_adjustment` | `aftersale_no` → `aftersale_request.aftersale_no`<br>`order_no` → `trade_order.order_no`<br>`receivable_no` → `finance_receivable.receivable_no`<br>`refund_no` → `finance_refund_txn.refund_no` | `idx_finance_after_sale_adjustment_aftersale_no (aftersale_no)`<br>`idx_finance_after_sale_adjustment_order_no (order_no)`<br>`idx_finance_after_sale_adjustment_receivable_no (receivable_no)`<br>`idx_finance_after_sale_adjustment_refund_no (refund_no)` |
+| `finance_return_line` | `order_no` → `trade_order.order_no`，`aftersale_no` → `aftersale_request.aftersale_no`，`item_id` → `trade_order_item.id`，与 `price_version_no` 一并核对成交快照 | 唯一 `uk_return_case_line (aftersale_no, item_id)`，`idx_return_order (order_no, item_id)` |
 | `finance_supplier_payable` | `supplier_code` → `supply_supplier.supplier_code`<br>`purchase_receipt_no` → `supply_purchase_receipt.receipt_no` | 唯一 `uk_finance_supplier_payable_payable_no (payable_no)`<br>`idx_finance_supplier_payable_purchase_receipt_no (purchase_receipt_no)`<br>`idx_finance_supplier_payable_supplier_code (supplier_code)`<br>`idx_payable_supplier (supplier_code, status, id)` |
 | `finance_supplier_payment` | `payable_no` → `finance_supplier_payable.payable_no`<br>`supplier_code` → `supply_supplier.supplier_code` | 唯一 `uk_finance_supplier_payment_payment_no (payment_no)`<br>`idx_finance_supplier_payment_payable_no (payable_no)`<br>`idx_finance_supplier_payment_supplier_code (supplier_code)` |
 | `finance_supplier_payment_voucher` | `payment_no` → `finance_supplier_payment.payment_no` | `idx_finance_supplier_payment_voucher_payment_no (payment_no)` |

@@ -21,5 +21,5 @@ public record OrderAdjustmentCommand(
         @Schema(description = "应用时选中的规则ID。")
         @Pattern(regexp = "[1-9][0-9]{0,18}", message = "规则编号无效，请重新选择折扣规则") String ruleId,
         @Schema(description = "应用的销售折扣基点，须命中当前订单的可选档位。恢复原价时不传。",
-                minimum = "9500", maximum = "9900", multipleOf = 100) Integer rateBps,
+                minimum = "1000", maximum = "10000", multipleOf = 100) Integer rateBps,
         @Schema(description = "人工操作说明。") @Size(max = 255, message = "操作说明不能超过 255 个字符") String reason) {}

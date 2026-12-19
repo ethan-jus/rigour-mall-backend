@@ -36,7 +36,7 @@ class LedgerExports {
         var labels = labels(List.of("finance_receivable_status", "trade_order_pay_mode"));
         try (var book = new ExcelExport("账款编号", "订单编号", "俱乐部", "下单用户", "支付方式", "应收金额",
                 "已收金额", "未收金额", "账期到期日", "逾期天数", "收款状态", "付款时间")) {
-            book.widths(27, 27, 38, 34, 16, 22, 22, 22, 17, 14, 16, 27);
+            book.widths(27, 27, 38, 34, 16, 22, 22, 22, 17, 14, 38, 27);
             long count = queries.exportReceivables(actor, filter, row -> book.dataRow(
                     row.receivableNo(), row.orderNo(), row.clubName(), row.buyerName(),
                     label(labels, "trade_order_pay_mode", row.payMode()), row.amount(),

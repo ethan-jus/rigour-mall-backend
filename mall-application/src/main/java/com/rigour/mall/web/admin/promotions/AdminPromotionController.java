@@ -151,7 +151,9 @@ public class AdminPromotionController {
         boolean enabled = !isDefault || rule.status() != PromotionRuleStatus.DISABLED;
         var permissions = actor.access().permissions();
         var actions = new ArrayList<PromotionAction>();
-        if (permissions.get(ManagePromotions.EDIT) == Scope.ALL) {
+        boolean mayChangeStatus = permissions.get(ManagePromotions.STATUS) == Scope.ALL;
+        if (permissions.get(ManagePromotions.EDIT) == Scope.ALL
+                && (rule.status() != PromotionRuleStatus.ACTIVE || mayChangeStatus)) {
             if (enabled) {
                 actions.add(PromotionAction.EDIT);
             }
@@ -159,11 +161,12 @@ public class AdminPromotionController {
                 actions.add(enabled ? PromotionAction.DISABLE_DEFAULT : PromotionAction.ENABLE_DEFAULT);
             }
         }
-        if (enabled && permissions.get(ManagePromotions.STATUS) == Scope.ALL) {
+        if (enabled && mayChangeStatus) {
             actions.add(rule.status() == PromotionRuleStatus.ACTIVE
                     ? PromotionAction.DEACTIVATE : PromotionAction.ACTIVATE);
         }
-        if (!isDefault && rule.activatedAt() == null && permissions.get(ManagePromotions.DELETE) == Scope.ALL) {
+        if (!isDefault && rule.activatedAt() == null && !Boolean.TRUE.equals(rule.orderedDraft())
+                && permissions.get(ManagePromotions.DELETE) == Scope.ALL) {
             actions.add(PromotionAction.DELETE);
         }
         return new PromotionRuleResponse(rule.name(), rule.ruleNo(), rule.condition(), rule.minOrderAmount(), rule.gift(),

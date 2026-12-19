@@ -1,6 +1,8 @@
 package com.rigour.mall.trade.api;
 
+import com.rigour.mall.foundation.BizException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -42,4 +44,45 @@ public record OrderSubmissionDraft(long buyerId, String userNo, Long clubId, Str
                                    LocalDateTime paymentDeadlineAt, Long policyVersionId, String policyVersion,
                                    OrderSubmissionAddress address,
                                    List<OrderSubmissionItem> items, List<OrderSubmissionGift> gifts, Long salesOwnerId,
-                                   BigDecimal discountRate, String buyerPhone, Long reservedOrderId) {}
+                                   BigDecimal discountRate, String buyerPhone, Long reservedOrderId) {
+    /** 仅新建订单复核成交分摊。历史查询、改价和退款均读取各自冻结的成交版本。 */
+    public void requireConsistentAmounts() {
+        BigDecimal rate = discountRate == null ? BigDecimal.ONE : discountRate;
+        if (items == null || items.isEmpty() || settlementMode == null
+                || !money(goodsAmount) || !money(discountAmount) || !money(freightAmount)
+                || !money(payableAmount) || payableAmount.signum() <= 0
+                || rate.signum() <= 0 || rate.compareTo(BigDecimal.ONE) > 0
+                || settlementMode == OrderSettlementMode.CREDIT && rate.compareTo(BigDecimal.ONE) != 0) {
+            throw inconsistent();
+        }
+        BigDecimal gross = BigDecimal.ZERO;
+        BigDecimal net = BigDecimal.ZERO;
+        for (var line : items) {
+            if (line == null || line.saleQuantity() <= 0 || line.packQuantity() <= 0
+                    || (long) line.saleQuantity() * line.packQuantity() != line.quantity()
+                    || !money(line.unitPrice()) || line.unitPrice().signum() <= 0
+                    || !money(line.lineDiscountAmount()) || !money(line.linePayableAmount())) {
+                throw inconsistent();
+            }
+            var amount = line.unitPrice().multiply(BigDecimal.valueOf(line.saleQuantity()));
+            gross = gross.add(amount);
+            net = net.add(line.linePayableAmount());
+            if (amount.compareTo(line.linePayableAmount().add(line.lineDiscountAmount())) != 0
+                    || gross.multiply(rate).setScale(2, RoundingMode.HALF_UP).compareTo(net) != 0) {
+                throw inconsistent();
+            }
+        }
+        if (gross.compareTo(goodsAmount) != 0 || net.compareTo(goodsAmount.subtract(discountAmount)) != 0
+                || payableAmount.compareTo(net.add(freightAmount)) != 0) {
+            throw inconsistent();
+        }
+    }
+
+    private static boolean money(BigDecimal value) {
+        return value != null && value.signum() >= 0 && value.stripTrailingZeros().scale() <= 2;
+    }
+
+    private static BizException inconsistent() {
+        return BizException.stateConflict("商品数量、折扣分摊或订单应付金额不一致，请重新预结算");
+    }
+}

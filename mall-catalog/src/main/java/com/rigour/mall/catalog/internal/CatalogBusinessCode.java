@@ -1,43 +1,33 @@
 package com.rigour.mall.catalog.internal;
 
-import java.util.Locale;
+import com.rigour.mall.catalog.api.promotion.PromotionRuleType;
+import com.rigour.mall.foundation.PrefixedId;
 
-/** 生成在售商品编号和普通商品买赠规则编号。 */
-final class CatalogBusinessCode {
-    /** 小程序渠道唯一公开的默认满额赠配置编号。 */
+/** 仅为新增记录编号。编辑、上下架、重放和商品图集始终沿用已保存的原号。 */
+public final class CatalogBusinessCode {
+    static final PrefixedId LISTING = new PrefixedId("ZS");
+    static final PrefixedId PROMOTION = new PrefixedId("MZ");
+    static final PrefixedId CASH_RULE = new PrefixedId("CD");
+
+    /** 默认满额赠按渠道唯一，保留现有固定配置标识。 */
     static final String DEFAULT_PROMOTION = "PR-DEFAULT-MINI_PROGRAM";
 
     private CatalogBusinessCode() {}
 
-    /**
-     * 从已分配的单调毫秒值生成稳定货架编号。
-     *
-     * @param number 数据库分配的 13 位毫秒编号。
-     * @return SAL- 和后续 13 位数字组成的货架编号。
-     */
-    static String listing(long number) {
-        validateListingNumber(number);
-        return "SAL-" + number;
-    }
-
-    /**
-     * 校验货架号码仍在 13 位整数范围内。
-     *
-     * @param number 已分配的货架号码。
-     */
-    static void validateListingNumber(long number) {
-        if (number < 1_000_000_000_000L || number > 9_999_999_999_999L) {
-            throw new IllegalStateException("在售商品编号超出 13 位毫秒取值范围");
+    /** 单条新增、批量导入均在入库前核对货架号和本行主键。 */
+    public static void requireNewListing(long id, String number) {
+        if (!LISTING.matches(number, id)) {
+            throw new IllegalArgumentException("新增在售商品编号须为 ZS 加本货架主键");
         }
     }
 
-    /**
-     * 用数据库事务内分配的全局买赠流水生成普通规则编号。
-     *
-     * @param sequence 递增且不会重新分配的规则流水，从 1 起。
-     * @return PR- 开头的规则编号，流水最少显示三位。
-     */
-    static String promotion(long sequence) {
-        return String.format(Locale.ROOT, "PR-%03d", sequence);
+    /** 普通买赠绑定规则主键，不能冒用默认赠品配置标识。 */
+    public static void requireNewPromotion(long id, PromotionRuleType type, String number) {
+        if (type == PromotionRuleType.DEFAULT_GIFT && DEFAULT_PROMOTION.equals(number)) {
+            return;
+        }
+        if (type != PromotionRuleType.PRODUCT_GIFT || !PROMOTION.matches(number, id)) {
+            throw new IllegalArgumentException("新增买赠规则编号与规则类型或主键不符");
+        }
     }
 }

@@ -33,7 +33,7 @@ import tools.jackson.databind.JsonNode;
 class BannerWorkflowTest extends BannerStorageSupport {
     private static final String HOME = "/api/mini/v1/home/banners";
     private static final String INTERVAL = "home/banner-interval";
-    private static final String NUMBER = "SAL-1797318959499";
+    private static final String NUMBER = "ZS39741";
     private static final byte[] IMAGE = Base64.getDecoder().decode(
             "UklGRjoAAABXRUJQVlA4IC4AAACQAQCdASoEAAMAAUAmJaACdLoAA5gA/vtV4/+lwf/S4P/pcH/pcH8bss4bpAAA");
     private final Browser admin = new Browser();

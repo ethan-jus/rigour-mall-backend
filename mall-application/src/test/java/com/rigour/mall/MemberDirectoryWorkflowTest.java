@@ -31,17 +31,17 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,
                     sku_spec_snapshot,ordered_qty,unit_price,line_payable_amount)
-                VALUES (98601,'MEM-AF','QA-SALE','QA-SPU','QA-SKU','实购商品','标准',1,10,10)
+                VALUES (98601,'DD98601','QA-SALE','QA-SPU','QA-SKU','实购商品','标准',1,10,10)
                 """);
         jdbc.update("""
                 INSERT INTO trade_order_gift (id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty)
-                VALUES (98601,'MEM-AF','QA-RULE','QA-GIFT','赠送商品',1)
+                VALUES (98601,'DD98601','QA-RULE','QA-GIFT','赠送商品',1)
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request
                     (id,aftersale_no,order_no,user_no,club_code,aftersale_type,reason_code)
-                VALUES (98601,'MEM-GIFT','MEM-AF','MEMBER-QA','TEST-CLUB','EXCHANGE','DAMAGED'),
-                       (98602,'MEM-OLD','MEM-AF','MEMBER-QA','TEST-CLUB','EXCHANGE','DAMAGED')
+                VALUES (98601,'MEM-GIFT','DD98601','MEMBER-QA','TEST-CLUB','EXCHANGE','DAMAGED'),
+                       (98602,'MEM-OLD','DD98601','MEMBER-QA','TEST-CLUB','EXCHANGE','DAMAGED')
                 """);
         jdbc.update("""
                 INSERT INTO aftersale_request_item (id,aftersale_no,order_item_id,sku_code,item_kind,applied_qty)
@@ -72,21 +72,21 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
     void paymentTotalsAndDetailsAgree() throws Exception {
         jdbc.update("""
                 INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,payable_amount,status)
-                VALUES (98111,'MEM-PENDING','CLUB','CASH','MEMBER-QA','TEST-CLUB',100,100,'PENDING_PAY'),
-                       (98112,'MEM-PAID','CLUB','CASH','MEMBER-QA','TEST-CLUB',100,100,'COMPLETED'),
-                       (98113,'MEM-PARTIAL','CLUB','CREDIT','MEMBER-QA','TEST-CLUB',100,100,'SHIPPED'),
-                       (98114,'MEM-CREDIT','CLUB','CREDIT','MEMBER-QA','TEST-CLUB',100,100,'COMPLETED'),
-                       (98115,'MEM-CLOSED','CLUB','CASH','MEMBER-QA','TEST-CLUB',100,100,'CLOSED')
+                VALUES (98111,'DD98111','CLUB','CASH','MEMBER-QA','TEST-CLUB',100,100,'PENDING_PAY'),
+                       (98112,'DD98112','CLUB','CASH','MEMBER-QA','TEST-CLUB',100,100,'COMPLETED'),
+                       (98113,'DD98113','CLUB','CREDIT','MEMBER-QA','TEST-CLUB',100,100,'SHIPPED'),
+                       (98114,'DD98114','CLUB','CREDIT','MEMBER-QA','TEST-CLUB',100,100,'COMPLETED'),
+                       (98115,'DD98115','CLUB','CASH','MEMBER-QA','TEST-CLUB',100,100,'CLOSED')
                 """);
         jdbc.update("""
                 INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,adjusted_amount,received_amount,status)
-                VALUES (98111,'MEM-F1','MEM-PARTIAL','TEST-CLUB',100,20,30,'PARTIAL_PAID'),
-                       (98112,'MEM-F2','MEM-CREDIT','TEST-CLUB',100,0,100,'PAID')
+                VALUES (98111,'AR98111','DD98113','TEST-CLUB',100,20,30,'PARTIAL_PAID'),
+                       (98112,'AR98112','DD98114','TEST-CLUB',100,0,100,'PAID')
                 """);
         jdbc.update("""
                 INSERT INTO contract_order_agreement(id,contract_no,order_no,club_code,template_code,template_version_no,contract_amount,credit_days,status)
-                VALUES (98111,'MEM-C1','MEM-CREDIT','TEST-CLUB','TEST',1,100,30,'SIGNED'),
-                       (98112,'MEM-C2','MEM-PARTIAL','TEST-CLUB','TEST',1,100,30,'VOID')
+                VALUES (98111,'HT98114','DD98114','TEST-CLUB','CT-30',1,100,30,'SIGNED'),
+                       (98112,'HT98113','DD98113','TEST-CLUB','CT-30',1,100,30,'VOID')
                 """);
         for (String url : List.of(USER, "customer/clubs/98111")) {
             var detail = admin.read(url);
@@ -99,7 +99,7 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
             assertThat(item.get("contractCount").asInt()).isEqualTo(1);
             for (var order : detail.get("accountOrders")) {
                 assertThat(order.get("hasContract").asBoolean())
-                        .isEqualTo(order.get("orderNo").asString().equals("MEM-CREDIT"));
+                        .isEqualTo(order.get("orderNo").asString().equals("DD98114"));
             }
         }
         var updated = admin.write("PUT", USER, Map.of("primaryClubId", 98112, "version", 1), 200);
@@ -121,9 +121,9 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,payable_amount,status)
-                VALUES (98211,'MI-1','CLUB','CASH','MEM-INVOICE','CLUB-INVOICE',100,100,'COMPLETED'),
-                       (98212,'MI-2','CLUB','CASH','MEM-INVOICE','CLUB-INVOICE',150,150,'COMPLETED'),
-                       (98213,'MI-3','CLUB','CASH','MI-OTHER','MI-OTHER-CLUB',200,200,'COMPLETED')
+                VALUES (98211,'DD98211','CLUB','CASH','MEM-INVOICE','CLUB-INVOICE',100,100,'COMPLETED'),
+                       (98212,'DD98212','CLUB','CASH','MEM-INVOICE','CLUB-INVOICE',150,150,'COMPLETED'),
+                       (98213,'DD98213','CLUB','CASH','MI-OTHER','MI-OTHER-CLUB',200,200,'COMPLETED')
                 """);
         String user = "identity/users/98211";
         String club = "customer/clubs/98211";
@@ -132,48 +132,48 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_invoice_request
                     (id,request_no,user_no,club_code,invoice_type,title,total_amount,status,created_at)
-                VALUES (98211,'MI-A','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','合并开票',250,'ISSUED','2026-12-11'),
-                       (98212,'MI-B','MEM-INVOICE','CLUB-INVOICE','VAT_SPECIAL','等待补充',100,'NEED_SUPPLEMENT','2026-12-12'),
-                       (98213,'MI-C','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','申请被拒',100,'REJECTED','2026-12-13'),
-                       (98214,'MI-D','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','申请取消',100,'CANCELLED','2026-12-14'),
-                       (98215,'MI-E','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','待开票',100,'PENDING','2026-12-15'),
-                       (98216,'MI-F','MI-OTHER','MI-OTHER-CLUB','VAT_NORMAL','其他会员申请',200,'PENDING','2026-12-16')
+                VALUES (98211,'KP98311','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','合并开票',250,'ISSUED','2026-12-11'),
+                       (98212,'KP98312','MEM-INVOICE','CLUB-INVOICE','VAT_SPECIAL','等待补充',100,'NEED_SUPPLEMENT','2026-12-12'),
+                       (98213,'KP98313','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','申请被拒',100,'REJECTED','2026-12-13'),
+                       (98214,'KP98314','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','申请取消',100,'CANCELLED','2026-12-14'),
+                       (98215,'KP98315','MEM-INVOICE','CLUB-INVOICE','VAT_NORMAL','待开票',100,'PENDING','2026-12-15'),
+                       (98216,'KP98316','MI-OTHER','MI-OTHER-CLUB','VAT_NORMAL','其他会员申请',200,'PENDING','2026-12-16')
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_order (id,request_no,order_no,applied_amount)
-                VALUES (98211,'MI-A','MI-1',100),(98212,'MI-A','MI-2',150),
-                       (98213,'MI-B','MI-1',100),(98214,'MI-B','MI-3',200)
+                VALUES (98211,'KP98311','DD98211',100),(98212,'KP98311','DD98212',150),
+                       (98213,'KP98312','DD98211',100),(98214,'KP98312','DD98213',200)
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_document (id,request_no,invoice_no,amount,status,issued_at)
-                VALUES (98211,'MI-A','MI-BLUE',250,'ISSUED','2026-12-11 09:00:00')
+                VALUES (98211,'KP98311','FP98411',250,'ISSUED','2026-12-11 09:00:00')
                 """);
         jdbc.update("""
                 INSERT INTO finance_invoice_document_order (id,invoice_no,order_no,allocated_amount)
-                VALUES (98211,'MI-BLUE','MI-1',100),(98212,'MI-BLUE','MI-2',150)
+                VALUES (98211,'FP98411','DD98211',100),(98212,'FP98411','DD98212',150)
                 """);
         for (String url : List.of(user, club)) {
             var page = admin.read(url);
             var items = page.get("invoices");
             assertThat(page.get(url.equals(user) ? "user" : "club").get("invoiceCount").asInt()).isEqualTo(5);
             assertThat(items.valueStream().map(item -> item.get("requestNo").asString()))
-                    .containsExactly("MI-E", "MI-D", "MI-C", "MI-B", "MI-A");
+                    .containsExactly("KP98315", "KP98314", "KP98313", "KP98312", "KP98311");
             assertThat(items.at("/0/status").asString()).isEqualTo("PENDING");
             assertThat(items.at("/0/orderNos").isNull()).isTrue();
             assertThat(items.at("/1/status").asString()).isEqualTo("NOT_APPLIED");
             assertThat(items.at("/2/status").asString()).isEqualTo("NOT_APPLIED");
             assertThat(items.at("/3/status").asString()).isEqualTo("PENDING");
             assertThat(items.at("/3/invoiceType").asString()).isEqualTo("VAT_SPECIAL");
-            assertThat(items.at("/3/orderNos").asString()).isEqualTo("MI-1");
+            assertThat(items.at("/3/orderNos").asString()).isEqualTo("DD98211");
             assertThat(items.at("/4/status").asString()).isEqualTo("ISSUED");
             assertThat(items.at("/4/invoiceType").asString()).isEqualTo("VAT_NORMAL");
-            assertThat(items.at("/4/orderNos").asString()).isEqualTo("MI-1,MI-2");
+            assertThat(items.at("/4/orderNos").asString()).isEqualTo("DD98211,DD98212");
             assertThat(items.at("/4/totalAmount").asInt()).isEqualTo(250);
         }
         jdbc.update("""
                 INSERT INTO finance_invoice_document
                     (id,request_no,invoice_no,doc_type,red_for_invoice_no,amount,status,issued_at)
-                VALUES (98212,'MI-A','MI-RED','RED','MI-BLUE',-250,'ISSUED','2026-12-15 10:00:00')
+                VALUES (98212,'KP98311','FP98412','RED','FP98411',-250,'ISSUED','2026-12-15 10:00:00')
                 """);
         for (String url : List.of(user, club)) {
             assertThat(admin.read(url).at("/invoices/4/status").asString()).isEqualTo("NOT_APPLIED");
@@ -220,7 +220,7 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,goods_amount,payable_amount,status)
-                VALUES (98178,'QA-DELETE-ORDER','PERSONAL','CASH','QA-DELETE-02',100,100,'COMPLETED')
+                VALUES (98178,'DD98178','PERSONAL','CASH','QA-DELETE-02',100,100,'COMPLETED')
                 """);
         admin.write("POST", "system/roles", Map.of("code","USER_REMOVER","name","档案移除","enabled",true,
                 "grants", List.of(grant("users","ALL"), grant("users.delete","ALL"))), 201);
@@ -250,7 +250,7 @@ class MemberDirectoryWorkflowTest extends AdminHttpTestSupport {
                   AND target LIKE 'QA-DELETE-02%' AND result='SUCCESS'
                 """, Integer.class)).isOne();
 
-        var ticket = desk.submit(98178, new SupportDesk.Submission("其他问题", "订单咨询", "请查询", "QA-DELETE-ORDER"),
+        var ticket = desk.submit(98178, new SupportDesk.Submission("其他问题", "订单咨询", "请查询", "DD98178"),
                 "directory-submit");
         var conversation = desk.forCustomer(98178, ticket.id());
         desk.respond(98178, ticket.id(), SupportDesk.CustomerAction.message,

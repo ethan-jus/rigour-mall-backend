@@ -1,0 +1,13 @@
+package com.rigour.mall.finance.api;
+
+import java.math.BigDecimal;
+
+/**
+ * 本页已授权销售订单的退款汇总。多次退款分开统计在途、已退和异常，避免最后一次结果遮盖前次事实。
+ *
+ * @param orderId 本次授权的订单 ID。
+ * @param refundedAmount 退款成功的人民币合计金额。
+ * @param pending 是否有尚在途的退款。
+ * @param failed 是否有失败、凭据缺失、状态异常或币种不符的退款。
+ */
+public record OrderRefundSummary(long orderId, BigDecimal refundedAmount, boolean pending, boolean failed) {}

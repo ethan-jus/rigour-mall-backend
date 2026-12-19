@@ -3,11 +3,21 @@
 <mapper namespace="com.rigour.mall.credit.internal.AccountRuleMapper">
     <sql id="current">policy_version='ORDER-WARNING' AND deleted=0 AND status='ACTIVE'</sql>
     <select id="policy" resultType="com.rigour.mall.credit.internal.model.AccountPolicyRow">
-        SELECT version,cash_discount,default_club_limit AS account_limit,warn_before_days AS remind_days,
+        SELECT version,cash_discount_enabled,cash_discount,default_club_limit AS account_limit,warn_before_days AS remind_days,
                default_term_code,risk_basis,basis_confirmed,stage_one_days,stage_two_days
         FROM credit_risk_policy WHERE <include refid="current"/>
         <if test="lock"> FOR UPDATE </if>
     </select>
+    <select id="checkoutPolicy" resultType="com.rigour.mall.credit.api.PaymentTerms$CheckoutPolicy">
+        SELECT CAST(CASE WHEN cash_discount_enabled=1 THEN cash_discount * 0.1 ELSE 1 END AS DECIMAL(10,4)) AS cash_rate,
+               default_club_limit AS account_limit,warn_before_days AS remind_days
+        FROM credit_risk_policy WHERE <include refid="current"/>
+        <if test="lock"> FOR SHARE </if>
+    </select>
+    <insert id="open">
+        INSERT INTO credit_account (id,club_code,credit_limit,created_by,updated_by)
+        VALUES (#{id},#{club},#{amount},#{actor},#{actor})
+    </insert>
     <select id="modes" resultType="com.rigour.mall.credit.api.AccountSettings$Mode">
         SELECT term_code,term_name AS name,credit_days AS days,enabled,contract_template_code AS template_code
         FROM credit_payment_term_option WHERE deleted=0
@@ -22,8 +32,13 @@
         <if test="lock"> FOR SHARE </if>
     </select>
     <update id="choose">
-        UPDATE credit_risk_policy SET default_term_code=#{code},version=version+1,updated_by=#{actor}
-        WHERE <include refid="current"/> AND version=#{version}
+        UPDATE credit_risk_policy SET
+        <if test="change.cashDiscountEnabled != null">
+            cash_discount_enabled=#{change.cashDiscountEnabled},cash_discount=#{change.cashDiscount},
+            default_club_limit=#{change.accountLimit},warn_before_days=#{change.remindDays},
+        </if>
+        default_term_code=#{code},version=version+1,updated_by=#{actor}
+        WHERE <include refid="current"/> AND version=#{change.version}
     </update>
     <update id="risk">
         UPDATE credit_risk_policy SET risk_basis=#{r.basis},basis_confirmed=#{r.basisConfirmed},

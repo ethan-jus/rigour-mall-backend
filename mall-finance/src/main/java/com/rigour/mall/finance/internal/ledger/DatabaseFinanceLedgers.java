@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.internal.ledger;
 
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.ledger.CashPaymentCandidate;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
@@ -10,6 +11,7 @@ import com.rigour.mall.finance.api.ledger.LedgerPosting;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.finance.api.ledger.LedgerVoucherFile;
+import com.rigour.mall.finance.internal.FinanceAmounts;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
@@ -91,7 +93,16 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public Map<String, LedgerBalance> lockByOrders(List<String> orderNos) {
-        return orderNos.isEmpty() ? Map.of() : ledger.confirmedOrders(orderNos).stream()
+        return confirmed(orderNos, true);
+    }
+
+    @Override
+    public Map<String, LedgerBalance> confirmedByOrders(List<String> orderNos) {
+        return confirmed(orderNos, false);
+    }
+
+    private Map<String, LedgerBalance> confirmed(List<String> orderNos, boolean lock) {
+        return orderNos.isEmpty() ? Map.of() : ledger.confirmedOrders(orderNos, lock).stream()
                 .collect(Collectors.toMap(LedgerBalance::orderNo, Function.identity()));
     }
 
@@ -112,6 +123,11 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     @Override
     public List<LedgerTransaction> transactions(List<String> numbers, boolean lock) {
+        return collectionTransactions(numbers, lock).stream().filter(LedgerTransaction::verified).toList();
+    }
+
+    @Override
+    public List<LedgerTransaction> collectionTransactions(List<String> numbers, boolean lock) {
         return numbers.isEmpty() ? List.of() : ledger.transactions(numbers, lock);
     }
 
@@ -129,6 +145,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Transactional(propagation = Propagation.MANDATORY)
     public void receive(List<LedgerPosting> postings) {
         if (postings.isEmpty()) return;
+        postings.forEach(DatabaseFinanceLedgers::validatePosting);
         var manual = postings.stream().filter(post -> post.manual()).map(LedgerPosting::transactionNo).toList();
         if (!manual.isEmpty() && ledger.existingTransaction(manual)) {
             throw BizException.stateConflict("该流水属于线上支付，请核对订单、支付状态及退款记录");
@@ -160,10 +177,18 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
         expect(ledger.settleParts(numbers, postings.getFirst().actorId()), open);
     }
 
+    /** 自动核销和人工收付款共用，异常流水必须在更新账款或分摊前拦截。 */
+    private static void validatePosting(LedgerPosting post) {
+        FinanceAmounts.requirePositive(post.amount());
+        if (!FinanceNumber.validExternalSerial(post.transactionNo())) {
+            throw BizException.stateConflict("交易流水号缺失或格式无效，请核对凭据");
+        }
+    }
+
     private void postReceipt(LedgerPosting post) {
         long id = ids.nextId();
         Long actor = post.actorId();
-        String no = "RCPT" + id;
+        String no = FinanceNumber.RECEIPT.generate(id);
         expect(ledger.receive(post), 1);
         expect(receipts.insert(new LedgerReceipt(id, no, post.balance().clubCode(), post.channel(),
                 post.transactionNo(), post.amount(), BigDecimal.ZERO, post.receivedAt(), actor, actor)), 1);
@@ -177,9 +202,10 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void pay(LedgerPosting post) {
+        validatePosting(post);
         long id = ids.nextId();
         long actor = post.actorId();
-        String no = "PMT" + id;
+        String no = FinanceNumber.SUPPLIER_PAYMENT.generate(id);
         expect(ledger.pay(post), 1);
         expect(payments.insert(new LedgerPayment(id, no, post.balance().accountNo(), post.balance().supplierCode(),
                 post.amount(), post.transactionNo(), actor, post.receivedAt(), actor, actor)), 1);

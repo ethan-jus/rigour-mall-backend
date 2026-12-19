@@ -29,7 +29,7 @@ interface LedgerMapper {
                                  @Param("status") LedgerStatus status, @Param("pendingInvoice") Boolean pendingInvoice,
                                  @Param("offset") long offset);
 
-    List<LedgerBalance> confirmedOrders(@Param("orderNos") List<String> orderNos);
+    List<LedgerBalance> confirmedOrders(@Param("orderNos") List<String> orderNos, @Param("lock") boolean lock);
 
     boolean confirmed(@Param("number") String number);
 

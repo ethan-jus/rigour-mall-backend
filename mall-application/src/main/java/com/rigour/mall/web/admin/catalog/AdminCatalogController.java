@@ -12,7 +12,6 @@ import com.rigour.mall.config.CatalogRequestLogFilter;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
-import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.usecase.catalog.ListingImageLinks;
 import com.rigour.mall.usecase.catalog.ListingImageUploads;
 import com.rigour.mall.usecase.catalog.ListingImports;
@@ -275,9 +274,7 @@ public class AdminCatalogController {
         }
         limit(keyword, 100, "keyword", "选品关键词");
         boolean promotion = "PROMOTION".equals(scene);
-        if (promotion && actor.access().permissions().get("onSale.promotions") != Scope.ALL) {
-            throw BizException.forbidden("没有促销选品权限，请联系管理员授权");
-        }
+        manage.requirePicker(actor, promotion);
         if (!promotion) {
             limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         }

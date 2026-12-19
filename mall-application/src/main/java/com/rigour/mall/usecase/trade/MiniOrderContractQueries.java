@@ -3,13 +3,18 @@ package com.rigour.mall.usecase.trade;
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.OrderContractView;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.trade.view.MiniContractPage;
 import com.rigour.mall.usecase.trade.view.MiniOrderContract;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,27 +25,49 @@ public class MiniOrderContractQueries {
     private final TradeOrderReads orders;
     private final CheckoutContracts contracts;
     private final OrderContractFiles files;
+    private final MiniContractMapper mapper;
 
     MiniOrderContractQueries(CheckoutBuyerReads buyers, TradeOrderReads orders, CheckoutContracts contracts,
-                             OrderContractFiles files) {
+                             OrderContractFiles files, MiniContractMapper mapper) {
+        this.mapper = mapper;
         this.buyers = buyers;
         this.orders = orders;
         this.contracts = contracts;
         this.files = files;
     }
 
+    private String buyerNo(long userId) {
+        var buyer = buyers.findActiveBuyer(userId);
+        if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()
+                || buyer.verifiedPhone() == null || buyer.verifiedPhone().isBlank() || buyer.phoneVerifiedAt() == null) {
+            throw BizException.forbidden("请登录并完成会员手机号核验后查看本人合同");
+        }
+        return buyer.userNo();
+    }
+
+    /** 同一会员、同一北京时间日期及同一数据库快照下统计和分页，避免逐单读取正文或签发文件地址。 */
+    @Transactional(readOnly = true)
+    public MiniContractPage page(long userId, MiniContractPage.Filter filter, int page, int size) {
+        PageResponse.validate(page, size);
+        String userNo = buyerNo(userId);
+        var today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var counts = mapper.counts(userNo, today);
+        long total = counts.totalFor(filter);
+        long offset = (page - 1L) * size;
+        List<MiniContractPage.Item> rows = offset >= total ? List.of()
+                : mapper.page(userNo, today, filter.name(), offset, size);
+        return new MiniContractPage(rows, total, page, size, counts);
+    }
+
     @Transactional(readOnly = true)
     public MiniOrderContract contract(long userId, String orderNo) {
-        var buyer = buyers.findActiveBuyer(userId);
-        if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()) {
-            throw BizException.forbidden("会员信息不可用，请重新登录或联系客服");
-        }
+        String userNo = buyerNo(userId);
         var order = orders.find(orderNo);
-        if (order == null || !buyer.userNo().equals(order.userNo()) || order.clubCode() == null
+        if (order == null || !userNo.equals(order.userNo()) || order.clubCode() == null || order.clubCode().isBlank()
                 || order.settlementMode() != OrderSettlementMode.CREDIT) {
             throw unavailable();
         }
-        var agreement = contracts.forBuyer(order.orderNo(), order.clubCode(), buyer.userNo());
+        var agreement = contracts.forBuyer(order.orderNo(), order.clubCode(), userNo);
         if (agreement == null || ("PENDING_SIGN".equals(agreement.status())
                 && order.workflowStatus() != OrderWorkflowStatus.PENDING_SIGN)) {
             throw unavailable();

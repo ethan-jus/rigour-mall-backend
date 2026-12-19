@@ -55,7 +55,8 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
     private static final AtomicInteger SEQUENCE = new AtomicInteger();
     private final int number = SEQUENCE.incrementAndGet();
     private final int base = number * 1000;
-    private final String order = "QA-AF-" + number;
+    private final int orderId = 45201 + base;
+    private final String order = "DD" + orderId;
     private final String pathPrefix = "orders/" + order + "/after-sales";
     private final Browser admin = new Browser();
     private final AfterSaleAccess buyer = AfterSaleAccess.buyer(45101 + base);
@@ -74,7 +75,7 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
                 INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,
                     discount_amount,payable_amount,status,paid_at,completed_at)
                 VALUES (?,?,'PERSONAL','CASH',?,50,0,50,'COMPLETED',UTC_TIMESTAMP(),UTC_TIMESTAMP())
-                """, 45201 + base, order, "QA-AF-BUYER" + number);
+                """, orderId, order, "QA-AF-BUYER" + number);
         jdbc.update("""
                 INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,sku_spec_snapshot,
                     ordered_qty,shipped_qty,accepted_qty,unit_price,line_payable_amount)

@@ -17,6 +17,8 @@ import com.rigour.mall.supply.api.LedgerPurchase;
 import com.rigour.mall.supply.api.LedgerSupplier;
 import com.rigour.mall.supply.api.LedgerSupplyReads;
 import com.rigour.mall.trade.api.OrderHead;
+import com.rigour.mall.trade.api.OrderPaymentStage;
+import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -26,7 +28,6 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -56,9 +57,11 @@ public class LedgerQueries {
     private final StaffPlatform staff;
     private final LedgerEvidence evidence;
     private final ReceivableReturns returns;
+    private final CreditEvidence contracts;
 
     LedgerQueries(FinanceLedgers finance, LedgerSupplyReads supply, TradeOrderReads trade, OrderClubReads clubs,
-                  OrderIdentityReads buyers, StaffPlatform staff, LedgerEvidence evidence, ReceivableReturns returns) {
+                  OrderIdentityReads buyers, StaffPlatform staff, LedgerEvidence evidence, ReceivableReturns returns,
+                  CreditEvidence contracts) {
         this.finance = finance;
         this.supply = supply;
         this.trade = trade;
@@ -67,6 +70,7 @@ public class LedgerQueries {
         this.staff = staff;
         this.evidence = evidence;
         this.returns = returns;
+        this.contracts = contracts;
     }
 
     /** 应收列表与状态统计在同一只读快照内生成。 */
@@ -182,9 +186,15 @@ public class LedgerQueries {
             var batch = finance.outstanding(before, BATCH);
             if (batch.isEmpty()) return;
             var numbers = batch.stream().map(OpenReceivable::orderNo).toList();
-            var credit = new HashSet<>(trade.creditOrders(numbers));
+            var heads = trade.heads(numbers).stream().collect(Collectors.toMap(OrderHead::orderNo, Function.identity()));
+            var signed = contracts.load(heads.values(), false);
             for (var row : batch) {
-                if (credit.contains(row.orderNo())) totals.addCredit(row, today);
+                var order = heads.get(row.orderNo());
+                if (order != null && order.settlementMode() == OrderSettlementMode.CREDIT) {
+                    totals.addCredit(row, today, CreditEvidence.releasedCredit(order)
+                            && CreditEvidence.matchesBill(order, row.clubCode(), row.originalAmount(), row.amount())
+                            && CreditEvidence.warning(order, row.dueDate(), signed) == null);
+                }
             }
             if (batch.size() < BATCH) return;
             before = batch.getLast().id();
@@ -217,13 +227,14 @@ public class LedgerQueries {
     private List<ReceivableRow> receivableRows(Actor actor, List<LedgerBalance> rows) {
         var numbers = rows.stream().map(LedgerBalance::orderNo).toList();
         var orders = trade.heads(numbers).stream().collect(Collectors.toMap(OrderHead::orderNo, Function.identity()));
-        var payments = finance.transactions(numbers, false).stream().collect(Collectors.groupingBy(LedgerTransaction::orderNo));
+        var payments = finance.collectionTransactions(numbers, false).stream().collect(Collectors.groupingBy(LedgerTransaction::orderNo));
         var users = orders.values().stream().map(OrderHead::userNo).filter(Objects::nonNull).distinct().toList();
         var codes = orders.values().stream().map(OrderHead::clubCode).filter(Objects::nonNull).distinct().toList();
         var names = users.isEmpty() ? Map.<String, OrderBuyerIdentity>of()
                 : buyers.buyers(users).stream().collect(Collectors.toMap(OrderBuyerIdentity::userNo, Function.identity()));
         var clubsByCode = codes.isEmpty() ? Map.<String, OrderClubIdentity>of()
                 : clubs.clubs(codes).stream().collect(Collectors.toMap(OrderClubIdentity::clubCode, Function.identity()));
+        var signed = contracts.load(orders.values(), false);
         boolean canReceive = LedgerPolicy.granted(actor, "receivables.confirm")
                 || LedgerPolicy.granted(actor, "receivables.batchConfirm");
         var pendingReturns = canReceive ? returns.pending(rows, orders) : Set.<String>of();
@@ -234,13 +245,23 @@ public class LedgerQueries {
             var club = order == null || order.clubCode() == null ? null : clubsByCode.get(order.clubCode());
             var mode = order == null ? null : order.settlementMode().name();
             var matches = payments.getOrDefault(row.orderNo(), List.of());
+            // 仅追溯已核销原单时，按原收款凭据定位到账明细。资金写入始终检查全部交易。
+            boolean multiple = "CASH".equals(mode) && matches.size() > 1;
+            if (multiple && row.receiptNo() != null) {
+                matches = matches.stream().filter(tx -> Objects.equals(tx.transactionNo(), row.receiptTransactionNo())).toList();
+            }
             String reason = LedgerPolicy.collectionBlockReason(row, order, matches);
+            String contractWarning = CreditEvidence.warning(order, row.dueDate(), signed);
+            if (reason == null) reason = contractWarning;
             boolean matched = reason == null || LedgerPolicy.cashMatched(row, order, matches);
             // 退货暂停人工认领，不抹去可核验的到账流水，也不改变待收余额和账龄。
             if (reason == null && pendingReturns.contains(row.orderNo())) {
                 reason = ReceivableReturns.BLOCK_REASON;
             }
-            var payment = matched && matches.size() == 1 ? matches.getFirst() : null;
+            boolean originalReceipt = row.receiptNo() != null && matches.size() == 1 && matches.getFirst().originalReceipt()
+                    && LedgerPolicy.cashEvidence(row, order, matches)
+                    && Objects.equals(row.receiptTransactionNo(), matches.getFirst().transactionNo());
+            var payment = (matched || originalReceipt) && matches.size() == 1 ? matches.getFirst() : null;
             // 已结清的账期单不再可收款，展示已入账流水不改变任何确认条件。
             String transactionNo = payment == null ? null : payment.transactionNo();
             var transactionAmount = payment == null ? null : payment.amount();
@@ -248,10 +269,31 @@ public class LedgerQueries {
                 transactionNo = row.receiptTransactionNo();
                 transactionAmount = row.paidAmount();
             }
-            int days = "CREDIT".equals(mode) && row.dueDate() != null && LedgerPolicy.open(row)
+            String warning = originalReceipt ? "原收款涉及退款，请核对退款进度与净收金额" : contractWarning;
+            if (multiple) warning = "另有支付记录，请核对原收款及其他交易";
+            if ("CASH".equals(mode) && row.paidAmount().signum() == 0 && payment == null
+                    && (order.paidAt() != null || order.paymentStage() == OrderPaymentStage.RELEASED)) {
+                warning = "订单已放行，缺少可核验的到账流水，请核对微信支付记录";
+            }
+            if (row.paidAmount().signum() > 0) {
+                if (row.receiptNo() == null) {
+                    warning = "无法唯一匹配全额收款单，请核对收款记录";
+                } else if ("CASH".equals(mode) && !Objects.equals(row.receiptTransactionNo(), transactionNo)) {
+                    warning = "缺少匹配的微信支付记录，请核对收款凭据";
+                    transactionNo = null;
+                    transactionAmount = null;
+                    payment = null;
+                }
+            }
+            if (warning == null && CreditEvidence.releasedCredit(order)
+                    && !CreditEvidence.matchesBill(order, row.clubCode(), row.originalAmount(), row.amount())) {
+                warning = "应收记录与原订单不一致";
+            }
+            int days = warning == null && CreditEvidence.releasedCredit(order) && row.dueDate() != null && LedgerPolicy.open(row)
                     ? (int) Math.max(0, ChronoUnit.DAYS.between(row.dueDate(), today)) : 0;
             return new ReceivableRow(row.accountNo(), row.orderNo(), club == null ? null : club.name(),
                     user == null ? null : user.displayName(), mode, days, transactionNo,
+                    row.receiptNo(), payment == null ? null : payment.paymentTxnNo(), warning,
                     transactionAmount, row.amount(), row.paidAmount(), LedgerPolicy.unpaid(row),
                     row.dueDate(), row.status(), utc(row.confirmedAt()), row.version(), canReceive && reason == null,
                     canReceive ? reason : "无订单账款收款权限");

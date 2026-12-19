@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.finance.ledger;
 
+import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
@@ -15,7 +16,7 @@ import java.util.List;
 import java.util.Objects;
 
 /** 页面按钮与写接口共用同一套账款权限和结清条件。 */
-final class LedgerPolicy {
+public final class LedgerPolicy {
     private LedgerPolicy() {}
 
     static boolean granted(Actor actor, String code) {
@@ -40,12 +41,12 @@ final class LedgerPolicy {
     }
 
     static boolean open(LedgerBalance row) {
-        return (row.status() == LedgerStatus.OPEN || row.status() == LedgerStatus.PARTIAL_PAID)
+        return row.paymentConsistent() && (row.status() == LedgerStatus.OPEN || row.status() == LedgerStatus.PARTIAL_PAID)
                 && row.paidAmount().signum() >= 0 && unpaid(row).signum() > 0;
     }
 
     static boolean supplementable(LedgerBalance row) {
-        return row.status() == LedgerStatus.PAID && row.lastPaymentNo() != null
+        return row.paymentConsistent() && row.status() == LedgerStatus.PAID && row.lastPaymentNo() != null
                 && row.paidAmount().signum() > 0 && unpaid(row).signum() == 0;
     }
 
@@ -63,26 +64,53 @@ final class LedgerPolicy {
                 || order.workflowStatus() == OrderWorkflowStatus.CLOSED) return "订单已取消或关闭";
         if (order.settlementMode() != OrderSettlementMode.CREDIT) return "现金订单由系统自动核销";
         if (order.workflowStatus() == OrderWorkflowStatus.PENDING_SIGN) return "合同待签署，订单未放行";
-        if (order.paymentStage() != OrderPaymentStage.RELEASED) return "账期订单尚未放行";
+        // 历史异常单可能仅填有 paid_at，不能用这个时间把待支付当作已放行。
+        if (order.paymentStage() != OrderPaymentStage.RELEASED || order.workflowStatus() == OrderWorkflowStatus.PENDING_PAY) {
+            return "账期订单尚未放行";
+        }
         if (order.clubCode() == null || !Objects.equals(balance.clubCode(), order.clubCode())) {
             return "账款与订单所属俱乐部不匹配";
         }
-        if (balance.paidAmount().signum() > 0) return "已有收款记录，请核对收款历史";
+        if (balance.paidAmount().signum() > 0 || balance.confirmedAt() != null) {
+            return "已有收款记录，请核对收款历史";
+        }
         if (balance.status() == LedgerStatus.PARTIAL_PAID) return "部分收款状态与已收金额不符，请核对收款历史";
-        if (!open(balance) || balance.amount().compareTo(order.payableAmount()) > 0) return "请核对应收余额与订单金额";
+        if (!open(balance) || !matchesAmount(balance, order)) return "请核对应收余额与订单金额";
         if (payments.size() > 1) return "存在多笔到账流水，请先核对";
         if (payments.isEmpty()) return null;
         LedgerTransaction payment = payments.getFirst();
+        if (!payment.verified() || !order.orderNo().equals(payment.orderNo())
+                || !FinanceNumber.validExternalSerial(payment.transactionNo())
+                || payment.paidAt() == null || payment.checkedAt() == null
+                || order.createdAt() == null || payment.paidAt().isBefore(order.createdAt())
+                || payment.paidAt().isAfter(payment.checkedAt())) {
+            return "支付流水异常，请核对到账及退款记录";
+        }
         if (payment.amount().compareTo(balance.amount()) != 0) return "到账金额与应收余额不一致";
-        if (payment.pricingVersion() != null && !payment.pricingVersion().equals(order.pricingVersion())) {
+        if (payment.pricingVersion() == null || !payment.pricingVersion().equals(order.pricingVersion())) {
             return "到账流水与订单价格版本不一致";
         }
         return null;
     }
 
+    /** 原始应收必须等于成交金额，售后调减仅能影响净额。 */
+    public static boolean matchesAmount(LedgerBalance balance, OrderHead order) {
+        return matchesAmount(order, balance.originalAmount(), balance.amount());
+    }
+
+    static boolean matchesAmount(OrderHead order, BigDecimal original, BigDecimal net) {
+        return original != null && order.payableAmount() != null && original.compareTo(order.payableAmount()) == 0
+                && net != null && net.signum() >= 0 && net.compareTo(original) <= 0;
+    }
+
     /** 现金单只认整单实付，锁定支付流水时已排除未成功、非人民币、处理中及已退款的支付。 */
-    static boolean cashMatched(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
-        if (!released(balance, order) || order.settlementMode() != OrderSettlementMode.CASH
+    public static boolean cashMatched(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
+        return payments.size() == 1 && payments.getFirst().verified() && cashEvidence(balance, order, payments);
+    }
+
+    /** 已核销的原支付涉及退款时，用于复核原成交事实。自动收款和开票须使用 cashMatched。 */
+    public static boolean cashEvidence(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
+        if (!released(balance, order) || !matchesAmount(balance, order) || order.settlementMode() != OrderSettlementMode.CASH
                 || order.displayStatus() == null || order.createdAt() == null || order.paidAt() == null
                 || order.paidAt().isBefore(order.createdAt())
                 || balance.amount().signum() <= 0 || balance.amount().compareTo(order.payableAmount()) != 0
@@ -91,7 +119,7 @@ final class LedgerPolicy {
         }
         var payment = payments.getFirst();
         return "WECHAT".equals(payment.channel()) && order.orderNo().equals(payment.orderNo())
-                && payment.transactionNo() != null && !payment.transactionNo().isBlank()
+                && FinanceNumber.validExternalSerial(payment.transactionNo())
                 && payment.amount().compareTo(balance.amount()) == 0
                 && payment.pricingVersion() != null && payment.pricingVersion().equals(order.pricingVersion())
                 && payment.paidAt() != null && !payment.paidAt().isBefore(order.createdAt())

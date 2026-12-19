@@ -1,5 +1,6 @@
 package com.rigour.mall.web.admin.promotions.dto;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.rigour.mall.catalog.api.promotion.PromotionEdit;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
@@ -26,6 +27,14 @@ public record PromotionCreateRequest(
         @Schema(description = "折前订单门槛（元），为 0 时不限制金额") BigDecimal minOrderAmount,
         @NotNull(message = "请选择赠送商品") @Valid
         @Schema(description = "满足门槛后赠送的规格和数量") PromotionItemRequest gift) {
+
+    /** 只拒绝客户端指定服务端管理的主键或编号，保留原有扩展字段兼容性。 */
+    @JsonAnySetter
+    void rejectAssignedNumber(String field, Object value) {
+        if ("id".equals(field) || "ruleNo".equals(field)) {
+            throw new IllegalArgumentException("买赠规则编号由服务端生成，不能自行指定");
+        }
+    }
 
     public PromotionEdit edit() {
         return new PromotionEdit(name, condition.item(), minOrderAmount, gift.item());

@@ -9,6 +9,29 @@
 >    - `docs/database/mall-schema.dbml`：**核心 6 域精简版（41 张表）**，便于日常快速查看 IAM/用户/俱乐部/客服/供应商/品类商品/看板；
 > 3. **正式 Flyway SQL**（`mall-application/src/main/resources/db/migration/`）：评审定稿后一键对齐落地，确保图、文档与数据库 100% 一致。
 
+## 商城交易编号约束
+
+在售、订单、财务统一由服务端生成新增业务编号。测试、导入、重试和线上写入遵守相同规则。大写前缀后直接拼接正数十进制，范围 1 至 9223372036854775807，不补零、不接受符号、空白或大小写变体。主键型编号必须与指定主键逐字节一致，不能仅匹配前缀。技术凭据和外部凭据另列。
+
+| 单据 | 编号来源 |
+| --- | --- |
+| 订单、账期合同 | `DD + 订单主键`，`HT + 同一订单主键`。合同核对订单号后缀，不使用合同记录主键。 |
+| 货架、普通买赠、默认满额赠 | `ZS + 货架主键`、`MZ + 规则主键`。小程序默认满额赠固定 `PR-DEFAULT-MINI_PROGRAM`。 |
+| 现金活动、信用档位、模板 | `CD + 规则主键`、`ZQ + 档位主键`、`MB + 同一档位主键`。内置及存量档位与模板保留旧号。 |
+| 应收、应付、收款、付款 | `AR`、`AP`、`SK`、`FK` 各加对应记录主键。应付引用的采购验收号沿用上游编号。 |
+| 商城支付、退款 | 销售支付 `ZF + 支付流水主键`、销售退款 `TK + 退款流水主键`。不替代微信交易号或渠道退款号。 |
+| 开票申请、销项和进项发票内部编号 | `KP`、`FP` 加服务端独立分配的正数流水，票面号码另行记录。 |
+| 授信流水引用 | `RESERVE` 引用本单 DD，`REPAY` 引用应收 AR，`RETURN_RELEASE` 引用公共售后 SH。按业务类型与业务号防重。 |
+| 负责人验证 | `challenge_no` 为服务端生成的 32 位小写十六进制串，绑定订单时校验 DD。 |
+| 收款和供应商付款的外部凭据 | `bank_serial_no` 使用真实交易或银行流水，新增必填 1 至 128 字符，无空白和控制字符。无凭据不得使用内部编号代填。 |
+
+### 迁移与检查
+
+- `V202612181900` 和 `V202612181930` 校验订单、在售、促销、档位及模板、合同、账款、收付款和发票编号，并校验相关来源。对脚本明确兼容的历史值，用原主键及原编号组合的摘要限定例外，包括相关模板、规则类型和渠道或外部凭据。旧记录正常编辑保留原关联，不为新记录开放旧号。未设历史例外的数据应在变更前核对。迁移不删单、不重编号。
+- `V202612181930` 增加 `trade_order_item.idx_order_item_listing_no(sale_product_no)` 与 `trade_order_gift.idx_order_gift_rule_no(rule_no)`，用于删除前检查订单引用。
+- `V202612182010` 增加基础现金折扣开关、运营参数约束和退货释放额度的来源及金额校验。`V202612182015` 增加 `finance_return_line`，校验商城支付、退货退款单号。见[账期与合同](08-credit-contract.md)及[财务](09-finance.md)。
+- 数据库检查本行约束，服务端在事务内复核授权、签约、来源归属、报价版本、授信余额和幂等。隔离验证入口包括 `OrderNumberConstraintTest`、`BusinessNumberConstraintTest`、`DynamicCheckoutPolicyWorkflowTest`、`MiniOrderRefundWorkflowTest` 和 `CreditReturnSettlementWorkflowTest`。以上版本为仓库内脚本，实际执行情况以目标库 Flyway 历史为准。
+
 ## 分域设计文档索引
 
 | 文档 | 覆盖域与表数 |
@@ -20,8 +43,8 @@
 | [05-operations-dashboard.md](05-operations-dashboard.md) | 运营看板、实时数据中心读模型与浏览记录（3 张，补齐读模型） |
 | [06-supply-fulfillment.md](06-supply-fulfillment.md) | 仓库、库存与通用流水台账、备货采购、批量调拨与履约出库（18 张，补齐流水账与调拨主单） |
 | [07-trade-aftersale.md](07-trade-aftersale.md) | 购物车、订单、报价改价、签收（10 张）+ 商品售后（5 张） |
-| [08-credit-contract.md](08-credit-contract.md) | 账期档位、风控、额度账户/流水、催款提醒（6 张，补齐授信与提醒）+ 电子合同（2 张） |
-| [09-finance.md](09-finance.md) | 支付、客户应收核销、**供应商应付/付款/进项票（补齐 4 张）**与销项开票（共 16 张） |
+| [08-credit-contract.md](08-credit-contract.md) | 账期档位、风控、额度账户与流水、催款提醒、电子合同及签署授权 |
+| [09-finance.md](09-finance.md) | 支付、退货分摊与退款、客户应收核销、供应商应付及进销项发票（19 张） |
 | [10-operations-home-hawk-infra.md](10-operations-home-hawk-infra.md) | 在售货架与促销（8 张）+ 首页结构化表与待办（5 张）+ 鹰眼设备（4 张）+ 公共文件/Inbox/Outbox（3 张） |
 
 ---
@@ -173,14 +196,14 @@ flowchart LR
 | `catalog_spu` | 商品主档 SPU | B | **主档负责人**：编码、名称、品类、默认供应商逻辑引用、箱规、状态 |
 | `catalog_product_attribute` | 商品规格/参数属性 | C | **主档负责人**：SPU 下的结构化参数与规格定义 |
 | `catalog_sku` | 商品销售规格 SKU | A | **主档负责人**：SKU 编码、规格组合、基准价、箱规换算件数、状态 |
-| `catalog_listing` | 小程序在售发布 | A | 在售负责人：每个 SKU 最多一条有效发布记录 |
+| `catalog_listing` | 小程序在售发布 | B | 在售负责人维护。每渠道、SKU 至多一条未删除记录。只有待发布、从未发布且没有订单引用的草稿可逻辑删除。 |
 | `catalog_listing_image` | 在售商品效果图 | C | 在售负责人：多图顺序与受控文件 Key |
 | `catalog_listing_request` | 在售写入幂等记录 | A | 在售负责人：按员工、动作与请求键去重和重放 |
-| `catalog_cash_discount_rule` | 现金折扣规则版本 | A | 在售负责人：地区、周期、门槛与折扣率 |
-| `catalog_promo_gift_rule` | 买赠规则 | A | 在售负责人：普通买赠与每渠道唯一默认满额赠。只有从未生效且无历史引用的普通规则可逻辑删除 |
+| `catalog_cash_discount_rule` | 现金折扣规则 | B | 订单管理维护收货地区、有效期、折前门槛、自动折扣及可选的手动授权上下限。仅允许按业务条件逻辑删除已停用规则。 |
+| `catalog_promo_gift_rule` | 买赠规则 | B | 在售负责人：普通买赠与每渠道唯一默认满额赠。只有从未生效且无历史引用的普通规则可逻辑删除 |
 | `catalog_promo_gift_rule_item` | 买赠门槛与赠品规格 | B | 在售负责人：按规则编号和规格编码逻辑关联，保留角色、数量、单位与箱规快照 |
 | `catalog_promo_gift_request` | 买赠写入幂等记录 | A | 在售负责人：按员工、动作与请求键保存请求摘要和响应 |
-| `catalog_business_sequence` | 商品管理编号流水 | A | 在售负责人：按业务类型领取在售商品及普通买赠流水 |
+| `catalog_business_sequence` | 历史商品管理编号流水 | A | 保留原分配记录。新货架及普通买赠不再从该表领取号段。 |
 
 ### 3.7 运营看板与首页运营域 · `mall-operations`（`operations_*`，5 张）—— 前 3 张本期优先精修
 
@@ -199,10 +222,10 @@ flowchart LR
 | 模块 | 表数量 | 核心表清单 |
 |---|---:|---|
 | **`mall-supply`（仓储履约部分）** | 19 | `supply_warehouse`、`supply_warehouse_inventory`、`supply_fulfillment_policy`、`supply_stock_plan` / `_item` / `_review`、`supply_delivery_batch` / `_item`、`supply_receipt` / `_item`、`supply_stock_request` / `_item`、`supply_order_stock_event`、`supply_warehouse_transfer_receipt` / `_item`、`supply_shipment` / `_item`、`supply_order_delivery_exception`、`supply_order_gift_movement` |
-| **`mall-trade`（交易订单）** | 11 | `trade_cart_item`、`trade_order`、`trade_order_item`、`trade_order_address_snapshot`、`trade_order_price_version`、`trade_order_gift`、`trade_order_status_log`、`trade_club_order_verification`、`trade_delivery_acceptance` / `_item`、`trade_policy_version` |
-| **`mall-credit`（账期风控）** | 2 | `credit_payment_term_option`、`credit_risk_policy` |
-| **`mall-contract`（电子合同）** | 2 | `contract_template_version`、`contract_order_agreement` |
-| **`mall-finance`（资金发票）** | 13 | `finance_payment_txn`、`finance_receivable` / `_part`、`finance_receipt` / `_allocation` / `_attachment`、`finance_after_sale_adjustment`、`finance_invoice_request` / `_order` / `_event`、`finance_invoice_document` / `_order` / `_file_version` |
+| **`mall-trade`（交易订单）** | 13 | `trade_cart_item`、`trade_order`、`trade_order_item`、`trade_order_address_snapshot`、`trade_order_price_version`、`trade_order_gift`、`trade_order_status_log`、`trade_club_order_verification`、`trade_delivery_acceptance` / `_item`、`trade_policy_version`、`trade_order_submission`、`trade_order_admin_request` |
+| **`mall-credit`（账期风控）** | 6 | `credit_payment_term_option`、`credit_risk_policy`、`credit_account`、`credit_reservation`、`credit_movement`、`credit_repayment_reminder` |
+| **`mall-contract`（电子合同）** | 4 | `contract_template_profile`、`contract_template_version`、`contract_order_agreement`、`contract_signing_authority` |
+| **`mall-finance`（资金发票）** | 19 | `finance_payment_txn`、`finance_receivable` / `_part`、`finance_receipt` / `_allocation` / `_attachment`、`finance_after_sale_adjustment`、`finance_invoice_request` / `_order` / `_event`、`finance_invoice_document` / `_order` / `_file_version`、`finance_refund_txn`、`finance_return_line`、`finance_supplier_payable`、`finance_supplier_payment`、`finance_supplier_payment_voucher`、`finance_supplier_invoice` |
 | **`mall-aftersale`（商品售后）** | 5 | `aftersale_request` / `_item`、`aftersale_event` / `_item`、`aftersale_evidence` |
 | **`mall-hawk`（鹰眼设备·预留）** | 4 | `hawk_club_mapping`、`hawk_device_binding`、`hawk_renewal_order`、`hawk_device_aftersale` |
 

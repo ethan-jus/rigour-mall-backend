@@ -155,11 +155,12 @@ public class OrderExports {
     static String warning(OrderListRow item, LocalDate today, AccountSettings.Risk risk,
                           Map<String, Map<String, String>> labels) {
         if (!"CREDIT".equals(item.settlementMode()) || Integer.valueOf(0).equals(item.creditDays())
-                || "CANCELED".equals(item.paymentStatus())) return "—";
+                || !"RELEASED".equals(item.paymentStage()) || "CANCELED".equals(item.paymentStatus())) return "—";
+        // 原支付状态另行保留。凭据异常时不据此推断已结清、逾期天数或催收级别。
+        if (item.paymentWarning() != null || item.dueDate() == null) return "—";
         LocalDate due = item.dueDate();
-        String prefix = due == null ? "" : due + " 到期 · ";
+        String prefix = due + " 到期 · ";
         if ("PAID".equals(item.paymentStatus())) return prefix + label(labels, "trade_credit_due_status", "SETTLED");
-        if (due == null) return "到期日待核验";
         long overdue = ChronoUnit.DAYS.between(due, today);
         long elapsed = "AGING".equals(risk.basis())
                 ? ChronoUnit.DAYS.between(item.createdAt().atZone(BEIJING).toLocalDate(), today) : overdue;

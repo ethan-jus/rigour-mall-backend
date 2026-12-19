@@ -395,7 +395,7 @@ class TradeOrderShipmentWorkflowTest extends AdminHttpTestSupport {
     }
 
     private String seed(long id, String state) {
-        String order = "QA-SHIP-" + id;
+        String order = "DD" + id;
         jdbc.update("""
                 INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,discount_amount,
                                          payable_amount,status,created_at)

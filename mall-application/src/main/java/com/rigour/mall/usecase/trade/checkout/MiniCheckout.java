@@ -3,6 +3,7 @@ package com.rigour.mall.usecase.trade.checkout;
 import com.rigour.mall.catalog.api.dto.Image;
 import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
+import com.rigour.mall.contract.api.ContractNumber;
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.ContractTemplate;
 import com.rigour.mall.contract.api.SignedCheckoutAgreement;
@@ -31,6 +32,7 @@ import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderSubmissionAddress;
 import com.rigour.mall.trade.api.OrderSubmissionDraft;
 import com.rigour.mall.trade.api.OrderSubmissionReceipt;
+import com.rigour.mall.trade.api.SalesOrderNumber;
 import com.rigour.mall.trade.api.TradeCheckoutOrders;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.math.BigDecimal;
@@ -197,7 +199,7 @@ public class MiniCheckout {
         if (first.completed() != null) return first.completed();
         var page = first.signing();
         var preview = page.preview();
-        var contractNo = "HT" + page.id();
+        var contractNo = ContractNumber.fromOrderId(page.id());
         var signedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         var files = archive.store(contractNo, preview.title(), preview.content(), requested.buyerId(), page.userNo(),
                 signedAt, signature.signaturePngBase64(), page.sealFileKey());
@@ -286,6 +288,13 @@ public class MiniCheckout {
                 facts.policy().policyVersionId(), facts.policy().policyVersion(), snapshot, prices.items(), prices.gifts(),
                 club == null ? null : club.salesOwnerId(),
                 prices.rate().compareTo(BigDecimal.ONE) == 0 ? null : prices.rate(), buyer.verifiedPhone(), ticket.orderId());
+        // 账期报价已预留订单号。先落已签合同，再由交易模块锁定复核并建单，任何失败整体回滚。
+        var dueDate = term == null ? null : CreditContractPreview.dueDate(now, term.days());
+        if (term != null) {
+            long id = ticket.orderId();
+            contracts.createSigned(facts.template(), SalesOrderNumber.fromId(id), ContractNumber.fromOrderId(id),
+                    club.clubCode(), prices.payable(), term.days(), dueDate, signed);
+        }
         var receipt = orders.create(draft);
         // 验证凭证、采购单扣减、额度、已签合同和放行共享同一提交点，任何环节失败均无建单副作用。
         if (club != null) {
@@ -295,15 +304,11 @@ public class MiniCheckout {
             orders.removeFromCart(buyer.userNo(), club == null ? null : club.clubCode(), prices.items());
         }
         // 到期日和合同共用一次北京时间换算。应收创建不代表到账、签约放行或财务核销。
-        var dueDate = term == null ? null
-                : CreditContractPreview.dueDate(now, term.days());
         String receivableNo = receivables.open(receipt.orderNo(), draft.clubCode(), receipt.payableAmount(), dueDate);
         LOG.info("应收写入下单事务，订单号={}，应收号={}，金额={}，到期日={}",
                 receipt.orderNo(), receivableNo, receipt.payableAmount(), dueDate);
         if (term != null) {
             credit.reserve(term, receipt.orderNo(), prices.payable());
-            contracts.createSigned(facts.template(), receipt.orderNo(), contractNumber(receipt),
-                    club.clubCode(), prices.payable(), term.days(), dueDate, signed);
             if (!release.releaseCredit(receipt.orderNo(), contractNumber(receipt))) {
                 throw BizException.stateConflict("本次账期订单未能放行，请核对签署状态");
             }
@@ -314,6 +319,8 @@ public class MiniCheckout {
     private CheckoutFacts resolve(OrderIntention intent, CheckoutBuyer buyer, CheckoutClub club, String choice,
                                   LocalDateTime now, boolean lock, ProductUnitLabels units) {
         requireSettlement(intent, club);
+        // 先锁主配置、再取各档位，顺序与后台保存一致，复核期间配置不可切换。
+        var policy = subjects.policy(lock);
         if (intent.settlementMode() == OrderSettlementMode.CASH && !subjects.cashEnabled(lock)) {
             throw BizException.stateConflict("现金即时支付已停用，请查看可用支付方式或联系客服");
         }
@@ -331,7 +338,7 @@ public class MiniCheckout {
             throw BizException.notFound("收货地址不存在或不可用，请重新选择收货地址");
         }
         var prices = calculator.calculate(intent, address.provinceCode(), address.cityCode(), club == null ? null : club.levelDiscountRate(),
-                choice, now, lock, units);
+                policy.cashRate(), choice, now, lock, units);
         CreditConditions term = null;
         ContractTemplate template = null;
         if (intent.settlementMode() == OrderSettlementMode.CREDIT) {
@@ -347,7 +354,7 @@ public class MiniCheckout {
                 throw BizException.stateConflict("所选账期档位的合同尚未生效，请更换档位或联系管理员");
             }
         }
-        return new CheckoutFacts(buyer, club, address, prices, term, template, orders.paymentPolicy(now));
+        return new CheckoutFacts(buyer, club, address, prices, term, template, orders.paymentPolicy(now), policy.remindDays());
     }
 
     private static void requireSettlement(OrderIntention intent, CheckoutClub club) {
@@ -374,7 +381,7 @@ public class MiniCheckout {
     }
 
     private static String contractNumber(OrderSubmissionReceipt receipt) {
-        return "HT" + receipt.orderId();
+        return ContractNumber.fromOrderId(receipt.orderId());
     }
 
     private CheckoutResult result(OrderSubmissionReceipt receipt, boolean replayed, boolean signed) {

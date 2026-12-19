@@ -47,18 +47,52 @@ final class ContractReceipts {
             ArchivedSignature files, Instant time, String approvalHash, String quoteHash) {
         if (!ready()) throw unavailable();
         String contentHash = QuoteTickets.hash(preview.content());
-        // 字段顺序固定；除合同号和 UTC 时刻外均为固定长度十六进制摘要，不拼接未转义用户输入。
-        var message = String.join("\n", "mall-credit-v1", contractNo, time.toString(), QuoteTickets.hash(signer),
-                preview.agreementDigest(), contentHash, files.signatureSha256(), files.documentSha256(), approvalHash, quoteHash);
+        var message = message(contractNo, time, signer, preview.agreementDigest(), contentHash,
+                files.signatureSha256(), files.documentSha256(), approvalHash, quoteHash);
         try {
             var proof = signAndVerify(keys, message);
-            String fingerprint = QuoteTickets.hash(Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()));
             return new SignedCheckoutAgreement(signer, preview.title(), preview.content(), contentHash,
                     files.signatureFileKey(), files.documentFileKey(), files.signatureSha256(), files.documentSha256(),
-                    time, approvalHash, quoteHash, message, proof, fingerprint);
+                    time, approvalHash, quoteHash, message, proof, fingerprint());
         } catch (GeneralSecurityException e) {
             throw unavailable();
         }
+    }
+
+    /** 建单前核对持锁合同保存的回执。仅凭 HT 编号、文件名或已签状态不能放行。 */
+    boolean matches(String contractNo, String agreementDigest, SignedCheckoutAgreement signed) {
+        if (!ready() || signed == null) {
+            return false;
+        }
+        if (agreementDigest == null || !signed.keyFingerprint().equals(fingerprint())) {
+            return false;
+        }
+        String expected = message(contractNo, signed.signedAt(), signed.signerUserNo(), agreementDigest,
+                signed.contentSha256(), signed.signatureSha256(), signed.documentSha256(),
+                signed.approvalHash(), signed.quoteHash());
+        if (!expected.equals(signed.receiptMessage())) {
+            return false;
+        }
+        try {
+            var verifier = Signature.getInstance(ALGORITHM);
+            verifier.initVerify(keys.getPublic());
+            verifier.update(expected.getBytes(StandardCharsets.UTF_8));
+            return verifier.verify(Base64.getDecoder().decode(signed.receiptSignature()));
+        } catch (GeneralSecurityException | IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private String fingerprint() {
+        return QuoteTickets.hash(Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()));
+    }
+
+    // 回执格式固定，签发和建单复核使用同一顺序。除合同号和 UTC 时刻外均为固定长度的摘要。
+    private static String message(String contractNo, Instant time, String signer, String agreementDigest,
+                                  String contentHash, String signatureHash, String documentHash,
+                                  String approvalHash, String quoteHash) {
+        return String.join("\n", "mall-credit-v1", contractNo, time.toString(), QuoteTickets.hash(signer),
+                agreementDigest, contentHash, signatureHash, documentHash, approvalHash, quoteHash);
     }
 
     private static String signAndVerify(KeyPair keys, String message) throws GeneralSecurityException {

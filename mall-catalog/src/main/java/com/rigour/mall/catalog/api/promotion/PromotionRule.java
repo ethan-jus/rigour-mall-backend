@@ -15,6 +15,7 @@ import java.time.Instant;
  * @param ruleType 用于区分普通买赠与默认满额赠。
  * @param version 用于并发控制的最新规则版本。
  * @param activatedAt 最近一次实际生效的时间，未曾生效时为空。
+ * @param orderedDraft 待删除的草稿是否已被订单实际引用，旧幂等结果可为空。
  */
 public record PromotionRule(
         String name,
@@ -25,4 +26,5 @@ public record PromotionRule(
         PromotionRuleStatus status,
         PromotionRuleType ruleType,
         long version,
-        Instant activatedAt) {}
+        Instant activatedAt,
+        Boolean orderedDraft) {}

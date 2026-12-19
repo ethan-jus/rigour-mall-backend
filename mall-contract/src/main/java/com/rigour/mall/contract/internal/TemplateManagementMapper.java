@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.rigour.mall.contract.api.OrderContractView;
 import com.rigour.mall.contract.internal.model.TemplateDraft;
 import com.rigour.mall.contract.internal.model.TemplateRow;
+import com.rigour.mall.foundation.PrefixedId;
 import java.util.List;
 import java.util.Set;
 import org.apache.ibatis.annotations.Mapper;
@@ -17,7 +18,16 @@ interface TemplateManagementMapper extends BaseMapper<TemplateDraft> {
     /** @param id 模板主键
      * @param code 后端生成的模板业务编码
      * @param title 支付档位对应的采购合同标题 */
-    record NewProfile(long id, String code, String title) {}
+    record NewProfile(long id, String code, String title) {
+        private static final PrefixedId TEMPLATE = new PrefixedId("MB");
+
+        public NewProfile {
+            // 动态模板沿用来源档位的主键作为后缀，模板主档有自己独立的主键。
+            if (id <= 0 || TEMPLATE.parse(code).isEmpty() || title == null || title.isBlank()) {
+                throw new IllegalArgumentException("新增账期合同模板的编号或标题无效");
+            }
+        }
+    }
 
     Set<String> existingCodes(@Param("codes") Set<String> codes);
 
