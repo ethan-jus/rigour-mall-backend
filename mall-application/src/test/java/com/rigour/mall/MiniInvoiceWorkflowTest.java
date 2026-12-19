@@ -90,6 +90,11 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         get(other, path, 404);
         assertThat(get(other, "?userNo=MINI-INV-A", 200).path("total").asInt()).isZero();
 
+        assertThat(invoices.reserved(List.of("DD3923"), null)).singleElement().satisfies(held -> {
+            assertThat(held.amount()).isEqualByComparingTo("180.00");
+            assertThat(held.allocationValid()).isTrue();
+        });
+        assertThat(invoices.reserved(List.of("DD3923"), no)).isEmpty();
         transactions.executeWithoutResult(tx -> invoices.issue(invoices.find(no), invoices.allocations(List.of(no)),
                 source("old"), 3901));
         transactions.executeWithoutResult(tx -> invoices.replace(invoices.find(no), source("new"), 3901));
@@ -141,6 +146,18 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
                 """);
         assertInvalidAllocation(member);
         jdbc.update("UPDATE finance_invoice_document_order SET deleted=1 WHERE id=3982");
+        // 原申请分摊断链，但有效蓝票仍记载本单，不能再次开具。
+        jdbc.update("UPDATE finance_invoice_order SET deleted=1 WHERE request_no=? AND order_no='DD3923'", no);
+        assertInvalidAllocation(member);
+        jdbc.update("UPDATE finance_invoice_order SET deleted=0 WHERE request_no=? AND order_no='DD3923'", no);
+        // 模拟票务同步中断。蓝票没有关联到申请、已软删或先标已红冲时不展示，也不允许重复开票。
+        jdbc.update("UPDATE finance_invoice_document SET request_no='KP3990' WHERE invoice_no='FP3979'");
+        assertHiddenReservation(member, no);
+        jdbc.update("UPDATE finance_invoice_document SET request_no=?,deleted=1 WHERE invoice_no='FP3979'", no);
+        assertHiddenReservation(member, no);
+        jdbc.update("UPDATE finance_invoice_document SET deleted=0,status='RED_REVERSED' WHERE invoice_no='FP3979'");
+        assertHiddenReservation(member, no);
+        jdbc.update("UPDATE finance_invoice_document SET status='ISSUED' WHERE invoice_no='FP3979'");
         verifyReversal(member, no, foreign);
         get(member, path, 404);
         get(member, path + "/original", 404);
@@ -151,6 +168,12 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         verifyNoMoreInteractions(storage);
         verifyNetInvoice(member);
         verifyCreditInvoice(member);
+    }
+
+    private void assertHiddenReservation(String member, String no) throws Exception {
+        assertThat(invoices.find(no)).isNull();
+        get(member, "/" + no, 404);
+        assertInvalidAllocation(member);
     }
 
     private void assertInvalidAllocation(String member) throws Exception {
@@ -191,7 +214,12 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThatThrownBy(() -> jdbc.update(insert, 3981, no, "FP3980", 360)).isInstanceOf(DuplicateKeyException.class);
         jdbc.update(insert, 3981, no, "FP3981", -360);
         assertBlueReserved(member, no);
+        jdbc.update("UPDATE finance_invoice_document SET status='RED_REVERSED' WHERE invoice_no='FP3979'");
+        assertHiddenReservation(member, no);
         jdbc.update("UPDATE finance_invoice_document SET deleted=1 WHERE id=3981");
+        jdbc.update("UPDATE finance_invoice_document SET amount=0.01 WHERE id=3980");
+        assertHiddenReservation(member, no);
+        jdbc.update("UPDATE finance_invoice_document SET amount=360 WHERE id=3980");
         assertThat(invoices.find(no)).isNull();
         assertThat(invoices.reserved(List.of("DD3922", "DD3923"), null)).isEmpty();
         assertThat(canApply(member)).isTrue();

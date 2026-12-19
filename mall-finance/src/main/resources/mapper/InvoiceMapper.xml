@@ -93,20 +93,45 @@
     </select>
     <select id="reserved" resultType="com.rigour.mall.finance.api.invoice.InvoiceReservation">
         <!-- 申请分摊保留占用。蓝票明细缺失或重复时，不能把无法展示的发票当作没有开过票。 -->
-        SELECT o.order_no, SUM(o.applied_amount) AS amount,
-               MIN(o.applied_amount > 0 AND (d.id IS NULL OR o.applied_amount &lt;=> (
-                   SELECT IF(COUNT(*) = 1, MAX(a.allocated_amount), NULL)
-                   FROM finance_invoice_document_order a
-                   WHERE a.invoice_no = d.invoice_no AND a.order_no = o.order_no AND a.deleted = 0
-               ))) AS allocation_valid
-        FROM finance_invoice_order o
-        JOIN finance_invoice_request r ON r.request_no = o.request_no
-        LEFT JOIN finance_invoice_document d ON d.request_no = r.request_no AND d.doc_type = 'BLUE' AND d.deleted = 0
-        WHERE o.deleted = 0 AND o.order_no IN
-        <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
-        AND <include refid="active"/>
-        <if test="excluding != null">AND r.request_no != #{excluding}</if>
-        GROUP BY o.order_no
+        WITH held AS (
+            SELECT o.order_no, SUM(o.applied_amount) AS amount, NULL AS detached,
+                   MIN(o.applied_amount > 0 AND CASE
+                       WHEN d.id IS NULL THEN r.status IN ('PENDING', 'NEED_SUPPLEMENT')
+                       WHEN d.status = 'ISSUED' THEN o.applied_amount &lt;=> (
+                           SELECT IF(COUNT(*) = 1, MAX(a.allocated_amount), NULL)
+                           FROM finance_invoice_document_order a
+                           WHERE a.invoice_no = d.invoice_no AND a.order_no = o.order_no AND a.deleted = 0
+                       )
+                       ELSE FALSE
+                   END) AS allocation_valid
+            FROM finance_invoice_order o
+            JOIN finance_invoice_request r ON r.request_no = o.request_no
+            LEFT JOIN finance_invoice_document d ON d.request_no = r.request_no AND d.doc_type = 'BLUE' AND d.deleted = 0
+            WHERE o.deleted = 0 AND o.order_no IN
+            <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
+            <!-- 已开申请即使蓝票缺失、被软删或先回写已红冲，也要保留占用，直到核实有效全额红票。 -->
+            AND r.deleted = 0 AND (r.status = 'ISSUED' OR
+                (r.status IN ('PENDING', 'NEED_SUPPLEMENT') AND (d.id IS NULL OR d.status = 'ISSUED')))
+            AND <include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>
+            <if test="excluding != null">AND r.request_no != #{excluding}</if>
+            GROUP BY o.order_no
+            UNION ALL
+            <!-- 反向核对仍有效的蓝票。申请分摊断链也必须阻止重复开票，不能把同一笔申请和票面重复相加。 -->
+            SELECT a.order_no, NULL, SUM(a.allocated_amount), FALSE
+            FROM finance_invoice_document_order a
+            JOIN finance_invoice_document d ON d.invoice_no = a.invoice_no AND d.doc_type = 'BLUE' AND d.deleted = 0
+            WHERE a.deleted = 0 AND a.order_no IN
+            <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
+            AND NOT EXISTS (
+                SELECT 1 FROM finance_invoice_order o
+                JOIN finance_invoice_request r ON r.request_no = o.request_no AND r.deleted = 0
+                WHERE o.request_no = d.request_no AND o.order_no = a.order_no AND o.deleted = 0
+                  AND r.status IN ('PENDING', 'NEED_SUPPLEMENT', 'ISSUED'))
+            AND <include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>
+            GROUP BY a.order_no
+        )
+        SELECT order_no, COALESCE(SUM(amount), SUM(detached)) AS amount, MIN(allocation_valid) AS allocation_valid
+        FROM held GROUP BY order_no
     </select>
     <select id="lock" resultType="long">
         SELECT version FROM finance_invoice_request WHERE request_no = #{no} AND deleted = 0 FOR UPDATE
