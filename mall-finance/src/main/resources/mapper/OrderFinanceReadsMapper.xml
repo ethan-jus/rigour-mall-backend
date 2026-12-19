@@ -100,9 +100,13 @@
         JOIN finance_payment_txn p ON p.txn_no = f.payment_txn_no AND p.order_no = f.order_no
             AND p.biz_type = 'SALES_ORDER' AND p.deleted = 0
     </sql>
+    <sql id="linkedSalesPayment">
+        p.id IS NOT NULL AND p.deleted = 0 AND (p.order_no &lt;=> f.order_no) AND p.biz_type = 'SALES_ORDER'
+    </sql>
     <!-- 原交易与渠道回执必须同时成立。异常记录保留用于核对，不显示成功或计入可开票净额。 -->
     <sql id="validRefundReceipt">
-        f.status = 'SUCCEEDED' AND f.currency = 'CNY' AND f.refund_amount > 0
+        <include refid="linkedSalesPayment"/>
+            AND f.status = 'SUCCEEDED' AND f.currency = 'CNY' AND f.refund_amount > 0
             AND p.status='SUCCEEDED' AND p.currency='CNY' AND f.channel=p.channel
             AND f.refund_amount &lt;= p.amount AND f.refunded_at BETWEEN p.paid_at AND UTC_TIMESTAMP(6)
             AND COALESCE(TRIM(f.channel_refund_no), '') != ''
@@ -122,15 +126,18 @@
         <include refid="authorizedOrders"/>
         SELECT o.order_id,
                SUM(CASE WHEN <include refid="validRefundReceipt"/> THEN f.refund_amount ELSE 0 END) AS refunded_amount,
-               MAX(f.status IN ('PENDING','PROCESSING')) AS pending,
-               MAX(f.status NOT IN ('SUCCEEDED','PENDING','PROCESSING') OR f.currency != 'CNY'
+               MAX((<include refid="linkedSalesPayment"/>) AND f.status IN ('PENDING','PROCESSING')) AS pending,
+               MAX(NOT (<include refid="linkedSalesPayment"/>) OR f.status NOT IN ('SUCCEEDED','PENDING','PROCESSING') OR f.currency != 'CNY'
                    OR f.channel != p.channel OR p.status != 'SUCCEEDED' OR p.currency != 'CNY'
                    OR f.refund_amount &lt;= 0 OR f.refund_amount > p.amount
                    OR (f.status = 'SUCCEEDED' AND (p.paid_at IS NULL OR f.refunded_at IS NULL
                        OR f.refunded_at > UTC_TIMESTAMP(6) OR f.refunded_at &lt; p.paid_at
                        OR COALESCE(TRIM(f.channel_refund_no), '') = ''))) AS failed
         FROM authorized o JOIN finance_refund_txn f ON <include refid="matchOrder"/>
-        <include refid="salesRefund"/>
+        <!-- 明细只展示已核实归属的退款。汇总还须拦截原支付缺失、已删或串单的异常流水，
+             不能把它们当成可扣减的实退，也不能忽略异常直接开票。其他业务同号流水仍排除。 -->
+        LEFT JOIN finance_payment_txn p ON p.txn_no = f.payment_txn_no
+        WHERE p.id IS NULL OR p.biz_type = 'SALES_ORDER'
         GROUP BY o.order_id
     </select>
     <select id="latestRefund" resultType="com.rigour.mall.finance.api.OrderRefundRead">
