@@ -80,7 +80,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("""
                     INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,
                         unallocated_amount,status,received_at)
-                    VALUES (68503,'SK68503','CLUB68601','BANK_TRANSFER','00068503',20,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                    VALUES (68503,'SK68503','CLUB68601','BANK_TRANSFER','00068503',20,0,'CONFIRMED',UTC_TIMESTAMP(6)-INTERVAL 20 SECOND)
                     """);
             jdbc.update("""
                     INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
@@ -97,7 +97,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
                 jdbc.update("""
                         INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
                         VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',100,?,
-                            IF(?='SUCCEEDED',UTC_TIMESTAMP(6),NULL),1)
+                            IF(?='SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 30 SECOND,NULL),1)
                         """, status, status);
                 assertThatThrownBy(() -> settlement.settle(ORDER, first)).as(status).isInstanceOf(BizException.class);
                 assertBalance("0", "100", "OPEN", 0);
@@ -157,7 +157,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("""
                     INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,
                         unallocated_amount,status,received_at)
-                    VALUES (68503,'SK68503','CLUB68601','WECHAT','WX68502',100,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                    VALUES (68503,'SK68503','CLUB68601','WECHAT','WX68502',100,0,'CONFIRMED',UTC_TIMESTAMP(6)-INTERVAL 20 SECOND)
                     """);
             jdbc.update("""
                     INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
@@ -172,7 +172,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("UPDATE finance_receipt SET pay_channel='WECHAT' WHERE id=68503");
             jdbc.update("""
                     INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                    VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',100,'SUCCEEDED',UTC_TIMESTAMP(6),2)
+                    VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',100,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 30 SECOND,2)
                     """);
             sql.clearCache();
             assertThatThrownBy(() -> buyer.estimate(BUYER, ORDER, items))
@@ -192,12 +192,12 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("UPDATE finance_receivable SET received_amount=66.67,status='PAID' WHERE order_no=?", ORDER);
             jdbc.update("""
                     INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                    VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',66.67,'SUCCEEDED',UTC_TIMESTAMP(6),1)
+                    VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',66.67,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 30 SECOND,1)
                     """);
             jdbc.update("""
                     INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,
                         unallocated_amount,status,received_at)
-                    VALUES (68503,'SK68503','CLUB68601','WECHAT','WX68502',66.67,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                    VALUES (68503,'SK68503','CLUB68601','WECHAT','WX68502',66.67,0,'CONFIRMED',UTC_TIMESTAMP(6)-INTERVAL 20 SECOND)
                     """);
             jdbc.update("""
                     INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
@@ -206,7 +206,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("""
                     INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,
                         status,refunded_at,channel_refund_no)
-                    VALUES (68505,'TK68505','ZF68502','DD68201','WECHAT',20,'SUCCEEDED',UTC_TIMESTAMP(6),'WX-R68505')
+                    VALUES (68505,'TK68505','ZF68502','DD68201','WECHAT',20,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 10 SECOND,'WX-R68505')
                     """);
             assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).contains("已部分退款");
             jdbc.update("UPDATE finance_refund_txn SET refund_amount=66.67 WHERE id=68505");

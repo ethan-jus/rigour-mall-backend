@@ -187,9 +187,10 @@ class OrderSplitDeliveryWorkflowTest extends AdminHttpTestSupport {
                 """, id, no, "ZP" + id, code);
         jdbc.update("INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount) VALUES (?,?,?,100)",
                 id, "AR" + id, no);
+        // 成功样本的到账在创建后、核验前，避免容器校时时把正常款项变成未来流水。
         jdbc.update("""
                 INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                VALUES (?,?,?,'WECHAT',?,100,'SUCCEEDED',UTC_TIMESTAMP(6),1)
+                VALUES (?,?,?,'WECHAT',?,100,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 20 SECOND,1)
                 """, id, "ZF" + id, no, "WX" + id);
         assertThat(release.releaseCash(no, "WX" + id)).isTrue();
         assertThat(dispatcher.dispatch(no)).isTrue();
