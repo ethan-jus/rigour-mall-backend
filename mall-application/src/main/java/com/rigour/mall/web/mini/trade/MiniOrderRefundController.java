@@ -7,6 +7,7 @@ import com.rigour.mall.usecase.aftersale.AfterSaleForms;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Selection;
 import com.rigour.mall.usecase.finance.returns.BuyerReturns;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /** 小程序本人订单退货退款。只读金额与提交申请分离，资金确认接口不对客户端开放。 */
 @RestController
@@ -38,16 +40,33 @@ class MiniOrderRefundController {
         this.returns = returns;
     }
 
+    /** 仅接收本人签收明细编号及正整数退货数量。金额、业务主键和审核状态均由服务端确定。 */
+    @Schema(additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
+    record RefundSelection(
+            @Schema(type = "string", description = "签收明细 ID，以字符串传输") @Positive long receiptId,
+            @JsonDeserialize(using = OrderQuantityDeserializer.class) @NotNull @Positive Integer quantity) {
+        @JsonAnySetter
+        void unknown(String name, Object value) {
+            throw BizException.badRequest(name, "退款明细只允许提交签收明细编号和退货数量");
+        }
+
+        Selection selection() {
+            return new Selection(receiptId, quantity);
+        }
+    }
+
+    @Schema(additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
     record RefundEstimateRequest(@NotNull @Size(min = 1, max = 100)
-                                 List<@NotNull @Valid Selection> items) {
+                                 List<@NotNull @Valid RefundSelection> items) {
         @JsonAnySetter
         void unknown(String name, Object value) {
             throw BizException.badRequest(name, "只需提交签收明细和数量");
         }
     }
 
+    @Schema(additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
     record RefundRequest(@NotBlank @Size(max = 32) String reason, @Size(max = 500) String description,
-                         @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid Selection> items,
+                         @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid RefundSelection> items,
                          @NotNull @Size(max = 10) List<@NotNull @Positive Long> fileIds) {
         @JsonAnySetter
         void unknown(String name, Object value) {
@@ -59,7 +78,7 @@ class MiniOrderRefundController {
     @Operation(summary = "试算订单退款金额（申请退款页）", operationId = "estimateOrderRefund")
     BuyerReturns.Quote estimate(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
                                 @Valid @RequestBody RefundEstimateRequest body) {
-        return returns.estimate(buyer.userId(), orderNo, body.items());
+        return returns.estimate(buyer.userId(), orderNo, body.items().stream().map(RefundSelection::selection).toList());
     }
 
     @PostMapping
@@ -68,7 +87,7 @@ class MiniOrderRefundController {
     AfterSaleForms.Result apply(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
             @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 64) String key, @Valid @RequestBody RefundRequest body) {
         return returns.apply(buyer.userId(), orderNo, key, new AfterSaleForms.Apply(AfterSaleForms.Type.RETURN_REFUND,
-                body.reason(), body.description(), body.items(), body.fileIds()));
+                body.reason(), body.description(), body.items().stream().map(RefundSelection::selection).toList(), body.fileIds()));
     }
 
     @GetMapping

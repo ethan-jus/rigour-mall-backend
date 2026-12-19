@@ -84,6 +84,18 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         assertThat(mini(45102, endpoint, null, "").statusCode()).isEqualTo(404);
         assertThat(mini(45101, preview, Map.of("items", List.of(new Selection(45401, 2))), "more").statusCode()).isEqualTo(409);
         assertThat(mini(45101, preview, Map.of("items", items, "amount", 300), "invalid").statusCode()).isEqualTo(400);
+        // 顶层和每一行均有白名单。即使混在合法多行请求中，也不能传入客户端的金额、编号或审核结果。
+        for (String field : List.of("amount", "refundAmount", "status", "refundNo", "orderNo", "discountRate")) {
+            var forged = List.of(items.getFirst(), Map.of("receiptId", "45402", "quantity", 1, field, "1"));
+            assertThat(mini(45101, preview, Map.of("items", forged), "bad-estimate").statusCode()).as(field).isEqualTo(400);
+            assertThat(mini(45101, endpoint, Map.of("reason", "退货", "items", forged, "fileIds", List.of()),
+                    "bad-submit").statusCode()).as(field).isEqualTo(400);
+        }
+        for (Object quantity : List.of("1", 1.1, 0, -1, 2147483648L)) {
+            var invalid = List.of(Map.of("receiptId", "45401", "quantity", quantity));
+            assertThat(mini(45101, preview, Map.of("items", invalid), "bad-qty").statusCode()).isEqualTo(400);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM aftersale_request WHERE order_no='DD45201'", Long.class)).isZero();
         var quote = mini(45101, preview, Map.of("items", items), "estimate");
         assertThat(quote.statusCode()).as(quote.body()).isEqualTo(200);
         assertThat(json.readTree(quote.body()).path("refundAmount").asDouble()).isEqualTo(80);
