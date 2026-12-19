@@ -2,15 +2,25 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.finance.internal.invoice.InvoiceMapper">
     <!-- 红冲与订单查询保持一致。申请单和进项票分别按申请号、应付单号关联。 -->
+    <sql id="notFullyReversed">
+        <!-- 历史红票兼有正负记账。只有同一申请、同一蓝票的唯一有效全额红票才解除占用。
+             部分、超额或重复回执仍保留原票，不能推断合开各单的可释放金额。 -->
+        NOT EXISTS (
+            SELECT 1 FROM finance_invoice_document red
+            WHERE red.red_for_invoice_no = d.invoice_no AND red.request_no = d.request_no
+              AND red.doc_type = 'RED' AND red.status = 'ISSUED' AND red.deleted = 0
+              AND d.amount > 0 AND ABS(red.amount) = d.amount
+              AND NOT EXISTS (
+                  SELECT 1 FROM finance_invoice_document other_red
+                  WHERE other_red.red_for_invoice_no = red.red_for_invoice_no AND other_red.request_no = red.request_no
+                    AND other_red.doc_type = 'RED' AND other_red.status = 'ISSUED' AND other_red.deleted = 0
+                    AND other_red.id != red.id))
+    </sql>
     <sql id="active">
         r.deleted = 0 AND r.status IN ('PENDING', 'NEED_SUPPLEMENT', 'ISSUED')
         AND ((d.id IS NULL AND r.status IN ('PENDING', 'NEED_SUPPLEMENT'))
             OR d.status = 'ISSUED')
-        <!-- 蓝票为空时不会匹配红票。将排除条件独立为 AND，使 MySQL 可用反连接，避免每条蓝票重复扫表。 -->
-        AND NOT EXISTS (
-            SELECT 1 FROM finance_invoice_document red
-            WHERE red.red_for_invoice_no = d.invoice_no AND red.doc_type = 'RED'
-              AND red.status = 'ISSUED' AND red.deleted = 0)
+        AND <include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>
     </sql>
     <sql id="scope">
         WITH source AS (
@@ -82,7 +92,14 @@
         FROM finance_invoice_file_version WHERE deleted = 0 AND invoice_no = #{no} ORDER BY version_no DESC
     </select>
     <select id="reserved" resultType="com.rigour.mall.finance.api.invoice.InvoiceReservation">
-        SELECT o.order_no, SUM(o.applied_amount) AS amount FROM finance_invoice_order o
+        <!-- 申请分摊保留占用。蓝票明细缺失或重复时，不能把无法展示的发票当作没有开过票。 -->
+        SELECT o.order_no, SUM(o.applied_amount) AS amount,
+               MIN(o.applied_amount > 0 AND (d.id IS NULL OR o.applied_amount &lt;=> (
+                   SELECT IF(COUNT(*) = 1, MAX(a.allocated_amount), NULL)
+                   FROM finance_invoice_document_order a
+                   WHERE a.invoice_no = d.invoice_no AND a.order_no = o.order_no AND a.deleted = 0
+               ))) AS allocation_valid
+        FROM finance_invoice_order o
         JOIN finance_invoice_request r ON r.request_no = o.request_no
         LEFT JOIN finance_invoice_document d ON d.request_no = r.request_no AND d.doc_type = 'BLUE' AND d.deleted = 0
         WHERE o.deleted = 0 AND o.order_no IN

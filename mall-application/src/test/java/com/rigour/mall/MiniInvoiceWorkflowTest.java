@@ -1,6 +1,7 @@
 package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -26,6 +27,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -127,10 +129,19 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(missing.at("/invoice/hasFile").asBoolean()).isFalse();
         get(member, path + "/original", 404);
         jdbc.update("UPDATE finance_invoice_file_version SET deleted=0 WHERE invoice_no='FP3979' AND is_current=1");
+        // 历史合开缺一笔蓝票分摊、分摊与申请相差一分或分摊重复，均不能释放这笔申请或重开。
+        jdbc.update("UPDATE finance_invoice_document_order SET deleted=1 WHERE invoice_no='FP3979' AND order_no='DD3923'");
+        assertInvalidAllocation(member);
+        jdbc.update("UPDATE finance_invoice_document_order SET deleted=0,allocated_amount=179.99 WHERE invoice_no='FP3979' AND order_no='DD3923'");
+        assertInvalidAllocation(member);
+        jdbc.update("UPDATE finance_invoice_document_order SET allocated_amount=180 WHERE invoice_no='FP3979' AND order_no='DD3923'");
         jdbc.update("""
-                INSERT INTO finance_invoice_document(id,request_no,doc_type,invoice_no,amount,red_for_invoice_no)
-                VALUES (3980,?,'RED','FP3980',360,'FP3979')
-                """, no);
+                INSERT INTO finance_invoice_document_order(id,invoice_no,order_no,allocated_amount)
+                VALUES (3982,'FP3979','DD3923',180)
+                """);
+        assertInvalidAllocation(member);
+        jdbc.update("UPDATE finance_invoice_document_order SET deleted=1 WHERE id=3982");
+        verifyReversal(member, no, foreign);
         get(member, path, 404);
         get(member, path + "/original", 404);
         assertThat(get(member, "?status=ISSUED", 200).path("total").asInt()).isZero();
@@ -140,6 +151,60 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         verifyNoMoreInteractions(storage);
         verifyNetInvoice(member);
         verifyCreditInvoice(member);
+    }
+
+    private void assertInvalidAllocation(String member) throws Exception {
+        assertThat(canApply(member)).isFalse();
+        assertThat(apply(member, List.of("DD3923"), 409)).isEqualTo(InvoiceBlockReason.ALLOCATION);
+        assertThat(invoices.reserved(List.of("DD3923"), null)).singleElement().satisfies(held -> {
+            assertThat(held.allocationValid()).isFalse();
+            assertThat(held.amount()).isEqualByComparingTo("180.00");
+        });
+    }
+
+    /** 用隔离库模拟票务回写。未提交、回滚、串申请、部分、超额或重复红票均不能释放合开两单。 */
+    private void verifyReversal(String member, String no, String foreign) throws Exception {
+        String insert = """
+                INSERT INTO finance_invoice_document(id,request_no,doc_type,invoice_no,amount,red_for_invoice_no)
+                VALUES (?,?,'RED',?,?,'FP3979')
+                """;
+        transactions.executeWithoutResult(tx -> {
+            jdbc.update(insert, 3980, no, "FP3980", 360);
+            // 写入方尚未提交时，独立 HTTP 请求仍只能看到有效蓝票。
+            try {
+                assertThat(canApply(member)).isFalse();
+                assertThat(apply(member, List.of("DD3923"), 409)).isEqualTo(InvoiceBlockReason.NO_BALANCE);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+            tx.setRollbackOnly();
+        });
+        assertBlueReserved(member, no);
+        jdbc.update(insert, 3980, foreign, "FP3980", 360);
+        assertBlueReserved(member, no);
+        for (String amount : List.of("0.01", "-359.99", "360.01", "0.00")) {
+            jdbc.update("UPDATE finance_invoice_document SET request_no=?,amount=? WHERE id=3980", no, amount);
+            assertBlueReserved(member, no);
+        }
+        jdbc.update("UPDATE finance_invoice_document SET amount=360 WHERE id=3980");
+        // 同一内部票号重放由唯一键阻止；不同票号的重复红冲需要财务复核，不能按两次释放。
+        assertThatThrownBy(() -> jdbc.update(insert, 3981, no, "FP3980", 360)).isInstanceOf(DuplicateKeyException.class);
+        jdbc.update(insert, 3981, no, "FP3981", -360);
+        assertBlueReserved(member, no);
+        jdbc.update("UPDATE finance_invoice_document SET deleted=1 WHERE id=3981");
+        assertThat(invoices.find(no)).isNull();
+        assertThat(invoices.reserved(List.of("DD3922", "DD3923"), null)).isEmpty();
+        assertThat(canApply(member)).isTrue();
+    }
+
+    private void assertBlueReserved(String member, String no) throws Exception {
+        assertThat(invoices.find(no).invoiceNo()).isEqualTo("FP3979");
+        assertThat(get(member, "/" + no, 200).at("/invoice/status").asString()).isEqualTo("ISSUED");
+        var reserved = invoices.reserved(List.of("DD3922", "DD3923"), null);
+        assertThat(reserved).extracting(row -> row.orderNo()).containsExactlyInAnyOrder("DD3922", "DD3923");
+        assertThat(reserved).allSatisfy(row -> assertThat(row.amount()).isEqualByComparingTo("180.00"));
+        assertThat(canApply(member)).isFalse();
+        assertThat(apply(member, List.of("DD3923"), 409)).isEqualTo(InvoiceBlockReason.NO_BALANCE);
     }
 
     /** 同一笔已红冲的订单，核对小程序入口、实际申请和合并申请的逐单净额。 */

@@ -6,6 +6,7 @@ import com.rigour.mall.supply.api.OrderFulfillment;
 import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -51,6 +52,11 @@ public class OrderFulfillmentDispatcher {
         }
         long missing = lines.stream().filter(l -> l.defaultWarehouseCode() == null).count();
         if (missing > 0) {
+            // 已有任务（含撤销）、配送或差异记录时不能补改原接单参数，避免同键异参或重复分仓。
+            if (!routes.operationalOrders(Map.of(orderId, no)).isEmpty()) {
+                LOG.warn("订单已有仓储记录但成交仓码缺失，暂停分仓，订单号={} 缺仓行数={}", no, missing);
+                throw BizException.stateConflict("订单已有仓储记录，不能补改原发货仓");
+            }
             // 仅补齐下单时未分配的总部仓。先提交仓码，下一轮才请求仓储，避免超时重试同键异参。
             var address = orders.address(orderId);
             if (address == null) throw BizException.stateConflict("待分仓订单缺少收货地址快照");

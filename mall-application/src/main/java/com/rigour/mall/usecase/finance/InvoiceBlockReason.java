@@ -15,6 +15,7 @@ public final class InvoiceBlockReason {
     public static final String REFUND_PENDING = "退款处理中，请在退款结束后申请开票";
     public static final String REFUND_FAILED = "退款未成功或记录异常，请核对退款结果后再申请开票";
     public static final String FULL_REFUND = "订单已全额退款，无可开票金额";
+    public static final String ALLOCATION = "发票分摊与申请不一致，请联系财务核对后再申请开票";
     public static final String NO_BALANCE = "该订单已无可开票金额，请查看已有开票申请";
 
     private InvoiceBlockReason() {}

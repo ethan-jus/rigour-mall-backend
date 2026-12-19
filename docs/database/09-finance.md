@@ -425,3 +425,9 @@ erDiagram
 | `finance_order_refund_attempt` | `refund_no` → `finance_refund_txn.refund_no` | 唯一 `uk_order_refund_attempt (refund_no, attempt_no)` |
 | `finance_refund_txn` | `payment_txn_no` → `finance_payment_txn.txn_no`<br>`order_no` 按原支付的 `biz_type` 关联 `trade_order.order_no` 或 `hawk_renewal_order.renewal_no`<br>`aftersale_no` → `aftersale_request.aftersale_no` | 唯一 `uk_finance_refund_txn_refund_no (refund_no)`<br>唯一 `uk_refund_channel_no (channel, channel_refund_no)`<br>`idx_finance_refund_txn_aftersale_no (aftersale_no)`<br>`idx_finance_refund_txn_order_no (order_no)`<br>`idx_finance_refund_txn_payment_txn_no (payment_txn_no)`<br>`idx_refund_order (order_no, status)` |
 | `finance_invoice_request_event` | `request_no` → `finance_invoice_request.request_no` | `idx_finance_invoice_request_event_request_no (request_no)`<br>`idx_inv_req_ev_req (request_no, id)` |
+
+### 销项票有效占用与退货清算核对
+
+本轮无表结构变更。由 `finance_invoice_order` 按订单汇总有效申请金额。已开蓝票还要逐单核对 `finance_invoice_document_order` 的唯一分摊及金额。内部查询结果 `allocationValid` 为实时计算值，不新增物理字段。查询不到完整展示行不代表额度释放。红冲同时核对 `request_no`、`red_for_invoice_no`、有效状态、唯一张数与全额。票面号码选填，不能用内部票号代填。
+
+首次退货清算通过售后公开接口按验收事件与明细去重，按原成交行累计，订单锁内保存调整、分摊及退款尝试。原有相同售后号重复通知只读取已登记结果。历史缺少原始快照、税率和票面凭据时不按现行主档回填。

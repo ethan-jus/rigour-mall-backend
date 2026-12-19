@@ -67,6 +67,15 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
         assertThat(quoted.at("/promotionOptions/0/gift/packQty").asInt()).isEqualTo(6);
         var submission = new LinkedHashMap<String, Object>(purchase);
         submission.put("quoteToken", quoted.get("quoteToken").asString());
+        // 旧档案允许缺单位，新增交易必须在预结算和提交时都能冻结实购及赠品的基础单位。
+        for (String product : List.of("CHECK-GOODS", "GIFT-P")) {
+            String unit = jdbc.queryForObject("SELECT unit_name FROM catalog_spu WHERE code=?", String.class, product);
+            jdbc.update("UPDATE catalog_spu SET unit_name='   ' WHERE code=?", product);
+            call(buyer, "POST", ORDERS + "/quote", request, null, 409);
+            call(buyer, "POST", ORDERS, submission, "unit-missing-" + product, 409);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order", Long.class)).isZero();
+            jdbc.update("UPDATE catalog_spu SET unit_name=? WHERE code=?", unit, product);
+        }
         jdbc.update("UPDATE catalog_listing SET box_qty=8, case_pack_qty=8 WHERE sku_code='GIFT-B'");
         call(buyer, "POST", ORDERS, submission, "gift-pack-changed", 409);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order", Long.class)).isZero();

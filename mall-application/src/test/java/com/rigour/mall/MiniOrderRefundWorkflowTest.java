@@ -174,7 +174,7 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("INSERT INTO finance_invoice_order(id,request_no,order_no,applied_amount) VALUES (45602,'KP45601','DD45201',240)");
         assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_return_line", Long.class)).isZero();
-        jdbc.update("UPDATE finance_invoice_request SET status='CANCELLED' WHERE id=45601");
+        verifyIssuedInvoiceBlocksSettlement(no);
         var version = jdbc.queryForObject("SELECT version FROM trade_order WHERE order_no=?", Long.class, order);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order WHERE order_no=? AND refund_status IS NULL
@@ -287,6 +287,30 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         assertThatThrownBy(() -> refunds.settle(order, nextNo)).isInstanceOf(BizException.class);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn", Long.class)).isOne();
         assertThat(jdbc.queryForObject("SELECT SUM(amount) FROM finance_return_line", BigDecimal.class)).isEqualByComparingTo("80");
+    }
+
+    /** 模拟票务侧登记及红冲，同一验收单仅在原票足额冲回后方可进入实际退款流程。 */
+    private void verifyIssuedInvoiceBlocksSettlement(String no) {
+        jdbc.update("UPDATE finance_invoice_request SET status='ISSUED' WHERE id=45601");
+        jdbc.update("""
+                INSERT INTO finance_invoice_document(id,request_no,doc_type,invoice_no,amount)
+                VALUES (45605,'KP45601','BLUE','FP45605',240)
+                """);
+        // 即使尚未同步蓝票逐单分摊，也不能先行退款。
+        assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
+        jdbc.update("""
+                INSERT INTO finance_invoice_document_order(id,invoice_no,order_no,allocated_amount)
+                VALUES (45606,'FP45605','DD45201',240)
+                """);
+        assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
+        jdbc.update("""
+                INSERT INTO finance_invoice_document(id,request_no,doc_type,invoice_no,amount,red_for_invoice_no)
+                VALUES (45607,'KP45601','RED','FP45607',-80,'FP45605')
+                """);
+        assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_return_line", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn", Long.class)).isZero();
+        jdbc.update("UPDATE finance_invoice_document SET amount=-240 WHERE id=45607");
     }
 
     private Instant databaseNow() {

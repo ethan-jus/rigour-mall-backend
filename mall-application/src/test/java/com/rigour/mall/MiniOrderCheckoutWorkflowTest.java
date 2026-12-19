@@ -18,6 +18,7 @@ import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderShipments;
+import com.rigour.mall.usecase.finance.InvoiceBlockReason;
 import com.rigour.mall.usecase.trade.OrderFulfillmentDispatcher;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.math.BigDecimal;
@@ -749,18 +750,44 @@ class MiniOrderCheckoutWorkflowTest {
                     lines.stream().map(l -> new TradeOrderAcceptances.AcceptedLine(l.itemKind(), l.lineId(), l.quantity(), 0)).toList());
             tx.executeWithoutResult(s -> assertThat(acceptances.recordAcceptance(accepted)).isTrue());
             assertState(orderNo, last ? "COMPLETED" : "PARTIAL_SHIPPED");
+            var signed = body(200, send("GET", paidPath, null, buyerToken, null));
+            assertThat(signed.at("/order/mine").asBoolean()).isTrue();
+            assertThat(signed.get("financeConfirmed").asBoolean()).isTrue();
+            assertThat(signed.get("canApplyInvoice").asBoolean()).as("签收仓 %s", code).isEqualTo(last);
         }
         assertThat(releases.releaseCash(orderNo, txn)).isFalse();
         assertThat(dispatcher.dispatch(orderNo)).isFalse();
         verify(warehouse, times(3)).createFulfillment(any());
         assertThat(body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null))
                 .get("canApplyInvoice").asBoolean()).isTrue();
+        // 同一张已完成订单核对到账边界。渠道早于建单一微秒、晚于数据库当前时间时不得放行开票。
+        var ready = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
+        assertThat(ready.at("/invoice/blockedReason").isNull()).isTrue();
+        assertThat(ready.at("/order/paymentWarning").isNull()).isTrue();
+        for (String boundary : List.of("before", "future")) {
+            jdbc.update("""
+                    UPDATE finance_payment_txn p JOIN trade_order o ON o.order_no=p.order_no
+                    SET p.paid_at=IF(?='before',o.created_at - INTERVAL 1 MICROSECOND,UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE)
+                    WHERE p.id=39892
+                    """, boundary);
+            assertThat(body(200, send("GET", paidPath, null, buyerToken, null)).get("canApplyInvoice").asBoolean())
+                    .as(boundary).isFalse();
+            var blocked = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
+            assertThat(blocked.at("/invoice/blockedReason").asString()).isEqualTo(InvoiceBlockReason.CASH_MISMATCH);
+            assertThat(body(409, send("POST", invoices, request, buyerToken, "qa-time-" + boundary)).get("detail").asString())
+                    .isEqualTo(InvoiceBlockReason.CASH_MISMATCH);
+        }
+        jdbc.update("""
+                UPDATE finance_payment_txn p JOIN trade_order o ON o.order_no=p.order_no
+                SET p.paid_at=o.created_at WHERE p.id=39892
+                """);
+        assertThat(body(200, send("GET", paidPath, null, buyerToken, null)).get("canApplyInvoice").asBoolean()).isTrue();
         jdbc.update("UPDATE finance_payment_txn SET status='RECONCILE_NEEDED' WHERE id=39894");
         var conflict = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
         assertThat(conflict.at("/order/paymentStatus").asString()).isEqualTo("PAID");
         assertThat(conflict.at("/order/paymentWarning").asString()).contains("支付渠道流水异常");
         assertThat(conflict.at("/invoice/blockedReason").asString())
-                .isEqualTo(com.rigour.mall.usecase.finance.InvoiceBlockReason.CASH_MULTIPLE);
+                .isEqualTo(InvoiceBlockReason.CASH_MULTIPLE);
         assertThat(body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null))
                 .get("canApplyInvoice").asBoolean()).isFalse();
         assertThat(body(409, send("POST", invoices, request, buyerToken, "qa-conflicting-payment")).get("detail").asString())
@@ -783,6 +810,15 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("COMPLETED");
         assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("PAID");
         var mine = body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null));
+        assertThat(mine.get("canApplyInvoice").asBoolean()).isFalse();
+        assertThat(mine.get("invoiceRequestNo").asString()).isEqualTo(result.get("requestNo").asString());
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order o
+                JOIN finance_invoice_order i ON i.order_no=o.order_no AND i.deleted=0
+                JOIN finance_invoice_request r ON r.request_no=i.request_no AND r.deleted=0
+                WHERE o.order_no=? AND o.status='COMPLETED' AND r.status='PENDING'
+                  AND i.applied_amount=o.payable_amount AND r.total_amount=i.applied_amount
+                """, Long.class, orderNo)).isOne();
         for (var response : List.of(detail, mine)) {
             assertThat(response.get("items").valueStream().map(i -> i.get("itemStatus").asString()).toList())
                     .containsExactly("SIGNED", "SIGNED", "SIGNED");
