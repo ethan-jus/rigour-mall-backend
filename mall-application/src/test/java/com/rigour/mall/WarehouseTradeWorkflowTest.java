@@ -262,7 +262,7 @@ class WarehouseTradeWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,
                     amount,status,paid_at,price_version_no)
-                VALUES (83205,'TX-QA-WAREHOUSE',?,'WECHAT',?,30,'SUCCEEDED',UTC_TIMESTAMP(6),1)
+                VALUES (83205,'ZF83205',?,'WECHAT',?,30,'SUCCEEDED',UTC_TIMESTAMP(6),1)
                 """, ORDER, PAYMENT);
     }
 }
