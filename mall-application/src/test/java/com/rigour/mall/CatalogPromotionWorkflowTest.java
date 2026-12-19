@@ -104,7 +104,9 @@ class CatalogPromotionWorkflowTest {
         jdbc.update("UPDATE catalog_promo_gift_rule SET legacy_rule_no = ? WHERE rule_no = ?", legacyNumber, ruleNo);
         String legacyRulePath = RULES + "/" + legacyNumber;
         assertThat(send(200, "GET", legacyRulePath, null, token, null).get("ruleNo").asString()).isEqualTo(ruleNo);
-        assertThat(send(200, "GET", rulePath, null, token, null).at("/condition/packQty").asInt()).isEqualTo(6);
+        var current = send(200, "GET", rulePath, null, token, null);
+        assertThat(current.at("/condition/packQty").asInt()).isEqualTo(6);
+        assertThat(current.at("/gift/packQty").asInt()).isOne();
 
         var edit = new LinkedHashMap<String, Object>(create);
         edit.put("name", "球拍赠品更新");
@@ -227,6 +229,11 @@ class CatalogPromotionWorkflowTest {
         assertThat(send(200, "GET", SALEABLE, null, editor, null)).isEqualTo(options);
         String viewer = pickerUser(admin, "PICK_VIEW", "onSale.promotions");
         send(403, "GET", SALEABLE, null, viewer, null);
+        String promotionPicker = SALEABLE + "?scene=PROMOTION";
+        send(403, "GET", promotionPicker, null, viewer, null);
+        send(403, "GET", promotionPicker, null, creator, null);
+        assertThat(send(200, "GET", promotionPicker, null, editor, null)).hasSize(2);
+        send(400, "GET", SALEABLE + "?scene=UNKNOWN", null, editor, null);
         String oldPicker = "/api/admin/v1/catalog/products/options?scene=";
         send(403, "GET", oldPicker + "LISTING", null, viewer, null);
         send(403, "GET", oldPicker + "PROMOTION", null, viewer, null);

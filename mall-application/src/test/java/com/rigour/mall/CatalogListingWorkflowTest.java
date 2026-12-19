@@ -196,7 +196,7 @@ class CatalogListingWorkflowTest {
         assertThat(product.get("supplierName").asString()).isEqualTo("联调台球器材供应商");
         assertThat(product.at("/skus/0/alreadyListed").asBoolean()).isTrue();
         assertThat(product.at("/skus/1/alreadyListed").asBoolean()).isFalse();
-        assertThat(output.getOut()).contains("operation=新增在售商品选品", "paginated=false", "alreadyListedCount=1");
+        assertThat(output.getOut()).contains("operation=在售与促销选品", "paginated=false", "alreadyListedCount=1");
         JsonNode supplierOptions = response(200, send("GET", LISTINGS + "/supplier-options", null, token, null));
         assertThat(supplierOptions.get("items").get(0).get("supplierCode").asString()).isEqualTo("QA-SUPPLY-01");
         JsonNode matched = response(200, send("GET", LISTINGS + "?supplierCode=QA-SUPPLY-01", null, token, null));
@@ -453,7 +453,9 @@ class CatalogListingWorkflowTest {
                 .contains("字典名称");
         var saleableOperation = openApi.get("paths").get(SALEABLE).get("get");
         assertThat(saleableOperation.get("operationId").asString()).isEqualTo("catalogAdminSaleableProducts");
-        assertThat(saleableOperation.path("parameters").size()).isZero();
+        assertThat(saleableOperation.path("parameters").size()).isOne();
+        assertThat(saleableOperation.at("/parameters/0/name").asString()).isEqualTo("scene");
+        assertThat(saleableOperation.at("/parameters/0/required").asBoolean(false)).isFalse();
         JsonNode createFields = openApi.at("/components/schemas/CatalogListingCreateRequest/properties");
         assertThat(createFields.propertyNames()).contains("productCode", "skuCode").doesNotContain("saleProductNo");
         JsonNode statusOperation = openApi.get("paths").get(LISTINGS + "/{saleProductNo}/status").get("patch");
@@ -718,7 +720,11 @@ class CatalogListingWorkflowTest {
         assertThat(list.get("totalSalesQuantity").asLong()).isEqualTo(37);
         assertThat(list.get("netSalesQuantity").asLong()).isEqualTo(33);
         jdbc.update("UPDATE finance_after_sale_adjustment SET status='COMPLETED',processed_at=UTC_TIMESTAMP(6) WHERE id=971");
-        jdbc.update("UPDATE finance_refund_txn SET status='SUCCEEDED',channel_refund_no='WX-981',refunded_at=UTC_TIMESTAMP(6) WHERE id=981");
+        // 退款生效以数据库当前时刻为准。将已到账与未来回执明确置于时间边界两侧，避免依赖容器瞬时时钟误差。
+        jdbc.update("UPDATE finance_refund_txn SET status='SUCCEEDED',channel_refund_no='WX-981',refunded_at=UTC_TIMESTAMP(6)+INTERVAL 1 DAY WHERE id=981");
+        assertThat(response(200, send("GET", LISTINGS + "/" + number, null, token, null))
+                .get("netSalesQuantity").asLong()).isEqualTo(33);
+        jdbc.update("UPDATE finance_refund_txn SET refunded_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE id=981");
         var detail = response(200, send("GET", LISTINGS + "/" + number, null, token, null));
         assertThat(detail.get("totalSalesQuantity").asLong()).isEqualTo(37);
         assertThat(detail.get("netSalesQuantity").asLong()).isEqualTo(31);

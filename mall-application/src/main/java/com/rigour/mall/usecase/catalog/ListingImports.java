@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -90,7 +91,7 @@ public final class ListingImports {
         boolean overwrite = mode == ListingImportMode.CREATE_OR_UPDATE && strategy == ListingDuplicateStrategy.OVERWRITE;
         var errors = new ArrayList<ListingImportRowError>();
         // 按统一 SKU 次序写入，降低跨文件同时覆盖相同货架时的交叉加锁。
-        var candidates = new TreeMap<String, ListingWorkbookRow>(String.CASE_INSENSITIVE_ORDER);
+        var candidates = new TreeMap<String, ArrayDeque<ListingWorkbookRow>>(String.CASE_INSENSITIVE_ORDER);
         List<String> references = rows.stream().map(ListingWorkbookRow::productReference)
                 .filter(Objects::nonNull).distinct().toList();
         var resolved = catalog.resolveImportSkus(references);
@@ -122,29 +123,35 @@ public final class ListingImports {
                 }
                 sku = match.skuCode();
             }
-            var repeated = strategy == ListingDuplicateStrategy.OVERWRITE
-                    ? candidates.put(sku, row)
-                    : candidates.putIfAbsent(sku, row);
-            if (repeated != null) {
-                skipped++;
+            // 保留备选行。状态流转、图集、权限等业务条件要到锁定货架后才能最终判断。
+            var candidatesForSku = candidates.computeIfAbsent(sku, key -> new ArrayDeque<>());
+            if (strategy == ListingDuplicateStrategy.OVERWRITE) {
+                candidatesForSku.addFirst(row);
+            } else {
+                candidatesForSku.addLast(row);
             }
         }
 
         var counters = new EnumMap<ListingImportRowAction, Integer>(ListingImportRowAction.class);
-        for (var entry : candidates.entrySet()) {
-            ListingWorkbookRow row = entry.getValue();
-            try {
-                ListingImportRowAction action;
-                if (row.draft() == null) {
-                    action = catalog.importPrototypeRow(staffId, resolved.get(row.productReference()), row.patch(),
-                            actions);
-                } else {
-                    row.draft().imageFileKeys().forEach(management::verifyImage);
-                    action = catalog.importRow(staffId, row.draft(), mode, strategy, actions.changeStatus());
+        for (var group : candidates.values()) {
+            while (!group.isEmpty()) {
+                ListingWorkbookRow row = group.removeFirst();
+                try {
+                    ListingImportRowAction action;
+                    if (row.draft() == null) {
+                        action = catalog.importPrototypeRow(staffId, resolved.get(row.productReference()), row.patch(),
+                                actions);
+                    } else {
+                        row.draft().imageFileKeys().forEach(management::verifyImage);
+                        action = catalog.importRow(staffId, row.draft(), mode, strategy, actions.changeStatus());
+                    }
+                    counters.merge(action, 1, Integer::sum);
+                    skipped += group.size();
+                    break;
+                } catch (BizException invalidRow) {
+                    // 行级事务已回滚，下条候选仍用本批开始时解析的版本，不降级覆盖并发编辑。
+                    errors.add(new ListingImportRowError(row.rowNumber(), invalidRow.getMessage()));
                 }
-                counters.merge(action, 1, Integer::sum);
-            } catch (BizException invalidRow) {
-                errors.add(new ListingImportRowError(row.rowNumber(), invalidRow.getMessage()));
             }
         }
         errors.sort(Comparator.comparingInt(ListingImportRowError::rowNumber));

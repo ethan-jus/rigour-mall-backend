@@ -108,9 +108,10 @@
         CASE WHEN promo.sale_unit_mode = 'CASE' THEN promo.box_qty
              ELSE COALESCE(promo.case_pack_qty, s.pieces_per_box) END
     </sql>
+    <!-- 促销和新订单沿用当前在售箱规，停售后回到 SKU 主档。历史规则缺失主档时仅展示原始配置。 -->
     <sql id="promotionLinePack">
         CASE WHEN i.unit_mode = 'SINGLE' THEN 1
-             WHEN promo.id IS NULL THEN i.pack_qty
+             WHEN s.sku_code IS NULL THEN i.pack_qty
              ELSE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionCasePack"/> END
     </sql>
     <sql id="skuColumns">

@@ -22,6 +22,7 @@ import java.time.LocalDateTime;
  * @param confirmedAt 最近核销或付款登记时间，UTC。
  * @param receiptTransactionNo 应收单仅有一笔有效全额核销时对应的收款流水号。
  * @param receiptNo 唯一有效核销的内部收款单号，不能用作银行或微信交易凭据。
+ * @param receiptChannel 唯一有效收款单的渠道，区分线上微信和线下转账、现金。
  * @param lastPaymentNo 最近一次真实供应商付款单号，仅用于补传。
  * @param invoiceNo 进项票内部唯一编号，用于判断是否已登记。
  * @param printedNo 当前有效供应商票面号码，未登记为空。
@@ -44,6 +45,7 @@ public record LedgerBalance(
         LocalDateTime confirmedAt,
         String receiptTransactionNo,
         String receiptNo,
+        String receiptChannel,
         String lastPaymentNo,
         String invoiceNo,
         String printedNo,

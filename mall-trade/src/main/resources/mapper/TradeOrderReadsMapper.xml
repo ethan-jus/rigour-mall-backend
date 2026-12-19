@@ -183,6 +183,17 @@
           AND NOT EXISTS (SELECT 1 FROM trade_delivery_acceptance a WHERE a.shipment_no=r.request_key)
         ORDER BY r.request_key,l.item_kind,l.line_id
     </select>
+    <select id="deliveryReceipts" resultType="com.rigour.mall.trade.api.TradeOrderReads$DeliveryReceipt">
+        SELECT d.order_no, d.shipment_no, d.acceptance_no, d.accepted_at,
+               EXISTS (SELECT 1 FROM trade_delivery_acceptance_item i
+                       WHERE i.acceptance_id=d.id AND i.deleted=0 AND (i.rejected_qty>0 OR i.short_qty>0)) AS discrepancy,
+               EXISTS (SELECT 1 FROM trade_delivery_acceptance_item i
+                       WHERE i.acceptance_id=d.id AND i.deleted=0 AND i.accepted_qty>0) AS has_details
+        FROM trade_delivery_acceptance d <include refid="orderLink"/>
+        WHERE o.deleted=0 AND d.deleted=0 AND o.order_no IN
+        <foreach collection="orderNos" item="no" open="(" close=")" separator=",">#{no}</foreach>
+        ORDER BY d.accepted_at, d.id
+    </select>
     <select id="acceptances" resultType="com.rigour.mall.trade.api.OrderAcceptance">
         SELECT d.shipment_no, d.acceptance_no, d.accepted_at FROM trade_delivery_acceptance d <include refid="oneOrder"/>
         AND NOT EXISTS (SELECT 1 FROM trade_delivery_acceptance_item i WHERE i.acceptance_id=d.id

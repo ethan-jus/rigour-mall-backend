@@ -101,12 +101,16 @@ class CatalogListingImportWorkflowTest {
                 List.of("IMPORT-SKU-A", "SINGLE", "1", "原始描述", "catalog/test-a.png", "", ""),
                 List.of("IMPORT-SKU-A", "SINGLE", "1", "重复描述", "catalog/test-a.png", "", ""),
                 List.of("MISSING-SKU", "SINGLE", "1", "不存在", "catalog/test-missing.png", "", ""),
+                // 跳过重复时首条候选的版本无效，允许紧接着的首条有效草稿正常建档。
+                List.of("IMPORT-SKU-C", "按整箱销售", "6", "失效版本", "catalog/test-c.png", "尚未上架", "9"),
                 List.of("IMPORT-SKU-C", "按整箱销售", "6", "待删除", "catalog/test-c.png", "尚未上架", "")));
         JsonNode imported = response(200, upload(token, initial, "CREATE_ONLY", "SKIP", "batch-initial"));
         assertThat(imported.get("createdCount").asInt()).isEqualTo(2);
         assertThat(imported.get("updatedCount").asInt()).isZero();
         assertThat(imported.get("skippedCount").asInt()).isEqualTo(1);
-        assertThat(imported.get("failedCount").asInt()).isEqualTo(1);
+        assertThat(imported.get("failedCount").asInt()).isEqualTo(2);
+        assertThat(imported.at("/errors/1/rowNumber").asInt()).isEqualTo(5);
+        assertThat(imported.at("/errors/1/message").asString()).contains("指定版本的货架已不存在");
         assertThat(imported.get("errors").get(0).get("rowNumber").asInt()).isEqualTo(4);
         assertThat(response(200, upload(token, initial, "CREATE_ONLY", "SKIP", "batch-initial"))).isEqualTo(imported);
         assertThat(response(409, upload(token, initial, "CREATE_ONLY", "OVERWRITE", "batch-initial"))
@@ -363,11 +367,13 @@ class CatalogListingImportWorkflowTest {
         byte[] changes = csv("IMPORT-SKU-B,,,,单个,,,,,",
                 "IMPORT-SKU-B,假品类,999,321,按整箱销售,假供应商,200,101,正在售卖,公开展示",
                 "PROTOTYPE-SKU-A,,,,整箱,,,,在售,TRUE",
-                "PROTOTYPE-SKU-B,,,,整箱,,,,待发布,FALSE");
+                "PROTOTYPE-SKU-B,,,,整箱,,,,待发布,FALSE",
+                // 末行字段合法但状态不允许。该行报错时按倒序继续寻找本 SKU 最后一条有效行。
+                "IMPORT-SKU-B,,,,单个,,,,停售,FALSE");
         assertThat(importCsv(token, changes, "CREATE_ONLY", "OVERWRITE", "ten-create-only")
-                .get("skippedCount").asInt()).isEqualTo(4);
+                .get("skippedCount").asInt()).isEqualTo(5);
         assertThat(importCsv(token, changes, "CREATE_OR_UPDATE", "SKIP", "ten-skip")
-                .get("skippedCount").asInt()).isEqualTo(4);
+                .get("skippedCount").asInt()).isEqualTo(5);
 
         // 能编辑并导入的员工仍须单独取得发布权限，单位与状态必须同时被拒绝。
         String editor = loginImportEditor();
@@ -394,7 +400,9 @@ class CatalogListingImportWorkflowTest {
         var result = importCsv(token, changes, "CREATE_OR_UPDATE", "OVERWRITE", "ten-overwrite");
         assertThat(result.get("updatedCount").asInt()).isEqualTo(2);
         assertThat(result.get("skippedCount").asInt()).isOne();
-        assertThat(result.get("failedCount").asInt()).isOne();
+        assertThat(result.get("failedCount").asInt()).isEqualTo(2);
+        assertThat(result.at("/errors/1/rowNumber").asInt()).isEqualTo(6);
+        assertThat(result.at("/errors/1/message").asString()).contains("只有在售商品");
         assertThat(result.at("/errors/0/rowNumber").asInt()).isEqualTo(4);
         assertThat(result.at("/errors/0/message").asString()).contains("在售商品图片");
         assertThat(importCsv(token, changes, "CREATE_OR_UPDATE", "OVERWRITE", "ten-overwrite")).isEqualTo(result);

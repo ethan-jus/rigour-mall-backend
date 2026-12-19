@@ -145,10 +145,11 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
 
     /** 红冲后按净额重开。模拟原件传输期间原单发生新的退款，提交必须重新核验。 */
     private void verifyNetIssueAndReplay(Browser admin, String token) throws Exception {
+        // 这里验证上传期间的金额变动，使用已到账的历史回执，避免把容器时钟回拨误测成未来回执。
         jdbc.update("""
                 INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status,
                     refunded_at,channel_refund_no)
-                VALUES (37991,'TK37991','ZF3798','DD3793','WECHAT',60.01,'SUCCEEDED',UTC_TIMESTAMP(6),'WX-REFUND-37991')
+                VALUES (37991,'TK37991','ZF3798','DD3793','WECHAT',60.01,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 10 SECOND,'WX-REFUND-37991')
                 """);
         String no = apply("net-invoice");
         String path = BASE + "/" + no;

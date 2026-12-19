@@ -66,7 +66,7 @@ class ReceivableReturnsTest {
     void cashAndSettledBalancesDoNotQueryAfterSales() {
         when(orders.get("A").settlementMode()).thenReturn(OrderSettlementMode.CASH);
         var settled = new LedgerBalance(3L, "AR-B", "B", "CLUB", null, null, BigDecimal.TEN, BigDecimal.TEN,
-                BigDecimal.TEN, null, LedgerStatus.PAID, 1L, null, null, null, null, null, null, null, true);
+                BigDecimal.TEN, null, LedgerStatus.PAID, 1L, null, null, null, null, null, null, null, null, true);
         assertThat(returns.pending(List.of(rows.getFirst(), settled), orders)).isEmpty();
         verifyNoInteractions(reads, cases);
     }
@@ -91,6 +91,6 @@ class ReceivableReturnsTest {
 
     private static LedgerBalance receivable(String no) {
         return new LedgerBalance(1L, "AR-" + no, no, "CLUB", null, null, BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO,
-                null, LedgerStatus.OPEN, 1L, null, null, null, null, null, null, null, true);
+                null, LedgerStatus.OPEN, 1L, null, null, null, null, null, null, null, null, true);
     }
 }

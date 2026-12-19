@@ -23,6 +23,7 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
     private static final String RULES = "/api/admin/v1/promotions/rules";
     private static final String ORDERS = "/api/mini/v1/trade/orders";
     private static final String PICKER = CATALOG + "/products/options?scene=PROMOTION";
+    private static final String FULL_PICKER = CATALOG + "/products/saleable-options?scene=PROMOTION";
     private final HttpClient client = HttpClient.newHttpClient();
     @Autowired StringRedisTemplate tokens;
 
@@ -40,6 +41,7 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
         var picker = call(admin, "GET", PICKER, null, null, 200);
         assertThat(find(picker, "CHECK-A").get("defaultPackQty").asInt()).isEqualTo(6);
         assertThat(find(picker, "GIFT-B").get("defaultPackQty").asInt()).isEqualTo(6);
+        verifyGiftPack(admin, 6);
         var saved = call(admin, "POST", RULES, rule, "save", 201);
         String number = saved.get("ruleNo").asString();
         String path = RULES + "/" + number + "/status";
@@ -54,6 +56,8 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
             var reduced = call(admin, "GET", PICKER, null, null, 200);
             assertThat(reduced.get("items").valueStream().map(row -> row.get("skuCode").asString()))
                     .doesNotContain("GIFT-B");
+            assertThat(call(admin, "GET", FULL_PICKER, null, null, 200).valueStream()
+                    .map(row -> row.get("productCode").asString())).doesNotContain("GIFT-P");
             call(admin, "POST", RULES, rule, "reject-new-" + category, 409);
             call(admin, "PATCH", path, activate, "reject-active-" + category, 409);
             jdbc.update("UPDATE catalog_category SET published=1 WHERE code=?", category);
@@ -87,6 +91,22 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForObject("SELECT planned_qty FROM trade_order_gift WHERE order_no=?", Integer.class, no))
                 .isEqualTo(6);
 
+        // 同一条生效促销，停售前的报价须重算，旧订单仍保留每箱 6 件的成交记录。
+        var oldQuote = call(buyer, "POST", ORDERS + "/quote", request, null, 200);
+        submission.put("quoteToken", oldQuote.get("quoteToken").asString());
+        call(admin, "PATCH", CATALOG + "/listings/ZS39816/status",
+                Map.of("status", "OFF_SHELF", "version", 1), "withdraw-gift", 200);
+        verifyGiftPack(admin, 12);
+        assertThat(call(admin, "GET", RULES + "/" + number, null, null, 200)
+                .at("/gift/packQty").asInt()).isEqualTo(12);
+        call(buyer, "POST", ORDERS, submission, "stale-gift-quote", 409);
+        var currentQuote = call(buyer, "POST", ORDERS + "/quote", request, null, 200);
+        assertThat(currentQuote.at("/promotionOptions/0/gift/packQty").asInt()).isEqualTo(12);
+        submission.put("quoteToken", currentQuote.get("quoteToken").asString());
+        String second = call(buyer, "POST", ORDERS, submission, "new-pack", 201).get("orderNo").asString();
+        assertThat(jdbc.queryForObject("SELECT planned_qty FROM trade_order_gift WHERE order_no=?", Integer.class, second))
+                .isEqualTo(12);
+
         jdbc.update("UPDATE catalog_category SET name='改后品类' WHERE code='SUB-GIFT'");
         jdbc.update("UPDATE catalog_spu SET unit_name='盒', name='改后商品' WHERE code='GIFT-P'");
         jdbc.update("UPDATE catalog_sku SET spec_summary='改后规格',pieces_per_box=18");
@@ -111,6 +131,18 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
             assertThat(line.at("/sale/packQty").asInt()).isEqualTo(6);
             assertThat(line.at("/sale/quantity").asInt()).isEqualTo(sku.equals("CHECK-A") ? 2 : 1);
         }
+    }
+
+    private void verifyGiftPack(String admin, int expected) throws Exception {
+        var products = call(admin, "GET", FULL_PICKER, null, null, 200);
+        assertThat(products.isArray()).isTrue();
+        var gift = products.valueStream().filter(row -> "GIFT-P".equals(row.get("productCode").asString()))
+                .findFirst().orElseThrow();
+        assertThat(gift.at("/skus/0/defaultPackQty").asInt()).isEqualTo(expected);
+        assertThat(gift.at("/skus/0/alreadyListed").asBoolean()).isTrue();
+        assertThat(gift.path("supplierName").isNull() || !gift.has("supplierName")).isTrue();
+        var legacy = call(admin, "GET", PICKER, null, null, 200);
+        assertThat(find(legacy, "GIFT-B").get("defaultPackQty").asInt()).isEqualTo(expected);
     }
 
     private static JsonNode find(JsonNode page, String sku) {

@@ -66,8 +66,8 @@ class DatabaseProductDirectory implements ProductDirectory {
     }
 
     @Override
-    public List<SaleableProductRow> saleableOptions() {
-        return mapper.selectSaleableOptions();
+    public List<SaleableProductRow> saleableOptions(boolean promotion) {
+        return mapper.selectSaleableOptions(promotion);
     }
 
     @Override

@@ -72,9 +72,7 @@ public class OrderFulfillmentRelease {
             if (order == null || !no.equals(order.orderNo()) || order.settlementMode() != mode) {
                 throw BizException.stateConflict("订单编号或支付方式不符");
             }
-            if (mode == OrderSettlementMode.CASH && order.paidAt() == null
-                    && (order.workflowStatus() == OrderWorkflowStatus.CANCELLED
-                        || order.workflowStatus() == OrderWorkflowStatus.CLOSED)) {
+            if (closedCash(order)) {
                 return recordClosedPayment(order, evidence);
             }
             boolean pending = order.workflowStatus() == expected;
@@ -93,6 +91,22 @@ public class OrderFulfillmentRelease {
                     ex instanceof BizException biz ? biz.errorCode() : ex.getClass().getSimpleName());
             throw ex;
         }
+    }
+
+    /** 仅对已关闭且未放行的现金订单核对到账。候选读出后若状态已变，禁止转入核销或放行。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void reviewClosedCash(String no, String evidence) {
+        if (writes.lockOrder(no) == null) return;
+        var order = orders.find(no);
+        if (order != null && closedCash(order)) {
+            recordClosedPayment(order, evidence);
+        }
+    }
+
+    private static boolean closedCash(OrderHead order) {
+        return order.settlementMode() == OrderSettlementMode.CASH && order.paidAt() == null
+                && (order.workflowStatus() == OrderWorkflowStatus.CANCELLED
+                    || order.workflowStatus() == OrderWorkflowStatus.CLOSED);
     }
 
     // 未放行即关单后，支付方可能才通知扣款。按商户流水单独留痕，不复用放行键，不复活应收或生成仓储任务。

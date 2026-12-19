@@ -14,7 +14,7 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface ProductMapper {
-    List<SaleableProductRow> selectSaleableOptions();
+    List<SaleableProductRow> selectSaleableOptions(@Param("promotion") boolean promotion);
 
     List<ProductItem> selectPage(
             @Param("keyword") String keyword,

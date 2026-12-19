@@ -61,6 +61,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
         assertThat(quote.adjustmentAmount()).isEqualByComparingTo("33.33");
         assertThat(buyer.estimate(BUYER, ORDER, List.of(new Selection(RECEIPT_LINE, 3))).adjustmentAmount())
                 .isEqualByComparingTo("100");
+        checkCreditReceipt(firstItem);
         var first = inspect(warehouse, firstItem, "first");
         assertBalance("0", "100", "OPEN", 0);
 
@@ -145,6 +146,41 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.settlementStatus()).isEqualTo("COMPLETED");
             assertThat(row.refundAmount()).isZero();
             assertThat(row.refundNo()).isNull();
+        });
+    }
+
+    private void checkCreditReceipt(List<Selection> items) {
+        transactions.executeWithoutResult(tx -> {
+            jdbc.update("UPDATE finance_receivable SET received_amount=100,status='PAID' WHERE order_no=?", ORDER);
+            jdbc.update("UPDATE credit_reservation SET released_amount=100,status='RELEASED' WHERE order_no=?", ORDER);
+            jdbc.update("UPDATE credit_account SET used_amount=0 WHERE id=68601");
+            jdbc.update("""
+                    INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,
+                        unallocated_amount,status,received_at)
+                    VALUES (68503,'SK68503','CLUB68601','WECHAT','WX68502',100,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                    """);
+            jdbc.update("""
+                    INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
+                    VALUES (68504,'SK68503','AR68501',100,'ALLOCATE')
+                    """);
+            assertThatThrownBy(() -> buyer.estimate(BUYER, ORDER, items))
+                    .isInstanceOf(BizException.class).hasMessageContaining("账期收款流水");
+            // 线下收款没有微信流水，仍能试算并交财务处理。
+            jdbc.update("UPDATE finance_receipt SET pay_channel='BANK_TRANSFER' WHERE id=68503");
+            sql.clearCache();
+            assertThat(buyer.estimate(BUYER, ORDER, items).refundAmount()).isEqualByComparingTo("33.33");
+            jdbc.update("UPDATE finance_receipt SET pay_channel='WECHAT' WHERE id=68503");
+            jdbc.update("""
+                    INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                    VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',100,'SUCCEEDED',UTC_TIMESTAMP(6),2)
+                    """);
+            sql.clearCache();
+            assertThatThrownBy(() -> buyer.estimate(BUYER, ORDER, items))
+                    .isInstanceOf(BizException.class).hasMessageContaining("账期收款流水");
+            jdbc.update("UPDATE finance_payment_txn SET price_version_no=1 WHERE id=68502");
+            sql.clearCache();
+            assertThat(buyer.estimate(BUYER, ORDER, items).refundAmount()).isEqualByComparingTo("33.33");
+            tx.setRollbackOnly();
         });
     }
 
