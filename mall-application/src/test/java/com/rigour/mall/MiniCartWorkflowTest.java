@@ -78,11 +78,12 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         assertThat(line.get("available").asBoolean()).isTrue();
         money(line, "unitPrice", "120");
         money(added, "goodsAmount", "240");
-        money(added, "payableAmount", "216");
+        // 无论是否提供收货地区，销售授权都不能提前写入购物车或下单价。
+        money(added, "payableAmount", "240");
         jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=1,cash_discount=7.25 WHERE policy_version='ORDER-WARNING'");
         money(get(member), "payableAmount", "174");
         jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=0 WHERE policy_version='ORDER-WARNING'");
-        money(get(member), "payableAmount", "216");
+        money(get(member), "payableAmount", "240");
         assertThat(added.at("/promotionOptions/0/eligible").asBoolean()).isFalse();
         money(added.at("/promotionOptions/0"), "remainingAmount", "10");
         call(member, "POST", ITEMS, boxes(2), "add", 409);
@@ -147,11 +148,13 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         purchase.put("items", List.of(boxes(2)));
         var quote = call(member, "POST", ORDERS + "/quote", purchase, null, 200);
         money(quote, "goodsAmount", "264");
-        money(quote, "payableAmount", "211.20");
+        money(quote, "payableAmount", "264");
+        money(quote, "discountAmount", "0");
         assertThat(quote.at("/items/0/defaultWarehouseCode").asString()).isEqualTo("QA-CART-HQ");
         purchase.put("quoteToken", quote.get("quoteToken").asString());
-        call(member, "POST", ORDERS, purchase, "order", 201);
-        call(member, "POST", ORDERS, purchase, "order", 200);
+        var order = call(member, "POST", ORDERS, purchase, "order", 201);
+        money(order, "payableAmount", "264");
+        assertThat(call(member, "POST", ORDERS, purchase, "order", 200)).isEqualTo(order);
         var after = get(member).at("/items/1");
         assertThat(after.get("version").asString()).isEqualTo("5");
         assertThat(after.get("quantity").asInt()).isEqualTo(2);
@@ -256,9 +259,12 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
                        (39816,?,'MINI_PROGRAM','CHECK-GOODS','CHECK-B','小包装',10,'ON_SALE','SINGLE',1,10,'单件',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                 """, CASE, PIECE);
         jdbc.update("""
-                INSERT INTO catalog_cash_discount_rule(id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,discount_rate,valid_from)
-                VALUES (39817,'CD39817','全国九折',NULL,NULL,0,0.9000,'2025-01-01'),
-                       (39818,'CD39818','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),0,0.8000,'2025-01-01')
+                INSERT INTO catalog_cash_discount_rule
+                    (id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,
+                     sales_min_rate_bps,sales_max_rate_bps,valid_from,valid_to,enabled)
+                VALUES (39817,'CD39817','全国销售授权',NULL,NULL,100,9000,9900,'2025-01-01','2099-01-01',1),
+                       (39818,'CD39818','洛阳销售授权',JSON_ARRAY('410000'),JSON_ARRAY('410300'),240,
+                        7000,8000,'2025-01-01','2099-01-01',1)
                 """);
         jdbc.update("""
                 INSERT INTO catalog_promo_gift_rule(id,rule_no,channel_code,rule_type,rule_name,rule_status,min_order_amount,enabled,activated_time)

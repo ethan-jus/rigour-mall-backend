@@ -64,27 +64,27 @@ class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
                 """);
     }
 
-    // 三个来源的开关组合、同折扣、门槛恰好命中与相差一分。预期按分手算，独立于计价实现。
-    @ParameterizedTest(name = "基础开关 {0}，折数 {1}，活动倍率 {2}，门槛 {3}，等级倍率 {4}")
+    // 基础与等级择优，不叠加。即使地区授权命中且销售可选更低折扣，系统也不能自动套用它。
+    @ParameterizedTest(name = "基础开关 {0}，折数 {1}，销售最低基点 {2}，授权门槛 {3}，等级倍率 {4}")
     @CsvSource({
-            "false, 8.27,      , 28.29,      , 28.29, 3.15, 25.14",
-            "false, 8.27,      , 28.29, 0.900, 25.46, 2.84, 22.62",
-            "false, 8.27, 0.910, 28.29,      , 25.74, 2.87, 22.87",
-            "false, 8.27, 0.910, 28.29, 0.885, 25.04, 2.79, 22.25",
-            "true,  8.27,      , 28.29,      , 23.40, 2.61, 20.79",
-            "true,  8.27,      , 28.29, 0.820, 23.20, 2.58, 20.62",
-            "true,  8.27, 0.800, 28.29,      , 22.63, 2.52, 20.11",
-            "true,  8.27, 0.910, 28.29, 0.885, 23.40, 2.61, 20.79",
-            "true,  9.10, 0.800, 28.29, 0.885, 22.63, 2.52, 20.11",
-            "true,  9.10, 0.800, 28.29, 0.700, 19.80, 2.21, 17.59",
-            "true,  5.00, 0.500, 28.29, 0.500, 14.15, 1.58, 12.57",
-            "true,  8.27, 0.600, 28.30, 0.900, 23.40, 2.61, 20.79",
-            "true, 10.00,      , 28.29,      , 28.29, 3.15, 25.14",
-            "true,  0.01,      , 28.29,      ,  0.03, 0.00,  0.03"
+            "false, 8.27,     , 28.29,      , 28.29, 3.15, 25.14",
+            "false, 8.27,     , 28.29, 0.900, 25.46, 2.84, 22.62",
+            "false, 8.27, 9100, 28.29,      , 28.29, 3.15, 25.14",
+            "false, 8.27, 7000, 28.29, 0.885, 25.04, 2.79, 22.25",
+            "true,  8.27,     , 28.29,      , 23.40, 2.61, 20.79",
+            "true,  8.27,     , 28.29, 0.820, 23.20, 2.58, 20.62",
+            "true,  8.27, 8000, 28.29,      , 23.40, 2.61, 20.79",
+            "true,  8.27, 9100, 28.29, 0.885, 23.40, 2.61, 20.79",
+            "true,  9.10, 8000, 28.29, 0.885, 25.04, 2.79, 22.25",
+            "true,  9.10, 8000, 28.29, 0.700, 19.80, 2.21, 17.59",
+            "true,  5.00, 5000, 28.29, 0.500, 14.15, 1.58, 12.57",
+            "true,  8.27, 6000, 28.30, 0.900, 23.40, 2.61, 20.79",
+            "true, 10.00,     , 28.29,      , 28.29, 3.15, 25.14",
+            "true,  0.01,     , 28.29,      ,  0.03, 0.00,  0.03"
     })
-    void cashUsesOneBestDiscount(boolean enabled, BigDecimal base, BigDecimal activity, BigDecimal threshold,
+    void cashUsesOneBestDiscount(boolean enabled, BigDecimal base, Integer salesMin, BigDecimal threshold,
                                  BigDecimal level, BigDecimal total, BigDecimal piece, BigDecimal box) {
-        discounts(enabled, base, activity, threshold, level);
+        discounts(enabled, base, salesMin, threshold, level);
         var quote = quote(OrderSettlementMode.CASH, 3, 2);
         assertThat(quote.contractPreview()).isNull();
         assertAmounts(quote, total, piece, box);
@@ -163,15 +163,17 @@ class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
         assertThat(checkout.quote(request, null).payableAmount()).isEqualByComparingTo("0.01");
     }
 
-    private void discounts(boolean enabled, BigDecimal base, BigDecimal activity, BigDecimal threshold, BigDecimal level) {
+    private void discounts(boolean enabled, BigDecimal base, Integer salesMin, BigDecimal threshold, BigDecimal level) {
         jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=?,cash_discount=? WHERE policy_version='ORDER-WARNING'",
                 enabled, base);
-        if (activity != null) {
+        if (salesMin != null) {
             jdbc.update("""
                     INSERT INTO catalog_cash_discount_rule
-                        (id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,discount_rate,valid_from)
-                    VALUES (47823,'CD47823','测试地区活动',JSON_ARRAY('410000'),JSON_ARRAY('410300'),?,?,UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
-                    """, threshold, activity);
+                        (id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,
+                         sales_min_rate_bps,sales_max_rate_bps,valid_from,valid_to,enabled)
+                    VALUES (47823,'CD47823','地区销售授权',JSON_ARRAY('410000'),JSON_ARRAY('410300'),?,?,9900,
+                            UTC_TIMESTAMP(6) - INTERVAL 1 DAY,UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1)
+                    """, threshold, salesMin);
         }
         if (level != null) {
             jdbc.update("""
@@ -183,7 +185,7 @@ class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void credit(BigDecimal used, BigDecimal frozen, BigDecimal defaultLimit, int days) {
-        discounts(true, new BigDecimal("8.27"), new BigDecimal("0.80"), new BigDecimal("28.29"), new BigDecimal("0.70"));
+        discounts(true, new BigDecimal("8.27"), 8000, new BigDecimal("28.29"), new BigDecimal("0.70"));
         jdbc.update("UPDATE credit_risk_policy SET default_club_limit=?,warn_before_days=? WHERE policy_version='ORDER-WARNING'",
                 defaultLimit, days);
         jdbc.update("""

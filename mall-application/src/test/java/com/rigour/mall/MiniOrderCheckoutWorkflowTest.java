@@ -177,13 +177,19 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(countOrders()).isZero();
 
         jdbc.update("UPDATE sys_dict_item SET item_label='整件箱' WHERE dict_code='product_aux_unit' AND item_code='箱'");
+        // 个人现金单没有基础优惠时，即便洛阳销售授权达到最低金额，也必须按原价预结算。
+        var regular = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        assertMoney(regular, "/payableAmount", "190.00");
+        assertMoney(regular, "/discountAmount", "0.00");
         jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=1,cash_discount=7.25 WHERE policy_version='ORDER-WARNING'");
         var better = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
         assertMoney(better, "/payableAmount", "137.75");
         jdbc.update("UPDATE credit_risk_policy SET cash_discount=8.75 WHERE policy_version='ORDER-WARNING'");
         body(409, send("POST", ORDERS, submission(purchase, quoteToken(better), null), buyerToken, "qa-changed-base-rate"));
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount=8 WHERE policy_version='ORDER-WARNING'");
         var quoted = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
-        jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=0 WHERE policy_version='ORDER-WARNING'");
+        // 报价后变更销售权限，不影响本次现金报价或并发提交的唯一性。
+        jdbc.update("UPDATE catalog_cash_discount_rule SET enabled=0,version=version+1 WHERE id=39662");
         jdbc.update("UPDATE sys_dict_item SET item_label='箱' WHERE dict_code='product_aux_unit' AND item_code='箱'");
         String quoteToken = quoteToken(quoted);
         assertMoney(quoted, "/goodsAmount", "190.00");
@@ -235,6 +241,22 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(created.get("nextAction").asString()).isEqualTo("PAY");
         assertMoney(created, "/payableAmount", "152.00");
         assertThat(created.get("paymentDeadlineAt").isString()).isTrue();
+
+        // 修改基础折扣后，仅重新预结算的报价变化。已存订单、应收和原始成交版本保持一致。
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount=7.5 WHERE policy_version='ORDER-WARNING'");
+        var fresh = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        assertMoney(fresh, "/payableAmount", "142.50");
+        var placed = body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null));
+        assertMoney(placed, "/order/payableAmount", "152.00");
+        assertThat(placed.at("/order/pricingVersion").asInt()).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order o
+                JOIN trade_order_price_version p ON p.order_no=o.order_no AND p.version_no=o.current_price_version_no
+                JOIN finance_receivable r ON r.order_no=o.order_no
+                WHERE o.order_no=? AND p.version_no=1 AND p.adjusted_amount=152 AND o.payable_amount=152
+                  AND r.receivable_amount=152 AND r.received_amount=0
+                """, Long.class, orderNo)).isOne();
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount=8 WHERE policy_version='ORDER-WARNING'");
 
         String redisKey = "rigour:mall:trade:quote:" + quoteToken.substring(0, 43);
         tokens.delete(redisKey);
@@ -922,12 +944,15 @@ class MiniOrderCheckoutWorkflowTest {
                 """, GIFT_RULE, GIFT_RULE);
         jdbc.update("""
                 INSERT INTO catalog_cash_discount_rule
-                    (id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,discount_rate,valid_from,valid_to)
-                VALUES (39661,'CD39661','全国九折',NULL,NULL,0,0.9000,'2025-01-01',NULL),
-                       (39662,'CD39662','洛阳八折',JSON_ARRAY('410000'),JSON_ARRAY('410300'),0,0.8000,'2025-01-01',NULL),
-                       (39663,'CD39663','仅外省五折',JSON_ARRAY('440000'),NULL,0,0.5000,'2025-01-01',NULL),
-                       (39664,'CD39664','已过期折扣',NULL,NULL,0,0.1000,'2025-01-01','2025-02-01'),
-                       (39665,'CD39665','同省其他市五折',JSON_ARRAY('410000'),JSON_ARRAY('410100'),0,0.5000,'2025-01-01',NULL)
+                    (id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,
+                     sales_min_rate_bps,sales_max_rate_bps,valid_from,valid_to,enabled)
+                VALUES (39661,'CD39661','全国销售授权',NULL,NULL,100,9000,9900,'2025-01-01','2099-01-01',1),
+                       (39662,'CD39662','洛阳销售授权',JSON_ARRAY('410000'),JSON_ARRAY('410300'),190,
+                        7000,8000,'2025-01-01','2099-01-01',1),
+                       (39663,'CD39663','仅外省销售授权',JSON_ARRAY('440000'),NULL,100,5000,9900,'2025-01-01','2099-01-01',1),
+                       (39664,'CD39664','已过期授权',NULL,NULL,100,1000,9900,'2025-01-01','2025-02-01',1),
+                       (39665,'CD39665','其他市销售授权',JSON_ARRAY('410000'),JSON_ARRAY('410100'),100,
+                        5000,9900,'2025-01-01','2099-01-01',1)
                 """);
         jdbc.update("""
                 INSERT INTO trade_policy_version (id,policy_version,pay_timeout_minutes,effective_at)

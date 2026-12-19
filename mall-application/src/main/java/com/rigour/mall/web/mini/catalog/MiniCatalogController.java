@@ -47,7 +47,7 @@ class MiniCatalogController {
             @RequestParam(defaultValue = "DEFAULT") CatalogSort sort,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size,
-            @Parameter(description = "收货省份六位编码，留空时仅估算全国现金优惠。")
+            @Parameter(description = "收货省份六位编码，传城市时必填。公开现金估价只采用基础现金折扣。")
             @RequestParam(required = false) String provinceCode,
             @Parameter(description = "收货城市六位编码，提供时须属于所选省份。")
             @RequestParam(required = false) String cityCode) {
@@ -67,7 +67,7 @@ class MiniCatalogController {
             @PathVariable String saleProductNo,
             @Parameter(description = "购买的售卖单位数，默认取起订量，最大 1000000。")
             @RequestParam(required = false) Integer quantity,
-            @Parameter(description = "收货省份六位编码，留空时仅估算全国现金优惠。")
+            @Parameter(description = "收货省份六位编码，传城市时必填。公开现金估价只采用基础现金折扣。")
             @RequestParam(required = false) String provinceCode,
             @Parameter(description = "收货城市六位编码，提供时须属于所选省份。")
             @RequestParam(required = false) String cityCode) {

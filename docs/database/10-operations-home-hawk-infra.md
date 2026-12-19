@@ -60,19 +60,24 @@ erDiagram
     }
 
     catalog_cash_discount_rule {
-        bigint id PK
-        varchar rule_code UK
-        varchar name
-        json province_codes_json
-        json city_codes_json
-        decimal min_order_amount
-        decimal discount_rate
-        int sales_min_rate_bps
-        int sales_max_rate_bps
-        datetime valid_from
-        datetime valid_to
-        tinyint enabled
-        bigint version
+        bigint id PK "BIGINT UNSIGNED，规则主键"
+        varchar(64) rule_code UK "服务端生成 CD 加正数主键"
+        varchar(120) name "规则名称"
+        json province_codes_json "适用省份，空表示全国"
+        decimal min_order_amount "DECIMAL(18,2)，折前商品金额门槛，元"
+        decimal discount_rate "DECIMAL(10,4)，历史留档，新行默认 1，不参与计价"
+        datetime(6) valid_from "授权开始时间，UTC，含起点"
+        datetime(6) valid_to "授权截止时间，UTC，不含终点，历史长期规则可空"
+        tinyint(1) enabled "启用标记，新建默认 0"
+        bigint version "BIGINT UNSIGNED，乐观锁版本"
+        bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人员工ID，可空"
+        datetime(6) created_at "创建时间，UTC"
+        datetime(6) updated_at "更新时间，UTC"
+        int sales_min_rate_bps "最低折扣基点，历史未授权可空"
+        int sales_max_rate_bps "最高折扣基点，历史未授权可空"
+        json city_codes_json "适用城市，空表示所选省份全部城市"
+        tinyint(1) deleted "逻辑删除标记"
     }
 
     catalog_listing_request {
@@ -316,13 +321,21 @@ erDiagram
 | 表 | 约束和业务粒度 |
 |---|---|
 | `catalog_listing` | 新生成 `ZS + 货架主键`。删除草稿前检查订单实购行及历史别名引用。 |
-| `catalog_cash_discount_rule` | 新生成 `CD + 规则主键`。手动授权上下限同时为空或同时填写，允许 1000 至 10000 基点，步长 100。与系统自动现金优惠分别校验。 |
+| `catalog_cash_discount_rule` | 新生成 `CD + 规则主键`。单条规则定义同一有效期、折前门槛和地区下的销售手动改价范围，见[销售折扣授权](#销售折扣授权)。 |
 | `catalog_promo_gift_rule` | `rule_no` 新建普通规则用 `MZ + 规则主键`，小程序默认满额赠固定 `PR-DEFAULT-MINI_PROGRAM`。唯一键 `(channel_code, default_slot)` 限定每个销售渠道只有一条有效默认满额赠。金额门槛以人民币元保存，默认满额赠必须大于零。 |
 | `catalog_promo_gift_rule_item` | 通过 `rule_no` 逻辑关联规则，`sku_code` 逻辑关联商品主档规格，均使用业务编码。唯一键 `(rule_no, item_role, active_slot)` 保障每规则每角色最多一条有效明细。普通规则配置 `CONDITION` 和 `GIFT`，默认满额赠只配置 `GIFT`。整箱明细保存配置时的 `pack_qty`，按件时为 1。 |
 | `catalog_promo_gift_request` | 唯一键 `(actor_id, action, request_key)`。业务操作、规范化请求摘要与可重放结果在同一事务落库。操作员逻辑关联 `iam_account.id`。 |
 | `catalog_business_sequence` | 仅保留历史流水。新建、批量及导入均从服务端分配的记录主键生成业务号，不再预领号段。 |
 
 普通规则新增后为 `DRAFT`，编辑保持当前状态。默认满额赠保存后为 `DRAFT`，手动启用后为 `ACTIVE`，关闭后为 `DISABLED` 并保留配置。只有从未生效且没有历史引用的普通规则可逻辑删除。更新替换的商品明细留存原行和箱规。
+
+### 销售折扣授权
+
+[销售折扣授权迁移](../../mall-application/src/main/resources/db/migration/V202612191355__cash_rule_sales_authorization.sql)保留历史记录。每条规则按 `uk_catalog_cash_discount_rule_rule_code` 唯一，按 `idx_cash_disc_valid(enabled, valid_from, valid_to)` 筛选。规则停用或逻辑删除后，`trade_order_price_version.sales_rule_code` 仍指向原业务号。成交金额按订单价格版本读取。
+
+- 新建默认停用。新授权必须有正数门槛和晚于开始时间的截止时间。上下限均必填且下限不高于上限，取 1000 至 10000 的整数基点，每 100 基点一档。9.1 折存 9100。省市归属、有效时段、适用订单和操作权限由服务端复核。
+- `chk_cash_rule_sales_range` 约束区间、步长、门槛及期限，兼容迁移时指定旧主键原有的双空范围、零门槛或长期有效条件。双空范围不提供任何档位。新授权不沿用这些例外。
+- `chk_cash_rule_archived_rate` 将新行的 `discount_rate` 固定为 1.0000，原有其他倍率只按原主键留档。业务端不读写该列。下单现金估价从[基础现金折扣](08-credit-contract.md)和适用的俱乐部等级优惠择优，独立于销售授权。
 
 ## 3. 其他约束说明
 

@@ -167,6 +167,16 @@ class AdminOrderOperationsWorkflowTest {
             assertThat(sheet.getRow(3).getCell(10).getNumericCellValue()).isEqualTo(139.50);
         }
 
+        // 停用授权只收回改价档位，订单与应收保留已保存的价格，仍可恢复首版。
+        var stopped = body(200, send("PATCH", RULES + "/" + ruleId + "/status", token, "cash-stop",
+                Map.of("version", activeRule.get("version").asInt(), "enabled", false)));
+        var frozen = body(200, send("GET", SINGLE, token, null, null));
+        assertThat(frozen.at("/salesDiscount/options").size()).isZero();
+        assertThat(frozen.at("/salesDiscount/canRestore").asBoolean()).isTrue();
+        assertThat(frozen.at("/salesDiscount/currentRateBps").asInt()).isEqualTo(9100);
+        body(409, send("POST", SINGLE + "/price-adjustments", token, "retracted-rule",
+                Map.of("version", 2, "action", "APPLY", "ruleId", ruleId, "rateBps", 9200)));
+        assertStoredPrice(2, "139.50");
         var restored = body(200, send("POST", SINGLE + "/price-adjustments", token, "restore", Map.of("version", 2, "action", "RESTORE")));
         assertThat(restored.get("discountSource").asString()).isEqualTo("CASH_DEFAULT");
         assertThat(new BigDecimal(restored.get("payableAmount").asString())).isEqualByComparingTo("123.00");
@@ -197,8 +207,6 @@ class AdminOrderOperationsWorkflowTest {
                 """, Integer.class, Long.parseLong(ruleId))).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT deleted FROM trade_order WHERE id=39511", Integer.class)).isEqualTo(1);
 
-        var stopped = body(200, send("PATCH", RULES + "/" + ruleId + "/status", token, "cash-stop",
-                Map.of("version", activeRule.get("version").asInt(), "enabled", false)));
         assertThat(send("DELETE", RULES + "/" + ruleId + "?version=" + stopped.get("version").asInt(),
                 token, "cash-delete", null).statusCode()).isEqualTo(204);
         assertThat(send("GET", RULES + "/" + ruleId, token, null, null).statusCode()).isEqualTo(404);
@@ -210,12 +218,20 @@ class AdminOrderOperationsWorkflowTest {
         ruleDraft.put("provinceCodes", List.of("410000"));
         ruleDraft.put("cityCodes", List.of("410300"));
         ruleDraft.put("minOrderAmount", 100);
-        ruleDraft.put("discountRateBps", 8000);
         ruleDraft.put("salesMinRateBps", 9100);
         ruleDraft.put("salesMaxRateBps", 9700);
         ruleDraft.put("validFrom", "2025-01-01T00:00:00Z");
         ruleDraft.put("validTo", "2099-01-01T00:00:00Z");
         ruleDraft.put("enabled", true);
+        var obsolete = new LinkedHashMap<>(ruleDraft);
+        obsolete.put("discountRateBps", 8000);
+        body(400, send("POST", RULES, token, "cash-auto-create", obsolete));
+        var missing = new LinkedHashMap<>(ruleDraft);
+        missing.remove("salesMinRateBps");
+        var missingMin = body(400, send("POST", RULES, token, "cash-missing-min", missing));
+        assertThat(missingMin.at("/errors/0/field").asString()).isEqualTo("salesMinRateBps");
+        missing.remove("salesMaxRateBps");
+        body(400, send("POST", RULES, token, "cash-missing-both", missing));
         for (int min : List.of(900, 9150, 9800)) {
             var invalid = new LinkedHashMap<>(ruleDraft);
             invalid.put("salesMinRateBps", min);
@@ -246,6 +262,8 @@ class AdminOrderOperationsWorkflowTest {
         var rejected = body(400, send("POST", RULES, token, "cash-custom-code", suppliedCode));
         assertThat(rejected.at("/errors/0/field").asString()).isEqualTo("ruleCode");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM catalog_cash_discount_rule WHERE rule_code='CD123'", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM catalog_cash_discount_rule WHERE name=?",
+                Integer.class, ruleDraft.get("ruleName"))).isZero();
         ruleDraft.put("ruleCode", "");
         var firstRule = body(201, send("POST", RULES, token, "cash-create", ruleDraft));
         String ruleId = firstRule.get("id").asString();
@@ -253,7 +271,12 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(body(201, send("POST", RULES, token, "cash-create", ruleDraft))).isEqualTo(firstRule);
         assertThat(firstRule.get("enabled").asBoolean()).isFalse();
         assertThat(firstRule.get("salesMinRateBps").asInt()).isEqualTo(9100);
-        assertThat(body(200, send("GET", RULES + "?name=洛阳", token, null, null)).get("activeCount").asInt()).isZero();
+        assertThat(firstRule.get("salesMaxRateBps").asInt()).isEqualTo(9700);
+        assertThat(firstRule.has("discountRateBps")).isFalse();
+        var listing = body(200, send("GET", RULES + "?name=洛阳", token, null, null));
+        assertThat(listing.get("activeCount").asInt()).isZero();
+        assertThat(listing.at("/items/0")).isEqualTo(firstRule);
+        assertStoredPrice(1, "123.00");
         assertNoSalesDiscount(token, "暂无已生效");
         assertThat(body(200, send("GET", RULES + "/regions", token, null, null)).isArray()).isTrue();
         assertThat(body(200, send("GET", RULES + "/" + ruleId, token, null, null))
@@ -261,6 +284,10 @@ class AdminOrderOperationsWorkflowTest {
         var editRule = new LinkedHashMap<>(ruleDraft);
         editRule.put("version", 1);
         editRule.put("ruleName", "验收·洛阳折扣");
+        var withAutomatic = new LinkedHashMap<>(editRule);
+        withAutomatic.put("discountRateBps", 10000);
+        body(400, send("PUT", RULES + "/" + ruleId, token, "cash-auto-update", withAutomatic));
+        assertThat(body(200, send("GET", RULES + "/" + ruleId, token, null, null))).isEqualTo(firstRule);
         var wrongParent = new LinkedHashMap<>(editRule);
         wrongParent.put("cityCodes", List.of("440100"));
         assertThat(send("PUT", RULES + "/" + ruleId, token, "cash-wrong-parent", wrongParent).statusCode()).isEqualTo(400);
@@ -279,6 +306,8 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(edited.get("version").asInt()).isEqualTo(2);
         var started = body(200, send("PATCH", path + "/status", token, "cash-start", Map.of("version", 2, "enabled", true)));
         assertThat(started.get("enabled").asBoolean()).isTrue();
+        assertThat(started.has("discountRateBps")).isFalse();
+        assertStoredPrice(1, "123.00");
         assertThat(body(200, send("GET", RULES + "?name=洛阳", token, null, null)).get("activeCount").asInt()).isEqualTo(1);
         var narrow = body(200, send("GET", SINGLE, token, null, null));
         assertThat(narrow.at("/salesDiscount/options").valueStream().map(o -> o.get("rateBps").asInt()))
@@ -309,11 +338,24 @@ class AdminOrderOperationsWorkflowTest {
         var active = body(200, send("PUT", path, token, "cash-luoyang", editRule));
         var saved = body(200, send("GET", path, token, null, null));
         assertThat(saved).isEqualTo(active);
+        assertThat(saved.has("discountRateBps")).isFalse();
+        assertStoredPrice(1, "123.00");
         assertThat(saved.get("provinceCodes").valueStream().map(JsonNode::asString))
                 .containsExactly("110000", "410000", "610000");
         assertThat(saved.get("cityCodes").valueStream().map(JsonNode::asString))
                 .containsExactly("110100", "410300", "610100");
         return saved;
+    }
+
+    private void assertStoredPrice(int version, String amount) {
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order o
+                JOIN trade_order_price_version p ON p.order_no=o.order_no AND p.version_no=o.current_price_version_no
+                JOIN finance_receivable r ON r.order_no=o.order_no
+                WHERE o.order_no='DD39511' AND p.version_no=? AND o.payable_amount=?
+                    AND p.adjusted_amount=o.payable_amount AND r.receivable_amount=o.payable_amount
+                    AND r.received_amount=0 AND r.deleted=0
+                """, Integer.class, version, new BigDecimal(amount))).isOne();
     }
 
     private void assertNoSalesDiscount(String token, String reason) throws Exception {

@@ -8,7 +8,6 @@ import com.rigour.mall.catalog.internal.model.CashOrderRuleRow;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PageResponse;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -94,7 +93,10 @@ class DatabaseCashOrderRules implements CashOrderRules {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public CashOrderRule status(long actorId, long id, long version, boolean enabled) {
-        requireRule(id, true);
+        var current = requireRule(id, true);
+        if (enabled) {
+            validateRange(current.salesMinRateBps(), current.salesMaxRateBps());
+        }
         requireChange(mapper.updateStatus(actorId, id, version, enabled));
         return find(id);
     }
@@ -135,26 +137,14 @@ class DatabaseCashOrderRules implements CashOrderRules {
         }
         Integer min = draft.salesMinRateBps();
         Integer max = draft.salesMaxRateBps();
-        if ((min == null) != (max == null)) {
-            throw BizException.badRequest(min == null ? "salesMinRateBps" : "salesMaxRateBps", "最低和最高折扣必须同时填写");
-        }
-        if (min != null) {
-            if (min < 1000 || min > 10000 || min % 100 != 0) {
-                throw BizException.badRequest("salesMinRateBps", "最低折扣须在 1 至 10 折之间，最多保留一位小数");
-            }
-            if (max < 1000 || max > 10000 || max % 100 != 0) {
-                throw BizException.badRequest("salesMaxRateBps", "最高折扣须在 1 至 10 折之间，最多保留一位小数");
-            }
-            if (min > max) {
-                throw BizException.badRequest("salesMaxRateBps", "最高折扣不能低于最低折扣");
-            }
-        }
+        validateRange(min, max);
+        boolean hasRange = before != null && before.salesMinRateBps() != null && before.salesMaxRateBps() != null;
         // 旧规则允许零门槛或长期有效；新设销售权限须明确门槛和期限。
-        if (min != null && draft.minOrderAmount().signum() == 0
-                && (before == null || before.minOrderAmount().signum() != 0)) {
+        if (draft.minOrderAmount().signum() == 0
+                && (!hasRange || before.minOrderAmount().signum() != 0)) {
             throw BizException.badRequest("minOrderAmount", "销售折扣最低消费金额必须大于零");
         }
-        if (min != null && draft.validTo() == null && (before == null || before.validTo() != null)) {
+        if (draft.validTo() == null && (!hasRange || before.validTo() != null)) {
             throw BizException.badRequest("validTo", "请填写销售折扣结束时间");
         }
         if (draft.validTo() != null && !draft.validTo().isAfter(draft.validFrom())) {
@@ -162,8 +152,23 @@ class DatabaseCashOrderRules implements CashOrderRules {
         }
         return new CashOrderRuleRow(id, code, draft.ruleName().strip(), json.writeValueAsString(provinces),
                 json.writeValueAsString(cities),
-                draft.minOrderAmount(), BigDecimal.valueOf(draft.discountRateBps(), 4), min, max,
+                draft.minOrderAmount(), min, max,
                 utc(draft.validFrom()), utc(draft.validTo()), enabled, version, createdBy, actorId);
+    }
+
+    private static void validateRange(Integer min, Integer max) {
+        if (min == null || max == null) {
+            throw BizException.badRequest(min == null ? "salesMinRateBps" : "salesMaxRateBps", "最低和最高折扣必须同时填写");
+        }
+        if (min < 1000 || min > 10000 || min % 100 != 0) {
+            throw BizException.badRequest("salesMinRateBps", "最低折扣须在 1 至 10 折之间，最多保留一位小数");
+        }
+        if (max < 1000 || max > 10000 || max % 100 != 0) {
+            throw BizException.badRequest("salesMaxRateBps", "最高折扣须在 1 至 10 折之间，最多保留一位小数");
+        }
+        if (min > max) {
+            throw BizException.badRequest("salesMaxRateBps", "最高折扣不能低于最低折扣");
+        }
     }
 
     private CashOrderRule view(CashOrderRuleRow row) {
@@ -171,7 +176,7 @@ class DatabaseCashOrderRules implements CashOrderRules {
                 : List.of(json.readValue(row.provinceCodesJson(), String[].class));
         var cities = row.cityCodesJson() == null ? List.<String>of() : List.of(json.readValue(row.cityCodesJson(), String[].class));
         return new CashOrderRule(row.id().toString(), row.ruleCode(), row.name(), provinces, cities, row.minOrderAmount(),
-                row.discountRate().movePointRight(4).intValueExact(), row.salesMinRateBps(), row.salesMaxRateBps(),
+                row.salesMinRateBps(), row.salesMaxRateBps(),
                 instant(row.validFrom()), instant(row.validTo()), row.enabled(), row.version());
     }
 

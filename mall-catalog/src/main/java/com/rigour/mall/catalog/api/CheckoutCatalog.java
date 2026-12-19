@@ -1,12 +1,11 @@
 package com.rigour.mall.catalog.api;
 
-import com.rigour.mall.catalog.api.checkout.CheckoutCashDiscountRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutOffer;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** 小程序预结算与提交订单所需的实时商品、促销及现金折扣事实。 */
+/** 小程序预结算与提交订单所需的实时商品和买赠规则。 */
 public interface CheckoutCatalog {
     /**
      * 按小程序返回的正式售卖规格编号批量查询当前可购商品。
@@ -26,14 +25,4 @@ public interface CheckoutCatalog {
      * @return 有效促销条款及商品，是否达到金额和数量门槛由结算用例判断。
      */
     List<CheckoutGiftRule> giftRules(List<String> skuCodes, LocalDateTime nowUtc, boolean lock);
-
-    /**
-     * 查询结算时适用于收货省份的现金折扣规则。
-     *
-     * @param provinceCode 收货地址的省级标准区划编码，未知时仅返回全国规则。
-     * @param nowUtc 统一的结算核验时间，按 UTC 解释。
-     * @param lock 提交订单时在调用方的写事务内对折扣配置加共享锁。
-     * @return 生效且适用所选省份的条款，是否达到金额门槛及能否叠加由结算用例判断。
-     */
-    List<CheckoutCashDiscountRule> cashDiscountRules(String provinceCode, String cityCode, LocalDateTime nowUtc, boolean lock);
 }

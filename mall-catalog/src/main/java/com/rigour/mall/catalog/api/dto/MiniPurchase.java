@@ -12,7 +12,7 @@ import java.util.List;
  * @param casePackQty 每箱的基础单位数量
  * @param minOrderQuantity 将 SKU 门槛按当前售卖方式向上换算的最少购买数量
  * @param quantity 本次估价的售卖单位数，默认按起订量
- * @param cashRate 符合折前金额和所选地区要求的最优公开现金倍率，无折扣为 1
+ * @param cashRate 基础现金折扣倍率，未启用为 1
  * @param cashPrice 每售卖单位的参考现金价，人民币元，四舍五入至分
  * @param originalAmount 折前总额，人民币元
  * @param cashAmount 总额应用现金折扣后四舍五入至分，人民币元

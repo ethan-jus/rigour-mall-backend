@@ -851,23 +851,34 @@ Table catalog_listing_image [headercolor: #ea580c, note: '在售商品多图画�
   }
 }
 
-Table catalog_cash_discount_rule [headercolor: #ea580c, note: '现金支付折扣周期与地区规则（策略 A）'] {
-  id bigint [pk, note: '主键ID']
-  rule_code varchar(64) [not null, unique, note: '规则编码']
+// 以下检查适用于空库。存量库按 V202612181930、V202612191355 对已登记的历史主键编入特定例外。
+Table catalog_cash_discount_rule [headercolor: #ea580c, note: '现金单销售手动改价授权，按有效期、金额和地区匹配（策略 B）'] {
+  id "bigint unsigned" [pk, not null, note: '规则主键']
+  rule_code varchar(64) [not null, note: '服务端生成 CD 加正数主键']
   name varchar(120) [not null, note: '规则名称']
-  province_codes_json json [note: '适用省级区划码列表']
-  min_order_amount decimal(18,2) [not null, note: '最低门槛金额']
-  discount_rate decimal(10,4) [not null, note: '折扣率(如0.8000表示8折)']
-  valid_from datetime [not null, note: '生效开始时间(UTC)']
-  valid_to datetime [note: '生效截止时间(UTC)']
-  enabled tinyint [not null, note: '启用标记']
-  version bigint [not null, note: '乐观锁版本号']
-  created_by bigint [note: '创建人员工ID']
-  updated_by bigint [note: '最后修改人员工ID']
-  created_at datetime [not null, note: '创建时间(UTC)']
-  updated_at datetime [not null, note: '更新时间(UTC)']
+  province_codes_json json [note: '适用省级区划码列表，空表示全国']
+  min_order_amount decimal(18,2) [not null, default: 0.00, note: '折前金额门槛，新授权须显式填写正数']
+  discount_rate decimal(10,4) [not null, default: 1.0000, note: '历史倍率留档，新建固定为 1，不参与计价']
+  valid_from datetime(6) [not null, note: '授权生效开始时间，UTC，含起点']
+  valid_to datetime(6) [note: '授权生效截止时间，UTC，不含终点，历史长期授权可空']
+  enabled tinyint(1) [not null, default: 0, note: '启用标记']
+  version "bigint unsigned" [not null, default: 1, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '最后修改人员工ID']
+  created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
+  sales_min_rate_bps int [note: '销售改价最低折扣基点，历史未授权可空']
+  sales_max_rate_bps int [note: '销售改价最高折扣基点，历史未授权可空']
+  city_codes_json json [note: '适用市级区划码列表，空表示所选省份全部城市']
+  deleted tinyint(1) [not null, default: 0, note: '逻辑删除标记']
   indexes {
+    (rule_code) [unique, name: 'uk_catalog_cash_discount_rule_rule_code']
     (enabled, valid_from, valid_to) [name: 'idx_cash_disc_valid']
+  }
+  checks {
+    `id BETWEEN 1 AND 9223372036854775807 AND CAST(rule_code AS BINARY) = CAST(CONCAT('CD', id) AS BINARY)` [name: 'chk_cash_discount_number']
+    `discount_rate = 1.0000` [name: 'chk_cash_rule_archived_rate']
+    `sales_min_rate_bps IS NOT NULL AND sales_max_rate_bps IS NOT NULL AND sales_min_rate_bps BETWEEN 1000 AND 10000 AND sales_max_rate_bps BETWEEN sales_min_rate_bps AND 10000 AND MOD(sales_min_rate_bps, 100) = 0 AND MOD(sales_max_rate_bps, 100) = 0 AND min_order_amount > 0 AND valid_to IS NOT NULL AND valid_to > valid_from` [name: 'chk_cash_rule_sales_range']
   }
 }
 
@@ -1693,13 +1704,18 @@ Table credit_risk_policy [headercolor: #4f46e5, note: '账期风控与预警策�
   updated_by "bigint unsigned" [note: '最后修改人员工ID']
   created_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '创建时间(UTC)']
   updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
-  cash_discount decimal(4,2) [note: '运营维护的现金支付参考折数，实际成交须匹配有效周期规则']
+  cash_discount decimal(4,2) [note: '基础现金折数，启用后与适用的等级折扣择优，10 为原价']
   deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   default_term_code varchar(32) [note: '默认启用项，关联credit_payment_term_option.term_code']
   risk_basis varchar(12) [note: '内部风险口径 OVERDUE逾期天数 AGING下单日起算账龄']
   basis_confirmed tinyint(1) [not null, default: 0, note: '内部风控口径已确认标志']
   stage_one_days "smallint unsigned" [note: '进入第一阶段跟进的天数（含）']
   stage_two_days "smallint unsigned" [note: '进入第二阶段管控的天数（含）']
+  cash_discount_enabled tinyint(1) [not null, default: 0, note: '启用基础现金折扣，独立于销售授权']
+  checks {
+    `cash_discount_enabled IN (0, 1)` [name: 'ck_credit_cash_switch']
+    `policy_version <> 'ORDER-WARNING' OR (default_club_limit >= 0 AND warn_before_days BETWEEN 0 AND 30 AND ((cash_discount IS NULL AND cash_discount_enabled = 0) OR (cash_discount IS NOT NULL AND cash_discount > 0 AND cash_discount <= 10)))` [name: 'ck_credit_checkout_policy']
+  }
   indexes {
     (policy_version) [unique, name: 'uk_credit_risk_policy_policy_version']
     (status, effective_at) [name: 'idx_credit_policy_status']
