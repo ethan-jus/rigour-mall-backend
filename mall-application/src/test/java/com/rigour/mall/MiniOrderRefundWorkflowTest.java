@@ -120,7 +120,16 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         assertThat(json.readTree(all.body()).get("items").size()).isEqualTo(2);
         assertThat(mini(45101, preview, Map.of("items", List.of(second, second)), "duplicate").statusCode()).isEqualTo(409);
         var body = Map.of("reason", "退货", "items", items, "fileIds", List.of());
+        var common = "orders/" + order + "/after-sales";
+        var form = new Apply(Type.RETURN_REFUND, "退货", null, items, List.of());
+        assertThat(mini(45102, common, form, "foreign").statusCode()).isEqualTo(404);
+        var decimal = Map.of("type", "RETURN_REFUND", "reason", "退货",
+                "items", List.of(Map.of("receiptId", "45401", "quantity", 1.2)), "fileIds", List.of());
+        assertThat(mini(45101, common, decimal, "decimal").statusCode()).isEqualTo(400);
+        assertThat(mini(45101, common, Map.of("type", "RETURN_REFUND", "reason", "退货", "items", items,
+                "fileIds", List.of(), "refundAmount", 200), "amount").statusCode()).isEqualTo(400);
         jdbc.update("UPDATE finance_payment_txn SET channel_txn_no='WX-MISMATCH' WHERE id=45502");
+        assertThat(mini(45101, common, form, "apply").statusCode()).isEqualTo(409);
         assertThat(mini(45101, preview, Map.of("items", items), "mismatch").statusCode()).isEqualTo(409);
         assertThat(mini(45101, endpoint, body, "mismatch-apply").statusCode()).isEqualTo(409);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM aftersale_request WHERE order_no='DD45201'", Long.class)).isZero();
@@ -136,6 +145,9 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("INSERT INTO finance_invoice_order(id,request_no,order_no,applied_amount) VALUES (45604,'KP45603','DD45201',240)");
         assertThat(mini(45101, preview, Map.of("items", items), "invoiced").statusCode()).isEqualTo(409);
         assertThat(mini(45101, endpoint, body, "invoiced-apply").statusCode()).isEqualTo(409);
+        var blocked = mini(45101, common, form, "apply");
+        assertThat(blocked.statusCode()).isEqualTo(409);
+        assertThat(blocked.body()).contains("须先处理关联发票或开票申请");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM aftersale_request WHERE order_no=?", Long.class, order)).isZero();
         jdbc.update("UPDATE finance_invoice_request SET status='CANCELLED' WHERE id=45603");
         transactions.executeWithoutResult(tx -> {
@@ -153,9 +165,11 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         assertThatThrownBy(() -> refunds.settle(order, prior)).isInstanceOf(BizException.class);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn", Long.class)).isZero();
         assertThat(mini(45101, preview, Map.of("items", both), "retry").body()).isEqualTo(all.body());
-        var first = mini(45101, endpoint, body, "apply");
+        // 两个入口共用同一提交凭证。前面财务核验失败的申请回滚，成功后跨入口重试只回放原单。
+        var first = mini(45101, common, form, "apply");
         assertThat(first.statusCode()).as(first.body()).isEqualTo(201);
         assertThat(mini(45101, endpoint, body, "apply").body()).isEqualTo(first.body());
+        assertThat(mini(45101, common, form, "apply").body()).isEqualTo(first.body());
         assertThat(mini(45101, endpoint, body, "again").statusCode()).isEqualTo(409);
         var no = json.readTree(first.body()).get("afterSaleNo").asString();
         assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class);

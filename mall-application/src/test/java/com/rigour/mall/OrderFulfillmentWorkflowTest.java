@@ -646,6 +646,8 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         when(head.orderNo()).thenReturn(order);
         when(reads.heads(List.of(order))).thenReturn(List.of(head));
         when(reads.acceptances(1L)).thenReturn(List.of(new OrderAcceptance(shipment, "BUYER-ACK", LocalDateTime.now())));
+        when(reads.deliveryReceipts(List.of(order))).thenReturn(List.of(
+                new TradeOrderReads.DeliveryReceipt(order, shipment, "BUYER-ACK", LocalDateTime.now(), false, true)));
         var buyerSigned = operator.read(list).at("/items/0");
         assertThat(buyerSigned.get("canAccept").asBoolean()).isFalse();
         assertThat(buyerSigned.get("acceptanceBlockedReason").asString()).contains("交易侧已签收");
@@ -653,6 +655,7 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         operator.write("POST", url, body, 409);
         verifyNoInteractions(recorder);
         when(reads.acceptances(1L)).thenReturn(List.of());
+        when(reads.deliveryReceipts(List.of(order))).thenReturn(List.of());
         clearInvocations(storage);
         when(recorder.recordAcceptance(any())).thenThrow(BizException.stateConflict("模拟交易拒绝签收"))
                 .thenReturn(false, true);

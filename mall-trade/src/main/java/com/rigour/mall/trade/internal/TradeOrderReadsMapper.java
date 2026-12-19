@@ -51,6 +51,9 @@ interface TradeOrderReadsMapper extends TradeOrderReads {
     List<OrderReadEvent> events(@Param("orderId") long orderId);
 
     @Override
+    List<DeliveryReceipt> deliveryReceipts(@Param("orderNos") List<String> orderNos);
+
+    @Override
     List<OrderAcceptance> acceptances(@Param("orderId") long orderId);
 
     @Override

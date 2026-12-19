@@ -24,7 +24,6 @@ import com.rigour.mall.trade.api.OrderAddress;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderGoodsSummary;
 import com.rigour.mall.trade.api.OrderHead;
-import com.rigour.mall.trade.api.OrderPaymentCandidate;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderReadFilters;
@@ -32,6 +31,7 @@ import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.trade.api.TradeOrderReads.DeliveryReceipt;
 import com.rigour.mall.trade.api.TradeOrderRefunds;
 import com.rigour.mall.usecase.finance.InvoiceEligibility;
 import com.rigour.mall.usecase.finance.ledger.CreditEvidence;
@@ -44,8 +44,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -58,7 +56,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(readOnly = true)
 public class MiniMemberOrders {
-    private static final int BATCH = 200;
+    private final MiniPaymentPageMapper paymentPages;
     private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
     private final PaymentTerms terms;
     private final OrderContractReads contracts;
@@ -88,10 +86,11 @@ public class MiniMemberOrders {
                      OrderAfterSaleReads afterSales, CosObjectStorage images, AdminOrderIdempotency retries,
                      PaymentTerms terms, OrderContractReads contracts, OrderOperatingPolicy policy,
                      SalesReturns refunds, ObjectProvider<OrderFulfillment> fulfillment, TradeOrderRefunds progress,
-                     MiniOrderSignatures signatures, InvoiceEligibility invoiceEligibility,
+                     MiniOrderSignatures signatures, InvoiceEligibility invoiceEligibility, MiniPaymentPageMapper paymentPages,
                      @Value("${mall.finance.refund.cancellation.enabled:false}") boolean paidCancellationEnabled) {
         this.paidCancellationEnabled = paidCancellationEnabled;
         this.signatures = signatures;
+        this.paymentPages = paymentPages;
         this.progress = progress;
         this.refunds = refunds;
         this.fulfillment = fulfillment;
@@ -114,6 +113,7 @@ public class MiniMemberOrders {
     }
 
     /** 默认按本人编号。管理视图仅查当前有效负责人名下的门店，不能传任意用户编号。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResponse<MiniOrderSummary> page(long buyerId, boolean managed, String clubCode, String keyword,
             OrderSettlementMode mode, OrderPaymentStatus payment, OrderFulfillmentStatus status, int page, int size) {
         PageResponse.validate(page, size);
@@ -132,30 +132,14 @@ public class MiniMemberOrders {
         var filters = new OrderReadFilters(keyword == null || keyword.isBlank() ? null : keyword.strip(),
                 List.of(), List.of(), mode, status, payment, null, null, null, null);
         long offset = (long) (page - 1) * size;
-        long count = 0;
-        var matches = new ArrayList<OrderPaymentMatch>(size);
         var today = LocalDate.now(BEIJING);
-        var pending = mode == OrderSettlementMode.CREDIT && payment == OrderPaymentStatus.UNPAID
-                ? new MiniPendingCreditPage(offset, size, today) : null;
-        if (payment == null) {
-            var current = members.page(managed ? null : buyer.userNo(), codes, filters, offset, size);
-            count = current.total();
-            matches.addAll(OrderPaymentMatch.matches(finance, filters, current.items()));
-        } else {
-            // 需要财务事实判定的支付筛选，仍须先筛选再分页，避免漏掉其他批次的匹配订单。
-            OrderPaymentCandidate cursor = null;
-            while (true) {
-                var batch = members.candidates(managed ? null : buyer.userNo(), codes, filters,
-                        cursor == null ? null : cursor.createdAt(), cursor == null ? 0 : cursor.id(), BATCH);
-                for (var row : OrderPaymentMatch.matches(finance, filters, batch)) {
-                    if (pending != null) pending.add(row);
-                    else if (count >= offset && matches.size() < size) matches.add(row);
-                    count++;
-                }
-                if (batch.size() < BATCH) break;
-                cursor = batch.getLast();
-            }
-            if (pending != null) matches.addAll(pending.rows());
+        String userNo = managed ? null : buyer.userNo();
+        var current = payment == null ? members.page(userNo, codes, filters, offset, size)
+                : paymentPages.page(new MiniPaymentPageMapper.Query(userNo, codes, filters, today, offset, size));
+        long count = current.total();
+        var matches = OrderPaymentMatch.matches(finance, filters, current.items());
+        if (matches.size() != current.items().size()) {
+            throw BizException.stateConflict("支付记录已变化，请刷新订单列表");
         }
         if (matches.isEmpty()) return PageResponse.of(List.of(), count, page, size);
         var numbers = matches.stream().collect(Collectors.toMap(m -> m.order().id(), m -> m.order().orderNo()));
@@ -286,16 +270,19 @@ public class MiniMemberOrders {
     }
 
     private List<MiniOrderDetail.Shipment> shipments(OrderHead order, boolean mine) {
-        var accepted = new HashMap<String, Instant>();
-        for (var row : orders.acceptances(order.id())) {
-            if (row.shipmentNo() != null && row.acceptedAt() != null) accepted.put(row.shipmentNo(), utc(row.acceptedAt()));
-        }
         var shipments = supply.shipments(order.orderNo());
+        if (shipments.isEmpty()) return List.of();
+        var receipts = orders.deliveryReceipts(List.of(order.orderNo())).stream()
+                .collect(Collectors.toMap(DeliveryReceipt::shipmentNo, Function.identity()));
         var pending = mine ? signatures.pending(order, shipments) : Map.<String, List<MiniOrderDetail.ShipmentLine>>of();
-        return shipments.stream().map(s -> new MiniOrderDetail.Shipment(s.shipmentNo(),
-                s.warehouseName(), s.deliveryMode(), s.carrierName(), s.trackingNo(), s.status(), utc(s.shippedAt()),
-                accepted.get(s.shipmentNo()), pending.containsKey(s.shipmentNo()),
-                pending.getOrDefault(s.shipmentNo(), List.of()))).toList();
+        return shipments.stream().map(s -> {
+            var receipt = receipts.get(s.shipmentNo());
+            boolean canAccept = receipt == null && pending.containsKey(s.shipmentNo());
+            return new MiniOrderDetail.Shipment(s.shipmentNo(), s.warehouseName(), s.deliveryMode(), s.carrierName(),
+                    s.trackingNo(), receipt == null ? s.status() : receipt.shipmentStatus(s.status()), utc(s.shippedAt()),
+                    receipt == null || receipt.needsCheck(s.status()) ? null : utc(receipt.acceptedAt()), canAccept,
+                    canAccept ? pending.get(s.shipmentNo()) : List.of());
+        }).toList();
     }
 
     /** 本人订单按原版本串行操作。撤单与仓储停发、原路退款任务共用事务，支付服务单独回传结果。 */

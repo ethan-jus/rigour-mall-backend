@@ -99,6 +99,7 @@ public class CatalogRequestLogFilter extends OncePerRequestFilter {
     private static Map<String, Object> requestDetails(HttpServletRequest request, String path) {
         var details = new LinkedHashMap<String, Object>();
         if (path.equals(ADMIN + "products/saleable-options")) {
+            putAllowed(request, details, "scene", Set.of("LISTING", "PROMOTION"));
             details.put("masterStatus", "ACTIVE");
             details.put("enabled", true);
             details.put("paginated", false);
@@ -241,7 +242,7 @@ public class CatalogRequestLogFilter extends OncePerRequestFilter {
             return "上传商品效果图";
         }
         if (path.equals(ADMIN + "products/saleable-options")) {
-            return "新增在售商品选品";
+            return "在售与促销选品";
         }
         if (path.equals(ADMIN + "products/options")) {
             return "货架选品";

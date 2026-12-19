@@ -74,6 +74,12 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         get(member, "?page=0", 400);
         assertThat(get(member, "", 200).path("total").asInt()).isZero();
 
+        // 合开不允许一笔错归属的收款混入其他已收订单，且不能留下部分占用。
+        jdbc.update("UPDATE finance_receipt SET club_code='CL-OTHER' WHERE bank_serial_no='WX-MI3923'");
+        assertThat(canApply(member)).isFalse();
+        assertThat(apply(member, List.of("DD3922", "DD3923"), 409)).isEqualTo(InvoiceBlockReason.CASH);
+        assertThat(get(member, "", 200).path("total").asInt()).isZero();
+        jdbc.update("UPDATE finance_receipt SET club_code='CL-INV' WHERE bank_serial_no='WX-MI3923'");
         String no = apply(member, List.of("DD3922", "DD3923"));
         String path = "/" + no;
         var item = get(member, "?status=PENDING", 200).at("/items/0");
@@ -174,6 +180,35 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         verifyNoMoreInteractions(storage);
         verifyNetInvoice(member);
         verifyCreditInvoice(member);
+        verifyClosedCashRecovery();
+    }
+
+    /** 已注销的应收不应阻止迟到款进入核对，也不能触发放行、核销或派仓。 */
+    private void verifyClosedCashRecovery() {
+        transactions.executeWithoutResult(status -> {
+            for (int id : List.of(3961, 3962, 3963, 3964)) seedOrder(id, "MINI-INV-A");
+            jdbc.update("""
+                    UPDATE trade_order SET status=IF(id=3961, 'CANCELLED', 'CLOSED'), paid_at=NULL,
+                        pay_mode=IF(id=3963, 'CREDIT', 'CASH') WHERE id BETWEEN 3961 AND 3964
+                    """);
+            jdbc.update("UPDATE finance_receivable SET deleted=1,status='CLOSED' WHERE id BETWEEN 3961 AND 3964");
+            jdbc.update("UPDATE finance_payment_txn SET status='PENDING' WHERE id=3964");
+        });
+        recovery.reviewClosed();
+        recovery.reviewClosed();
+        assertThat(jdbc.queryForList("""
+                SELECT request_key FROM trade_order_admin_request WHERE action_code='REVIEW_CLOSED_PAYMENT'
+                  AND result_json IS NOT NULL AND deleted=0 ORDER BY request_key
+                """, String.class)).containsExactly("ZF3961", "ZF3962");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order o JOIN finance_receivable r ON r.order_no=o.order_no
+                WHERE o.id BETWEEN 3961 AND 3964 AND o.paid_at IS NULL AND o.status IN ('CLOSED','CANCELLED')
+                  AND r.deleted=1 AND r.status='CLOSED' AND r.received_amount=0
+                """, Integer.class)).isEqualTo(4);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_admin_request WHERE request_key IN ('DD3961','DD3962')
+                  AND action_code IN ('RELEASE_ORDER','CREATE_FULFILLMENT')
+                """, Integer.class)).isZero();
     }
 
     private void assertHiddenReservation(String member, String no) throws Exception {
@@ -329,6 +364,19 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
                 INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
                 VALUES (3944,'SK3943','AR3926',160,'ALLOCATE')
                 """);
+        assertThat(canApply(member, "DD3926")).isTrue();
+        jdbc.update("UPDATE finance_receipt SET club_code='CL-OTHER' WHERE id=3943");
+        assertThat(canApply(member, "DD3926")).isFalse();
+        assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.CREDIT);
+        jdbc.update("UPDATE finance_receipt SET club_code='CL-INV' WHERE id=3943");
+        jdbc.update("UPDATE finance_payment_txn SET deleted=1 WHERE id=3926");
+        assertThat(canApply(member, "DD3926")).isFalse();
+        assertThat(apply(member, order, 409)).contains("账期收款流水");
+        // 相同应收改为真实线下核销时，无线上支付单也应允许开票。
+        jdbc.update("UPDATE finance_receipt SET pay_channel='BANK_TRANSFER' WHERE id=3943");
+        assertThat(canApply(member, "DD3926")).isTrue();
+        jdbc.update("UPDATE finance_receipt SET pay_channel='WECHAT' WHERE id=3943");
+        jdbc.update("UPDATE finance_payment_txn SET deleted=0 WHERE id=3926");
         jdbc.update("""
                 INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status,
                     refunded_at,channel_refund_no)
@@ -342,7 +390,11 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
     }
 
     private boolean canApply(String token) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/mini/v1/trade/orders/DD3923"))
+        return canApply(token, "DD3923");
+    }
+
+    private boolean canApply(String token, String orderNo) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/mini/v1/trade/orders/" + orderNo))
                 .header("Authorization", "Bearer " + token).GET().build();
         var result = http.send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(result.statusCode()).as(result.body()).isEqualTo(200);

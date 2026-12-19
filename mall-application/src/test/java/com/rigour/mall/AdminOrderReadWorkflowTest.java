@@ -176,6 +176,11 @@ class AdminOrderReadWorkflowTest {
         assertThat(detail.at("/logistics/legs/0/status").asString()).isEqualTo("ACCEPTED");
         assertThat(detail.at("/logistics/legs/0/acceptanceNo").asString()).isEqualTo("QA-ACK-ONE");
         assertThat(detail.at("/logistics/signatureNo").asString()).isEqualTo("QA-ACK-ONE");
+        jdbc.update("UPDATE supply_shipment SET status='SHIPPED' WHERE id=36312");
+        var missingRows = body(200, get(ORDERS + "/" + NEW_ORDER_NO, token));
+        assertThat(missingRows.at("/logistics/legs/0/status").asString()).isEqualTo("EXCEPTION");
+        assertThat(missingRows.at("/logistics/signatureNo").isNull()).isTrue();
+        jdbc.update("UPDATE supply_shipment SET status='ACCEPTED' WHERE id=36312");
         assertThat(detail.at("/logistics/legs/0/statusName").asString()).isEqualTo("已签收");
         assertThat(detail.at("/payment/paymentStatus").asString()).isEqualTo("PAID");
         assertThat(detail.at("/order/paymentWarning").asString()).contains("缺少有效收款记录")

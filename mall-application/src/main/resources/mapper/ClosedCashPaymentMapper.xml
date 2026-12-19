@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.usecase.finance.ledger.ClosedCashPaymentMapper">
+    <!-- 取消未付款订单会同时关闭并逻辑删除应收。以支付记录定位需人工核对的扣款，不能以开放应收或当前成交额过滤。 -->
+    <select id="pending" resultType="com.rigour.mall.finance.api.ledger.CashPaymentCandidate">
+        SELECT p.id, p.paid_at, p.order_no, p.channel_txn_no AS transaction_no
+        FROM finance_payment_txn p
+        JOIN trade_order o ON o.order_no = p.order_no AND o.deleted = 0
+        WHERE p.biz_type = 'SALES_ORDER' AND p.channel = 'WECHAT' AND p.status = 'SUCCEEDED' AND p.deleted = 0
+          AND p.paid_at >= #{since} AND p.paid_at &lt;= UTC_TIMESTAMP(6) AND p.created_at >= #{since}
+          AND p.currency = 'CNY' AND p.amount > 0 AND TRIM(p.channel_txn_no) != ''
+          AND o.pay_mode = 'CASH' AND o.created_at >= #{since} AND o.paid_at IS NULL
+          AND o.status IN ('CANCELLED', 'CLOSED')
+          AND NOT EXISTS (SELECT 1 FROM trade_order_admin_request a
+                          WHERE a.actor_id = 0 AND a.action_code = 'REVIEW_CLOSED_PAYMENT'
+                            AND a.request_key = p.txn_no AND a.deleted = 0 AND a.result_json IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM finance_receipt c WHERE c.bank_serial_no = p.channel_txn_no)
+          AND NOT EXISTS (SELECT 1 FROM finance_refund_txn f
+                          WHERE f.payment_txn_no = p.txn_no AND f.order_no = p.order_no
+                            AND f.deleted = 0 AND f.status IN ('PENDING', 'PROCESSING', 'SUCCEEDED'))
+        <if test="after != null">
+          AND (p.paid_at > #{after.paidAt} OR (p.paid_at = #{after.paidAt} AND p.id > #{after.id}))
+        </if>
+        ORDER BY p.paid_at, p.id LIMIT #{limit}
+    </select>
+</mapper>
