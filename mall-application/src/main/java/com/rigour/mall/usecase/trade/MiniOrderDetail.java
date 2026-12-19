@@ -19,12 +19,18 @@ import java.util.List;
  * @param financeConfirmed 已全额核销。
  * @param invoiceRequestNo 本人的有效发票申请号，门店代查不返回。
  * @param canApplyInvoice 当前满足申请条件，提交时仍以财务复核为准。
- * @param canCancel 本人无支付尝试的待支付现金单可取消。
+ * @param canCancel 本人尚未发起支付或已核销可整单停发的现金单可取消。
  * @param canRemind 本人尚未全部出库的已放行订单可催发货。
+ * @param refundStatus 原路退款状态，未记录时为空。与原付款及履约状态独立。
+ * @param refundingAmount 在途退款合计，元。
+ * @param refundedAmount 成功退款合计，元。不含应收冲减。
  */
 public record MiniOrderDetail(MiniOrderSummary order, BigDecimal goodsAmount, BigDecimal discountAmount,
         BigDecimal freightAmount, OrderAddress address, List<Item> items, List<Shipment> logistics,
-        boolean financeConfirmed, String invoiceRequestNo, boolean canApplyInvoice, boolean canCancel, boolean canRemind) {
+        boolean financeConfirmed, String invoiceRequestNo, boolean canApplyInvoice, boolean canCancel, boolean canRemind,
+        @Schema(description = "原路退款进度，未发生时为空", allowableValues = {"PENDING", "FAILED", "PARTIAL", "REFUNDED"}) String refundStatus,
+        @Schema(description = "在途退款金额，元") BigDecimal refundingAmount,
+        @Schema(description = "累计已退金额，元，不含应收冲减") BigDecimal refundedAmount) {
     /**
      * @param itemId 成交行标识，没有独立业务编号，按行类型区分实购和赠品。
      * @param itemKind SALE 实购，GIFT 赠品。
@@ -42,11 +48,14 @@ public record MiniOrderDetail(MiniOrderSummary order, BigDecimal goodsAmount, Bi
      * @param subtotal 成交行金额，元。
      * @param itemStatus 实购及赠品按各自来源行展示履约状态。未放行、取消、关闭或历史已完成订单缺少赠品签收依据时为空。
      * @param warehouseCode 下单时分配的发货仓编号。
+     * @param packQty 每个成交或赠送单位的基础件数。
+     * @param baseUnit 成交时的基础计量单位。
+     * @param categoryName 成交时的品类名称。
      */
     public record Item(String itemId, String itemKind, String offerId, String skuCode, String productName,
             String skuSpec, String imageUrl, String saleUnit, Integer saleQuantity, BigDecimal saleUnitPrice,
             int quantity, int shippedQty, int acceptedQty, BigDecimal subtotal, OrderItemStatus itemStatus,
-            String warehouseCode) {}
+            String warehouseCode, Integer packQty, String baseUnit, String categoryName) {}
 
     /**
      * @param shipmentNo 发货单号。
@@ -56,9 +65,16 @@ public record MiniOrderDetail(MiniOrderSummary order, BigDecimal goodsAmount, Bi
      * @param trackingNo 物流运单号。
      * @param status 仓配单状态。
      * @param shippedAt 出库时间。
-     * @param acceptedAt 已登记的签收时间。
+     * @param acceptedAt 已登记的有效签收时间。拒收或短收也不能重复签收。
+     * @param canAccept 本人能否逐行确认本批实际收货。
+     * @param lines 本批待确认的实发来源行，不可签时为空数组。
      */
     @Schema(name = "MiniOrderShipment", description = "会员可见的销售订单发货与签收记录。")
     public record Shipment(String shipmentNo, String warehouseName, String deliveryMode, String carrierName,
-            String trackingNo, String status, Instant shippedAt, Instant acceptedAt) {}
+            String trackingNo, String status, Instant shippedAt, Instant acceptedAt,
+            boolean canAccept, List<ShipmentLine> lines) {}
+
+    /** 实购和赠品分别按来源行展示。件数为本批实发数量，不作为默认实签值。 */
+    @Schema(name = "MiniOrderShipmentLine")
+    public record ShipmentLine(String itemKind, String itemId, int shippedQty) {}
 }

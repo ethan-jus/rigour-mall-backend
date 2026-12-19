@@ -59,7 +59,7 @@ class MiniPendingCreditPageTest {
 
     private static OrderPaymentMatch row(long id, int days, String status, OrderPaymentStage stage, BigDecimal adjusted) {
         var order = new OrderPaymentCandidate(id, "DD" + id, OrderSettlementMode.CREDIT, BigDecimal.TEN,
-                stage, null, TODAY.atStartOfDay().plusMinutes(id / 2));
+                stage, null, TODAY.atStartOfDay().plusMinutes(id / 2), null, null, null);
         var bill = new OrderReceivableFact(id, "AR" + id, status, BigDecimal.TEN,
                 adjusted,
                 "PARTIAL_PAID".equals(status) ? BigDecimal.ONE : BigDecimal.ZERO, TODAY.plusDays(days), null, null);

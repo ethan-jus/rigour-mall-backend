@@ -52,20 +52,24 @@
     </select>
     <select id="lines" resultType="com.rigour.mall.catalog.internal.model.PromotionLineRow">
         SELECT i.rule_no, i.item_role, i.sku_code, COALESCE(p.name, i.sku_code) AS product_name,
-               i.quantity, i.unit_mode, COALESCE(p.unit_name, '件') AS base_unit, i.pack_qty
+               i.quantity, i.unit_mode, COALESCE(p.unit_name, '件') AS base_unit,
+               <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionLinePack"/> AS pack_qty
         FROM catalog_promo_gift_rule_item i
         LEFT JOIN catalog_sku s ON s.sku_code = i.sku_code
         LEFT JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionListing"/>
         WHERE i.deleted = 0 AND i.rule_no IN
         <foreach item="ruleNo" collection="ruleNos" open="(" separator="," close=")">#{ruleNo}</foreach>
     </select>
     <select id="lockActiveSku" resultType="com.rigour.mall.catalog.internal.model.PromotionSkuRow">
-        SELECT s.sku_code, COALESCE(s.pieces_per_box, p.box_ratio, 1) AS pack_qty
+        SELECT s.sku_code, <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionCasePack"/> AS pack_qty
         FROM catalog_sku s
         JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
         JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionListing"/>
         WHERE s.sku_code = #{skuCode}
-            AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.saleableSku"/>
+            AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.visibleCatalogSku"/>
         FOR SHARE
     </select>
     <insert id="insertRule">

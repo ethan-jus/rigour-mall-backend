@@ -29,7 +29,7 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var cod = mode("COD", "货到付款", 7, true, false);
         var net15 = mode("NET15", "15天账期", 15, true, false);
         var net30 = mode("NET30", "30天账期", 30, true, false);
-        var seven = Map.of("name", "七天", "days", 7, "enabled", true, "preferred", false);
+        var seven = Map.of("name", "七天", "days", 7, "enabled", false, "preferred", false);
         for (var invalid : List.of(List.of(cash,net15),List.of(cash,cod,seven,seven),
                 List.of(cash,cod,mode("NET15","15天账期",14,true,false)),
                 List.of(cash,mode("COD","货到付款",31,true,false)),
@@ -39,10 +39,30 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
             assertThat(issue.get("detail").asString()).isNotBlank().isEqualTo(issue.at("/errors/0/message").asString());
         }
         assertThat(client.read(SETTINGS)).isEqualTo(settings);
+        client.write("PUT", SETTINGS, Map.of("version", version, "modes", List.of(cash,cod,net15,net30,
+                Map.of("name","七天","days",7,"enabled",true,"preferred",false))), 400);
+        assertThat(client.read(SETTINGS)).isEqualTo(settings);
         var body = Map.of("version", version,"modes",List.of(cash,cod,net15,net30,seven));
         var saved = client.write("PUT", SETTINGS, body, 200);
         assertThat(saved.at("/modes/2/termCode").asString()).startsWith("ZQ");
         var template = saved.at("/modes/2/templateCode").asString();
+        var enable = mode(saved.at("/modes/2/termCode").asString(), "七天", 7, true, false);
+        assertThat(saved.at("/modes/2/enabled").asBoolean()).isFalse();
+        client.write("PUT", SETTINGS, Map.of("version", version+1, "modes", List.of(cash,cod,net15,net30,enable)), 409);
+        var makeDefault = List.of(mode("CASH","现金即时支付",0,true,false),cod,net15,net30,
+                mode(saved.at("/modes/2/termCode").asString(), "七天", 7, true, true));
+        var activate = Map.of("version", version+1, "modes", makeDefault);
+        client.write("PUT", SETTINGS, activate, 409);
+        String versions = TEMPLATES + "/" + template + "/versions";
+        var pending = client.write("POST", versions, Map.of("version",1,"content","账期 {{账期天数}} 天"),200);
+        client.write("PUT", SETTINGS, activate, 409);
+        assertThat(client.read(SETTINGS)).isEqualTo(saved);
+        client.write("POST", versions + "/" + pending.at("/candidate/versionId").asString() + "/publication",
+                Map.of("version",2),200);
+        saved = client.write("PUT", SETTINGS, activate, 200);
+        version++;
+        assertThat(saved.at("/modes/2/enabled").asBoolean()).isTrue();
+        assertThat(saved.get("defaultTermCode")).isEqualTo(saved.at("/modes/2/termCode"));
         assertThat(client.read(TEMPLATES + "/" + template).get("readOnly").asBoolean()).isFalse();
         client.write("PUT", SETTINGS, body, 409);
         String risk = SETTINGS + "/risk";
@@ -86,6 +106,10 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         client.write("POST", versions + "/" + nextId + "/publication", Map.of("version", 4), 200);
         assertThat(client.read(path).get("status").asString()).isEqualTo("RETIRED");
         assertThat(client.read(path).get("content").asString()).isEqualTo(original);
+        assertThat(client.read(template).at("/active/versionNo").asInt()).isEqualTo(2);
+        var future = client.write("POST", versions, Map.of("version", 5, "content", "实签 {{签收时间}}"), 200);
+        client.write("POST", versions + "/" + future.at("/candidate/versionId").asString() + "/publication",
+                Map.of("version", 6), 400);
         assertThat(client.read(template).at("/active/versionNo").asInt()).isEqualTo(2);
         assertThat(client.get("trade/orders/DD404/contract").statusCode()).isEqualTo(404);
     }

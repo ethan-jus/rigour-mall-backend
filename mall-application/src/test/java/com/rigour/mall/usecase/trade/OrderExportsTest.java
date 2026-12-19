@@ -120,7 +120,7 @@ class OrderExportsTest {
                 null, null, List.of("VIEW_ORDER", "EXPORT_ORDER"), 1, null, null, "PAID", null, null);
         var item = new OrderItemView(null, "商品", "耗材", "001", "0002", "蓝", new BigDecimal("12.50"), 24,
                 "盒", 10000, BigDecimal.ZERO, new BigDecimal("300"), List.of("供应商甲"), List.of("甲仓", "乙仓"),
-                "SALE", null, "1", null, null, new OrderItemView.OrderSaleSnapshot("CASE", "箱", 2, new BigDecimal("150")));
+                "SALE", null, "1", null, null, new OrderItemView.OrderSaleSnapshot("CASE", "箱", 2, new BigDecimal("150"), 12));
         var gift = new OrderItemView(null, "礼品", null, null, "0003", null, BigDecimal.ZERO, 1, "盒", null,
                 null, BigDecimal.ZERO, List.of(), List.of("丙仓"), "GIFT", null, "1", null, null, null);
         var amounts = new OrderAmounts(null, null, null, null, new BigDecimal("303"), null);

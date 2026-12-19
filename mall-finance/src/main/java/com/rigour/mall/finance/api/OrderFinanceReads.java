@@ -32,8 +32,8 @@ public interface OrderFinanceReads {
     /** 批量确认当前页订单中已核销结清的应收记录。 */
     List<Long> settledOrdersOnPage(Map<Long, String> orders);
 
-    /** 按订单号批量查询至少有一条商城 CNY 核验到账流水的订单。 */
-    List<Long> cashPaidOrdersOnPage(Map<Long, String> orders);
+    /** 按授权订单号批量汇总人民币到账事实，供订单核对金额、报价及关单时刻。 */
+    List<OrderCashPaymentRead> cashPaymentsOnPage(Map<Long, String> orders);
 
     /** 按订单号批量查询已生成应收且未结清的账期订单。 */
     List<Long> outstandingOrdersOnPage(Map<Long, String> orders);

@@ -87,7 +87,7 @@ final class ListingWorkbook {
         var labels = dictionaries.listingLabels();
         var sample = List.of(SAMPLE_LABEL, "台呢 / 台布", 1280, 680,
                 labels.getOrDefault("product_unit", Map.of()).getOrDefault("卷", "卷"), "瑞森纺织", 4, 307,
-                statusLabel(ListingStatus.ON_SALE, labels), publishingLabel(ListingStatus.ON_SALE, labels));
+                statusLabel(ListingStatus.PENDING, labels), publishingLabel(ListingStatus.PENDING, labels));
         try (var book = new HSSFWorkbook(); var output = new ByteArrayOutputStream()) {
             var rowStyle = tableStyle(book);
             var headerStyle = book.createCellStyle();

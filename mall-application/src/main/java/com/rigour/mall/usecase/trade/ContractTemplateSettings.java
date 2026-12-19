@@ -50,6 +50,12 @@ public class ContractTemplateSettings {
     @Transactional
     public TemplateProfile publish(String code, int version, long id, long actor) {
         requireEditable(code, version);
+        var edition = templates.profile(code).candidate();
+        if (edition == null || !Long.toString(id).equals(edition.versionId())) throw BizException.stateConflict("请先确认当前模板的待生效版本");
+        var missing = AgreementContent.unavailableAtCheckout(edition.content());
+        if (!missing.isEmpty()) {
+            throw BizException.badRequest("content", "新单签署前无法确定" + String.join("、", missing) + "，请调整正文后重新确认");
+        }
         return decorate(templates.publish(code, version, id, actor), false);
     }
 

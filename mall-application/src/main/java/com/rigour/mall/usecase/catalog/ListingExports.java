@@ -132,6 +132,17 @@ public class ListingExports {
     private static void writeRow(Row row, Listing listing, ListingOperationalData metrics,
                                  CellStyle dataStyle, CellStyle money, Map<String, Map<String, String>> labels) {
         text(row, 0, listing.productName());
+        // 保留原型十列及商品原名，批注仅供人工辨认，导入不能依赖可被改写的批注。
+        var helper = row.getSheet().getWorkbook().getCreationHelper();
+        var anchor = helper.createClientAnchor();
+        anchor.setCol1(0);
+        anchor.setCol2(4);
+        anchor.setRow1(row.getRowNum());
+        anchor.setRow2(Math.min(DATA_ROWS_PER_SHEET, row.getRowNum() + 4));
+        var note = row.getSheet().createDrawingPatriarch().createCellComment(anchor);
+        var spec = listing.spec() == null || listing.spec().isBlank() ? "-" : listing.spec();
+        note.setString(helper.createRichTextString("SKU 编码 " + listing.skuCode() + "\n规格 " + spec));
+        row.getCell(0).setCellComment(note);
         text(row, 1, listing.categoryName());
         numeric(row, 2, listing.baseSalePrice());
         numeric(row, 3, metrics == null ? null : metrics.costPrice());

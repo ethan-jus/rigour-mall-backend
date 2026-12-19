@@ -108,7 +108,7 @@ public final class LedgerPolicy {
         return payments.size() == 1 && payments.getFirst().verified() && cashEvidence(balance, order, payments);
     }
 
-    /** 已核销的原支付涉及退款时，用于复核原成交事实。自动收款和开票须使用 cashMatched。 */
+    /** 已核销的原支付涉及退款时，用于复核原成交事实。退后开票另验原核销与退款结果，自动收款须使用 cashMatched。 */
     public static boolean cashEvidence(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
         if (!released(balance, order) || !matchesAmount(balance, order) || order.settlementMode() != OrderSettlementMode.CASH
                 || order.displayStatus() == null || order.createdAt() == null || order.paidAt() == null

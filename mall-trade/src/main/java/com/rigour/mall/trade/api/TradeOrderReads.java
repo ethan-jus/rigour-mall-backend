@@ -35,6 +35,12 @@ public interface TradeOrderReads {
     /** 读取订单有效签收记录。 */
     List<OrderAcceptance> acceptances(long orderId);
 
+    /** 按授权订单及仓配批次读取已登记实发、尚无任何签收结果的交易行，短收和拒收也视为已登记。 */
+    List<PendingShipmentLine> pendingShipmentLines(String orderNo, List<String> shipmentNos);
+
+    /** 交易实发快照，按来源类型和行号区分同号的赠品与实购。 */
+    record PendingShipmentLine(String shipmentNo, LocalDateTime shippedAt, String itemKind, long lineId, int shippedQty) {}
+
     /** 按下单会员编号累计有效订单。 */
     long buyerOrderCount(String userNo);
 }

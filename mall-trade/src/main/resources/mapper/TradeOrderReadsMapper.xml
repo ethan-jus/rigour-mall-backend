@@ -78,10 +78,16 @@
         <foreach collection="orderNos" item="no" open="(" close=")" separator=",">#{no}</foreach>
         ORDER BY o.created_at DESC, o.id DESC
     </select>
-    <select id="paymentCandidates" resultType="com.rigour.mall.trade.api.OrderPaymentCandidate">
+    <sql id="paymentCandidateQuery">
         SELECT o.id, o.order_no, o.pay_mode AS settlement_mode, o.payable_amount,
-               <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.paymentStage"/> AS payment_stage, o.paid_at, o.created_at
+               <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.paymentStage"/> AS payment_stage,
+               o.paid_at, o.created_at, o.cancelled_at AS closed_at, o.pay_expire_at, p.version_no AS pricing_version
         FROM trade_order o
+        LEFT JOIN trade_order_price_version p ON p.order_no = o.order_no
+            AND p.version_no = o.current_price_version_no AND p.deleted = 0
+    </sql>
+    <select id="paymentCandidates" resultType="com.rigour.mall.trade.api.OrderPaymentCandidate">
+        <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.paymentCandidateQuery"/>
         <where>
             <include refid="filterConditions"/>
             <if test="before != null">
@@ -99,7 +105,7 @@
     </select>
     <select id="goods" resultType="com.rigour.mall.trade.api.OrderGoodsSummary">
         WITH amounts AS (
-            SELECT o.id AS order_id, d.spu_name_snapshot, d.sku_code,
+            SELECT o.id AS order_id, d.spu_name_snapshot, d.sku_code, d.base_unit_snapshot, d.category_name_snapshot,
                    SUM(d.ordered_qty) OVER (PARTITION BY o.id) AS quantity,
                    COUNT(*) OVER (PARTITION BY o.id) AS line_count,
                    ROW_NUMBER() OVER(PARTITION BY o.id ORDER BY d.id) AS position
@@ -107,7 +113,7 @@
             WHERE d.deleted = 0 AND o.deleted = 0 AND o.id IN
             <foreach collection="orderIds" item="orderId" open="(" close=")" separator=",">#{orderId}</foreach>
         )
-        SELECT order_id, spu_name_snapshot AS product_name, sku_code, quantity, line_count
+        SELECT order_id, spu_name_snapshot AS product_name, sku_code, quantity, line_count, base_unit_snapshot, category_name_snapshot
         FROM amounts WHERE position = 1
     </select>
     <sql id="assignedOrders">
@@ -130,15 +136,18 @@
         SELECT o.id AS order_id, d.id, d.spu_name_snapshot AS product_name, d.sku_spec_snapshot AS sku_spec,
                d.ordered_qty AS quantity, d.shipped_qty, d.accepted_qty, d.unit_price, d.line_payable_amount AS subtotal, 'SALE' AS item_kind,
                d.product_code, d.sku_code, d.cover_file_snapshot->>'$.file_key' AS cover_file_key, d.line_discount_amount, d.default_warehouse_code,
-               d.sale_product_no, d.sale_unit, d.sale_quantity, d.sale_unit_price
+               d.sale_product_no, d.sale_unit, d.sale_quantity, d.sale_unit_price,
+               d.pieces_per_box AS pack_qty, d.base_unit_snapshot, d.category_name_snapshot, d.supplier_name_snapshot
         FROM trade_order_item d <include refid="oneOrder"/>
         UNION ALL
-        SELECT o.id, d.id, d.gift_name_snapshot, NULL, d.planned_qty, d.delivered_qty,
+        SELECT o.id, d.id, d.gift_name_snapshot, d.sku_spec_snapshot, d.planned_qty, d.delivered_qty,
                COALESCE((SELECT SUM(i.accepted_qty)
                          FROM trade_delivery_acceptance_item i JOIN trade_delivery_acceptance a ON a.id=i.acceptance_id
                          WHERE i.item_kind='GIFT' AND i.order_item_id=d.id AND a.order_no=d.order_no
                            AND i.deleted=0 AND a.deleted=0),0), 0, 0, 'GIFT',
-               NULL, d.sku_code, NULL, NULL, d.default_warehouse_code, NULL, NULL, NULL, NULL
+               d.product_code, d.sku_code, NULL, NULL, d.default_warehouse_code, NULL, d.sale_unit, d.sale_quantity,
+               CASE WHEN d.sale_unit IS NOT NULL THEN 0 END,
+               d.pieces_per_box, d.base_unit_snapshot, d.category_name_snapshot, d.supplier_name_snapshot
         FROM trade_order_gift d <include refid="oneOrder"/>
         ORDER BY item_kind DESC, id
     </select>
@@ -150,6 +159,29 @@
         SELECT d.to_status, d.operator_type, d.operator_id, d.remark, d.occurred_at
         FROM trade_order_status_log d <include refid="oneOrder"/>
         ORDER BY d.occurred_at, d.id
+    </select>
+    <!-- 签收入口按实发快照判断。有效签收读模型会过滤差异批次，不能用其空值判断可签。 -->
+    <select id="pendingShipmentLines" resultType="com.rigour.mall.trade.api.TradeOrderReads$PendingShipmentLine">
+        SELECT r.result_json->>'$.shipmentNo' AS shipment_no,
+               CAST(r.result_json->>'$.shippedAt' AS DATETIME(6)) AS shipped_at,
+               l.item_kind, l.line_id, l.shipped_qty
+        FROM trade_order_admin_request r
+        JOIN JSON_TABLE(r.result_json, '$.lines[*]' COLUMNS(
+            item_kind VARCHAR(8) PATH '$.itemKind', line_id BIGINT UNSIGNED PATH '$.lineId',
+            shipped_qty INT PATH '$.shippedQty'
+        )) l
+        WHERE r.actor_id=0 AND r.action_code='RECORD_SHIPMENT' AND r.deleted=0
+          AND CAST(r.result_json->>'$.orderNo' AS BINARY)=CAST(#{orderNo} AS BINARY)
+          AND r.request_key=UPPER(r.result_json->>'$.shipmentNo')
+          <choose>
+              <when test="shipmentNos != null and !shipmentNos.isEmpty()">
+                  AND r.request_key IN
+                  <foreach collection="shipmentNos" item="no" open="(" separator="," close=")">UPPER(#{no})</foreach>
+              </when>
+              <otherwise>AND 1=0</otherwise>
+          </choose>
+          AND NOT EXISTS (SELECT 1 FROM trade_delivery_acceptance a WHERE a.shipment_no=r.request_key)
+        ORDER BY r.request_key,l.item_kind,l.line_id
     </select>
     <select id="acceptances" resultType="com.rigour.mall.trade.api.OrderAcceptance">
         SELECT d.shipment_no, d.acceptance_no, d.accepted_at FROM trade_delivery_acceptance d <include refid="oneOrder"/>

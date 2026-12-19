@@ -271,9 +271,16 @@ class AdminOrderReadWorkflowTest {
                 INSERT INTO finance_payment_txn (id,txn_no,order_no,channel,amount,status,paid_at)
                 VALUES (37999,'ZF37999','DD37001','WECHAT',28.00,'SUCCEEDED','2026-12-15 03:00:10')
                 """);
+        // 标记成功但渠道流水缺失或无效，列表、详情和覆盖多页的统计均不能计为已支付。
+        for (String serial : new String[] {null, "WX 37999"}) {
+            jdbc.update("UPDATE finance_payment_txn SET channel_txn_no=? WHERE id=37999", serial);
+            assertThat(body(200, get(ORDERS + "?keyword=DD37&paymentStatus=PAID", token)).get("total").asLong()).isZero();
+            assertThat(body(200, get(ORDERS + "/DD37001", token)).at("/order/paymentStatus").asString()).isEqualTo("UNPAID");
+        }
+        jdbc.update("UPDATE finance_payment_txn SET channel_txn_no='WX-37999' WHERE id=37999");
         var finalBatch = body(200, get(ORDERS + "?keyword=DD37&paymentStatus=PAID", token));
         assertThat(finalBatch.get("total").asLong()).isEqualTo(1);
-        assertThat(finalBatch.at("/items/0/paymentWarning").asString()).contains("缺少有效收款记录", "支付渠道流水异常");
+        assertThat(finalBatch.at("/items/0/paymentWarning").asString()).contains("缺少有效收款记录");
         assertOrderNumber(finalBatch.at("/items/0/orderNo"), "DD37001");
         var lastPage = body(200, get(ORDERS + "?keyword=DD37&page=201&size=1", token));
         assertThat(lastPage.get("total").asLong()).isEqualTo(201);
@@ -335,11 +342,11 @@ class AdminOrderReadWorkflowTest {
         }
         jdbc.update("""
                 INSERT INTO finance_refund_txn
-                    (id,refund_no,payment_txn_no,order_no,aftersale_no,channel,refund_amount,status,refunded_at,created_at)
+                    (id,refund_no,payment_txn_no,order_no,aftersale_no,channel,refund_amount,status,refunded_at,created_at,channel_refund_no)
                 VALUES (38108,'TK38108','ZF37999','DD37001','QA-QUEUE-1','WECHAT',8,'SUCCEEDED',
-                        '2026-12-17 11:00:00','2026-12-17 10:00:00'),
+                        '2026-12-17 11:00:00','2026-12-17 10:00:00','WX-REF-38108'),
                        (38109,'TK38109','ZF37999','DD37001','QA-QUEUE-3','WECHAT',5,'FAILED',
-                        NULL,'2026-12-17 10:00:00')
+                        NULL,'2026-12-17 10:00:00',NULL)
                 """);
         var detail = body(200, get(ORDERS + "/DD37001", token));
         var payment = detail.get("payment");
@@ -370,11 +377,16 @@ class AdminOrderReadWorkflowTest {
         jdbc.update("UPDATE finance_refund_txn SET status='SUCCEEDED' WHERE id=38110");
         var refunded = body(200, get(ORDERS + query, token)).at("/items/0");
         assertThat(refunded.get("paymentStatus").asString()).isEqualTo("PAID");
-        assertThat(refunded.get("paymentWarning").asString()).contains("已全额退款").doesNotContain("退款处理中");
+        assertThat(refunded.get("paymentWarning").asString()).contains("已部分退款", "退款渠道异常").doesNotContain("已全额退款", "退款处理中");
         // 留下新一笔退款成功但缺回执的场景，历史失败退款已排除也不能误判为正常。
         jdbc.update("UPDATE finance_refund_txn SET deleted=1 WHERE id=38109");
         var missing = body(200, get(ORDERS + "/DD37001", token)).at("/order/paymentWarning").asString();
-        assertThat(missing).contains("退款渠道异常", "已全额退款");
+        assertThat(body(200, get(ORDERS + "/DD37001", token)).at("/payment/refunds/0/status").isNull()).isTrue();
+        assertThat(missing).contains("退款渠道异常", "已部分退款").doesNotContain("已全额退款");
+        jdbc.update("UPDATE finance_refund_txn SET channel_refund_no='WX-REF-38110',"
+                + "refunded_at=UTC_TIMESTAMP(6) + INTERVAL 1 DAY WHERE id=38110");
+        assertThat(body(200, get(ORDERS + query, token)).at("/items/0/paymentWarning").asString())
+                .contains("退款渠道异常", "已部分退款").doesNotContain("已全额退款");
         jdbc.update("""
                 UPDATE finance_refund_txn SET channel_refund_no=CONCAT('WX-REF-', id),
                     refunded_at='2026-12-17 11:01:00' WHERE id IN (38108,38110)
@@ -492,6 +504,7 @@ class AdminOrderReadWorkflowTest {
                 INSERT INTO finance_payment_txn (id,txn_no,order_no,channel,amount,status,paid_at)
                 VALUES (36220,'ZF36220',?,'WECHAT',130.00,'SUCCEEDED','2026-12-14 16:00:00')
                 """, HISTORICAL_ORDER_NO);
+        jdbc.update("UPDATE finance_payment_txn SET channel_txn_no='WX-36220' WHERE id=36220");
         // 即使其他业务单号恰好相同，续约退款也不属于商城订单。
         jdbc.update("""
                 INSERT INTO finance_payment_txn (id,txn_no,biz_type,order_no,channel,amount,status)

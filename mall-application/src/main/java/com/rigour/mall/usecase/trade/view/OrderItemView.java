@@ -10,10 +10,10 @@ import java.util.List;
  *
  * @param image 成交图片文件引用，缺少历史资料时为空。
  * @param productName 成交商品名称。
- * @param categoryName 可追溯的品类现名。
+ * @param categoryName 成交品类名称，历史无快照时回查主档。
  * @param productCode 可追溯的商品编码。
  * @param skuCode 可追溯的规格编码。
- * @param skuSpec 成交规格描述，赠品可回读当前规格。
+ * @param skuSpec 成交规格描述，历史无快照时回查主档。
  * @param unitPrice 基础单位单价，人民币元。
  * @param quantity 订购基础件数。
  * @param saleUnitName 可追溯的基础销售单位。
@@ -27,15 +27,15 @@ import java.util.List;
  * @param orderItemId 订单销售或赠品行内部 ID，以十进制字符串传输。
  * @param itemStatus 按实际签收和售后事实计算的商品状态。
  * @param afterSaleNo 唯一关联售后单或查询焦点的业务单号。
- * @param sale 实购销售单位快照，赠品或历史快照不全时为空。
+ * @param sale 实购或赠品成交单位快照，历史快照不全时为空。
  */
 public record OrderItemView(
         @Schema(description = "成交图片文件引用，缺少历史资料时为空。") OrderFileReference image,
         @Schema(description = "成交商品名称。") String productName,
-        @Schema(description = "可追溯的品类现名。") String categoryName,
+        @Schema(description = "成交品类名称，历史无快照时回查主档。") String categoryName,
         @Schema(description = "可追溯的商品编码。") String productCode,
         @Schema(description = "可追溯的规格编码。") String skuCode,
-        @Schema(description = "成交规格描述，赠品可回读当前规格。") String skuSpec,
+        @Schema(description = "成交规格描述，历史无快照时回查主档。") String skuSpec,
         @Schema(description = "基础单位单价，人民币元。") BigDecimal unitPrice,
         @Schema(description = "订购基础件数。") int quantity,
         @Schema(description = "可追溯的基础销售单位。") String saleUnitName,
@@ -49,7 +49,7 @@ public record OrderItemView(
         @Schema(description = "订单销售或赠品行内部 ID，以十进制字符串传输。") String orderItemId,
         @Schema(description = "实购及赠品按各自来源行展示履约状态。未放行、取消、关闭或历史已完成订单缺少赠品签收依据时为空。", nullable = true) OrderItemStatus itemStatus,
         @Schema(description = "唯一关联售后单或查询焦点的业务单号。") String afterSaleNo,
-        @Schema(description = "成交销售单位快照，赠品或历史快照不全时为空。", implementation = Object.class,
+        @Schema(description = "实购或赠品成交单位快照，历史快照不全时为空。", implementation = Object.class,
                 oneOf = {OrderSaleSnapshot.class, NullValue.class}) OrderSaleSnapshot sale) {
 
     // OpenAPI 3.1 的 null 是独立类型，不能和仅允许对象的引用同时约束同一字段。
@@ -60,5 +60,6 @@ public record OrderItemView(
             @Schema(description = "下单选择的销售单位。", allowableValues = {"SINGLE", "CASE"}) String unit,
             @Schema(description = "销售单位的字典展示名，基础单位无法追溯时为空。", nullable = true) String unitName,
             @Schema(description = "按销售单位订购的数量。") int quantity,
-            @Schema(description = "每销售单位成交单价，人民币元。") BigDecimal unitPrice) {}
+            @Schema(description = "每销售单位成交单价，人民币元。") BigDecimal unitPrice,
+            @Schema(description = "成交时每销售或赠送单位对应的基础件数。") int packQty) {}
 }

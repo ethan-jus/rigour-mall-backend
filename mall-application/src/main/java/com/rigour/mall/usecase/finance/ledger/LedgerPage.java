@@ -10,11 +10,11 @@ import java.util.List;
  * @param total 筛选后总条数。
  * @param page 当前页，从 1 开始。
  * @param size 每页条数。
- * @param summary 筛选统计，忽略状态页签。
+ * @param summary 卡片汇总全部匹配行，页签笔数只忽略收付款状态。
  */
 public record LedgerPage<T>(
         @Schema(description = "当前页行。") List<T> items,
         @Schema(description = "筛选后总条数。") long total,
         @Schema(description = "当前页，从 1 开始。") int page,
         @Schema(description = "每页条数。") int size,
-        @Schema(description = "筛选统计，忽略状态页签。") LedgerSummary summary) {}
+        @Schema(description = "卡片汇总全部匹配行，页签笔数只忽略收付款状态。") LedgerSummary summary) {}

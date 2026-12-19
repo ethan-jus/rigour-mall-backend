@@ -18,6 +18,10 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 interface TradeOrderReadsMapper extends TradeOrderReads {
     @Override
+    List<PendingShipmentLine> pendingShipmentLines(@Param("orderNo") String orderNo,
+                                                   @Param("shipmentNos") List<String> shipmentNos);
+
+    @Override
     List<String> creditOrders(@Param("orderNos") List<String> orderNos);
 
     @Override

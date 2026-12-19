@@ -99,6 +99,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             default -> {
                 if (path.endsWith("/cancel")) yield "取消未支付订单";
                 if (path.endsWith("/reminders")) yield "提醒发货";
+                if (path.endsWith("/acceptance")) yield "下单人确认收货";
                 if (path.endsWith("/logistics")) yield "查询订单物流";
                 if (path.endsWith("/contract")) {
                     yield "查询订单合同";

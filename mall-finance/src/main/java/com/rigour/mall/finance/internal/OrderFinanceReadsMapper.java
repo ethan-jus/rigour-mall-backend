@@ -42,7 +42,7 @@ interface OrderFinanceReadsMapper extends OrderFinanceReads {
     List<Long> settledOrdersOnPage(@Param("orders") Map<Long, String> orders);
 
     @Override
-    List<Long> cashPaidOrdersOnPage(@Param("orders") Map<Long, String> orders);
+    List<OrderCashPaymentRead> cashPaymentsOnPage(@Param("orders") Map<Long, String> orders);
 
     @Override
     List<Long> outstandingOrdersOnPage(@Param("orders") Map<Long, String> orders);

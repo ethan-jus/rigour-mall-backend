@@ -3,10 +3,13 @@
 <mapper namespace="com.rigour.mall.finance.internal.OrderReturnsMapper">
     <select id="entries" resultType="com.rigour.mall.finance.api.OrderReturns$Entry">
         SELECT a.id,a.order_no,a.aftersale_no,a.receivable_no,a.adjust_type,a.amount,a.status,a.refund_no,
-               f.payment_txn_no,f.channel_refund_no,f.status AS refund_status,f.refund_amount
+               f.payment_txn_no,f.channel_refund_no,f.status AS refund_status,f.refund_amount,f.refunded_at,
+               t.attempt_no,t.status AS attempt_status,t.notified_at,t.failure_code
         FROM finance_after_sale_adjustment a
         LEFT JOIN finance_refund_txn f ON f.refund_no=a.refund_no AND f.order_no=a.order_no
-            AND f.aftersale_no=a.aftersale_no AND f.deleted=0 AND f.channel='WECHAT' AND f.currency='CNY'
+            AND f.aftersale_no &lt;=> a.aftersale_no AND f.deleted=0 AND f.channel='WECHAT' AND f.currency='CNY'
+        LEFT JOIN finance_order_refund_attempt t ON t.refund_no=f.refund_no AND t.deleted=0
+            AND t.attempt_no=(SELECT MAX(x.attempt_no) FROM finance_order_refund_attempt x WHERE x.refund_no=f.refund_no)
         WHERE a.order_no=#{orderNo} AND a.deleted=0 ORDER BY a.id
     </select>
     <select id="parts" resultType="com.rigour.mall.finance.api.OrderReturns$Part">
@@ -48,7 +51,7 @@
         INSERT INTO finance_refund_txn
             (id,refund_no,payment_txn_no,order_no,aftersale_no,channel,refund_amount,reason,status)
         VALUES(#{id},#{entry.refundNo},#{entry.paymentNo},#{entry.orderNo},#{entry.afterSaleNo},
-               'WECHAT',#{entry.amount},'销售退货退款','PENDING')
+               'WECHAT',#{entry.amount},IF(#{entry.kind}='CANCEL_REFUND','未发货取消退款','销售退货退款'),'PENDING')
     </insert>
     <update id="reduce">
         UPDATE finance_receivable
@@ -57,14 +60,40 @@
         WHERE receivable_no=#{entry.receivableNo} AND order_no=#{entry.orderNo} AND version=#{version}
           AND received_amount=0 AND status='OPEN' AND deleted=0 AND receivable_amount-adjusted_amount >= #{entry.amount}
     </update>
+    <insert id="startAttempt">
+        INSERT INTO finance_order_refund_attempt (id, refund_no, attempt_no, status, created_at)
+        SELECT #{id}, refund_no, #{attemptNo}, 'PENDING', IF(#{attemptNo}=1,created_at,UTC_TIMESTAMP(6))
+        FROM finance_refund_txn
+        WHERE refund_no=#{refundNo} AND status='PENDING' AND deleted=0 AND channel='WECHAT' AND currency='CNY'
+          AND channel_refund_no IS NULL AND refunded_at IS NULL
+    </insert>
+    <update id="recordAttempt">
+        UPDATE finance_order_refund_attempt
+        SET status=#{status}, failure_code=#{failureCode}, notified_at=#{time}, version=version+1
+        WHERE refund_no=#{entry.refundNo} AND attempt_no=#{attemptNo} AND deleted=0
+          AND status=#{entry.refundStatus} AND status IN ('PENDING','PROCESSING')
+          AND COALESCE(notified_at,created_at) &lt;= #{time} AND #{time} &lt;= UTC_TIMESTAMP(6)
+    </update>
+    <update id="changeStatus">
+        UPDATE finance_refund_txn
+        SET status=#{status}, version=version+1
+        WHERE refund_no=#{entry.refundNo} AND order_no=#{entry.orderNo} AND aftersale_no &lt;=> #{entry.afterSaleNo}
+          AND payment_txn_no=#{entry.paymentNo} AND refund_amount=#{entry.amount} AND deleted=0
+          AND channel='WECHAT' AND currency='CNY' AND channel_refund_no IS NULL AND refunded_at IS NULL
+          AND status=#{entry.refundStatus}
+          AND ((status='FAILED' AND #{status}='PENDING')
+            OR (status='PENDING' AND #{status}='PROCESSING')
+            OR (status IN ('PENDING','PROCESSING') AND #{status}='FAILED'))
+    </update>
     <update id="complete">
         UPDATE finance_after_sale_adjustment a JOIN finance_refund_txn f
-          ON f.refund_no=a.refund_no AND f.aftersale_no=a.aftersale_no AND f.order_no=a.order_no
+          ON f.refund_no=a.refund_no AND f.aftersale_no &lt;=> a.aftersale_no AND f.order_no=a.order_no
         SET a.status='COMPLETED',a.processed_at=UTC_TIMESTAMP(6),a.version=a.version+1,
             f.status='SUCCEEDED',f.channel_refund_no=#{channelNo},f.refunded_at=#{refundedAt},f.version=f.version+1
-        WHERE a.id=#{entry.id} AND a.status='PENDING' AND f.status='PENDING' AND a.deleted=0 AND f.deleted=0
+        WHERE a.id=#{entry.id} AND a.status='PENDING' AND f.status=#{entry.refundStatus}
+          AND f.status IN ('PENDING','PROCESSING') AND a.deleted=0 AND f.deleted=0
           AND f.payment_txn_no=#{entry.paymentNo} AND f.refund_amount=#{entry.amount}
           AND f.created_at &lt;= #{refundedAt} AND #{refundedAt} &lt;= UTC_TIMESTAMP(6)
-          AND f.channel_refund_no IS NULL
+          AND f.channel_refund_no IS NULL AND f.refunded_at IS NULL
     </update>
 </mapper>

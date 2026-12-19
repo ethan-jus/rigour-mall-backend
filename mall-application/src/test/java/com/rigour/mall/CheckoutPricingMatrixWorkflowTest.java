@@ -148,6 +148,19 @@ class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
                 null, CheckoutSource.DIRECT, List.of(new PurchaseLine("ZS47821", "CHECK-A", pieces)));
         assertThatThrownBy(() -> checkout.quote(request, null))
                 .isInstanceOf(BizException.class).hasMessageContaining("不足一分");
+        for (String table : List.of("trade_order", "trade_order_item", "finance_payment_txn",
+                "finance_receivable", "finance_receipt", "trade_order_admin_request")) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class)).as(table).isZero();
+        }
+    }
+
+    @ParameterizedTest(name = "基础折数 {0}，单件实购 {1} 件，整单恰好一分")
+    @CsvSource({"0.01, 5", "0.01, 6"})
+    void allowsOneCentQuote(BigDecimal base, int pieces) {
+        discounts(true, base, null, null, null);
+        var request = new OrderIntention(47801L, 47802L, 47804L, OrderSettlementMode.CASH,
+                null, CheckoutSource.DIRECT, List.of(new PurchaseLine("ZS47821", "CHECK-A", pieces)));
+        assertThat(checkout.quote(request, null).payableAmount()).isEqualByComparingTo("0.01");
     }
 
     private void discounts(boolean enabled, BigDecimal base, BigDecimal activity, BigDecimal threshold, BigDecimal level) {

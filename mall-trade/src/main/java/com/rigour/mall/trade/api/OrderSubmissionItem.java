@@ -23,8 +23,12 @@ import java.math.BigDecimal;
  * @param catalogVersion 本次结算核验的在售目录版本。
  * @param coverFileKey 成交时显示的商品封面对象键，无封面时为空。
  * @param defaultWarehouseCode 按成交时品类与收货城市确定的默认发货仓编码，等待总部仓分配或历史未分仓时为空。
+ * @param baseUnit 成交时商品基础单位。
+ * @param categoryName 成交时商品品类名称。
+ * @param supplierName 成交时的供应商名称，缺失时保持空值。
  */
 public record OrderSubmissionItem(long listingId, long spuId, long skuId, String saleProductNo, String productCode,
                                   String skuCode, String productName, String skuSpec, String saleUnit, int saleQuantity,
                                   int packQuantity, int quantity, BigDecimal unitPrice, BigDecimal lineDiscountAmount,
-                                  BigDecimal linePayableAmount, String catalogVersion, String coverFileKey, String defaultWarehouseCode) {}
+                                  BigDecimal linePayableAmount, String catalogVersion, String coverFileKey, String defaultWarehouseCode,
+        String baseUnit, String categoryName, String supplierName) {}

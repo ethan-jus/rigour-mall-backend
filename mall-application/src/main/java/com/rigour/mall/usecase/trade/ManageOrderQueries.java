@@ -35,7 +35,7 @@ import com.rigour.mall.supply.api.OrderWarehouseTask;
 import com.rigour.mall.trade.api.OrderDefaultWarehouse;
 import com.rigour.mall.trade.api.OrderAcceptance;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
-import com.rigour.mall.usecase.finance.InvoiceBlockReason;
+import com.rigour.mall.usecase.finance.InvoiceEligibility;
 import com.rigour.mall.trade.api.OrderPaymentCandidate;
 import com.rigour.mall.trade.api.OrderGoodsSummary;
 import com.rigour.mall.trade.api.OrderHead;
@@ -273,7 +273,7 @@ public class ManageOrderQueries {
         var clubs = clubs(orders);
         var goods = index(trade.goods(ids), OrderGoodsSummary::orderId);
         var units = dictionaries.productUnits();
-        var references = references(goods.values(), OrderGoodsSummary::skuCode);
+        var references = references(goods.values(), row -> row.baseUnitSnapshot() == null ? row.skuCode() : null);
         var numbers = orders.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
         var invoices = index(finance.invoices(numbers), OrderInvoiceRead::orderId);
         var tasks = supply.tasks(numbers).stream().filter(task -> task.warehouseName() != null && !task.warehouseName().isBlank())
@@ -314,8 +314,9 @@ public class ManageOrderQueries {
                     buyer == null ? null : buyer.displayName(),
                     first == null ? new OrderGoods(null, 0, null, null, 0)
                             : new OrderGoods(first.productName(), first.quantity(),
-                                    units.base(first.lineCount() == 1 && category != null ? category.baseUnit() : "件"),
-                                    category == null ? null : category.categoryName(), first.lineCount()),
+                                    units.base(first.lineCount() != 1 ? "件" : first.baseUnitSnapshot() != null
+                                            ? first.baseUnitSnapshot() : category == null ? "件" : category.baseUnit()),
+                                    category == null ? first.categoryNameSnapshot() : category.categoryName(), first.lineCount()),
                     row.goodsAmount(), row.settlementMode().name(), discountBps(row), OrderOperatingPolicy.discountSource(row),
                     row.payableAmount(), warehouses(tasks.getOrDefault(row.id(), List.of()),
                             defaultsByOrder.getOrDefault(row.orderNo(), List.of())), status,
@@ -378,7 +379,9 @@ public class ManageOrderQueries {
         var agreement = order.settlementMode() == OrderSettlementMode.CREDIT ? contract.agreement(order.orderNo()) : null;
         var receivable = finance.receivablesOnPage(orderKey).stream().findFirst().orElse(null);
         String paymentStatus = OrderPaymentMatch.paymentStatus(order.settlementMode(), order.paymentStage(), order.paidAt(),
-                cash != null, receivable).name();
+                OrderPaymentMatch.matchesCash(order, cash), receivable, order.payableAmount()).name();
+        // 异常流水只留在渠道对账中，不作为本单实收或支付时间。
+        if (!"PAID".equals(paymentStatus)) cash = null;
 
         BigDecimal received = receipts == null ? (cash == null ? null : cash.paidAmount()) : receipts.receivedAmount();
         BigDecimal outstanding = remaining(order, receipts, received);
@@ -395,7 +398,9 @@ public class ManageOrderQueries {
                 ? index(contract.agreementsOnPage(orderKey), OrderAgreementFact::orderId)
                 : Map.<Long, OrderAgreementFact>of();
         var warning = warnings.describe(order, paymentStatus, receivable, agreements);
-        var invoiceView = invoiceView(order, invoice, pendingAfterSale, confirmed, warning);
+        var invoiceView = invoiceView(invoice, invoice != null ? null : InvoiceEligibility.evaluate(order, pendingAfterSale,
+                warnings.confirmed().get(order.orderNo()), warnings.payments().getOrDefault(order.orderNo(), List.of()),
+                agreements, warnings.refunds().get(order.id()), receivable).reason());
         String status = enumName(order.displayStatus());
         boolean related = operations.blocked(actor, orderKey).contains(id);
         Instant now = Instant.now();
@@ -452,7 +457,8 @@ public class ManageOrderQueries {
                                           List<OrderDeliveryLine> deliveries, List<OrderAfterSaleRead> requests,
                                           String focusAfterSaleNo, Map<String, String> warehouseLabels,
                                           OrderDetailLabels display) {
-        var references = references(lines, OrderReadLine::skuCode);
+        // 仅历史缺快照的行使用商品主档回查，新单缺失的可选资料不随主档更新而改变。
+        var references = references(lines, row -> row.baseUnitSnapshot() == null ? row.skuCode() : null);
         var suppliers = resolveBatch(references.values(), OrderCatalogReference::supplierCode,
                 supply::supplierLabels, OrderSupplierLabel::supplierCode);
         var shipmentsById = index(shipments, OrderDeliveryShipment::id);
@@ -480,13 +486,15 @@ public class ManageOrderQueries {
             }
             var cover = line.coverFileKey() == null ? null : new OrderFileReference(
                     line.coverFileKey(), storage.publicImageUrl(line.coverFileKey()).orElse(null));
-            String baseUnit = ref == null ? null : display.label("product_unit", ref.baseUnit());
-            return new OrderItemView(cover, line.productName(), ref == null ? null : ref.categoryName(),
+            String unit = ref == null ? line.baseUnitSnapshot() : ref.baseUnit();
+            String baseUnit = unit == null ? null : display.label("product_unit", unit);
+            String supplierName = supplier == null ? line.supplierNameSnapshot() : supplier.name();
+            return new OrderItemView(cover, line.productName(), ref == null ? line.categoryNameSnapshot() : ref.categoryName(),
                     line.productCode() != null || ref == null ? line.productCode() : ref.productCode(),
                     line.skuCode() != null || ref == null ? line.skuCode() : ref.skuCode(),
                     line.skuSpec() != null || ref == null ? line.skuSpec() : ref.spec(), line.unitPrice(),
                     line.quantity(), baseUnit, gift ? null : discountBps(order),
-                    line.lineDiscountAmount(), line.subtotal(), supplier == null ? List.of() : List.of(supplier.name()), warehouseNames,
+                    line.lineDiscountAmount(), line.subtotal(), supplierName == null ? List.of() : List.of(supplierName), warehouseNames,
                     line.itemKind(), chosen == null ? null : afterSaleStatus(chosen), Long.toUnsignedString(line.id()),
                     lineStatus(order, line, related), chosen == null ? null : chosen.afterSaleNo(),
                     saleSnapshot(line, baseUnit, display));
@@ -495,12 +503,13 @@ public class ManageOrderQueries {
 
     // 成交单位、数量及单价必须来自同一份快照。不能用当前 SKU 箱规倒推历史成交。
     private static OrderSaleSnapshot saleSnapshot(OrderReadLine line, String baseUnit, OrderDetailLabels display) {
-        if (!"SALE".equals(line.itemKind()) || line.saleQuantity() == null || line.saleQuantity() <= 0
+        if (line.saleQuantity() == null || line.saleQuantity() <= 0
+                || line.packQty() == null || line.packQty() <= 0 || (long) line.saleQuantity() * line.packQty() != line.quantity()
                 || line.saleUnitPrice() == null || !("SINGLE".equals(line.saleUnit()) || "CASE".equals(line.saleUnit()))) {
             return null;
         }
         String name = "CASE".equals(line.saleUnit()) ? display.label("product_aux_unit", "箱") : baseUnit;
-        return new OrderSaleSnapshot(line.saleUnit(), name, line.saleQuantity(), line.saleUnitPrice());
+        return new OrderSaleSnapshot(line.saleUnit(), name, line.saleQuantity(), line.saleUnitPrice(), line.packQty());
     }
 
     private static OrderAfterSaleRead selectAfterSale(List<OrderAfterSaleRead> matches, String focus) {
@@ -555,6 +564,7 @@ public class ManageOrderQueries {
     private static String refundStatus(String raw) {
         return switch (raw) {
             case "SUCCEEDED" -> "SUCCESS";
+            case "INVALID_RECEIPT" -> null;
             case "FAILED" -> "FAILED";
             default -> "PROCESSING";
         };
@@ -752,16 +762,12 @@ public class ManageOrderQueries {
                 ? order.payableAmount().subtract(received).max(BigDecimal.ZERO) : null;
     }
 
-    private static OrderInvoice invoiceView(OrderHead order, OrderInvoiceRead facts, boolean pendingAfterSale,
-                                            boolean confirmed, String paymentWarning) {
+    private static OrderInvoice invoiceView(OrderInvoiceRead facts, String reason) {
         if (facts != null) {
             return new OrderInvoice(facts.status(), "MERCHANT_ORDER", facts.invoiceType(), facts.documentType(), utc(facts.appliedAt()),
                     utc(facts.issuedAt()), null, null, null, facts.requestNo(), facts.hasFile());
         }
         // 申请条件只解释为什么不能申请，不产生额外的发票状态。
-        String reason = order.displayStatus() != OrderFulfillmentStatus.COMPLETED ? InvoiceBlockReason.unfinished(order)
-                : pendingAfterSale ? InvoiceBlockReason.AFTER_SALE
-                : paymentWarning != null || !confirmed ? InvoiceBlockReason.unconfirmed(order) : null;
         return new OrderInvoice(InvoiceStatus.NOT_APPLIED, null, null, null, null, null, null, null, reason, null, false);
     }
 

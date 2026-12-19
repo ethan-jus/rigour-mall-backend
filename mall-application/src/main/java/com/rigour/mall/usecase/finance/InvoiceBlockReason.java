@@ -9,6 +9,12 @@ public final class InvoiceBlockReason {
     public static final String UNSIGNED = "订单尚未全部签收，请在全部商品签收后申请开票";
     public static final String CASH = "微信支付结果尚未确认，请稍后再申请开票";
     public static final String CREDIT = "财务尚未确认全额收款，请在收款确认后申请开票";
+    public static final String CASH_MULTIPLE = "存在多笔微信支付流水，请核对后再申请开票";
+    public static final String CREDIT_ADJUSTED = "原应收已全额冲减，无可开票金额";
+    public static final String CASH_MISMATCH = "微信到账与原单核销不一致，请核对后再申请开票";
+    public static final String REFUND_PENDING = "退款处理中，请在退款结束后申请开票";
+    public static final String REFUND_FAILED = "退款未成功或记录异常，请核对退款结果后再申请开票";
+    public static final String FULL_REFUND = "订单已全额退款，无可开票金额";
     public static final String NO_BALANCE = "该订单已无可开票金额，请查看已有开票申请";
 
     private InvoiceBlockReason() {}

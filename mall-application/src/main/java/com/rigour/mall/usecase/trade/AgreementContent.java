@@ -57,6 +57,12 @@ public record AgreementContent(String text, List<String> missing) {
         return expand(body, values);
     }
 
+    /** 新订单在报价时即冻结待签正文。未来回执及未提供的物流策略不可写入该阶段的合同。 */
+    static List<String> unavailableAtCheckout(String content) {
+        return VARIABLE.matcher(content).results().map(m -> m.group(1))
+                .filter(List.of("签署时间", "签收时间", "自动签收小时")::contains).distinct().toList();
+    }
+
     /** 仅做纯文本单次展开。报价和历史快照各自提供有据可查的变量。 */
     public static AgreementContent expand(String body, java.util.Map<String, String> values) {
         var missing = new LinkedHashSet<String>();

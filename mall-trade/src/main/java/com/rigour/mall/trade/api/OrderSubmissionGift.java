@@ -10,5 +10,15 @@ package com.rigour.mall.trade.api;
  * @param productName 当时的赠品名称。
  * @param quantity 应配送的赠品基础件数。
  * @param defaultWarehouseCode 按成交时品类与收货城市确定的默认发货仓编码，等待总部仓分配或历史未分仓时为空。
+ * @param productCode 赠品商品业务编号。
+ * @param skuSpec 赠品规格快照。
+ * @param saleUnit 赠送的计量模式，SINGLE 单个或 CASE 整箱。
+ * @param saleQuantity 按赠送单位计算的赠送数量。
+ * @param packQuantity 每赠送单位对应的基础件数。
+ * @param baseUnit 成交时商品基础单位。
+ * @param categoryName 成交时商品品类名称。
+ * @param supplierName 成交时的供应商名称，缺失时保持空值。
  */
-public record OrderSubmissionGift(long ruleId, long skuId, String ruleNo, String skuCode, String productName, int quantity, String defaultWarehouseCode) {}
+public record OrderSubmissionGift(long ruleId, long skuId, String ruleNo, String skuCode, String productName, int quantity, String defaultWarehouseCode,
+        String productCode, String skuSpec, String saleUnit, int saleQuantity, int packQuantity,
+        String baseUnit, String categoryName, String supplierName) {}

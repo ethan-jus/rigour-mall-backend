@@ -13,7 +13,7 @@ import java.math.BigDecimal;
  * @param categoryName 商品主档所属品类的名称。
  * @param baseUnit 商品主档的基础计量单位，例如件。
  * @param baseSalePrice 当前 SKU 每个基础单位的标价，单位为人民币元。
- * @param defaultPackQty 商品库 SKU 建议的整箱基础件数，用于预填货架箱规。
+ * @param defaultPackQty 上架时取主档建议箱规，促销时优先取当前在售货架箱规。
  * @param minSaleQty 商品库 SKU 配置的最小起订数量，沿用 SKU 的计量口径。
  */
 public record SkuOption(

@@ -111,26 +111,21 @@ public class AdminInvoiceController {
         dictionaries.options(List.of("finance_invoice_status", "finance_invoice_type", "finance_invoice_business_type",
                 "tax_rate"), true).forEach((group, items) -> labels.put(group,
                         items.stream().collect(Collectors.toMap(DictOption::code, DictOption::label))));
-        long count = 0;
+        long count;
         try (var sheet = new ExcelExport("发票申请单", "业务类型", "申请方", "关联单号", "发票抬头",
                 "纳税人识别号", "开票金额", "发票类型", "税率", "发票号码", "状态")) {
             sheet.widths(27, 16, 38, 49, 44, 35, 22, 23, 14, 29, 14);
-            while (true) {
-                var rows = queries.exportRows(actor, query, count);
-                for (var r : rows) {
-                    // 进项票直接关联应付单，没有商户开票申请。票号仅取实际登记的票面号码。
-                    sheet.dataRow(textOrDash(r.payableNo() == null ? r.requestNo() : null),
-                            label(labels, "finance_invoice_business_type", r.businessType()), textOrDash(r.applicant()),
-                            textOrDash(r.payableNo() == null ? String.join("、", r.orderNos()) : r.payableNo()),
-                            textOrDash(r.title()), textOrDash(r.taxNo()),
-                            r.totalAmount(), textOrDash(label(labels, "finance_invoice_type", r.invoiceType())),
-                            ExcelExport.percent(TaxRateCount.display(label(labels, "tax_rate", r.taxRate()))),
-                            textOrDash(r.invoiceNo()),
-                            label(labels, "finance_invoice_status", r.status().name()));
-                }
-                count += rows.size();
-                if (rows.size() < 500) break;
-            }
+            count = queries.exportRows(actor, query, r -> {
+                // 进项票直接关联应付单，没有商户开票申请。票号仅取实际登记的票面号码。
+                sheet.dataRow(textOrDash(r.payableNo() == null ? r.requestNo() : null),
+                        label(labels, "finance_invoice_business_type", r.businessType()), textOrDash(r.applicant()),
+                        textOrDash(r.payableNo() == null ? String.join("、", r.orderNos()) : r.payableNo()),
+                        textOrDash(r.title()), textOrDash(r.taxNo()),
+                        r.totalAmount(), textOrDash(label(labels, "finance_invoice_type", r.invoiceType())),
+                        ExcelExport.percent(TaxRateCount.display(label(labels, "tax_rate", r.taxRate()))),
+                        textOrDash(r.invoiceNo()),
+                        label(labels, "finance_invoice_status", r.status().name()));
+            });
             sheet.write(response, "invoices.xlsx");
         }
         queries.exported(actor, query, count);

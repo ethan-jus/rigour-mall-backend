@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
 import com.rigour.mall.integration.cos.FinanceObjectStorage;
+import com.rigour.mall.usecase.finance.InvoiceBlockReason;
 import com.rigour.mall.usecase.finance.ledger.CashPaymentRecovery;
 import java.io.OutputStream;
 import java.net.URI;
@@ -137,6 +138,95 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         get(member, "/" + pending, 404);
         assertThat(get(member, "", 200).path("items").isEmpty()).isTrue();
         verifyNoMoreInteractions(storage);
+        verifyNetInvoice(member);
+        verifyCreditInvoice(member);
+    }
+
+    /** 同一笔已红冲的订单，核对小程序入口、实际申请和合并申请的逐单净额。 */
+    private void verifyNetInvoice(String member) throws Exception {
+        var order = List.of("DD3923");
+        assertThat(canApply(member)).isTrue();
+        jdbc.update("""
+                INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status)
+                VALUES (3940,'TK3940','ZF3923','DD3923','WECHAT',60.01,'PENDING')
+                """);
+        for (var stage : List.of("PENDING", "PROCESSING", "FAILED", "SUCCEEDED")) {
+            jdbc.update("UPDATE finance_refund_txn SET status=? WHERE id=3940", stage);
+            assertThat(canApply(member)).as(stage).isFalse();
+            // 成功时缺少渠道回执不能作为可扣减的退款。
+            assertThat(apply(member, order, 409)).isEqualTo(
+                    "PENDING".equals(stage) || "PROCESSING".equals(stage)
+                            ? InvoiceBlockReason.REFUND_PENDING : InvoiceBlockReason.REFUND_FAILED);
+        }
+        jdbc.update("""
+                UPDATE finance_refund_txn SET refunded_at=UTC_TIMESTAMP(6),
+                    channel_refund_no='WX-REFUND-3940',refund_amount=180 WHERE id=3940
+                """);
+        assertThat(canApply(member)).isFalse();
+        assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.FULL_REFUND);
+        jdbc.update("UPDATE finance_refund_txn SET refund_amount=60.01 WHERE id=3940");
+        jdbc.update("""
+                INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status,
+                    refunded_at,channel_refund_no)
+                VALUES (3941,'TK3941','ZF3923','DD3923','WECHAT',120,'SUCCEEDED',UTC_TIMESTAMP(6),'WX-REFUND-3941')
+                """);
+        assertThat(canApply(member)).isFalse();
+        assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.REFUND_FAILED);
+        jdbc.update("UPDATE finance_refund_txn SET refund_amount=10.01 WHERE id=3941");
+        assertThat(canApply(member)).isTrue();
+        String request = apply(member, List.of("DD3922", "DD3923"));
+        var detail = get(member, "/" + request, 200);
+        assertThat(detail.at("/invoice/totalAmount").asDouble()).isEqualTo(289.98);
+        assertThat(detail.at("/orders/1/amount").asDouble()).isEqualTo(109.98);
+        assertThat(canApply(member)).isFalse();
+        assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.NO_BALANCE);
+    }
+
+    /** 账期只扣一次冲减额，已核销之后发生的线上退款只扣一次成功实退。 */
+    private void verifyCreditInvoice(String member) throws Exception {
+        jdbc.update("UPDATE trade_order SET credit_term_code='NET15',credit_term_days=15 WHERE id=3926");
+        jdbc.update("""
+                INSERT INTO contract_order_agreement(id,contract_no,order_no,club_code,template_code,template_version_no,
+                    contract_amount,credit_days,due_date,status,signed_at,signer_user_no,sign_mode,signature_image,signed_pdf)
+                SELECT 3942,'HT3926',o.order_no,o.club_code,'CT-15',1,o.payable_amount,o.credit_term_days,
+                    DATE(o.created_at + INTERVAL 8 HOUR) + INTERVAL 15 DAY,'SIGNED',o.created_at - INTERVAL 1 SECOND,
+                    o.user_no,'HANDWRITING',JSON_OBJECT('file_key','test/HT3926.png','url',''),
+                    JSON_OBJECT('file_key','test/HT3926.pdf','url','') FROM trade_order o WHERE o.id=3926
+                """);
+        jdbc.update("""
+                UPDATE finance_receivable SET adjusted_amount=180,status='CLOSED',due_date=(
+                    SELECT due_date FROM contract_order_agreement WHERE id=3942) WHERE id=3926
+                """);
+        var order = List.of("DD3926");
+        assertThat(apply(member, order, 409)).isEqualTo(InvoiceBlockReason.CREDIT_ADJUSTED);
+        jdbc.update("UPDATE finance_receivable SET adjusted_amount=20,status='PAID',received_amount=160 WHERE id=3926");
+        jdbc.update("UPDATE finance_payment_txn SET amount=160 WHERE id=3926");
+        jdbc.update("""
+                INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,unallocated_amount,status,received_at)
+                VALUES (3943,'SK3943','CL-INV','WECHAT','WX-MI3926',160,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                """);
+        jdbc.update("""
+                INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
+                VALUES (3944,'SK3943','AR3926',160,'ALLOCATE')
+                """);
+        jdbc.update("""
+                INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,status,
+                    refunded_at,channel_refund_no)
+                VALUES (3945,'TK3945','ZF3926','DD3926','WECHAT',10,'SUCCEEDED',UTC_TIMESTAMP(6),'WX-REFUND-3945')
+                """);
+        jdbc.update("UPDATE finance_payment_txn SET price_version_no=2 WHERE id=3926");
+        assertThat(apply(member, order, 409)).contains("账期收款流水");
+        jdbc.update("UPDATE finance_payment_txn SET price_version_no=1 WHERE id=3926");
+        String request = apply(member, order);
+        assertThat(get(member, "/" + request, 200).at("/invoice/totalAmount").asInt()).isEqualTo(150);
+    }
+
+    private boolean canApply(String token) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/mini/v1/trade/orders/DD3923"))
+                .header("Authorization", "Bearer " + token).GET().build();
+        var result = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
+        return json.readTree(result.body()).get("canApplyInvoice").asBoolean();
     }
 
     private InvoiceSource source(String name) {

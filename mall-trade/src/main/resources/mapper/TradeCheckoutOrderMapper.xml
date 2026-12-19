@@ -54,7 +54,8 @@
         INSERT INTO trade_order_item (
             id, order_no, sale_product_no, product_code, sku_code, spu_name_snapshot,
             sku_spec_snapshot, sale_unit, sale_quantity, pieces_per_box, ordered_qty, unit_price, sale_unit_price,
-            line_discount_amount, line_payable_amount, catalog_version, default_warehouse_code, cover_file_snapshot, created_at, updated_at
+            line_discount_amount, line_payable_amount, catalog_version, default_warehouse_code, cover_file_snapshot,
+            base_unit_snapshot, category_name_snapshot, supplier_name_snapshot, created_at, updated_at
         )
         VALUES
         <foreach collection="items" item="row" separator=",">
@@ -62,19 +63,23 @@
              #{row.snapshot.skuSpec}, #{row.snapshot.saleUnit}, #{row.snapshot.saleQuantity}, #{row.snapshot.packQuantity},
              #{row.snapshot.quantity}, #{row.baseUnitPrice}, #{row.snapshot.unitPrice}, #{row.snapshot.lineDiscountAmount},
              #{row.snapshot.linePayableAmount}, #{row.snapshot.catalogVersion}, #{row.snapshot.defaultWarehouseCode}, IF(#{row.snapshot.coverFileKey} IS NULL,
-                 NULL, JSON_OBJECT('file_key', #{row.snapshot.coverFileKey}, 'url', #{row.coverUrl})), #{createdAt},
-             #{createdAt})
+                 NULL, JSON_OBJECT('file_key', #{row.snapshot.coverFileKey}, 'url', #{row.coverUrl})),
+             #{row.snapshot.baseUnit}, #{row.snapshot.categoryName}, #{row.snapshot.supplierName}, #{createdAt}, #{createdAt})
         </foreach>
     </insert>
 
     <insert id="insertGifts">
         INSERT INTO trade_order_gift (
-            id, order_no, rule_no, sku_code, gift_name_snapshot, planned_qty, default_warehouse_code, created_at, updated_at
+            id, order_no, rule_no, sku_code, gift_name_snapshot, planned_qty, default_warehouse_code,
+            product_code, sku_spec_snapshot, sale_unit, sale_quantity, pieces_per_box,
+            base_unit_snapshot, category_name_snapshot, supplier_name_snapshot, created_at, updated_at
         )
         VALUES
         <foreach collection="gifts" item="row" separator=",">
             (#{row.id}, #{orderNo}, #{row.snapshot.ruleNo},
-             #{row.snapshot.skuCode}, #{row.snapshot.productName}, #{row.snapshot.quantity}, #{row.snapshot.defaultWarehouseCode}, #{createdAt}, #{createdAt})
+             #{row.snapshot.skuCode}, #{row.snapshot.productName}, #{row.snapshot.quantity}, #{row.snapshot.defaultWarehouseCode},
+             #{row.snapshot.productCode}, #{row.snapshot.skuSpec}, #{row.snapshot.saleUnit}, #{row.snapshot.saleQuantity}, #{row.snapshot.packQuantity},
+             #{row.snapshot.baseUnit}, #{row.snapshot.categoryName}, #{row.snapshot.supplierName}, #{createdAt}, #{createdAt})
         </foreach>
     </insert>
 

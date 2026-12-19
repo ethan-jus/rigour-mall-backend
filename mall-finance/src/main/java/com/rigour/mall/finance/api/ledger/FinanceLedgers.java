@@ -6,8 +6,8 @@ import java.util.Map;
 
 /** 账款台账。调用者须先检查业务权限，所有锁定读取与写入须在同一事务中完成。 */
 public interface FinanceLedgers {
-    /** 默认列表按状态汇总，收款与付款分开核算。 */
-    List<LedgerGroup> groups(boolean receivable);
+    /** 按账款状态汇总。应付的进项票条件与分页一致，空值不限。 */
+    List<LedgerGroup> groups(boolean receivable, Boolean pendingInvoice);
 
     /** 只读取当前页，空状态表示全部。 */
     default List<LedgerBalance> page(boolean receivable, LedgerStatus status, long offset, int size) {
@@ -17,8 +17,8 @@ public interface FinanceLedgers {
     /** 只读取当前页。pendingInvoice 仅对应付生效，true 表示未收进项票，false 表示已收，空值不限。 */
     List<LedgerBalance> page(boolean receivable, LedgerStatus status, Boolean pendingInvoice, long offset, int size);
 
-    /** 按主键倒序分批读取未关闭且有余额的应收。 */
-    List<OpenReceivable> outstanding(Long before, int size);
+    /** 按主键倒序分批读取符合状态筛选、未关闭且有余额的应收。 */
+    List<OpenReceivable> outstanding(LedgerStatus status, Long before, int size);
 
     /** 按应收编号读取有效账款，不存在返回空。 */
     LedgerBalance receivable(String receivableNo, boolean lock);

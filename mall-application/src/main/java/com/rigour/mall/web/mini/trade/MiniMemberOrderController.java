@@ -1,20 +1,30 @@
 package com.rigour.mall.web.mini.trade;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.config.OrderRequestLogFilter;
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.TradeOrderAcceptances.AcceptedLine;
 import com.rigour.mall.usecase.trade.MiniMemberOrders;
 import com.rigour.mall.usecase.trade.MiniOrderDetail;
+import com.rigour.mall.usecase.trade.MiniOrderSignatures;
 import com.rigour.mall.usecase.trade.MiniOrderSummary;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -24,11 +34,13 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /** 只从会员身份中解析订单持有人。 */
 @RestController
@@ -43,7 +55,10 @@ class MiniMemberOrderController {
     private static final Logger LOG = LoggerFactory.getLogger(MiniMemberOrderController.class);
     private final MiniMemberOrders orders;
 
-    MiniMemberOrderController(MiniMemberOrders orders) {
+    private final MiniOrderSignatures signatures;
+
+    MiniMemberOrderController(MiniMemberOrders orders, MiniOrderSignatures signatures) {
+        this.signatures = signatures;
         this.orders = orders;
     }
 
@@ -88,10 +103,44 @@ class MiniMemberOrderController {
         return rows;
     }
 
+    @Schema(name = "MiniOrderAcceptanceLine", additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
+    record AcceptanceLine(@NotNull @Pattern(regexp = "SALE|GIFT") String itemKind,
+                          @Schema(type = "string", description = "实购或赠品来源行 ID") @Positive long itemId,
+                          @JsonDeserialize(using = OrderQuantityDeserializer.class) @NotNull @Positive Integer acceptedQty) {
+        @JsonAnySetter
+        void unknown(String name, Object value) {
+            throw BizException.badRequest(name, "签收明细只允许提交行类型、来源行编号和实签件数");
+        }
+    }
+
+    @Schema(name = "MiniOrderAcceptanceRequest", additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
+    record AcceptanceRequest(@NotEmpty List<@NotNull @Valid AcceptanceLine> lines) {
+        @JsonAnySetter
+        void unknown(String name, Object value) {
+            throw BizException.badRequest(name, "只需提交本批实签明细");
+        }
+    }
+
+    @PostMapping("/{orderNo}/shipments/{shipmentNo}/acceptance")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "确认收货（订单物流页）", operationId = "acceptMiniOrderShipment",
+            description = "仅限下单人按单一配送批次逐行确认实收件数。拒收或短收须先处理配送差异。")
+    @ApiResponse(responseCode = "204", description = "本批已签收，刷新订单查看最新状态")
+    @ApiResponse(responseCode = "409", description = "批次不可签收、版本已变更或请求键冲突")
+    void accept(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
+                @PathVariable String shipmentNo, @RequestParam long version,
+                @RequestHeader("Idempotency-Key") String key, @Valid @RequestBody AcceptanceRequest body,
+                HttpServletRequest request) {
+        var lines = body.lines().stream()
+                .map(l -> new AcceptedLine(l.itemKind(), l.itemId(), l.acceptedQty(), 0)).toList();
+        signatures.accept(buyer.userId(), orderNo, shipmentNo, version, key, lines);
+        OrderRequestLogFilter.result(request, Map.of("订单号", orderNo, "配送批次", shipmentNo, "实签行数", lines.size()));
+    }
+
     @PostMapping("/{orderNo}/cancel")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "未支付现金订单取消", operationId = "cancelMiniOrder",
-            description = "仅限本人尚未发起支付的现金订单。")
+    @Operation(summary = "取消现金订单", operationId = "cancelMiniOrder",
+            description = "本人未发起支付时直接取消。已付未出库须先停发再按原实付发起整单原路退款，204 不代表退款到账。")
     @ApiResponse(responseCode = "409", description = "已有下游业务、版本冲突或请求键冲突")
     void cancel(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
                 @RequestParam long version, @RequestHeader("Idempotency-Key") String key, HttpServletRequest request) {

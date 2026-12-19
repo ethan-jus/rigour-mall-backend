@@ -12,6 +12,7 @@ import java.math.BigDecimal;
  * @param stockQuantity 启用仓库的可用基础件数，尚无库存账时为空。
  * @param stockWarning 可用总量达到或低于已配置的安全库存总量。
  * @param totalSalesQuantity 已成交或已进入履约订单行的累计订购基础件数。
+ * @param netSalesQuantity 累计销量扣除原订单已完成冲减或退款的退货基础件数。
  */
 public record ListingOperationalData(String skuCode, String supplierCode, String supplierName, BigDecimal costPrice,
-                                     Long stockQuantity, boolean stockWarning, long totalSalesQuantity) {}
+                                     Long stockQuantity, boolean stockWarning, long totalSalesQuantity, long netSalesQuantity) {}

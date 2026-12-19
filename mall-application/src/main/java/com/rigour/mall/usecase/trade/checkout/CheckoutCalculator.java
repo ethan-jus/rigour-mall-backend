@@ -9,6 +9,7 @@ import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.supply.api.OrderSupplierLabel;
 import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderSubmissionGift;
@@ -65,8 +66,19 @@ public final class CheckoutCalculator {
         }
         var options = rules.stream().map(rule -> option(rule, goods, quantities, picked, units)).toList();
         var warehouses = CheckoutWarehouses.resolve(supply, json, city, now, lock);
-        List<OrderSubmissionGift> gifts = picked == null ? List.of() : List.of(gift(picked, warehouses));
-        return new CheckoutPricing(allocate(lines, rate, warehouses), gifts, goods, goods.subtract(payable), FREE_SHIPPING,
+        // 实购和赠品一次批量取名。没有供应商的商品保留空快照，不依赖下单后的主档。
+        var codes = new java.util.LinkedHashSet<String>();
+        for (var line : lines) codes.add(line.offer().supplierCode());
+        if (picked != null) codes.add(picked.gift().supplierCode());
+        codes.removeIf(code -> code == null || code.isBlank());
+        Map<String, String> suppliers = new java.util.HashMap<>();
+        if (!codes.isEmpty()) {
+            for (OrderSupplierLabel label : supply.supplierLabels(List.copyOf(codes))) {
+                suppliers.put(label.supplierCode(), label.name());
+            }
+        }
+        List<OrderSubmissionGift> gifts = picked == null ? List.of() : List.of(gift(picked, warehouses, suppliers));
+        return new CheckoutPricing(allocate(lines, rate, warehouses, suppliers), gifts, goods, goods.subtract(payable), FREE_SHIPPING,
                 payable, rate, options, picked, lines.stream().map(OfferAmount::offer).toList());
     }
 
@@ -110,7 +122,8 @@ public final class CheckoutCalculator {
     }
 
     // 按固定行序对累计应付取整到分，再取前后差，避免逐行舍入令整单差一分或末行负数。
-    static List<OrderSubmissionItem> allocate(List<OfferAmount> lines, BigDecimal rate, CheckoutWarehouses warehouses) {
+    static List<OrderSubmissionItem> allocate(List<OfferAmount> lines, BigDecimal rate, CheckoutWarehouses warehouses,
+                                               Map<String, String> suppliers) {
         var items = new ArrayList<OrderSubmissionItem>();
         BigDecimal subtotal = BigDecimal.ZERO;
         BigDecimal allocated = BigDecimal.ZERO;
@@ -124,7 +137,8 @@ public final class CheckoutCalculator {
                     offer.productCode(), offer.skuCode(), offer.productName(), offer.skuSpec(),
                     offer.saleUnitMode().name(), line.quantity(), offer.packQty(), line.baseQty(),
                     line.price(), line.amount().subtract(due), due, offer.catalogVersion(), offer.coverFileKey(),
-                    warehouses.code(offer.categoryCode(), offer.parentCategoryCode(), offer.rootCategoryCode())));
+                    warehouses.code(offer.categoryCode(), offer.parentCategoryCode(), offer.rootCategoryCode()),
+                    offer.baseUnit(), offer.categoryName(), suppliers.get(offer.supplierCode())));
         }
         return List.copyOf(items);
     }
@@ -151,7 +165,8 @@ public final class CheckoutCalculator {
         var gift = rule.gift();
         var condition = rule.condition();
         return new PromotionChoice(rule.ruleNo(), rule.ruleName(), eligible(rule, goods, quantities), rule == picked,
-                new QuotedGift(gift.skuCode(), gift.productName(), gift.quantity(), unit(gift, units)),
+                new QuotedGift(gift.skuCode(), gift.productName(), gift.quantity(), unit(gift, units),
+                        gift.skuSpec(), gift.packQty(), units.base(gift.baseUnit())),
                 rule.minOrderAmount().signum() == 0 ? null : rule.minOrderAmount().subtract(goods)
                         .max(BigDecimal.ZERO).setScale(2, RoundingMode.CEILING),
                 condition == null ? null : remaining(condition, quantities), condition == null ? null : unit(condition, units));
@@ -166,7 +181,8 @@ public final class CheckoutCalculator {
         return mode == SaleUnitMode.CASE ? units.box() : units.base(baseUnit);
     }
 
-    private static OrderSubmissionGift gift(CheckoutGiftRule rule, CheckoutWarehouses warehouses) {
+    private static OrderSubmissionGift gift(CheckoutGiftRule rule, CheckoutWarehouses warehouses,
+                                             Map<String, String> suppliers) {
         var item = rule.gift();
         long units = (long) item.quantity() * item.packQty();
         if (units <= 0 || units > Integer.MAX_VALUE) {
@@ -174,7 +190,9 @@ public final class CheckoutCalculator {
         }
         return new OrderSubmissionGift(rule.ruleId(), item.skuId(), rule.ruleNo(), item.skuCode(),
                 item.productName(), (int) units,
-                warehouses.code(item.categoryCode(), item.parentCategoryCode(), item.rootCategoryCode()));
+                warehouses.code(item.categoryCode(), item.parentCategoryCode(), item.rootCategoryCode()),
+                item.productCode(), item.skuSpec(), item.unitMode().name(), item.quantity(), item.packQty(),
+                item.baseUnit(), item.categoryName(), suppliers.get(item.supplierCode()));
     }
 
     private static BizException unavailable(boolean lock, String reason) {

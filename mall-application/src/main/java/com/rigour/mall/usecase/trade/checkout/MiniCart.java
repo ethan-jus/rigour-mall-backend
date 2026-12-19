@@ -22,16 +22,24 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 买家采购单。与提交订单按同一会员行串行写入，同一俱乐部的不同买家独立管理。 */
 @Service
 public class MiniCart {
+    private static final DefaultRedisScript<Long> RELEASE_ADD = new DefaultRedisScript<>("""
+            if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) end
+            return 0
+            """, Long.class);
     private final CheckoutBuyerReads buyers;
     private final MiniCheckoutSubjects subjects;
     private final TradeCart cart;
@@ -73,7 +81,7 @@ public class MiniCart {
     /** 以在售编号回查真实规格，重复加购累加并勾选，按合计数量核对起订量。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CartView add(long buyerId, Long clubId, PurchaseLine request, String key) {
-        if (!key.matches("[!-~]{1,128}") || key.contains(",")) {
+        if (key == null || !key.matches("[!-~]{1,128}") || key.contains(",")) {
             throw BizException.badRequest("Idempotency-Key", "加购请求号无效，请刷新后重试");
         }
         var scope = scope(buyerId, clubId, true);
@@ -87,9 +95,17 @@ public class MiniCart {
         int units = baseQuantity(request.offerId(), request.skuCode(), (long) count + request.quantity(), offer, "quantity");
         // 只保存短期请求摘要，不将采购单或价格缓存。先做业务校验，避免无效输入占用重试键。
         var dedup = "rigour:mall:trade:cart:add:" + buyerId + ":" + QuoteTickets.hash(key);
-        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(dedup, "1", Duration.ofMinutes(10)))) {
+        var owner = UUID.randomUUID().toString();
+        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(dedup, owner, Duration.ofMinutes(10)))) {
             throw BizException.duplicate("本次加购请求已处理，请刷新采购单");
         }
+        // 仅明确回滚时释放本次占位。连接中断导致提交结果未知时仍需防重，旧事务也不能误删后来的键。
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) redis.execute(RELEASE_ADD, List.of(dedup), owner);
+            }
+        });
         if (current == null) {
             var line = new CartLine(ids.nextId(), request.offerId(), request.skuCode(), units, true, 1);
             checkCount(cart.insert(scope.userNo(), scope.clubCode(), line), 1);

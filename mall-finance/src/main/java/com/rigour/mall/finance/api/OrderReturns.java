@@ -9,7 +9,16 @@ public interface OrderReturns {
     /** 财务调减或原路退款。退款凭据只在服务间传递。 */
     record Entry(long id, String orderNo, String afterSaleNo, String receivableNo, String kind,
                  BigDecimal amount, String status, String refundNo, String paymentNo, String channelNo,
-                 String refundStatus, BigDecimal refundAmount) {}
+                 String refundStatus, BigDecimal refundAmount, LocalDateTime refundedAt,
+                 Integer attemptNo, String attemptStatus, LocalDateTime notifiedAt, String failureCode) {
+        /** 新建时关联的渠道结果及轮次尚未产生。 */
+        public Entry(long id, String orderNo, String afterSaleNo, String receivableNo, String kind,
+                     BigDecimal amount, String status, String refundNo, String paymentNo, String channelNo,
+                     String refundStatus, BigDecimal refundAmount) {
+            this(id, orderNo, afterSaleNo, receivableNo, kind, amount, status, refundNo, paymentNo, channelNo,
+                    refundStatus, refundAmount, null, null, null, null, null);
+        }
+    }
     /** 每次实际处理的商品基础件数及分摊额。 */
     record Part(long id, String orderNo, String afterSaleNo, long itemId, int priceVersion,
                 int quantity, BigDecimal amount) {}
@@ -39,6 +48,15 @@ public interface OrderReturns {
 
     /** 仅冲减未收款的净应收。 */
     int reduce(Entry entry, long version);
+
+    /** 保留每轮渠道尝试，使用相同退款单号，不能重新建立退款。 */
+    int startAttempt(long id, String refundNo, int attemptNo);
+
+    /** 锁定本次尝试结果，同轮次只允许待处理到处理中或终态的单向推进。 */
+    int recordAttempt(Entry entry, int attemptNo, String status, String failureCode, LocalDateTime time);
+
+    /** 更新渠道处理状态，成功出款必须走 complete 同步完成财务调整。 */
+    int changeStatus(Entry entry, String status);
 
     /** 落原路退款成功凭据，同时标记调整已完成。 */
     int complete(Entry entry, String channelNo, LocalDateTime refundedAt);

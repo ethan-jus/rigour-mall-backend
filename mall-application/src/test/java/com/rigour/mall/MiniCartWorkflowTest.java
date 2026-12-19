@@ -2,6 +2,8 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rigour.mall.usecase.trade.checkout.MiniCart;
+import com.rigour.mall.usecase.trade.checkout.PurchaseLine;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -16,6 +18,9 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
 /** 实际 HTTP、MySQL、Redis 验证采购单和下单共用相同的主体、数量及乐观锁。 */
@@ -27,6 +32,8 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
     private static final String PIECE = "ZS39816";
     private final HttpClient client = HttpClient.newHttpClient();
     @Autowired StringRedisTemplate tokens;
+    @Autowired MiniCart cart;
+    @Autowired PlatformTransactionManager transactionManager;
 
     @Test
     void verifiedBuyerOnlyAndAtomicCartMutationWithCheckoutDeduction() throws Exception {
@@ -54,6 +61,13 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         call(member, "POST", ITEMS, Map.of("offerId", CASE, "skuCode", "CHECK-B", "quantity", 2), "sku", 409);
         assertThat(get(member).get("items").size()).isZero();
 
+        var rollback = new TransactionTemplate(transactionManager);
+        rollback.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        rollback.executeWithoutResult(status -> {
+            cart.add(39801, null, new PurchaseLine(CASE, "CHECK-A", 2), "add");
+            status.setRollbackOnly();
+        });
+        assertThat(get(member).get("items").size()).isZero();
         var added = call(member, "POST", ITEMS, boxes(2), "add", 200);
         var line = added.at("/items/0");
         assertThat(line.get("itemId").isString()).isTrue();

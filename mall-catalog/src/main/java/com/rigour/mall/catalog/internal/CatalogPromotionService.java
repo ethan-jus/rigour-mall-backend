@@ -269,7 +269,7 @@ class CatalogPromotionService implements PromotionCatalog {
 
     private void validateSavedItem(PromotionItem item, String role) {
         requireSku(item.skuCode(), role);
-        // 用保存时的箱规复核，防止历史超量明细激活后在结算时整数溢出。
+        // 生效时按当前有效箱规复核，避免历史数量与新箱规相乘后溢出。
         if (item.quantity() < 1 || item.packQty() < 1 || (long) item.quantity() * item.packQty() > Integer.MAX_VALUE) {
             throw BizException.stateConflict("买赠数量超出范围，请核对规则数量和箱规后重新保存");
         }

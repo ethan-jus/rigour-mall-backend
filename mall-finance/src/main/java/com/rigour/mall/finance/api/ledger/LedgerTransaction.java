@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
  * @param checkedAt 本次读取的数据库 UTC 时间，只用于核验，不落库。
  * @param verified 有效人民币到账且未涉及退款或冲突核销，仍须核对订单金额、时间与报价版本。
  * @param paymentTxnNo 商城内部支付流水号。
- * @param originalReceipt 退款后原支付与唯一核销仍可追溯，仅用于展示，禁止再次核销。
+ * @param originalReceipt 退款后原支付与唯一核销仍可追溯，用于核对退款后的可开票净额，禁止再次核销。
  */
 public record LedgerTransaction(
         String orderNo,

@@ -48,12 +48,36 @@
             JOIN supply_warehouse_inventory i ON i.sku_id = s.id AND i.deleted = 0
             JOIN supply_warehouse w ON w.id = i.warehouse_id AND w.status = 'ENABLED' AND w.deleted = 0
             GROUP BY i.sku_id
-        ), sales AS (
-            SELECT i.sku_code, SUM(i.ordered_qty) AS total_sales_qty
+        ), sold_lines AS (
+            SELECT i.id, i.order_no, i.sku_code, i.ordered_qty, o.current_price_version_no
             FROM page_skus s
             JOIN trade_order_item i ON i.sku_code = s.sku_code AND i.deleted = 0
             JOIN trade_order o ON o.order_no = i.order_no
             WHERE o.deleted = 0 AND o.status IN ('TO_SHIP', 'PARTIAL_SHIPPED', 'SHIPPED', 'COMPLETED')
+        ), settled_returns AS (
+            <!-- 分摊明细在退款发起时已存在。按订单、原实购行及成交版本核对，仅计已冲减或已到账的退货。 -->
+            SELECT r.item_id, SUM(r.return_qty) AS returned_qty
+            FROM sold_lines i
+            JOIN finance_return_line r ON r.order_no = i.order_no AND r.item_id = i.id
+                AND r.price_version_no = i.current_price_version_no AND r.deleted = 0
+            WHERE EXISTS (
+                SELECT 1 FROM finance_after_sale_adjustment a
+                WHERE a.order_no = r.order_no AND a.aftersale_no = r.aftersale_no
+                  AND a.deleted = 0 AND a.status = 'COMPLETED' AND a.processed_at IS NOT NULL
+                  AND ((a.adjust_type = 'REDUCE_RECEIVABLE' AND a.refund_no IS NULL)
+                    OR (a.adjust_type = 'REFUND_CASH' AND EXISTS (
+                        SELECT 1 FROM finance_refund_txn f
+                        WHERE f.refund_no = a.refund_no AND f.order_no = a.order_no
+                          AND f.aftersale_no = a.aftersale_no AND f.deleted = 0
+                          AND f.status = 'SUCCEEDED' AND f.refunded_at &lt;= UTC_TIMESTAMP(6) AND f.refund_amount = a.amount
+                          AND f.channel = 'WECHAT' AND f.currency = 'CNY' AND COALESCE(TRIM(f.channel_refund_no), '') != ''
+                    )))
+            )
+            GROUP BY r.item_id
+        ), sales AS (
+            SELECT i.sku_code, SUM(i.ordered_qty) AS total_sales_qty,
+                   SUM(i.ordered_qty - COALESCE(r.returned_qty, 0)) AS net_sales_qty
+            FROM sold_lines i LEFT JOIN settled_returns r ON r.item_id = i.id
             GROUP BY i.sku_code
         )
         SELECT s.sku_code, supplier.supplier_code, supplier.name AS supplier_name,
@@ -67,7 +91,8 @@
                 LIMIT 1) AS cost_price,
                stock.available_qty AS stock_quantity,
                IF(stock.safety_qty &gt; 0 AND stock.available_qty &lt;= stock.safety_qty, 1, 0) AS stock_warning,
-               COALESCE(sales.total_sales_qty, 0) AS total_sales_quantity
+               COALESCE(sales.total_sales_qty, 0) AS total_sales_quantity,
+               COALESCE(sales.net_sales_qty, 0) AS net_sales_quantity
         FROM page_skus s
         JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
         LEFT JOIN supply_supplier supplier ON <include refid="supplierLink"/>

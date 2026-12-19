@@ -193,6 +193,19 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE id=39761");
         jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=1,cash_discount=7.25,default_club_limit=1,"
                 + "warn_before_days=30 WHERE policy_version='ORDER-WARNING'");
+        var original = jdbc.queryForObject("SELECT content_html FROM contract_template_version WHERE id=39753", String.class);
+        jdbc.update("UPDATE contract_template_version SET content_html=? WHERE id=39753",
+                "{{俱乐部名称}} {{用户姓名}} {{联系电话}} {{商品明细}} {{商品数量}} {{品类}} {{已收金额}} {{未付金额}} {{收货地址}}");
+        var preview = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
+        assertThat(preview.get("content").asString()).contains("验收台球俱乐部", "测试签约人", "138****0063",
+                "测试止滑巧粉", "测试台球耗材", "¥0.00", "俱乐部测试地址").doesNotContain("{{", "13800000063");
+        assertThat(preview.get("signable").asBoolean()).isTrue();
+        jdbc.update("UPDATE contract_template_version SET content_html='{{签署时间}} {{签收时间}} {{自动签收小时}}' WHERE id=39753");
+        var future = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
+        assertThat(future.get("signable").asBoolean()).isFalse();
+        assertThat(future.get("unresolvedVariables").size()).isEqualTo(3);
+        assertQuoteHasNoSideEffects();
+        jdbc.update("UPDATE contract_template_version SET content_html=? WHERE id=39753", original);
         var quote = post(200, ORDERS + "/quote", checkout, token, null);
         assertThat(quote.get("clubId").asString()).isEqualTo("39710");
         assertThat(quote.at("/items/0/defaultWarehouseCode").asString()).isEqualTo("QA-CREDIT-HQ");
@@ -448,7 +461,7 @@ class MiniCreditCheckoutWorkflowTest {
         var amount = new BigDecimal("40.00");
         var line = new OrderSubmissionItem(39741, 39721, 39731, OFFER, "QA-CREDIT-SPU", "QA-CREDIT-SKU",
                 "测试止滑巧粉", "绿色单粒", "SINGLE", 2, 1, 2, new BigDecimal("20.00"), BigDecimal.ZERO,
-                amount, "1.1.1.1", null, null);
+                amount, "1.1.1.1", null, null, "件", "耗材", null);
         var address = new OrderSubmissionAddress(39713L, "验收", "13800000063", "410000", "410300", "410302", "测试");
         return new OrderSubmissionDraft(BUYER, "QA-CREDIT-BUYER", 39710L, "QA-CREDIT-CLUB", OrderSettlementMode.CREDIT,
                 "b".repeat(64), "c".repeat(64), quoteHash, "ZQ39751", 30, null, amount, BigDecimal.ZERO,

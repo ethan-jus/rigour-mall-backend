@@ -12,7 +12,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.Map;
 
 /** 结算时可供阅读的生效条款。预分配业务号，不提前生成订单或合同。 */
@@ -39,11 +41,29 @@ public record CreditContractPreview(
         var price = facts.pricing();
         String orderNo = SalesOrderNumber.fromId(id);
         String contractNo = ContractNumber.fromOrderId(id);
-        var body = AgreementContent.expand(text.content(), Map.of(
+        var values = new HashMap<>(Map.of(
                 "合同编号", contractNo, "订单编号", orderNo, "账期天数", Integer.toString(days),
                 "订单金额", "¥" + price.goods().toPlainString(), "应付金额", "¥" + price.payable().toPlainString(),
                 "账期额度", "¥" + facts.credit().creditLimit().toPlainString(), "提醒天数", Integer.toString(facts.remindDays()),
                 "账期到期日", due.toString()));
+        // 只展开本次下单已经确定的事实。授权签署人不是收货人，不能拿收货人姓名代签。
+        values.put("俱乐部名称", facts.club().clubName());
+        if (authority != null) values.put("用户姓名", authority.signerName());
+        var phone = facts.address().receiverPhone();
+        if (phone != null && phone.matches("[0-9]{11}")) {
+            values.put("联系电话", phone.substring(0, 3) + "****" + phone.substring(7));
+        }
+        values.put("收货地址", facts.address().detailAddress());
+        values.put("商品数量", Long.toString(price.items().stream().mapToLong(row -> row.quantity()).sum()));
+        values.put("商品明细", price.items().stream().map(row -> row.productName() + "（" + row.skuCode()
+                + "） × " + row.quantity()).collect(Collectors.joining("；")));
+        if (price.offers().stream().allMatch(o -> o.categoryName() != null && !o.categoryName().isBlank())) {
+            values.put("品类", price.offers().stream().map(o -> o.categoryName()).distinct().collect(Collectors.joining("、")));
+        }
+        // 本流程签署在建单、收款之前。签收与签署时间不能用预览时刻代填。
+        values.put("已收金额", "¥0.00");
+        values.put("未付金额", "¥" + price.payable().toPlainString());
+        var body = AgreementContent.expand(text.content(), values);
         String reason = authority == null ? "该采购主体或签署人授权尚未核实，请联系管理员或更换支付方式"
                 : !body.missing().isEmpty() || body.text().isBlank() || text.title().isBlank()
                 ? "合同信息不完整，请联系管理员或更换支付方式"

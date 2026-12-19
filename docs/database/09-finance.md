@@ -19,7 +19,7 @@
 - **补齐供应商应付闭环（1207 原型 16 供应商账款）**：`finance_supplier_payable`（应付主单）+ `finance_supplier_payment`（分批/全额付款）+ `finance_supplier_payment_voucher`（付款凭证）+ `finance_supplier_invoice`（进项发票原件）。
 - **销项发票管理（1207 原型 17/18 待开票/已开票）**：支持同一俱乐部多单合开，逐单锁定可开余额（订单已完成 + 无在办售后 + 财务确认全额收款 + 可开余额充足）。
 
-## 2. 分域 ER 图（19 张表）
+## 2. 分域 ER 图（20 张表）
 
 ```mermaid
 erDiagram
@@ -28,6 +28,7 @@ erDiagram
     finance_after_sale_adjustment ||--o{ finance_return_line : "aftersale_no 退货分摊"
     finance_invoice_document |o--o{ finance_invoice_document : "red_for_invoice_no 关联发票"
     finance_payment_txn ||--o{ finance_refund_txn : "payment_txn_no 原路退款"
+    finance_refund_txn ||--o{ finance_order_refund_attempt : "refund_no 退款尝试"
     finance_invoice_request ||--o{ finance_invoice_request_event : "request_no 申请事件"
     finance_receivable ||--o{ finance_receivable_part : "receivable_no 分批到期明细"
     finance_receivable ||--o{ finance_receipt_allocation : "receivable_no 核销分配"
@@ -160,10 +161,10 @@ erDiagram
 
     finance_after_sale_adjustment {
         bigint id PK "BIGINT UNSIGNED，主键ID"
-        varchar(32) aftersale_no "售后单号，逻辑关联 aftersale_request.aftersale_no"
+        varchar(32) aftersale_no "售后单号，逻辑关联 aftersale_request.aftersale_no，未发货整单撤销时为空"
         varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no"
         varchar(32) receivable_no "应收单号，逻辑关联 finance_receivable.receivable_no，可空"
-        varchar(32) adjust_type "处理方式(REDUCE_RECEIVABLE调减应收/REFUND_CASH原路退款)"
+        varchar(32) adjust_type "处理方式 REDUCE_RECEIVABLE 冲减应收、REFUND_CASH 退货退款、CANCEL_REFUND 未发货撤单退款"
         decimal amount "DECIMAL(18,2)，处理金额"
         varchar(32) refund_no "退款单号，逻辑关联 finance_refund_txn.refund_no，可空"
         varchar(32) status "状态(PENDING/COMPLETED)"
@@ -336,7 +337,7 @@ erDiagram
         varchar(8) currency "币种"
         decimal refund_amount "DECIMAL(18,2)，退款金额"
         varchar(255) reason "退款原因，可空"
-        varchar(32) status "状态(PENDING/SUCCEEDED/FAILED)"
+        varchar(32) status "状态(PENDING/PROCESSING/SUCCEEDED/FAILED)"
         datetime(6) refunded_at "退款到账时间(UTC)，可空"
         bigint version "BIGINT UNSIGNED，乐观锁版本号"
         bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
@@ -344,6 +345,21 @@ erDiagram
         datetime(6) created_at "创建时间(UTC)"
         datetime(6) updated_at "更新时间(UTC)"
         tinyint(1) deleted "逻辑删除标志，0有效、1已删除"
+    }
+
+    finance_order_refund_attempt {
+        bigint id PK "BIGINT UNSIGNED，尝试主键"
+        varchar(32) refund_no "原退款号 TK，逻辑关联 finance_refund_txn.refund_no"
+        int attempt_no "轮次，从 1 递增"
+        varchar(24) status "PENDING 待处理、PROCESSING 处理中、FAILED 明确失败、SUCCEEDED 成功"
+        varchar(64) failure_code "已确认未出款的渠道失败代码，可空"
+        datetime(6) notified_at "本轮最近核验的渠道状态时间，UTC，可空"
+        bigint version "BIGINT UNSIGNED，乐观锁版本号"
+        bigint created_by "BIGINT UNSIGNED，创建人，可空"
+        bigint updated_by "BIGINT UNSIGNED，更新人，可空"
+        datetime(6) created_at "本轮开始时间，UTC"
+        datetime(6) updated_at "更新时间，UTC"
+        tinyint deleted "逻辑删除标志"
     }
 
     finance_invoice_request_event {
@@ -364,11 +380,24 @@ erDiagram
 
 ## 3. 关键索引与删除策略（全为策略 A：财务票据严禁删除）
 
-- `finance_payment_txn` 以 `txn_no` 标识支付流水。`finance_refund_txn.payment_txn_no` 指向原支付流水，按其 `biz_type` 判断 `order_no` 所属业务。销售订单的退款按原订单折扣核算。
+- `finance_payment_txn` 以 `txn_no` 标识支付流水。`finance_refund_txn.payment_txn_no` 指向原支付流水，按其 `biz_type` 判断 `order_no` 所属业务。退货按原成交折后分摊额退款。已付款未出库的现金单经整单停发后按原实付全额退，含实收运费。
 - `finance_receivable` 以 `order_no` 关联订单，以 `receivable_no` 串联到期明细、收款分摊和售后调额。
 - `finance_supplier_payable` 以 `supplier_code` 定位供应商，通过 `payable_no` 串联付款单和进项发票。付款凭证按 `payment_no` 归属付款单。
 - `finance_invoice_request` 以 `request_no` 关联申请事件、订单分配和发票。票据文件版本按 `invoice_no` 归档。
 - `finance_invoice_document` 和 `finance_supplier_invoice` 的 `invoice_no` 各自在表内唯一且必填。`chk_issued_invoice_number` 和 `chk_supplier_invoice_number` 拒绝空串、纯空格及首尾带空格的号码。
+
+## 退款与撤单约束
+
+[订单退款进度迁移](../../mall-application/src/main/resources/db/migration/V202612191120__trade_order_refund_progress.sql) 增加订单汇总与每轮退款尝试。[未发货撤单迁移](../../mall-application/src/main/resources/db/migration/V202612191144__cancel_before_shipment.sql) 为整单取消保留独立来源。两者均不补写历史退款或变更历史收款金额。
+
+| 记录 | 写入与校验 |
+| --- | --- |
+| `trade_order` | `refund_status VARCHAR(24)`、`refunding_amount DECIMAL(18,2)`、`refunded_amount DECIMAL(18,2)` 分别表示退款进度、在退额、累计实退额。`chk_trade_order_refund_progress` 要求同时为空或同时有值，金额非负、合计不超过原应付，状态和金额匹配。 |
+| `finance_after_sale_adjustment` | `chk_cancel_refund_source` 限定仅 `CANCEL_REFUND` 缺省售后号，此时应收号和退款号必填、金额为正。唯一索引 `uk_cancel_refund_order` 限每笔订单只建一次撤单退款，正常退货仍按 SH 分笔记账。 |
+| `finance_refund_txn` | 同一退款号仅一笔原路退款，关联原销售支付 ZF。待处理、处理中及失败时调整记录保持 `PENDING`。只有成功后才保存渠道退款流水、到账时间并将对应调整改为 `COMPLETED`。 |
+| `finance_order_refund_attempt` | `chk_order_refund_attempt_no` 校验正主键、TK 格式与正轮次。`chk_order_refund_attempt_status` 要求待处理无渠道时间，其他状态时间不早于本轮创建时间，仅失败必填非空失败码。重试保留旧轮次并新建下一轮，不重新分摊。 |
+
+[SalesReturns](../../mall-application/src/main/java/com/rigour/mall/usecase/finance/returns/SalesReturns.java) 持订单锁后复核原应收、核销及支付，按财务调整、TK 和有效轮次核对累计额。财务 `PENDING`、`PROCESSING` 都计在退，`SUCCEEDED` 计实退。明确失败不计在退、实退，仍保留在原退款预算内。订单进度依次判断在退 `PENDING`、明确失败 `FAILED`、部分已退 `PARTIAL` 和全额已退 `REFUNDED`。冲减应收与释放授信不计入实退。任一步校验或写入失败，订单和财务一起回滚。接口和场景详见[渠道退款与重试](../business/账期与售后.md#渠道退款与重试)。
 
 ## 业务编号与索引
 
@@ -382,7 +411,7 @@ erDiagram
 | `finance_receipt` | `club_code` → `customer_club.club_code` | 唯一 `uk_finance_receipt_receipt_no (receipt_no)`<br>`idx_finance_receipt_club_code (club_code)`<br>`idx_receipt_club (club_code, received_at)` |
 | `finance_receipt_allocation` | `receipt_no` → `finance_receipt.receipt_no`<br>`receivable_no` → `finance_receivable.receivable_no` | 唯一 `uk_finance_receipt_allocation_reversed_from_id (reversed_from_id)`<br>`idx_finance_receipt_allocation_receipt_no (receipt_no)`<br>`idx_finance_receipt_allocation_receivable_no (receivable_no)` |
 | `finance_receipt_attachment` | `receipt_no` → `finance_receipt.receipt_no` | `idx_finance_receipt_attachment_receipt_no (receipt_no)` |
-| `finance_after_sale_adjustment` | `aftersale_no` → `aftersale_request.aftersale_no`<br>`order_no` → `trade_order.order_no`<br>`receivable_no` → `finance_receivable.receivable_no`<br>`refund_no` → `finance_refund_txn.refund_no` | `idx_finance_after_sale_adjustment_aftersale_no (aftersale_no)`<br>`idx_finance_after_sale_adjustment_order_no (order_no)`<br>`idx_finance_after_sale_adjustment_receivable_no (receivable_no)`<br>`idx_finance_after_sale_adjustment_refund_no (refund_no)` |
+| `finance_after_sale_adjustment` | `aftersale_no` → `aftersale_request.aftersale_no`<br>`order_no` → `trade_order.order_no`<br>`receivable_no` → `finance_receivable.receivable_no`<br>`refund_no` → `finance_refund_txn.refund_no` | 唯一 `uk_cancel_refund_order`（仅对 `CANCEL_REFUND` 限制每单一笔）<br>`idx_finance_after_sale_adjustment_aftersale_no (aftersale_no)`<br>`idx_finance_after_sale_adjustment_order_no (order_no)`<br>`idx_finance_after_sale_adjustment_receivable_no (receivable_no)`<br>`idx_finance_after_sale_adjustment_refund_no (refund_no)` |
 | `finance_return_line` | `order_no` → `trade_order.order_no`，`aftersale_no` → `aftersale_request.aftersale_no`，`item_id` → `trade_order_item.id`，与 `price_version_no` 一并核对成交快照 | 唯一 `uk_return_case_line (aftersale_no, item_id)`，`idx_return_order (order_no, item_id)` |
 | `finance_supplier_payable` | `supplier_code` → `supply_supplier.supplier_code`<br>`purchase_receipt_no` → `supply_purchase_receipt.receipt_no` | 唯一 `uk_finance_supplier_payable_payable_no (payable_no)`<br>`idx_finance_supplier_payable_purchase_receipt_no (purchase_receipt_no)`<br>`idx_finance_supplier_payable_supplier_code (supplier_code)`<br>`idx_payable_supplier (supplier_code, status, id)` |
 | `finance_supplier_payment` | `payable_no` → `finance_supplier_payable.payable_no`<br>`supplier_code` → `supply_supplier.supplier_code` | 唯一 `uk_finance_supplier_payment_payment_no (payment_no)`<br>`idx_finance_supplier_payment_payable_no (payable_no)`<br>`idx_finance_supplier_payment_supplier_code (supplier_code)` |
@@ -393,5 +422,6 @@ erDiagram
 | `finance_invoice_document` | `request_no` → `finance_invoice_request.request_no`<br>`red_for_invoice_no` → `finance_invoice_document.invoice_no` | 唯一 `uk_finance_invoice_document_invoice_no (invoice_no)`<br>`idx_finance_invoice_document_red_for_invoice_no (red_for_invoice_no)`<br>`idx_finance_invoice_document_request_no (request_no)` |
 | `finance_invoice_document_order` | `invoice_no` → `finance_invoice_document.invoice_no`<br>`order_no` → `trade_order.order_no` | `idx_finance_invoice_document_order_invoice_no (invoice_no)`<br>`idx_finance_invoice_document_order_order_no (order_no)` |
 | `finance_invoice_file_version` | `invoice_no` → `finance_invoice_document.invoice_no` | `idx_finance_invoice_file_version_invoice_no (invoice_no)`<br>`idx_inv_file_doc (invoice_no, is_current)` |
+| `finance_order_refund_attempt` | `refund_no` → `finance_refund_txn.refund_no` | 唯一 `uk_order_refund_attempt (refund_no, attempt_no)` |
 | `finance_refund_txn` | `payment_txn_no` → `finance_payment_txn.txn_no`<br>`order_no` 按原支付的 `biz_type` 关联 `trade_order.order_no` 或 `hawk_renewal_order.renewal_no`<br>`aftersale_no` → `aftersale_request.aftersale_no` | 唯一 `uk_finance_refund_txn_refund_no (refund_no)`<br>唯一 `uk_refund_channel_no (channel, channel_refund_no)`<br>`idx_finance_refund_txn_aftersale_no (aftersale_no)`<br>`idx_finance_refund_txn_order_no (order_no)`<br>`idx_finance_refund_txn_payment_txn_no (payment_txn_no)`<br>`idx_refund_order (order_no, status)` |
 | `finance_invoice_request_event` | `request_no` → `finance_invoice_request.request_no` | `idx_finance_invoice_request_event_request_no (request_no)`<br>`idx_inv_req_ev_req (request_no, id)` |

@@ -202,6 +202,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(count("finance_receipt")).isZero();
         jdbc.update("UPDATE finance_receivable_part SET part_amount=120 WHERE id=39634");
         verifyCash(admin);
+        verifyReceiptTotals(admin);
         assertThat(post(token, AR + "/batch-confirm", "valid", batch, 200).get("confirmedCount").asInt()).isEqualTo(1);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM finance_receivable_part WHERE receivable_no='AR39632'
@@ -251,6 +252,27 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(reversed.at("/account/transactionNo").isNull()).isTrue();
         assertThat(reversed.at("/account/transactionAmount").isNull()).isTrue();
         assertThat(reversed.path("history").isEmpty()).isTrue();
+    }
+
+    /** 同时存在已收现金和待收账期，库内分页和跨域关键词筛选必须使用相同口径。 */
+    private void verifyReceiptTotals(Browser admin) throws Exception {
+        var open = admin.read(AR + "?status=OPEN").path("summary");
+        assertThat(open.path("totalAmount").asInt()).isEqualTo(180);
+        assertThat(open.path("paidAmount").asInt()).isZero();
+        assertThat(open.path("unpaidAmount").asInt()).isEqualTo(180);
+        assertThat(open.path("paidCount").asInt()).isOne();
+        assertThat(open.path("openCount").asInt()).isOne();
+        var paid = admin.read(AR + "?status=PAID").path("summary");
+        assertThat(paid.path("totalAmount").asInt()).isEqualTo(180);
+        assertThat(paid.path("paidAmount").asInt()).isEqualTo(180);
+        assertThat(paid.path("unpaidAmount").asInt()).isZero();
+        assertThat(admin.read(AR + "?keyword=AR3963&status=OPEN").path("summary")).isEqualTo(open);
+        assertThat(admin.read(AR + "?keyword=AR3963&status=PAID").path("summary")).isEqualTo(paid);
+        var credit = admin.read(AR + "?payMode=CREDIT&status=PAID").path("summary");
+        assertThat(credit.path("openCount").asInt()).isOne();
+        assertThat(credit.path("paidCount").asInt()).isZero();
+        assertThat(credit.path("totalAmount").asInt()).isZero();
+        assertThat(credit.path("unpaidAmount").asInt()).isZero();
     }
 
     private void verifyCollectionConflicts(Browser admin, String token) throws Exception {
@@ -393,6 +415,15 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         post(token, confirm, "first", Map.of("version", 1, "transactionNo", "BK-PAY-001",
                 "amount", 60, "fileKeys", List.of(image)), 200);
         assertThat(admin.read(account).at("/account/status").asString()).isEqualTo("PARTIAL_PAID");
+        var partial = admin.read(AP + "?status=PARTIAL_PAID&invoiceStatus=PENDING").path("summary");
+        assertThat(partial.path("totalAmount").asInt()).isEqualTo(180);
+        assertThat(partial.path("paidAmount").asInt()).isEqualTo(60);
+        assertThat(partial.path("unpaidAmount").asInt()).isEqualTo(120);
+        assertThat(partial.path("pendingInvoiceCount").asInt()).isOne();
+        var empty = admin.read(AP + "?status=OPEN&invoiceStatus=PENDING").path("summary");
+        assertThat(empty.path("partialCount").asInt()).isOne();
+        assertThat(empty.path("paidAmount").asInt()).isZero();
+        assertThat(empty.path("pendingInvoiceCount").asInt()).isZero();
         export(admin, AP + "/export?status=PARTIAL_PAID&invoiceStatus=PENDING", AP_HEADERS, row -> {
             assertThat(row.getCell(0).getStringCellValue()).isEqualTo("AP39642");
             assertThat(row.getCell(1).getStringCellValue()).isEqualTo("洛阳器材");
@@ -563,6 +594,24 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
             assertThat(filtered.at("/summary/overdueCount").asInt()).isEqualTo(eligible ? 1 : 0);
             assertThat(admin.read(AR).at("/summary/overdueCount")).isEqualTo(filtered.at("/summary/overdueCount"));
         }
+        assertThat(admin.read(AR + "?status=OPEN&size=1&page=2").at("/summary/overdueCount").asInt()).isOne();
+        var paid = admin.read(AR + "?status=PAID").path("summary");
+        assertThat(paid.path("overdueCount").asInt()).isZero();
+        assertThat(paid.path("unpaidAmount").asInt()).isZero();
+        assertThat(paid.path("openCount").asInt()).isEqualTo(2);
+        assertThat(admin.read(AR + "?keyword=AR3963&status=PAID").path("summary")).isEqualTo(paid);
+        // 历史部分收款保留账面余额，未匹配全额核销时不将异常账款计作逾期。
+        jdbc.update("UPDATE finance_receivable SET status='PARTIAL_PAID',received_amount=60 WHERE id=39632");
+        var partial = admin.read(AR + "?status=PARTIAL_PAID");
+        assertThat(partial.at("/summary/unpaidAmount").asInt()).isEqualTo(120);
+        assertThat(partial.at("/items/0/overdueDays").asInt()).isZero();
+        assertThat(partial.at("/summary/overdueCount").asInt()).isZero();
+        assertThat(admin.read(AR + "?keyword=AR3963&status=PARTIAL_PAID").path("summary"))
+                .isEqualTo(partial.path("summary"));
+        var open = admin.read(AR + "?status=OPEN").path("summary");
+        assertThat(open.path("unpaidAmount").asInt()).isZero();
+        assertThat(open.path("partialCount").asInt()).isOne();
+        jdbc.update("UPDATE finance_receivable SET status='OPEN',received_amount=0 WHERE id=39632");
         jdbc.update("UPDATE trade_order SET created_at=created_at+INTERVAL 35 DAY WHERE id=39612");
         jdbc.update("UPDATE contract_order_agreement SET signed_at=signed_at+INTERVAL 35 DAY,"
                 + "due_date=due_date+INTERVAL 35 DAY WHERE id=39635");

@@ -99,11 +99,30 @@
             )
         </if>
     </sql>
+    <!-- 同一规格有当前在售货架时，买赠按其箱规折算。纯赠品允许没有独立货架。 -->
+    <sql id="promotionListing">
+        LEFT JOIN catalog_listing promo ON promo.sku_code = s.sku_code AND promo.product_code = p.code
+            AND promo.channel_code = 'MINI_PROGRAM' AND promo.deleted = 0 AND promo.status = 'ON_SALE'
+    </sql>
+    <sql id="promotionCasePack">
+        CASE WHEN promo.sale_unit_mode = 'CASE' THEN promo.box_qty
+             ELSE COALESCE(promo.case_pack_qty, s.pieces_per_box) END
+    </sql>
+    <sql id="promotionLinePack">
+        CASE WHEN i.unit_mode = 'SINGLE' THEN 1
+             WHEN promo.id IS NULL THEN i.pack_qty
+             ELSE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionCasePack"/> END
+    </sql>
     <sql id="skuColumns">
         p.code AS product_code, p.name AS product_name,
         s.sku_code, s.spec_summary AS spec, c.code AS category_code, c.name AS category_name,
         p.unit_name AS base_unit, s.base_price AS base_sale_price,
-        s.pieces_per_box AS default_pack_qty, s.min_sale_qty
+        <choose>
+            <when test="_parameter.containsKey('includeBoundSkus') and includeBoundSkus">
+                <include refid="promotionCasePack"/>
+            </when>
+            <otherwise>s.pieces_per_box</otherwise>
+        </choose> AS default_pack_qty, s.min_sale_qty
     </sql>
     <sql id="skuTables">
         FROM catalog_sku s
@@ -111,7 +130,14 @@
         JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
     </sql>
     <sql id="skuOptionsFilters">
-        WHERE <include refid="saleableSku"/>
+        <choose>
+            <when test="includeBoundSkus">
+                <include refid="categoryAncestors"/>
+                <include refid="promotionListing"/>
+                WHERE <include refid="visibleCatalogSku"/>
+            </when>
+            <otherwise>WHERE <include refid="saleableSku"/></otherwise>
+        </choose>
         <if test="!includeBoundSkus">
               AND NOT EXISTS (
                 SELECT 1 FROM catalog_listing l
@@ -146,8 +172,10 @@
                COUNT(*) AS total_count,
                COUNT(CASE WHEN l.status = 'ON_SALE' THEN 1 END) AS on_sale_count,
                COUNT(CASE WHEN l.status = 'OFF_SHELF' THEN 1 END) AS off_shelf_count,
-               COUNT(CASE WHEN l.status = 'PENDING' THEN 1 END) AS pending_count
+               COUNT(CASE WHEN l.status = 'PENDING' THEN 1 END) AS pending_count,
+               COUNT(CASE WHEN <include refid="publicListing"/> THEN 1 END) AS visible_count
         <include refid="listingTables"/>
+        <include refid="categoryAncestors"/>
         WHERE <include refid="liveChannel"/>
     </select>
     <sql id="listingNumber">
