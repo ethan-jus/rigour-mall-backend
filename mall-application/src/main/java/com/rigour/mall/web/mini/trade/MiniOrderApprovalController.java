@@ -68,7 +68,7 @@ class MiniOrderApprovalController {
 
     @PostMapping(value = "/send", produces = "application/json")
     @Operation(operationId = "orderApprovalSend", summary = "俱乐部订单负责人验证码发送",
-            description = "俱乐部现金及账期预结算均适用。发往当前俱乐部负责人，同一报价冷却期内返回原挑战，重发成功后旧挑战失效。个人采购跳过此步骤。")
+            description = "俱乐部现金及账期预结算均适用。发往当前俱乐部负责人，同一报价冷却期内返回原挑战，重发成功后旧挑战失效。有效期以 expiresAt 为准。分钟模板剩余不足一分钟时需重新预结算。个人采购跳过此步骤。")
     @ApiResponse(responseCode = "200", useReturnTypeSchema = true, description = "返回有效挑战和脱敏接收号码")
     @ApiResponse(responseCode = "502", description = "短信通道未返回有效受理结果")
     @ApiResponse(responseCode = "503", description = "短信通道尚未启用或配置不完整")

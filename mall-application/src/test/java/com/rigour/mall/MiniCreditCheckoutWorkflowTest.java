@@ -297,9 +297,24 @@ class MiniCreditCheckoutWorkflowTest {
         var sent = post(200, checks + "send", Map.of("order", checkout, "quoteToken", quoteToken), token, null);
         var code = ArgumentCaptor.forClass(String.class);
         var challenge = sent.get("challengeNo").asString();
-        verify(sms).send(org.mockito.ArgumentMatchers.eq(OWNER_PHONE), org.mockito.ArgumentMatchers.eq(challenge), code.capture());
+        var minutes = ArgumentCaptor.forClass(Integer.class);
+        verify(sms).send(org.mockito.ArgumentMatchers.eq(OWNER_PHONE), org.mockito.ArgumentMatchers.eq(challenge),
+                code.capture(), minutes.capture());
+        assertThat(minutes.getValue()).isBetween(1, 10);
+        assertThat(Instant.parse(sent.get("expiresAt").asString())).isBeforeOrEqualTo(Instant.parse(quote.get("expiresAt").asString()));
+        assertThat(sent.has("code")).isFalse();
+        assertThat(sent.get("maskedPhone").asString()).isEqualTo("138****0062");
+        var duplicate = post(200, checks + "send", Map.of("order", checkout, "quoteToken", quoteToken), token, null);
+        assertThat(duplicate.get("challengeNo")).isEqualTo(sent.get("challengeNo"));
+        assertThat(duplicate.get("expiresAt")).isEqualTo(sent.get("expiresAt"));
+        String incorrect = (code.getValue().startsWith("0") ? "1" : "0") + code.getValue().substring(1);
+        var denied = post(403, checks + "verify", Map.of("order", checkout, "quoteToken", quoteToken,
+                "challengeNo", challenge, "code", incorrect), token, null);
+        assertThat(denied.path("code").asString()).isEqualTo("ORDER_APPROVAL_TOKEN_INVALID");
+        assertThat(denied.has("approvalToken")).isFalse();
         var granted = post(200, checks + "verify", Map.of("order", checkout, "quoteToken", quoteToken,
                 "challengeNo", challenge, "code", code.getValue()), token, null);
+        assertThat(granted.get("expiresAt")).isEqualTo(sent.get("expiresAt"));
         submission.put("approvalToken", granted.get("approvalToken").asString());
         assertQuoteHasNoSideEffects();
         resultFor(token, ORDER_KEY, 404);
@@ -531,9 +546,10 @@ class MiniCreditCheckoutWorkflowTest {
             String quoteToken = quote.path("quoteToken").asString();
             var challenge = post(200, checks + "send", Map.of("order", order, "quoteToken", quoteToken), token, null);
             var message = ArgumentCaptor.forClass(String.class);
-            verify(sms, times(++attempts)).send(any(), any(), message.capture());
+            verify(sms, times(++attempts)).send(any(), any(), message.capture(), org.mockito.ArgumentMatchers.anyInt());
             var grant = post(200, checks + "verify", Map.of("order", order, "quoteToken", quoteToken,
                     "challengeNo", challenge.get("challengeNo").asString(), "code", message.getValue()), token, null);
+            assertThat(grant.get("expiresAt")).isEqualTo(challenge.get("expiresAt"));
             order.put("approvalToken", grant.get("approvalToken").asString());
             order.put("quoteToken", quoteToken);
             if (!cash) {

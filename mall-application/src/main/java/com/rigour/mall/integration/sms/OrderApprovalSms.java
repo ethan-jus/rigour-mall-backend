@@ -5,6 +5,6 @@ public interface OrderApprovalSms {
     /** 仅检查本地渠道配置，不代表上游已实际受理消息。 */
     boolean ready();
 
-    /** 仅在单条目标号码、挑战号与成功受理回执均匹配时返回，否则抛业务异常，不能自动重发。 */
-    void send(String phone, String challengeNo, String code);
+    /** 仅在单条目标号码、挑战号与成功受理回执均匹配时返回，否则抛业务异常，不能自动重发。validMinutes 仅单参数模板传空。 */
+    void send(String phone, String challengeNo, String code, Integer validMinutes);
 }

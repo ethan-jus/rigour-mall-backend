@@ -53,9 +53,10 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             String number = call.getArgument(0);
             assertThat(number).isEqualTo(phone);
+            assertThat(call.<Integer>getArgument(3)).isEqualTo(8);
             messages.put(call.getArgument(1), call.getArgument(2));
             return null;
-        }).when(sms).send(any(), any(), any());
+        }).when(sms).send(any(), any(), any(), any());
     }
 
     @Test
@@ -65,8 +66,10 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
         var first = service.send(CASH, ticket);
         assertThat(first.maskedPhone()).isEqualTo("138****0091");
         assertThat(first.codeLength()).isEqualTo(6);
-        assertThat(first.expiresAt()).isEqualTo(expiry);
-        assertThat(service.send(CASH, ticket).challengeNo()).isEqualTo(first.challengeNo());
+        assertThat(first.expiresAt()).isBefore(expiry).isAfter(expiry.minusSeconds(60));
+        var cached = service.send(CASH, ticket);
+        assertThat(cached.challengeNo()).isEqualTo(first.challengeNo());
+        assertThat(cached.expiresAt()).isEqualTo(first.expiresAt());
         assertThat(messages).hasSize(1);
         String code = messages.get(first.challengeNo());
         assertThat(code).matches("[0-9]{6}");
@@ -77,6 +80,7 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
                 .isInstanceOf(BizException.class).hasMessageContaining("失效");
 
         var grant = service.verify(CASH, ticket, first.challengeNo(), code);
+        assertThat(grant.expiresAt()).isEqualTo(first.expiresAt());
         assertThat(grant).isEqualTo(service.verify(CASH, ticket, first.challengeNo(), code));
         var quoteHash = digest(ticket);
         var approvalHash = digest(grant.approvalToken());
@@ -112,10 +116,51 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
         assertThatThrownBy(() -> service.send(CASH, "disabled")).isInstanceOf(BizException.class)
                 .hasMessageContaining("暂未开通");
         when(sms.ready()).thenReturn(true);
-        doThrow(new BizException(ErrorCode.ORDER_SMS_UPSTREAM_FAILURE, "短信发送未确认")).when(sms).send(any(), any(), any());
+        doThrow(new BizException(ErrorCode.ORDER_SMS_UPSTREAM_FAILURE, "短信发送未确认")).when(sms).send(any(), any(), any(), any());
         assertThatThrownBy(() -> service.send(CASH, "failed")).isInstanceOf(BizException.class).hasMessageContaining("未确认");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_club_order_verification WHERE buyer_no='QA-OTHER'",
                 Long.class)).isZero();
+    }
+
+    @Test
+    void rejectedResendKeepsPreviousAuthorizationAndDoesNotRetryAutomatically() throws Exception {
+        String owner = "13800000095";
+        stub("QA-RETRY", owner);
+        String ticket = UUID.randomUUID().toString();
+        var first = service.send(CASH, ticket);
+        var grant = service.verify(CASH, ticket, first.challengeNo(), messages.get(first.challengeNo()));
+        var quoteHash = digest(ticket);
+        tokens.delete("rigour:mall:trade:approval:send:" + digest(quoteHash + ":QA-RETRY:QA-CLUB:" + owner));
+        doThrow(new BizException(ErrorCode.ORDER_SMS_UPSTREAM_FAILURE, "短信发送未确认"))
+                .when(sms).send(any(), any(), any(), any());
+        assertThatThrownBy(() -> service.send(CASH, ticket)).isInstanceOf(BizException.class).hasMessageContaining("未确认");
+        assertThatThrownBy(() -> service.send(CASH, ticket)).isInstanceOf(BizException.class).hasMessageContaining("已请求");
+        org.mockito.Mockito.verify(sms, org.mockito.Mockito.times(2)).send(any(), any(), any(), any());
+        approvals.requireVerified("QA-RETRY", "QA-CLUB", owner, quoteHash, digest(grant.approvalToken()));
+    }
+
+    @Test
+    void shortQuoteDoesNotSendOrChargeQuotaAndExpiredApprovalCannotUseRemainingQuoteTime() throws Exception {
+        stub("QA-SHORT", "13800000094");
+        var expiring = new ApprovalQuote("QA-SHORT", "QA-CLUB", "13800000094", Instant.now().plusSeconds(59));
+        when(checkout.checkApprovalQuote(eq(CASH), eq("short"))).thenReturn(expiring);
+        assertThatThrownBy(() -> service.send(CASH, "short")).isInstanceOf(BizException.class)
+                .hasMessageContaining("重新预结算");
+        assertThat(messages).isEmpty();
+        assertThat(tokens.hasKey("rigour:mall:trade:approval:buyer:" + digest("QA-SHORT"))).isFalse();
+
+        String ticket = UUID.randomUUID().toString();
+        var sent = service.send(CASH, ticket);
+        String code = messages.get(sent.challengeNo());
+        var grant = service.verify(CASH, ticket, sent.challengeNo(), code);
+        var hash = digest(grant.approvalToken());
+        jdbc.update("UPDATE trade_club_order_verification SET expires_at=UTC_TIMESTAMP(6) WHERE challenge_no=?",
+                sent.challengeNo());
+        assertThatThrownBy(() -> service.verify(CASH, ticket, sent.challengeNo(), code)).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> service.send(CASH, ticket)).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> approvals.requireVerified("QA-SHORT", "QA-CLUB", "13800000094", digest(ticket), hash))
+                .isInstanceOf(BizException.class);
+        assertThat(messages).hasSize(1);
     }
 
     @Test

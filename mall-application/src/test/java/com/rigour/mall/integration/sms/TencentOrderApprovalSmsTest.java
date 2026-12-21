@@ -19,9 +19,23 @@ class TencentOrderApprovalSmsTest {
             var props = new SmsProperties(enabled, null, null, null, null, null, null, null);
             try (var sms = new TencentOrderApprovalSms(props, json)) {
                 assertThat(sms.ready()).isFalse();
-                assertThatThrownBy(() -> sms.send("", "", "")).isInstanceOf(BizException.class)
+                assertThatThrownBy(() -> sms.send("", "", "", 5)).isInstanceOf(BizException.class)
                         .hasMessageContaining("暂未开通");
             }
+        }
+    }
+
+    @Test
+    void sendsCodeThenWholeMinutesAsStringsAndSupportsCodeOnlyTemplate() {
+        var config = new SmsProperties(true, "test", "synthetic-testing", "1", "2", "测试", "ap-guangzhou", null);
+        try (var sms = new TencentOrderApprovalSms(config, json)) {
+            String code = "0" + java.util.concurrent.ThreadLocalRandom.current().nextInt(10000, 100000);
+            var request = json.readTree(sms.requestBody("13800000091", "challenge", code, 8));
+            assertThat(request.path("TemplateParamSet")).isEqualTo(json.createArrayNode().add(code).add("8"));
+            assertThat(request.path("PhoneNumberSet")).isEqualTo(json.createArrayNode().add("+8613800000091"));
+            assertThat(request.path("SessionContext").asString()).isEqualTo("challenge");
+            var legacy = json.readTree(sms.requestBody("13800000091", "challenge", code, null));
+            assertThat(legacy.path("TemplateParamSet")).isEqualTo(json.createArrayNode().add(code));
         }
     }
 

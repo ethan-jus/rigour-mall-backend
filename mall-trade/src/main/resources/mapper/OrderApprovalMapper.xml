@@ -31,12 +31,17 @@
           AND status = 'PENDING' AND expires_at &gt; UTC_TIMESTAMP(6)
     </update>
 
-    <select id="verified" resultType="boolean">
-        SELECT EXISTS (
-            SELECT 1 FROM trade_club_order_verification
-            WHERE <include refid="scope"/>
-              AND approval_token_hash = #{approval} AND status = 'VERIFIED'
-              AND verified_at &lt;= UTC_TIMESTAMP(6) AND expires_at &gt; UTC_TIMESTAMP(6)
-        )
+    <select id="activeUntil" resultType="java.time.LocalDateTime">
+        SELECT expires_at FROM trade_club_order_verification
+        WHERE <include refid="scope"/>
+          AND challenge_no = #{challenge} AND status IN ('PENDING', 'VERIFIED')
+          AND expires_at &gt; UTC_TIMESTAMP(6)
+    </select>
+
+    <select id="verifiedUntil" resultType="java.time.LocalDateTime">
+        SELECT expires_at FROM trade_club_order_verification
+        WHERE <include refid="scope"/>
+          AND approval_token_hash = #{approval} AND status = 'VERIFIED'
+          AND verified_at &lt;= UTC_TIMESTAMP(6) AND expires_at &gt; UTC_TIMESTAMP(6)
     </select>
 </mapper>

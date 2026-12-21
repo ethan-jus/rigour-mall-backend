@@ -48,16 +48,11 @@ final class TencentOrderApprovalSms implements OrderApprovalSms, AutoCloseable {
     }
 
     @Override
-    public void send(String phone, String challengeNo, String code) {
+    public void send(String phone, String challengeNo, String code, Integer validMinutes) {
         if (!ready()) {
             throw new BizException(ErrorCode.ORDER_SMS_UNAVAILABLE, "负责人短信验证暂未开通，请联系管理员");
         }
-        var payload = json.createObjectNode();
-        payload.put("SmsSdkAppId", props.sdkAppId()).put("TemplateId", props.templateId())
-                .put("SignName", props.signName()).put("SessionContext", challengeNo);
-        payload.putArray("PhoneNumberSet").add("+86" + phone);
-        payload.putArray("TemplateParamSet").add(code);
-        byte[] body = json.writeValueAsBytes(payload);
+        byte[] body = requestBody(phone, challengeNo, code, validMinutes);
         var now = Instant.now();
         try {
             var request = HttpRequest.newBuilder(URI.create("https://" + HOST + "/")).timeout(Duration.ofSeconds(5))
@@ -78,6 +73,16 @@ final class TencentOrderApprovalSms implements OrderApprovalSms, AutoCloseable {
         } catch (IOException | IllegalArgumentException | JacksonException error) {
             throw failed();
         }
+    }
+
+    byte[] requestBody(String phone, String challengeNo, String code, Integer validMinutes) {
+        var payload = json.createObjectNode();
+        payload.put("SmsSdkAppId", props.sdkAppId()).put("TemplateId", props.templateId())
+                .put("SignName", props.signName()).put("SessionContext", challengeNo);
+        payload.putArray("PhoneNumberSet").add("+86" + phone);
+        var params = payload.putArray("TemplateParamSet").add(code);
+        if (validMinutes != null) params.add(validMinutes.toString());
+        return json.writeValueAsBytes(payload);
     }
 
     boolean accepted(byte[] bytes, String phone, String challengeNo) {
