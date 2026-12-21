@@ -102,13 +102,12 @@ public class SalesReturns {
                                              Map<Long, Integer> selected, boolean lock) {
         var no = order.orderNo();
         var history = returns.entries(no);
-        var balance = checkedBalance(order, lines, lock, false, history);
+        var balance = checkedBalance(order, lock, false, history);
         return ReturnQuote.calculate(order, lines, balance, credit.find(no, lock), history,
                 returns.parts(no), selected);
     }
 
-    private LedgerBalance checkedBalance(OrderHead order, List<OrderReadLine> lines, boolean lock,
-                                         boolean allowClosed, List<Entry> history) {
+    private LedgerBalance checkedBalance(OrderHead order, boolean lock, boolean allowClosed, List<Entry> history) {
         var no = order.orderNo();
         var balance = ledgers.receivableByOrder(no, lock);
         require(balance != null && no.equals(balance.orderNo()) && LedgerPolicy.matchesAmount(balance, order)
@@ -133,9 +132,6 @@ public class SalesReturns {
             boolean refundStarted = history.stream().anyMatch(e -> e.refundNo() != null && !"FAILED".equals(e.refundStatus()));
             require(LedgerPolicy.creditPaymentMatches(order, balance, ledgers.collectionTransactions(List.of(no), lock),
                     refundStarted), "账期收款流水与原单核销不一致，请联系财务核对");
-        }
-        if (lock) {
-            require(lines.stream().noneMatch(line -> "GIFT".equals(line.itemKind())), "含赠品订单须先复核赠品退回或豁免");
         }
         require(!invoiceEligibility.blocksRefund(order), "须先处理关联发票或开票申请");
         return balance;
@@ -167,7 +163,7 @@ public class SalesReturns {
         require(entry != null && "COMPLETED".equals(entry.status()), "退货清算尚未完成");
         var lines = orders.lines(order.id());
         var inspected = inspectedQuantities(head, lines);
-        var balance = checkedBalance(order, lines, true, true, entries);
+        var balance = checkedBalance(order, true, true, entries);
         ReturnQuote.verifyPosted(order, lines, balance, credit.find(orderNo, true), entries, returns.parts(orderNo),
                 afterSaleNo, inspected);
         if ("REFUND_CASH".equals(entry.kind())) {
