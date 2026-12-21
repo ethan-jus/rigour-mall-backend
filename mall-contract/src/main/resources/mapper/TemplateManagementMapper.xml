@@ -17,7 +17,9 @@
     <sql id="profileFields">
         p.template_code,p.title,p.version,v.id,v.version_no,v.status,
         v.content_html,v.seal_image->>'$.file_key' AS seal_image_key,v.activated_at,
-        IF(v.seal_image IS NULL, NULL, JSON_OBJECT('file_key', v.seal_image->>'$.file_key', 'url', '')) AS seal_image
+        IF(v.seal_image IS NULL, NULL, JSON_OBJECT('file_key', v.seal_image->>'$.file_key', 'url', '')) AS seal_image,
+        <!-- 确认创建一条不可变版本。后续发布或退役会改变更新时间，不能用来回填确认时间。 -->
+        CASE WHEN v.created_by > 0 THEN v.created_at END AS confirmed_at
     </sql>
     <select id="profiles" resultType="com.rigour.mall.contract.internal.model.TemplateRow">
         SELECT <include refid="profileFields"/>

@@ -63,6 +63,10 @@ class ContractSealWorkflowTest extends AdminHttpTestSupport {
                 "content", "修订", "removeSeal", true), 200);
         assertThat(cleared.at("/candidate/sealFileKey").isNull()).isTrue();
         assertThat(client.read(original).get("sealFileKey").asString()).isEqualTo(KEY);
+        assertThat(client.read(original).get("confirmedAt")).isEqualTo(candidate.get("confirmedAt"));
+        // 缺少确认人的历史版本不能把导入时间当作人工确认。
+        jdbc.update("UPDATE contract_template_version SET created_by=0 WHERE id=?", candidate.get("versionId").asString());
+        assertThat(client.read(original).path("confirmedAt").isNull()).isTrue();
         upload(token, version, png, "版本冲突", 409);
     }
 

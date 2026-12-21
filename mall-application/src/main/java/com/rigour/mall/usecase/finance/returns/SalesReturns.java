@@ -108,19 +108,25 @@ public class SalesReturns {
                 || balance.status() == LedgerStatus.PAID && ledgers.confirmed(balance.accountNo())),
                 "原单账款、到账记录或历史退款待核实");
         contracts.check(order, balance, lock);
+        var history = returns.entries(no);
         if (order.settlementMode() == OrderSettlementMode.CASH) {
             var payments = ledgers.collectionTransactions(List.of(no), lock);
             require(balance.status() == LedgerStatus.PAID && balance.receiptNo() != null
-                    && LedgerPolicy.cashEvidence(balance, order, payments)
+                    && "WECHAT".equals(balance.receiptChannel()) && LedgerPolicy.cashEvidence(balance, order, payments)
                     && (payments.getFirst().verified() || payments.getFirst().originalReceipt())
                     && payments.getFirst().transactionNo().equals(balance.receiptTransactionNo()),
                     "原支付与收款记录不一致，不能申请退款");
+        } else if (balance.status() == LedgerStatus.PAID) {
+            // 已还账期复用开票的核销归属和支付凭据检查。未收账期仍按原应收冲减，不要求先支付。
+            boolean refundStarted = history.stream().anyMatch(e -> e.refundNo() != null && !"FAILED".equals(e.refundStatus()));
+            require(LedgerPolicy.creditPaymentMatches(order, balance, ledgers.collectionTransactions(List.of(no), lock),
+                    refundStarted), "账期收款流水与原单核销不一致，请联系财务核对");
         }
         if (lock) {
             require(lines.stream().noneMatch(line -> "GIFT".equals(line.itemKind())), "含赠品订单须先复核赠品退回或豁免");
         }
         require(!invoiceEligibility.blocksRefund(order), "须先处理关联发票或开票申请");
-        return ReturnQuote.calculate(order, lines, balance, credit.find(no, lock), returns.entries(no),
+        return ReturnQuote.calculate(order, lines, balance, credit.find(no, lock), history,
                 returns.parts(no), selected);
     }
 
@@ -354,7 +360,8 @@ public class SalesReturns {
 
     private OrderReturns.Payment originalPayment(String orderNo, LedgerBalance balance) {
         var payments = returns.payments(orderNo);
-        require(payments.size() == 1, "原路退款需要唯一的微信实付凭据，线下收款请交财务复核");
+        require("WECHAT".equals(balance.receiptChannel()) && payments.size() == 1,
+                "原路退款需要唯一的微信实付凭据，线下收款请交财务复核");
         var p = payments.getFirst();
         require(PAYMENT.matches(p.number(), p.id()) && FinanceNumber.validExternalSerial(p.channelNo())
                 && p.channelNo().equals(balance.receiptTransactionNo()) && p.amount().compareTo(balance.paidAmount()) == 0,

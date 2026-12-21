@@ -348,6 +348,15 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
                 new AcceptedLine("GIFT", 96232, 0, 1)));
         assertShipped(no);
         var discrepant = orders.detail(BUYER, no);
+        assertThat(discrepant.logistics()).filteredOn(bat -> bat.shipmentNo().equals(firstShipment))
+                .singleElement().satisfies(bat -> assertThat(bat.status()).isEqualTo("ACCEPTED"));
+        assertThat(discrepant.logistics()).filteredOn(bat -> bat.shipmentNo().equals(secondShipment))
+                .singleElement().satisfies(bat -> assertThat(bat.status()).isEqualTo("EXCEPTION"));
+        for (var path : List.of(pathA, pathB)) {
+            var todo = admin.read(path + "/fulfillment-tasks?stage=PENDING_ACCEPTANCE&keyword=" + no);
+            assertThat(todo.get("total").asInt()).isZero();
+            assertThat(todo.get("items").isEmpty()).isTrue();
+        }
         assertThat(discrepant.logistics()).allSatisfy(batch -> assertThat(batch.canAccept()).isFalse());
         assertThat(mini(BUYER, route(no, secondShipment, discrepant.order().version()), received(96232, 40),
                 "overwrite-logistics").statusCode()).isEqualTo(409);
@@ -359,6 +368,14 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
                 .isEqualTo(98);
         assertThat(jdbc.queryForObject("SELECT received_amount FROM finance_receivable WHERE order_no=?", Long.class, no))
                 .isEqualTo(89);
+        // 前批本人签收、尾批验真物流签收。只有两条实购行的 60 + 38 件可售后。
+        var response = mini(BUYER, "orders/" + no + "/after-sales/options", null, "");
+        assertThat(response.statusCode()).isEqualTo(200);
+        var options = json.readTree(response.body()).path("items");
+        assertThat(options.size()).isEqualTo(2);
+        assertThat(options.at("/0/available").asInt()).isEqualTo(60);
+        assertThat(options.at("/1/available").asInt()).isEqualTo(38);
+        assertThat(options.at("/1/itemKind").asString()).isEqualTo("SALE");
     }
 
     private String shipBatch(String path, String task) throws Exception {

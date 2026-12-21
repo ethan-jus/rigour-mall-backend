@@ -84,6 +84,6 @@ public class ContractTemplateSettings {
 
     private TemplateEdition sign(TemplateEdition e) {
         return e == null ? null : new TemplateEdition(e.versionId(), e.versionNo(), e.status(), e.content(),
-                e.sealFileKey(), e.activatedAt(), files.sealUrl(e.sealFileKey()));
+                e.sealFileKey(), e.activatedAt(), files.sealUrl(e.sealFileKey()), e.confirmedAt());
     }
 }

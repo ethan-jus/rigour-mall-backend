@@ -10,8 +10,9 @@ import java.time.Instant;
  * @param status 确认及生效状态。
  * @param content 纯文本合同正文，变量在生成合同时替换。
  * @param sealFileKey 既有企业章对象键，无章为空。
- * @param sealUrl 当前请求授权的私桶电子章临时地址。
  * @param activatedAt 实际生效时间，未生效为空。
+ * @param sealUrl 当前请求授权的私桶电子章临时地址。
+ * @param confirmedAt 本版正文确认保存时间，历史版本缺少确认人时为空。
  */
 public record TemplateEdition(
         String versionId,
@@ -20,4 +21,5 @@ public record TemplateEdition(
         String content,
         String sealFileKey,
         Instant activatedAt,
-        String sealUrl) {}
+        String sealUrl,
+        Instant confirmedAt) {}

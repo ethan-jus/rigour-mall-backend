@@ -172,6 +172,7 @@
                    FROM finance_receipt_allocation a JOIN finance_receipt c ON c.receipt_no = a.receipt_no
                    WHERE a.receivable_no = f.receivable_no
                      AND <include refid="com.rigour.mall.finance.internal.ledger.LedgerMapper.allocated"/>
+                     AND c.club_code &lt;=> f.club_code
                      AND a.allocated_amount > 0 AND a.allocated_amount &lt;= c.amount - c.unallocated_amount
                    HAVING SUM(a.allocated_amount) = f.received_amount
                ) END AS settled_at

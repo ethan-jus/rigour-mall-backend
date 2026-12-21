@@ -24,6 +24,7 @@ import com.rigour.mall.web.admin.MasterDataMapper;
 import com.rigour.mall.web.admin.catalog.dto.SaleableProductResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -151,12 +152,24 @@ public class AdminProductController {
 
     @Operation(operationId = "catalogAdminSaleableProducts", summary = "在售与促销选品目录",
             description = "需要全局 onSale，另需 onSale.create 或同时具备 onSale.promotions、onSale.edit 全局权限。"
-                    + "无需参数，不分页。按主档返回启用规格，未启用品类不可选。新增在售排除 alreadyListed 的规格，"
-                    + "满额赠和买赠可选已上架或未上架的规格。选品不写入货架，新增保存和发布分别校验权限。")
+                    + "不分页。默认 LISTING 按可售且启用主档返回启用规格，新增时排除 alreadyListed 的规格。"
+                    + "PROMOTION 另需全局 onSale.promotions，返回完整品类链已发布的有效规格，含已录入及未录入规格。"
+                    + "促销场景的 defaultPackQty 按在售箱规或主档箱规返回，不提供主图、描述和供应商资料。")
     @GetMapping("/saleable-options")
     @PreAuthorize("hasAuthority('onSale') and (hasAuthority('onSale.create') or "
             + "(hasAuthority('onSale.promotions') and hasAuthority('onSale.edit')))")
-    public List<SaleableProductResponse> saleableOptions(@Parameter(hidden = true) @RequestAttribute Actor actor) {
+    public List<SaleableProductResponse> saleableOptions(
+            @Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "选品场景，LISTING 新增在售，PROMOTION 促销规则",
+                    schema = @Schema(allowableValues = {"LISTING", "PROMOTION"}))
+            @RequestParam(defaultValue = "LISTING") String scene) {
+        if ("PROMOTION".equals(scene)) {
+            listings.requirePicker(actor, true);
+            return SaleableProductResponse.from(products.saleableOptions(true), imageLinks::previewUrl);
+        }
+        if (!"LISTING".equals(scene)) {
+            throw BizException.badRequest("scene", "请选择在售商品或促销规则选品场景");
+        }
         listings.requireSaleableOptions(actor);
         return SaleableProductResponse.from(products.saleableOptions(), imageLinks::previewUrl);
     }

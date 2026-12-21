@@ -90,9 +90,23 @@
         SELECT p.code AS productCode, p.name AS productName, p.category_code AS categoryCode,
                c.name AS categoryName,
                CASE WHEN c.enabled = 1 AND c.status = 'ENABLED' THEN 1 ELSE 0 END AS categoryEnabled,
-               p.supplier_code AS supplierCode, sup.name AS supplierName, p.unit_name AS baseUnit,
-               p.description, p.image_key AS imageKey, s.sku_code AS skuCode, s.spec_summary AS spec,
-               s.base_price AS baseSalePrice, COALESCE(s.pieces_per_box, p.box_ratio, 1) AS defaultPackQty,
+               <choose>
+                   <when test="promotion">
+                       NULL AS supplierCode, NULL AS supplierName, p.unit_name AS baseUnit,
+                       NULL AS description, NULL AS imageKey,
+                   </when>
+                   <otherwise>
+                       p.supplier_code AS supplierCode, sup.name AS supplierName, p.unit_name AS baseUnit,
+                       p.description, p.image_key AS imageKey,
+                   </otherwise>
+               </choose>
+               s.sku_code AS skuCode, s.spec_summary AS spec, s.base_price AS baseSalePrice,
+               <choose>
+                   <when test="promotion">
+                       <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionCasePack"/>
+                   </when>
+                   <otherwise>COALESCE(s.pieces_per_box, p.box_ratio, 1)</otherwise>
+               </choose> AS defaultPackQty,
                s.min_sale_qty AS minSaleQty,
                CASE s.sale_uom WHEN 'BOX' THEN 'CASE' WHEN 'PIECE' THEN 'SINGLE' END AS saleUnitMode,
                EXISTS (
@@ -101,10 +115,20 @@
                ) AS alreadyListed
         FROM catalog_spu p
         LEFT JOIN catalog_category c ON c.code = p.category_code AND c.deleted = 0
-        LEFT JOIN supply_supplier sup ON sup.supplier_code = p.supplier_code AND sup.deleted = 0
-        LEFT JOIN catalog_sku s ON s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0
-            AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validSaleTerms"/>
-        WHERE p.master_status = 'ACTIVE' AND p.enabled = 1 AND p.deleted = 0
+        <choose>
+            <when test="promotion">
+                JOIN catalog_sku s ON s.product_code = p.code
+                <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
+                <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionListing"/>
+                WHERE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.visibleCatalogSku"/>
+            </when>
+            <otherwise>
+                LEFT JOIN supply_supplier sup ON sup.supplier_code = p.supplier_code AND sup.deleted = 0
+                LEFT JOIN catalog_sku s ON s.product_code = p.code AND s.status = 'ENABLED' AND s.deleted = 0
+                    AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.validSaleTerms"/>
+                WHERE p.master_status = 'ACTIVE' AND p.enabled = 1 AND p.deleted = 0
+            </otherwise>
+        </choose>
         ORDER BY p.updated_at DESC, p.code, s.sku_code
     </select>
 

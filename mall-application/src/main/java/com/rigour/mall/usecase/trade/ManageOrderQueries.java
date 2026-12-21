@@ -33,7 +33,7 @@ import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.supply.api.DispatchWarehouse;
 import com.rigour.mall.supply.api.OrderWarehouseTask;
 import com.rigour.mall.trade.api.OrderDefaultWarehouse;
-import com.rigour.mall.trade.api.OrderAcceptance;
+import com.rigour.mall.trade.api.TradeOrderReads.DeliveryReceipt;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.usecase.finance.InvoiceEligibility;
 import com.rigour.mall.trade.api.OrderPaymentCandidate;
@@ -373,7 +373,7 @@ public class ManageOrderQueries {
                 canViewPlans && progress.hasUrgentPlans() ? fulfillment.readLinks(actor, order.orderNo()) : List.of());
         var items = lineViews(order, lines, shipments, shipmentLines, relatedAfterSales, focusAfterSaleNo, labels, display);
         var names = items.stream().flatMap(item -> item.warehouseNames().stream()).distinct().toList();
-        var logistics = logistics(order, party, lines, tasks, shipments, trade.acceptances(id), names, locations, display);
+        var logistics = logistics(order, party, lines, tasks, shipments, trade.deliveryReceipts(List.of(order.orderNo())), names, locations, display);
         var receipts = finance.collections(order.orderNo());
         var cash = order.settlementMode() == OrderSettlementMode.CASH ? finance.cashPayment(order.orderNo()) : null;
 
@@ -606,18 +606,24 @@ public class ManageOrderQueries {
 
     private static OrderLogistics logistics(OrderHead order, OrderParty party, List<OrderReadLine> lines,
                                              List<OrderWarehouseTask> tasks,
-                                             List<OrderDeliveryShipment> shipments, List<OrderAcceptance> acceptances,
+                                             List<OrderDeliveryShipment> shipments, List<DeliveryReceipt> acceptances,
                                              List<String> defaults, List<DispatchWarehouse> locations, OrderDetailLabels display) {
-        var byShipment = index(acceptances, OrderAcceptance::shipmentNo);
+        var byShipment = index(acceptances, DeliveryReceipt::shipmentNo);
         var warehouseNames = warehouses(tasks, defaults);
-        boolean whollySigned = !acceptances.isEmpty() && lines.stream().anyMatch(item -> item.itemKind().equals("SALE"))
+        boolean exceptional = acceptances.stream().anyMatch(DeliveryReceipt::discrepancy)
+                || shipments.stream().anyMatch(shipment -> {
+                    var receipt = byShipment.get(shipment.shipmentNo());
+                    return receipt != null && receipt.needsCheck(shipment.status());
+                });
+        boolean whollySigned = !exceptional && !acceptances.isEmpty() && lines.stream().anyMatch(item -> item.itemKind().equals("SALE"))
                 && lines.stream().allMatch(item -> item.acceptedQty() == item.quantity());
         var legs = shipments.stream().map(shipment -> {
             var accepted = byShipment.get(shipment.shipmentNo());
+            var status = accepted == null ? shipment.status() : accepted.shipmentStatus(shipment.status());
             return new OrderLogisticsLeg("CUSTOMER_DELIVERY", shipment.warehouseName(), party.receiverName(),
-                    shipment.status(), display.label("trade_order_shipment_status", shipment.status()), shipment.deliveryMode(),
+                    status, display.label("trade_order_shipment_status", status), shipment.deliveryMode(),
                     shipment.carrierName(), shipment.trackingNo(),
-                    utc(shipment.shippedAt()), null, accepted == null ? null : utc(accepted.acceptedAt()), shipment.shipmentNo(),
+                    utc(shipment.shippedAt()), null, accepted == null || accepted.needsCheck(shipment.status()) ? null : utc(accepted.acceptedAt()), shipment.shipmentNo(),
                     accepted == null ? null : accepted.acceptanceNo());
         }).toList();
         var taskNumbers = tasks.stream().map(OrderWarehouseTask::taskNo).distinct().toList();
@@ -627,6 +633,10 @@ public class ManageOrderQueries {
                 + (party.receiverName() == null ? "" : " → " + party.receiverName());
         // 已结束的订单没有回执时，不能用履约进度补造签收事实，也不能继续显示待签收。
         String signStatus = whollySigned ? "SIGNED" : "PART_SIGNED";
+        if (exceptional && lines.stream().noneMatch(line -> line.acceptedQty() > 0)) {
+            // 全批拒收或短少时，不能把零实签显示为部分签收。具体异常由配送批次展示。
+            signStatus = null;
+        }
         if (acceptances.isEmpty()) {
             signStatus = switch (order.workflowStatus()) {
                 case CANCELLED, CLOSED, COMPLETED -> null;

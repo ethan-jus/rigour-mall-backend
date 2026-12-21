@@ -138,8 +138,13 @@ public interface ProductDirectory {
 
     List<SimpleProductOption> simpleOptions();
 
-    /** 供已获全局新增权限的管理端选品。不分页，无匹配时返回空列表，查询失败向上抛出。 */
-    List<SaleableProductRow> saleableOptions();
+    /** 新增在售商品不分页选品，保留原有主档和启用规格。 */
+    default List<SaleableProductRow> saleableOptions() {
+        return saleableOptions(false);
+    }
+
+    /** 管理端验证场景权限后一次取数。促销仅返回完整品类链已发布的有效规格，箱规与结算一致。无匹配返回空列表，查询失败向上抛出。 */
+    List<SaleableProductRow> saleableOptions(boolean promotion);
 
     ProductDetail get(long id);
 

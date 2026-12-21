@@ -2,7 +2,6 @@ package com.rigour.mall.usecase.finance;
 
 import com.rigour.mall.aftersale.api.OrderAfterSaleReads;
 import com.rigour.mall.contract.api.OrderAgreementFact;
-import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.finance.api.OrderReceivableFact;
 import com.rigour.mall.finance.api.OrderRefundSummary;
@@ -166,30 +165,20 @@ public class InvoiceEligibility {
             boolean matched = returned.signum() > 0
                     ? LedgerPolicy.cashEvidence(bill, head, entries) && entries.getFirst().originalReceipt()
                     : LedgerPolicy.cashMatched(bill, head, entries);
-            if (!matched || bill.receiptNo() == null || !entries.getFirst().transactionNo().equals(bill.receiptTransactionNo())) {
+            if (!matched || bill.receiptNo() == null || !"WECHAT".equals(bill.receiptChannel())
+                    || !entries.getFirst().transactionNo().equals(bill.receiptTransactionNo())) {
                 return Decision.blocked(InvoiceBlockReason.CASH_MISMATCH);
             }
         } else {
             String reason = CreditEvidence.warning(head, bill.dueDate(), signed);
             if (reason != null) return Decision.blocked(reason);
             if (head.paymentStage() != OrderPaymentStage.RELEASED) return Decision.blocked("账期订单尚未放行");
-            // 账期线下核销可无在线流水。发生在线退款时必须能追溯到同一笔足额核销。
-            if (entries.size() > 1 || entries.isEmpty() && returned.signum() > 0
-                    || !entries.isEmpty() && !creditPaymentMatches(head, bill, entries.getFirst(), returned.signum() > 0)) {
+            if (!LedgerPolicy.creditPaymentMatches(head, bill, entries, returned.signum() > 0)) {
                 return Decision.blocked("账期收款流水与原单核销不一致，请核对后再申请开票");
             }
         }
         var net = bill.amount().subtract(returned);
         return net.signum() == 0 ? Decision.blocked(InvoiceBlockReason.FULL_REFUND) : new Decision(net, null);
-    }
-
-    private static boolean creditPaymentMatches(OrderHead order, LedgerBalance bill, LedgerTransaction entry, boolean refunded) {
-        return (refunded ? entry.originalReceipt() : entry.verified())
-                && bill.receiptNo() != null && FinanceNumber.validExternalSerial(entry.transactionNo())
-                && entry.transactionNo().equals(bill.receiptTransactionNo()) && order.orderNo().equals(entry.orderNo())
-                && entry.amount().compareTo(bill.amount()) == 0 && entry.pricingVersion() != null
-                && entry.pricingVersion().equals(order.pricingVersion()) && entry.paidAt() != null && entry.checkedAt() != null
-                && !entry.paidAt().isBefore(order.createdAt()) && !entry.paidAt().isAfter(entry.checkedAt());
     }
 
     List<InvoiceAllocation> recheck(InvoiceRow request) {

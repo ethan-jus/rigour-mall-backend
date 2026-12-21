@@ -1,5 +1,8 @@
 package com.rigour.mall;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -57,8 +60,15 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var pending = client.write("POST", versions, Map.of("version",1,"content","账期 {{账期天数}} 天"),200);
         client.write("PUT", SETTINGS, activate, 409);
         assertThat(client.read(SETTINGS)).isEqualTo(saved);
-        client.write("POST", versions + "/" + pending.at("/candidate/versionId").asString() + "/publication",
-                Map.of("version",2),200);
+        String versionId = pending.at("/candidate/versionId").asString();
+        var confirmed = Instant.parse(pending.at("/candidate/confirmedAt").asString());
+        var created = jdbc.queryForObject("SELECT created_at FROM contract_template_version WHERE id=?",
+                LocalDateTime.class, versionId);
+        assertThat(confirmed).isEqualTo(created.toInstant(ZoneOffset.UTC));
+        assertThat(pending.at("/candidate/activatedAt").isNull()).isTrue();
+        var published = client.write("POST", versions + "/" + versionId + "/publication", Map.of("version",2),200);
+        assertThat(Instant.parse(published.at("/active/confirmedAt").asString())).isEqualTo(confirmed);
+        assertThat(Instant.parse(published.at("/active/activatedAt").asString())).isAfterOrEqualTo(confirmed);
         saved = client.write("PUT", SETTINGS, activate, 200);
         version++;
         assertThat(saved.at("/modes/2/enabled").asBoolean()).isTrue();

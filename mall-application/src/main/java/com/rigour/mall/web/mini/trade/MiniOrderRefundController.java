@@ -4,7 +4,6 @@ import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms;
-import com.rigour.mall.usecase.aftersale.AfterSaleForms.Selection;
 import com.rigour.mall.usecase.finance.returns.BuyerReturns;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -26,7 +25,6 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import tools.jackson.databind.annotation.JsonDeserialize;
 
 /** 小程序本人订单退货退款。只读金额与提交申请分离，资金确认接口不对客户端开放。 */
 @RestController
@@ -38,21 +36,6 @@ class MiniOrderRefundController {
 
     MiniOrderRefundController(BuyerReturns returns) {
         this.returns = returns;
-    }
-
-    /** 仅接收本人签收明细编号及正整数退货数量。金额、业务主键和审核状态均由服务端确定。 */
-    @Schema(additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
-    record RefundSelection(
-            @Schema(type = "string", description = "签收明细 ID，以字符串传输") @Positive long receiptId,
-            @JsonDeserialize(using = OrderQuantityDeserializer.class) @NotNull @Positive Integer quantity) {
-        @JsonAnySetter
-        void unknown(String name, Object value) {
-            throw BizException.badRequest(name, "退款明细只允许提交签收明细编号和退货数量");
-        }
-
-        Selection selection() {
-            return new Selection(receiptId, quantity);
-        }
     }
 
     @Schema(additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
