@@ -203,6 +203,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).isNull();
             var settled = memberOrders.detail(BUYER, ORDER).order().settledAt();
             assertThat(settled).isNotNull().isEqualTo(accounts.receivable(actor, "AR68501").account().confirmedAt());
+            assertThat(accounts.receivable(actor, "AR68501").history()).hasSize(1);
             assertThat(buyer.estimate(BUYER, ORDER, items).refundAmount()).isEqualByComparingTo("33.33");
             // 相同订单号和金额不能替代收款主体核验。支付状态仍保留账面值，核销时间不能串用。
             jdbc.update("UPDATE finance_receipt SET club_code='OTHER' WHERE id=68503");
@@ -215,6 +216,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
                     OrderSettlementMode.CREDIT, OrderPaymentStatus.PAID, null, 1, 10);
             assertThat(page.items().getFirst().settledAt()).isNull();
             assertThat(accounts.receivable(actor, "AR68501").account().confirmedAt()).isNull();
+            assertThat(accounts.receivable(actor, "AR68501").history()).isEmpty();
             assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).contains("缺少有效收款记录");
             tx.setRollbackOnly();
         });

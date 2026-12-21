@@ -220,6 +220,7 @@
                NULL AS supplemented_at, NULL AS supplemented_by
         FROM finance_receipt_allocation a
         JOIN finance_receipt c ON c.receipt_no = a.receipt_no
+        JOIN finance_receivable r ON r.receivable_no = a.receivable_no AND r.deleted = 0 AND r.club_code &lt;=> c.club_code
         LEFT JOIN finance_receipt_attachment i ON i.receipt_no = c.receipt_no AND i.deleted = 0
         WHERE a.receivable_no = #{number} AND <include refid="allocated"/>
         ORDER BY a.allocated_at DESC, a.id DESC, i.id
