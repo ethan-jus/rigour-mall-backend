@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.operations.internal.AnnouncementMapper">
+    <sql id="columns">
+        id, title, content, start_at, end_at, enabled, status, first_published_at,
+        version, updated_at, updated_by
+    </sql>
+    <sql id="notDeleted">deleted = 0</sql>
+    <sql id="live">FROM operations_announcement WHERE <include refid="notDeleted"/></sql>
+    <sql id="order">ORDER BY created_at DESC, id DESC</sql>
+    <select id="get" resultType="com.rigour.mall.operations.api.Announcements$Notice">
+        SELECT <include refid="columns"/> <include refid="live"/> AND id = #{id}
+    </select>
+    <select id="list" resultType="com.rigour.mall.operations.api.Announcements$Notice">
+        SELECT <include refid="columns"/> <include refid="live"/> <include refid="order"/>
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="counts" resultType="com.rigour.mall.operations.api.Announcements$Counts">
+        SELECT COUNT(*) AS total,
+               COUNT(IF(status = 'PUBLISHED', 1, NULL)) AS published,
+               COUNT(IF(status = 'PUBLISHED' AND start_at &lt;= #{now} AND end_at &gt; #{now}, 1, NULL)) AS visible,
+               COUNT(IF(status = 'PENDING', 1, NULL)) AS pending,
+               COUNT(IF(status = 'OFFLINE', 1, NULL)) AS offline
+        <include refid="live"/>
+    </select>
+    <select id="candidates" resultType="com.rigour.mall.operations.api.Announcements$Notice">
+        SELECT <include refid="columns"/> <include refid="live"/>
+          AND status = 'PUBLISHED' AND enabled = 1 AND end_at &gt; #{now}
+        ORDER BY start_at, id
+    </select>
+    <select id="created" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM operations_announcement
+                      WHERE created_by = #{staffId} AND create_request_key = UUID_TO_BIN(#{key}))
+    </select>
+    <sql id="audit">
+        updated_by = #{staffId}, updated_at = CURRENT_TIMESTAMP(6), version = version + 1
+    </sql>
+    <insert id="insert">
+        INSERT INTO operations_announcement
+            (id, title, content, start_at, end_at, enabled, status, created_by, updated_by, create_request_key)
+        VALUES
+            (#{id}, #{draft.title}, #{draft.content}, #{draft.startAt}, #{draft.endAt}, 0, 'PENDING',
+             #{staffId}, #{staffId}, UUID_TO_BIN(#{key}))
+    </insert>
+    <update id="edit">
+        UPDATE operations_announcement
+        SET title = #{draft.title}, content = #{draft.content},
+            start_at = #{draft.startAt}, end_at = #{draft.endAt},
+            status = 'PENDING', enabled = 0, <include refid="audit"/>
+        WHERE id = #{id} AND deleted = 0 AND version = #{version}
+    </update>
+    <update id="publish">
+        UPDATE operations_announcement
+        SET status = 'PUBLISHED', enabled = 1,
+            first_published_at = COALESCE(first_published_at, CURRENT_TIMESTAMP(6)), <include refid="audit"/>
+        WHERE id = #{notice.id} AND deleted = 0 AND version = #{notice.version} AND status != 'PUBLISHED'
+    </update>
+    <update id="offline">
+        UPDATE operations_announcement
+        SET status = 'OFFLINE', enabled = 0, <include refid="audit"/>
+        WHERE id = #{notice.id} AND deleted = 0 AND version = #{notice.version} AND status = 'PUBLISHED'
+    </update>
+    <update id="delete">
+        UPDATE operations_announcement SET deleted = 1, <include refid="audit"/>
+        WHERE id = #{id} AND deleted = 0 AND version = #{version} AND status != 'PUBLISHED'
+    </update>
+</mapper>

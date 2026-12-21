@@ -104,6 +104,8 @@ public class SecurityConfiguration {
                 paths.matcher(HttpMethod.GET, "/api/mini/v1/support/faqs"),
                 paths.matcher(HttpMethod.GET, "/api/mini/v1/home/banners"),
                 paths.matcher(HttpMethod.GET, "/api/mini/v1/home/banners/{id}"),
+                paths.matcher(HttpMethod.GET, "/api/mini/v1/home/notices"),
+                paths.matcher(HttpMethod.GET, "/api/mini/v1/home/notices/{id}"),
                 paths.matcher(HttpMethod.GET, "/api/mini/v1/catalog/categories"),
                 paths.matcher(HttpMethod.GET, "/api/mini/v1/catalog/products"),
                 paths.matcher(HttpMethod.GET, "/api/mini/v1/catalog/products/{saleProductNo}"));

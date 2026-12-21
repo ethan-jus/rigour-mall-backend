@@ -5,6 +5,7 @@ import com.rigour.mall.foundation.BusinessError;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.usecase.operations.BannerFieldError;
+import com.rigour.mall.usecase.operations.HomeFieldError;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.util.List;
@@ -54,6 +55,7 @@ public class GlobalExceptionHandler {
         recordAuditIfStaff(req, ex.getMessage());
         String name = switch (ex) {
             case BannerFieldError field -> field.field();
+            case HomeFieldError field -> field.field();
             case BizException.InvalidField field -> field.field();
             default -> null;
         };
