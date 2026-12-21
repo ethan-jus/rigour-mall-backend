@@ -21,6 +21,7 @@ import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderShipments;
 import com.rigour.mall.usecase.finance.InvoiceBlockReason;
 import com.rigour.mall.usecase.trade.CashOrderExpiry;
+import com.rigour.mall.usecase.trade.CashPaymentPreparation;
 import com.rigour.mall.usecase.trade.WarehouseReminderDelivery;
 import com.rigour.mall.usecase.trade.OrderFulfillmentDispatcher;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
@@ -98,6 +99,7 @@ class MiniOrderCheckoutWorkflowTest {
     @Autowired OrderFulfillmentDispatcher dispatcher;
     @Autowired TradeOrderAdministration orderCommands;
     @Autowired CashOrderExpiry expiry;
+    @Autowired CashPaymentPreparation payments;
     @Autowired WarehouseReminderDelivery reminders;
     @MockitoBean WarehouseReminderDelivery.Channel reminderChannel;
     @MockitoBean CashOrderExpiry.Channel paymentChannel;
@@ -256,6 +258,17 @@ class MiniOrderCheckoutWorkflowTest {
         assertMoney(fresh, "/payableAmount", "142.50");
         var placed = body(200, send("GET", ORDERS + "/" + orderNo, null, buyerToken, null));
         assertMoney(placed, "/order/payableAmount", "152.00");
+        // 当前报价已变，登记新支付尝试仍使用原单金额，不能用新报价替换成交价。
+        var payable = checkPayment(BUYER, orderNo, 1);
+        assertThat(payable.amountFen()).isEqualTo(15200);
+        assertThat(payable.paymentDeadlineAt().toString()).isEqualTo(created.get("paymentDeadlineAt").asString());
+        assertThat(checkPayment(BUYER, orderNo, 1)).isEqualTo(payable);
+        assertThatThrownBy(() -> checkPayment(OTHER_BUYER, orderNo, 1)).isInstanceOf(BizException.class)
+                .hasMessageContaining("订单不存在或不可见");
+        assertThatThrownBy(() -> checkPayment(BUYER, orderNo, 2)).isInstanceOf(BizException.class)
+                .hasMessageContaining("订单报价");
+        assertThatThrownBy(() -> payments.lockPayable(BUYER, orderNo, 1))
+                .isInstanceOf(org.springframework.transaction.IllegalTransactionStateException.class);
         assertThat(placed.at("/order/pricingVersion").asInt()).isOne();
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order o
@@ -383,9 +396,17 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=? AND to_status='CANCELLED'
                 """, Long.class, orderNo)).isEqualTo(1);
+        assertThatThrownBy(() -> checkPayment(BUYER, orderNo, 1)).isInstanceOf(BizException.class)
+                .hasMessageContaining("待支付");
         verifyClosedPayment(orderNo, buyerToken, adminToken, "CANCELLED", 39898L);
         verifyExpiry(buyerToken, adminToken, purchase);
         verifyWarehouseFallbacks(buyerToken, purchase);
+    }
+
+    private CashPaymentPreparation.Payable checkPayment(long buyer, String orderNo, int pricingVersion) {
+        var attempt = new TransactionTemplate(tx.getTransactionManager());
+        attempt.setIsolationLevel(TransactionTemplate.ISOLATION_READ_COMMITTED);
+        return attempt.execute(status -> payments.lockPayable(buyer, orderNo, pricingVersion));
     }
 
     private void verifyExpiry(String buyer, String admin, Map<String, Object> purchase) throws Exception {
@@ -398,6 +419,8 @@ class MiniOrderCheckoutWorkflowTest {
                 UPDATE trade_order SET created_at=UTC_TIMESTAMP(6)-INTERVAL 1 HOUR,
                     pay_expire_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE order_no=?
                 """, no);
+        assertThatThrownBy(() -> checkPayment(BUYER, no, 1)).isInstanceOf(BizException.class)
+                .hasMessageContaining("付款期限");
         // 单独篡改付款截止时间不能触发关单，必须符合首次提交的冻结记录。
         expiry.scan();
         verify(paymentChannel, never()).confirmClosedUnpaid(any());
@@ -696,6 +719,8 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(releases.releaseCash(orderNo, txn)).isFalse();
         // 尚未接好原路退款渠道时，读写均关闭已付撤销，原订单和仓储待办保持不变。
         var paidPath = ORDERS + "/" + orderNo;
+        assertThatThrownBy(() -> checkPayment(BUYER, orderNo, 1)).isInstanceOf(BizException.class)
+                .hasMessageContaining("待支付");
         var paidDetail = body(200, send("GET", paidPath, null, buyerToken, null));
         assertThat(paidDetail.get("canCancel").asBoolean()).isFalse();
         var cancelUrl = paidPath + "/cancel?version=" + paidDetail.at("/order/version").asLong();

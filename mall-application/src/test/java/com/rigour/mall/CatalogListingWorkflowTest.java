@@ -317,7 +317,8 @@ class CatalogListingWorkflowTest {
 
         // 禁用主档后，即使货架还是在售也不能从公开目录读取。
         jdbc.update("UPDATE catalog_sku SET status = 'DISABLED' WHERE sku_code = 'QA-SKU-BLUE'");
-        assertThat(send("GET", miniDetailPath, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(response(404, send("GET", miniDetailPath, null, null, null)).get("detail").asString())
+                .contains("已下架", "重新选择");
         jdbc.update("UPDATE catalog_sku SET status = 'ENABLED' WHERE sku_code = 'QA-SKU-BLUE'");
 
         var edit = Map.of("saleUnitMode", "SINGLE", "boxQty", 1, "casePackQty", 12, "description", "编辑后商品",
@@ -354,9 +355,18 @@ class CatalogListingWorkflowTest {
         var withdrawn = response(200, send("GET", LISTINGS, null, token, null));
         assertThat(withdrawn.at("/stats/offShelfCount").asInt()).isOne();
         assertThat(withdrawn.at("/stats/pendingCount").asInt()).isZero();
-        var hidden = response(404, send("GET", miniDetailPath, null, null, null));
-        assertThat(hidden.get("detail").asString()).contains("已下架", "重新选择");
-        assertThat(response(200, send("GET", MINI + "/products", null, null, null)).get("items")).isEmpty();
+        // 旧链接、无效编号与不存在的商品使用同一错误，不能由公开接口查出下架货架。
+        for (String link : List.of(number, legacyNumber, previousNumber, "ZS999999", "Z".repeat(41))) {
+            var hidden = response(404, send("GET", MINI + "/products/" + link, null, null, null));
+            assertThat(hidden.get("code").asString()).isEqualTo("NOT_FOUND");
+            assertThat(hidden.get("detail").asString()).contains("已下架", "重新选择");
+            assertThat(hidden.has("offers")).isFalse();
+            assertThat(hidden.has("purchase")).isFalse();
+        }
+        for (String search : List.of("/products", "/products?sort=HOT", "/products?keyword=" + number)) {
+            assertThat(response(200, send("GET", MINI + search, null, null, null)).get("total").asLong()).isZero();
+        }
+        assertThat(response(200, send("GET", MINI + "/categories", null, null, null))).isEmpty();
         assertThat(response(200, send("PATCH", statusPath, publish, token, "publish"))).isEqualTo(published);
 
         // 直接关联的货架已停售，才允许撤销品类发布。重新发布品类后，商品仍需单独上架。
@@ -368,7 +378,10 @@ class CatalogListingWorkflowTest {
         response(404, send("GET", miniDetailPath, null, null, null));
         assertThat(response(200, send("PATCH", statusPath, relist, token, "relist-after-category"))
                 .get("status").asString()).isEqualTo("ON_SALE");
-        response(200, send("GET", miniDetailPath, null, null, null));
+        var restored = response(200, send("GET", miniDetailPath, null, null, null));
+        assertThat(restored.get("buyable").asBoolean()).isTrue();
+        assertThat(response(200, send("GET", MINI + "/products/" + previousNumber, null, null, null)))
+                .isEqualTo(restored);
 
         var redDraft = new HashMap<>(draft);
         redDraft.put("skuCode", "QA-SKU-RED");

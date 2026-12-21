@@ -84,7 +84,7 @@ public class CashOrderExpiry {
                 || !Objects.equals(head.payExpireAt(), candidate.deadline())
                 || head.payableAmount().compareTo(candidate.payableAmount()) != 0) return;
         // 与原付款及手动取消共用锁顺序和财务校验，历史缺单、已有流水或发生履约时禁止推断未付。
-        if (ledgers.receivableByOrder(no, true) == null || policy.blocksExpiry(head)) {
+        if (ledgers.receivableByOrder(no, true) == null || policy.hasSettlementActivity(head)) {
             LOG.warn("超时订单存在关联活动或缺少应收，保留原状态，订单号={}", no);
             return;
         }

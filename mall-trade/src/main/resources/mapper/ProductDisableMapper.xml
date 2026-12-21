@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.trade.internal.ProductDisableMapper">
+    <!-- 以待付状态索引驱动，按订单号查实购行，避免扫描全部历史明细。过期尚未关单时仍须拦截。
+         即使调用方在同一事务内先预检，提交复核也不能命中 MyBatis 会话缓存。 -->
+    <select id="pendingCashPurchase" resultType="boolean" useCache="false" flushCache="true">
+        SELECT EXISTS (
+            SELECT 1
+            FROM trade_order o FORCE INDEX (idx_order_expire)
+            STRAIGHT_JOIN trade_order_item i FORCE INDEX (idx_trade_order_item_order_no) ON i.order_no = o.order_no
+            WHERE o.status = 'PENDING_PAY' AND o.pay_mode = 'CASH' AND o.deleted = 0
+              AND o.paid_at IS NULL AND o.cancelled_at IS NULL AND o.completed_at IS NULL
+              AND i.deleted = 0 AND i.product_code = #{productCode}
+        )
+    </select>
+</mapper>

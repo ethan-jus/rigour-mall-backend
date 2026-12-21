@@ -475,7 +475,18 @@
         SELECT <include refid="listingColumns"/>
         <include refid="listingTables"/>
         <include refid="categoryAncestors"/>
-        WHERE <include refid="listingNumber"/> AND <include refid="publicListing"/>
+        <!-- 现行与历史编号分别唯一，跨列可能冲突。先校验唯一归属，再过滤可见性，
+             避免下架或已删货架的旧链接误指向另一款在售商品。 -->
+        WHERE l.id = (
+            SELECT MIN(candidate.id)
+            FROM catalog_listing candidate
+            WHERE candidate.channel_code = 'MINI_PROGRAM'
+              AND (candidate.sale_product_no = #{saleProductNo}
+                OR candidate.legacy_sale_product_no = #{saleProductNo}
+                OR candidate.previous_sale_product_no = #{saleProductNo})
+            HAVING COUNT(*) = 1
+        )
+        AND <include refid="publicListing"/>
     </select>
     <insert id="claimRequest">
         INSERT INTO catalog_listing_request (id, actor_id, action, request_key, request_hash, created_by)
