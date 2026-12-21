@@ -67,10 +67,22 @@ class AfterSaleFulfillment {
     }
 
     private static boolean evidence(List<Event> events, Item item, String stage) {
-        return events.stream().anyMatch(e -> stage.equals(e.stage()) && Long.valueOf(item.id()).equals(e.itemId())
-                && Integer.valueOf(item.approved()).equals(e.quantity()) && e.operator() != null
-                && (!"WAREHOUSE_CHECK".equals(stage) || "QUALIFIED".equals(e.quality()))
-                && (!"EXCHANGE_RECEIPT".equals(stage) || e.remark() != null && !e.remark().isBlank()));
+        var matches = events.stream().filter(e -> stage.equals(e.stage()) && Long.valueOf(item.id()).equals(e.itemId()))
+                .toList();
+        if (matches.size() != 1) {
+            return false;
+        }
+        var event = matches.getFirst();
+        if (!Integer.valueOf(item.approved()).equals(event.quantity()) || event.operator() == null) {
+            return false;
+        }
+        return switch (stage) {
+            case "WAREHOUSE_CHECK" -> "QUALIFIED".equals(event.quality());
+            case "EXCHANGE_SHIP" -> "SELF".equals(event.mode()) || "EXPRESS".equals(event.mode())
+                    && event.trackingNo() != null && !event.trackingNo().isBlank();
+            case "EXCHANGE_RECEIPT" -> event.remark() != null && !event.remark().isBlank();
+            default -> false;
+        };
     }
 
     boolean fulfilled(List<Item> items, Batch batch) {

@@ -384,6 +384,17 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThat(signed.items().getFirst().progress()).isEqualTo("DONE");
         assertThat(signed.allowedActions()).containsExactly("DETAIL", "CLOSE");
         var close = new Closure(6, "换货已签收");
+        // 即使已有库存流水及客户签收记录，缺失补发运单或核收依据矛盾时也不能结案。
+        jdbc.update("UPDATE aftersale_event SET tracking_no=NULL WHERE aftersale_no=? AND event_type='EXCHANGE_SHIP'", no);
+        assertThatThrownBy(() -> commands.close(sales, order, no, "missing-tracking", close))
+                .isInstanceOf(BizException.class);
+        jdbc.update("UPDATE aftersale_event SET tracking_no='TEST-NEW' WHERE aftersale_no=? AND event_type='EXCHANGE_SHIP'", no);
+        jdbc.update("""
+                INSERT INTO aftersale_event_item (id,event_id,request_item_id,processed_qty,quality_result)
+                SELECT ?,id,?,0,'REJECTED' FROM aftersale_event WHERE aftersale_no=? AND event_type='WAREHOUSE_CHECK'
+                """, 47700 + base, id, no);
+        assertThat(queries.detail(sales, order, no).allowedActions()).doesNotContain("CLOSE");
+        jdbc.update("UPDATE aftersale_event_item SET deleted=1 WHERE id=?", 47700 + base);
         commands.close(sales, order, no, "finish", close);
         commands.close(sales, order, no, "finish", close);
         var closed = queries.detail(sales, order, no);
