@@ -1,10 +1,10 @@
 package com.rigour.mall.usecase.finance;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.finance.api.invoice.InvoiceQuery;
 import com.rigour.mall.finance.api.invoice.InvoiceRow;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.usecase.dictionary.DictOption;
@@ -21,7 +21,7 @@ final class InvoicePolicy {
     static String menu(InvoiceStatus stage) {
         if (stage == InvoiceStatus.ISSUED) return "invoiceDone";
         if (stage == InvoiceStatus.PENDING) return "invoicePending";
-        throw BizException.badRequest("status", "请选择待开票或已开票");
+        throw FinanceError.INVOICE_STATUS_INVALID.field("status");
     }
 
     static boolean allowed(Actor actor, String code) {
@@ -30,7 +30,7 @@ final class InvoicePolicy {
 
     static void require(Actor actor, String code) {
         if (!allowed(actor, code) || !allowed(actor, code.split("[.]")[0])) {
-            throw BizException.forbidden("没有对应的财务操作权限");
+            throw FinanceError.INVOICE_FORBIDDEN.exception();
         }
     }
 
@@ -38,7 +38,8 @@ final class InvoicePolicy {
         if (raw == null || raw.isBlank()) return null;
         String value = raw.strip();
         if (value.length() > max || value.codePoints().anyMatch(Character::isISOControl)) {
-            throw BizException.badRequest(field, name + "最多 " + max + " 个字符，不能包含换行或控制字符");
+            throw FinanceError.INVOICE_TEXT_INVALID.field(field,
+                    FinanceError.INVOICE_TEXT_INVALID.detail().formatted(name, max));
         }
         return value;
     }
@@ -48,10 +49,10 @@ final class InvoicePolicy {
         var type = clean(invoiceType, 24, "invoiceType", "发票类型");
         var business = clean(businessType, 32, "businessType", "业务类型");
         if (type != null && !TYPES.contains(type)) {
-            throw BizException.badRequest("invoiceType", "请选择有效的发票类型");
+            throw FinanceError.INVOICE_TYPE_INVALID.field("invoiceType");
         }
         if (business != null && !Set.of("MERCHANT_ORDER", "SUPPLIER_PAYABLE").contains(business)) {
-            throw BizException.badRequest("businessType", "请选择有效的开票业务类型");
+            throw FinanceError.INVOICE_BUSINESS_INVALID.field("businessType");
         }
         return new InvoiceQuery(status, clean(keyword, 128, "keyword", "搜索关键词"), business, type);
     }
@@ -65,7 +66,7 @@ final class InvoicePolicy {
                         && (code.equals(item.label()) || source.get().label().equals(item.label())))
                 .toList();
         if (matches.size() != 1 || !TYPES.contains(matches.getFirst().code())) {
-            throw BizException.stateConflict("供应商票种无法唯一对应有效财务票种，请核对供应商档案和开票字典");
+            throw FinanceError.INVOICE_SUPPLIER_TYPE_INVALID.exception();
         }
         return matches.getFirst().code();
     }
@@ -84,18 +85,18 @@ final class InvoicePolicy {
         var title = clean(p.title(), 128, "title", "发票抬头");
         var tax = clean(p.taxNo(), 64, "taxNo", "纳税人识别号");
         var mail = clean(p.receiveEmail(), 128, "receiveEmail", "收票邮箱");
-        if (title == null) throw BizException.badRequest("title", "请填写发票抬头");
+        if (title == null) throw FinanceError.INVOICE_TITLE_REQUIRED.field("title");
         if (p.invoiceType() == null || !TYPES.contains(p.invoiceType())) {
-            throw BizException.badRequest("invoiceType", "请选择有效的发票类型");
+            throw FinanceError.INVOICE_TYPE_INVALID.field("invoiceType");
         }
         if ("VAT_SPECIAL".equals(p.invoiceType()) && tax == null) {
-            throw BizException.badRequest("taxNo", "申请增值税专用发票时，请填写纳税人识别号");
+            throw FinanceError.INVOICE_TAX_NUMBER_REQUIRED.field("taxNo");
         }
         if (tax != null && !tax.matches("[a-zA-Z0-9]{8,32}")) {
-            throw BizException.badRequest("taxNo", "纳税人识别号应为 8 至 32 位字母或数字");
+            throw FinanceError.INVOICE_TAX_NUMBER_INVALID.field("taxNo");
         }
         if (mail != null && !mail.matches("[^\\s@]+@[^\\s@]+[.][^\\s@]+")) {
-            throw BizException.badRequest("receiveEmail", "收票邮箱格式不正确，请检查后重新填写");
+            throw FinanceError.INVOICE_EMAIL_INVALID.field("receiveEmail");
         }
         return new InvoiceProfile(title, tax, mail, p.invoiceType(), clean(p.taxRate(), 32, "taxRate", "税率"));
     }

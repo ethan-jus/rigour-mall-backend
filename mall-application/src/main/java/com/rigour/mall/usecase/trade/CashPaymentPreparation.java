@@ -11,6 +11,7 @@ import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.time.Instant;
@@ -60,7 +61,7 @@ public class CashPaymentPreparation {
     @Transactional(propagation = Propagation.MANDATORY)
     public Payable lockPayable(long buyerId, String orderNo, int pricingVersion) {
         ManageOrderOperations.requireOrderNumber(orderNo);
-        if (pricingVersion < 1) throw BizException.badRequest("pricingVersion", "请重新确认订单报价版本");
+        if (pricingVersion < 1) throw TradeError.PRICING_VERSION_INVALID.field("pricingVersion");
         if (TransactionSynchronizationManager.isCurrentTransactionReadOnly()
                 || !Objects.equals(TransactionSynchronizationManager.getCurrentTransactionIsolationLevel(),
                         TransactionDefinition.ISOLATION_READ_COMMITTED)) {
@@ -83,35 +84,35 @@ public class CashPaymentPreparation {
     private Payable verify(long buyerId, String orderNo, int pricingVersion) {
         var buyer = buyers.lockActiveBuyer(buyerId);
         if (buyer == null || buyer.userId() != buyerId || buyer.userNo() == null || buyer.userNo().isBlank()) {
-            throw BizException.forbidden("会员信息不可用，请重新登录");
+            throw TradeError.MEMBER_UNAVAILABLE.exception();
         }
         Long id = commands.lockOrder(orderNo);
         var order = id == null ? null : orders.find(orderNo);
         if (order == null || id != order.id() || !orderNo.equals(order.orderNo()) || !buyer.userNo().equals(order.userNo())) {
-            throw BizException.notFound("订单不存在或不可见");
+            throw TradeError.ORDER_INVISIBLE.exception();
         }
         if (order.settlementMode() != OrderSettlementMode.CASH || order.workflowStatus() != OrderWorkflowStatus.PENDING_PAY
                 || order.paymentStage() != OrderPaymentStage.WAITING || order.paidAt() != null
                 || order.completedAt() != null || order.closedAt() != null) {
-            throw BizException.stateConflict("仅本人待支付的现金订单可发起付款");
+            throw TradeError.PAYMENT_NOT_ALLOWED.exception();
         }
         if (!Objects.equals(order.pricingVersion(), pricingVersion) || order.payableAmount().signum() <= 0
                 || !priceMatches(order)) {
-            throw BizException.stateConflict("订单报价已变更或金额异常，请刷新后重新确认");
+            throw TradeError.PAYMENT_PRICE_CHANGED.exception();
         }
         var bill = finance.receivableByOrder(orderNo, true);
         if (bill == null || !orderNo.equals(bill.orderNo()) || !Objects.equals(order.clubCode(), bill.clubCode())
                 || bill.status() != LedgerStatus.OPEN || bill.paidAmount().signum() != 0 || bill.confirmedAt() != null
                 || order.payableAmount().compareTo(bill.originalAmount()) != 0 || order.payableAmount().compareTo(bill.amount()) != 0) {
-            throw BizException.stateConflict("订单与应收状态或金额不符，请核对账款");
+            throw TradeError.PAYMENT_LEDGER_MISMATCH.exception();
         }
         if (policy.hasSettlementActivity(order)) {
-            throw BizException.stateConflict("订单已有关联业务，请先核对付款或履约进度");
+            throw TradeError.PAYMENT_LINKED_RECORDS.exception();
         }
         checkSaleLines(order);
         // 取得全部锁后重新读时钟，避免等锁期间越过付款期限。
         if (order.payExpireAt() == null || !order.payExpireAt().toInstant(ZoneOffset.UTC).isAfter(Instant.now())) {
-            throw BizException.stateConflict("付款期限已过或缺失，请刷新订单");
+            throw TradeError.PAYMENT_DEADLINE_PASSED.exception();
         }
         return new Payable(orderNo, pricingVersion, order.payableAmount().movePointRight(2).longValueExact(),
                 order.payExpireAt().toInstant(ZoneOffset.UTC));
@@ -131,7 +132,7 @@ public class CashPaymentPreparation {
         var lines = orders.lines(order.id()).stream().filter(row -> "SALE".equals(row.itemKind())).toList();
         if (lines.isEmpty() || lines.stream().anyMatch(row -> row.saleProductNo() == null || row.saleProductNo().isBlank()
                 || row.quantity() <= 0 || row.shippedQty() != 0 || row.acceptedQty() != 0)) {
-            throw BizException.stateConflict("订单实购明细异常，请核对商品和发货记录");
+            throw TradeError.PAYMENT_ITEMS_INVALID.exception();
         }
         var numbers = lines.stream().map(OrderReadLine::saleProductNo).distinct().toList();
         var offers = catalog.offers(numbers, true).stream().collect(Collectors.toMap(CheckoutOffer::offerId, Function.identity()));
@@ -139,7 +140,7 @@ public class CashPaymentPreparation {
             var offer = offers.get(line.saleProductNo());
             if (offer == null || !offer.skuCode().equals(line.skuCode()) || !offer.productCode().equals(line.productCode())
                     || offer.baseUnitPrice() == null || offer.baseUnitPrice().signum() <= 0) {
-                throw BizException.stateConflict("订单商品已停售或暂不可售，请重新核对");
+                throw TradeError.PAYMENT_PRODUCT_UNAVAILABLE.exception();
             }
         }
     }

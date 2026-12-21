@@ -1,7 +1,7 @@
 package com.rigour.mall.web.mini.trade;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Selection;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -16,7 +16,7 @@ public record RefundSelection(
         @NotNull @Positive Integer quantity) {
     @JsonAnySetter
     void unknown(String name, Object value) {
-        throw BizException.badRequest(name, "售后明细只允许提交签收明细编号和申请数量");
+        throw TradeError.RETURN_ITEM_FIELD_INVALID.field(name);
     }
 
     public Selection selection() {

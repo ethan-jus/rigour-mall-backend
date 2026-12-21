@@ -30,6 +30,7 @@ import com.rigour.mall.trade.api.OrderReadFilters;
 import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.trade.api.TradeOrderReads.DeliveryReceipt;
@@ -119,7 +120,7 @@ public class MiniMemberOrders {
             OrderSettlementMode mode, OrderPaymentStatus payment, OrderFulfillmentStatus status, int page, int size) {
         PageResponse.validate(page, size);
         if (keyword != null && keyword.length() > 100) {
-            throw BizException.badRequest("keyword", "订单号关键字不能超过 100 个字符");
+            throw TradeError.MEMBER_ORDER_KEYWORD_TOO_LONG.field("keyword");
         }
         var buyer = buyer(buyerId);
         var codes = scope(buyer, managed, clubCode);
@@ -133,7 +134,7 @@ public class MiniMemberOrders {
         long count = current.total();
         var matches = OrderPaymentMatch.matches(finance, filters, current.items());
         if (matches.size() != current.items().size()) {
-            throw BizException.stateConflict("支付记录已变化，请刷新订单列表");
+            throw TradeError.PAYMENT_RECORD_CHANGED.exception();
         }
         if (matches.isEmpty()) return PageResponse.of(List.of(), count, page, size);
         var numbers = matches.stream().collect(Collectors.toMap(m -> m.order().id(), m -> m.order().orderNo()));
@@ -169,12 +170,12 @@ public class MiniMemberOrders {
 
     private List<String> scope(CheckoutBuyer buyer, boolean managed, String clubCode) {
         if (clubCode != null && (clubCode.isBlank() || clubCode.length() > 64)) {
-            throw BizException.badRequest("clubCode", "俱乐部编码不能为空且不能超过 64 个字符");
+            throw TradeError.CLUB_CODE_INVALID.field("clubCode");
         }
         // 本人历史采购范围始终由 user_no 限定。门店过滤只能缩小范围，不能把本人提升为负责人。
         var codes = managed ? managedClubs(buyer) : List.<String>of();
         if (clubCode == null) return codes;
-        if (managed && !codes.contains(clubCode)) throw BizException.forbidden("只能查看当前负责的门店订单");
+        if (managed && !codes.contains(clubCode)) throw TradeError.STORE_ACCESS_FORBIDDEN.exception();
         return List.of(clubCode);
     }
 
@@ -319,27 +320,27 @@ public class MiniMemberOrders {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void act(long buyerId, String no, long version, String key, boolean cancel) {
         ManageOrderOperations.requireOrderNumber(no);
-        if (version < 1) throw BizException.badRequest("version", "订单版本号无效，请刷新订单后重试");
+        if (version < 1) throw TradeError.ORDER_VERSION_INVALID.field("version");
         var buyer = buyer(buyerId);
         retries.run(buyerId, cancel ? "MINI_CANCEL" : "MINI_REMIND", key,
                 List.of(no, version, buyer.userNo()), Boolean.class, () -> {
                     if (writes.lockOrder(no) == null) throw unavailable();
                     var head = orders.find(no);
                     if (head == null || !no.equals(head.orderNo()) || !buyer.userNo().equals(head.userNo())) throw unavailable();
-                    if (head.version() != version) throw BizException.stateConflict("订单已变更，请刷新后重试");
+                    if (head.version() != version) throw TradeError.ORDER_STATE_CHANGED.exception();
                     boolean paidCancel = cancel && head.workflowStatus() == OrderWorkflowStatus.TO_SHIP;
                     if (paidCancel) {
                         if (!paidCancellationEnabled && head.settlementMode() == OrderSettlementMode.CASH) {
-                            throw BizException.stateConflict("原路退款服务暂不可用，订单未取消");
+                            throw TradeError.REFUND_UNAVAILABLE.exception();
                         }
                         if (!stoppable(head, true)) {
-                            throw BizException.stateConflict("请核对原支付、开票、售后及仓储状态，已出库不可整单取消");
+                            throw TradeError.PAID_CANCELLATION_BLOCKED.exception();
                         }
                     } else if (cancel) {
-                        if (!cancellable(head)) throw BizException.stateConflict("该现金订单已发起支付或履约，不能直接取消");
+                        if (!cancellable(head)) throw TradeError.CASH_CANCELLATION_BLOCKED.exception();
                         receivables.close(no, head.clubCode(), head.payableAmount(), null);
                     } else if (!canRemind(head)) {
-                        throw BizException.stateConflict("仅待出库或部分出库的订单可以提醒发货");
+                        throw TradeError.SHIPMENT_REMINDER_NOT_ALLOWED.exception();
                     }
                     members.record(no, version, buyer.userNo(), buyerId, head.workflowStatus(), cancel);
                     if (paidCancel) refunds.refundCancellation(no);
@@ -368,7 +369,7 @@ public class MiniMemberOrders {
             warehouse.cancelFulfillment(new OrderFulfillment.Cancel(no, "cancel-" + no, "下单人撤销未发货现金订单"));
             var stopped = warehouse.getFulfillmentProgress(no);
             if (stopped == null || !no.equals(stopped.orderNo()) || stopped.stage() != OrderFulfillment.Stage.CANCELLED) {
-                throw BizException.stateConflict("仓储未确认停发，取消未生效");
+                throw TradeError.WAREHOUSE_STOP_UNCONFIRMED.exception();
             }
         }
         return true;
@@ -393,12 +394,12 @@ public class MiniMemberOrders {
     }
 
     private static BizException unavailable() {
-        return BizException.notFound("订单不存在或不可见");
+        return TradeError.ORDER_INVISIBLE.exception();
     }
 
     private CheckoutBuyer buyer(long id) {
         var buyer = buyers.findActiveBuyer(id);
-        if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()) throw BizException.forbidden("会员信息不可用，请重新登录或联系客服");
+        if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()) throw TradeError.BUYER_UNAVAILABLE.exception();
         return buyer;
     }
 

@@ -1,9 +1,9 @@
 package com.rigour.mall.usecase.finance.ledger;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerPosting;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.util.List;
@@ -31,10 +31,10 @@ public class CashPaymentSettlement {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean settle(String orderNo, String channelTransactionNo) {
         if (orderNo == null || orderNo.isBlank() || channelTransactionNo == null || channelTransactionNo.isBlank()) {
-            throw BizException.badRequest("现金核销需要销售订单号和渠道流水号");
+            throw FinanceError.CASH_REFERENCE_REQUIRED.exception();
         }
         LOG.info("核对现金订单到账，订单号={}", orderNo);
-        if (writes.lockOrder(orderNo) == null) throw BizException.notFound("销售订单无效");
+        if (writes.lockOrder(orderNo) == null) throw FinanceError.CASH_ORDER_INVALID.exception();
         var order = orders.find(orderNo);
         var balance = LedgerPolicy.existing(finance.receivableByOrder(orderNo, true));
         var payments = finance.collectionTransactions(List.of(orderNo), true);
@@ -48,7 +48,7 @@ public class CashPaymentSettlement {
                         txn == null ? null : txn.amount(), order.createdAt(), order.paidAt(),
                         txn == null ? null : txn.paidAt(), order.payExpireAt(), txn == null ? null : txn.checkedAt());
             }
-            throw BizException.stateConflict("现金单放行、到账流水、报价或净应收不匹配，请核对支付记录");
+            throw FinanceError.CASH_RECONCILIATION_MISMATCH.exception();
         }
         if (balance.status() == LedgerStatus.PAID && finance.confirmed(balance.accountNo())
                 && finance.receipts(balance.accountNo()).stream().anyMatch(receipt ->
@@ -57,7 +57,7 @@ public class CashPaymentSettlement {
             return false;
         }
         if (balance.status() != LedgerStatus.OPEN || balance.paidAmount().signum() != 0) {
-            throw BizException.stateConflict("现金应收单已有收款或已关闭，无法自动核销");
+            throw FinanceError.CASH_BILL_NOT_OPEN.exception();
         }
         var txn = payments.getFirst();
         finance.receive(List.of(new LedgerPosting(balance, null, txn.transactionNo(), txn.channel(), false,

@@ -1,6 +1,6 @@
 package com.rigour.mall.usecase.finance.returns;
 
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -66,14 +66,14 @@ public final class ReturnSettlement {
     public static Estimate estimate(Order order, List<Line> lines, Freight freight) {
         require(order != null && order.orderNo() != null && !order.orderNo().isBlank()
                 && order.priceVersion() > 0 && order.mode() != null && lines != null && !lines.isEmpty()
-                && freight != null, "缺少订单成交版本、实购明细或运费快照");
+                && freight != null, FinanceError.RETURN_ORDER_INCOMPLETE);
         var ids = new HashSet<Long>();
         var amounts = new ArrayList<LineAmount>();
         var original = new HashMap<String, Integer>();
         var remaining = new HashMap<String, Integer>();
         BigDecimal charged = money(freight.charged());
         BigDecimal approved = money(freight.approved());
-        require(approved.compareTo(charged) <= 0, "核准运费超过原运费");
+        require(approved.compareTo(charged) <= 0, FinanceError.RETURN_FREIGHT_EXCEEDED);
         var processed = checked(freight.processed());
         BigDecimal freightNow = available(approved, processed);
         BigDecimal gross = BigDecimal.ZERO;
@@ -82,13 +82,13 @@ public final class ReturnSettlement {
             require(line != null && order.orderNo().equals(line.orderNo())
                     && line.itemId() > 0 && ids.add(line.itemId())
                     && line.priceVersion() == order.priceVersion() && line.skuCode() != null && !line.skuCode().isBlank(),
-                    "成交行缺失、重复、所属订单或价格版本不符");
+                    FinanceError.RETURN_PRICE_MISMATCH);
             require(line.saleQuantity() > 0 && line.packQuantity() > 0
                     && (long) line.saleQuantity() * line.packQuantity() == line.baseQuantity()
-                    && line.approved() >= 0 && line.approved() <= line.baseQuantity(), "成交箱规或累计退货数量不符");
+                    && line.approved() >= 0 && line.approved() <= line.baseQuantity(), FinanceError.RETURN_PACK_MISMATCH);
             BigDecimal before = money(line.gross());
             BigDecimal net = money(line.net());
-            require(net.compareTo(before) <= 0, "折后金额超过原商品金额");
+            require(net.compareTo(before) <= 0, FinanceError.RETURN_NET_EXCEEDED);
             BigDecimal value = allocated(net, line);
             var history = checked(line.processed());
             amounts.add(new LineAmount(line.itemId(), value, available(value, history)));
@@ -101,20 +101,20 @@ public final class ReturnSettlement {
             add(remaining, line.skuCode(), line.baseQuantity() - line.approved());
         }
         require(charged.compareTo(money(order.payable())) == 0 && approved.compareTo(charged) <= 0,
-                "成交明细、运费与原订单金额不符");
-        require(processed.equals(checked(order.processed())), "退货明细与订单处理记录不符");
+                FinanceError.RETURN_ORDER_AMOUNT_MISMATCH);
+        require(processed.equals(checked(order.processed())), FinanceError.RETURN_RECORD_MISMATCH);
         BigDecimal received = money(order.received());
         BigDecimal unpaid = charged.subtract(received).subtract(processed.adjusted());
         BigDecimal free = unpaid.subtract(processed.adjusting());
         BigDecimal held = received.subtract(processed.refunded()).subtract(processed.refunding());
         require(free.signum() >= 0 && held.signum() >= 0
-                && (free.signum() == 0 || held.compareTo(received) == 0), "核销、调减、退款或在途金额不符");
+                && (free.signum() == 0 || held.compareTo(received) == 0), FinanceError.RETURN_FUNDS_MISMATCH);
         require(order.mode() != OrderSettlementMode.CASH || received.compareTo(charged) == 0,
-                "现金订单缺少足额核销依据");
+                FinanceError.RETURN_CASH_UNCONFIRMED);
         BigDecimal available = available(approved, processed);
         BigDecimal adjust = available.min(free);
         BigDecimal refund = available.subtract(adjust);
-        require(refund.compareTo(held) <= 0, "退款超过可退实收金额");
+        require(refund.compareTo(held) <= 0, FinanceError.RETURN_REFUND_EXCEEDED);
         BigDecimal release = creditRelease(order, unpaid, adjust);
         boolean close = received.signum() == 0 && adjust.signum() > 0 && adjust.compareTo(unpaid) == 0;
         return new Estimate(order.orderNo(), order.priceVersion(), List.copyOf(amounts), freightNow,
@@ -125,17 +125,17 @@ public final class ReturnSettlement {
 
     private static BigDecimal creditRelease(Order order, BigDecimal unpaid, BigDecimal adjustment) {
         var credit = order.credit();
-        require(credit != null, "未核实原订单占额历史");
+        require(credit != null, FinanceError.RETURN_CREDIT_MISSING);
         var reserved = money(credit.reserved());
         var released = money(credit.released());
         if (!credit.hasHistory()) {
-            require(reserved.signum() == 0 && released.signum() == 0, "无占额历史但存在占额记录");
+            require(reserved.signum() == 0 && released.signum() == 0, FinanceError.RETURN_CREDIT_UNEXPECTED);
             return BigDecimal.ZERO;
         }
         var remaining = reserved.subtract(released);
         require(order.mode() == OrderSettlementMode.CREDIT && reserved.signum() > 0
                 && reserved.compareTo(order.payable()) == 0 && remaining.compareTo(unpaid) == 0,
-                "原订单占额、释放记录与实欠金额不符");
+                FinanceError.RETURN_CREDIT_MISMATCH);
         return adjustment.min(remaining);
     }
 
@@ -152,31 +152,31 @@ public final class ReturnSettlement {
 
     private static BigDecimal available(BigDecimal approved, Processed processed) {
         var value = approved.subtract(processed.total());
-        require(value.signum() >= 0, "已处理及在途金额超过累计核准额");
+        require(value.signum() >= 0, FinanceError.RETURN_APPROVAL_EXCEEDED);
         return value;
     }
 
     private static Processed checked(Processed value) {
-        require(value != null, "缺少退货处理记录");
+        require(value != null, FinanceError.RETURN_RECORD_MISSING);
         return new Processed(money(value.adjusted()), money(value.refunded()),
                 money(value.adjusting()), money(value.refunding()));
     }
 
     private static void add(Map<String, Integer> quantities, String sku, int quantity) {
         long total = (long) quantities.getOrDefault(sku, 0) + quantity;
-        require(total <= Integer.MAX_VALUE, "规格累计件数超限");
+        require(total <= Integer.MAX_VALUE, FinanceError.RETURN_QUANTITY_OVERFLOW);
         quantities.put(sku, (int) total);
     }
 
     static BigDecimal money(BigDecimal value) {
         require(value != null && value.signum() >= 0 && value.scale() <= 2
-                && value.precision() - (long) value.scale() <= 16, "金额缺失、负数或精度超限");
+                && value.precision() - (long) value.scale() <= 16, FinanceError.RETURN_AMOUNT_INVALID);
         return value.setScale(2, RoundingMode.UNNECESSARY);
     }
 
-    static void require(boolean valid, String message) {
+    static void require(boolean valid, FinanceError error) {
         if (!valid) {
-            throw BizException.stateConflict(message + "，请人工核实");
+            throw error.exception();
         }
     }
 }

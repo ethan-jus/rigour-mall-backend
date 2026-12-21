@@ -158,6 +158,9 @@ class CatalogListingWorkflowTest {
         var invalidCasePack = new HashMap<>(draft);
         invalidCasePack.put("casePackQty", 7);
         var packProblem = response(400, send("POST", LISTINGS, invalidCasePack, token, "invalid-case-pack"));
+        assertThat(packProblem.get("reason").asString()).isEqualTo("LISTING_CASE_QUANTITY_INVALID");
+        assertThat(packProblem.get("reasonCode").isString()).isTrue();
+        assertThat(packProblem.get("reasonCode").asString()).isEqualTo("73000035");
         assertThat(packProblem.get("detail").asString()).contains("整箱数量", "每售卖单位件数");
         assertThat(packProblem.at("/errors/0/field").asString()).isEqualTo("casePackQty");
 
@@ -165,6 +168,9 @@ class CatalogListingWorkflowTest {
         changedDraft.put("description", "不同内容");
         var mismatch = send("POST", LISTINGS, changedDraft, token, "create-draft");
         var replayConflict = response(409, mismatch);
+        assertThat(replayConflict.get("reason").asString()).isEqualTo("LISTING_REQUEST_KEY_REUSED");
+        assertThat(replayConflict.get("reasonCode").isString()).isTrue();
+        assertThat(replayConflict.get("reasonCode").asString()).isEqualTo("73000041");
         assertThat(replayConflict.get("detail").asString()).contains("提交内容", "核对").doesNotContain("Idempotency-Key");
         assertThat(replayConflict.get("traceId").asString())
                 .isEqualTo(mismatch.headers().firstValue("X-Trace-Id").orElseThrow());
@@ -298,6 +304,9 @@ class CatalogListingWorkflowTest {
         var invalidQuantity = response(400, noQuantity);
         assertThat(invalidQuantity.get("traceId").asString()).isEqualTo(noQuantity.headers().firstValue("X-Trace-Id").orElseThrow());
         assertThat(invalidQuantity.get("code").asString()).isEqualTo("INVALID_PARAMETER");
+        assertThat(invalidQuantity.get("reason").asString()).isEqualTo("MINI_QUANTITY_INVALID");
+        assertThat(invalidQuantity.get("reasonCode").isString()).isTrue();
+        assertThat(invalidQuantity.get("reasonCode").asString()).isEqualTo("73000111");
         assertThat(invalidQuantity.get("detail").asString()).contains("购买数量", "1000000");
         assertThat(invalidQuantity.at("/errors/0/field").asString()).isEqualTo("quantity");
         var invalidProvince = response(400, send("GET", MINI + "/products?cityCode=410300", null, null, null));
@@ -359,6 +368,9 @@ class CatalogListingWorkflowTest {
         for (String link : List.of(number, legacyNumber, previousNumber, "ZS999999", "Z".repeat(41))) {
             var hidden = response(404, send("GET", MINI + "/products/" + link, null, null, null));
             assertThat(hidden.get("code").asString()).isEqualTo("NOT_FOUND");
+            assertThat(hidden.get("reason").asString()).isEqualTo("MINI_PRODUCT_UNAVAILABLE");
+            assertThat(hidden.get("reasonCode").isString()).isTrue();
+            assertThat(hidden.get("reasonCode").asString()).isEqualTo("73000022");
             assertThat(hidden.get("detail").asString()).contains("已下架", "重新选择");
             assertThat(hidden.has("offers")).isFalse();
             assertThat(hidden.has("purchase")).isFalse();

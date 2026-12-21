@@ -3,10 +3,10 @@ package com.rigour.mall.usecase.trade;
 import com.rigour.mall.catalog.api.cash.CashOrderRule;
 import com.rigour.mall.catalog.api.cash.CashOrderRules;
 import com.rigour.mall.catalog.api.cash.CashRuleDraft;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.supply.api.WarehouseDirectory;
 import com.rigour.mall.supply.api.WarehouseDirectory.Region;
+import com.rigour.mall.trade.api.TradeError;
 import java.util.List;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -83,13 +83,13 @@ public class ManageCashOrderRules {
         for (String province : provinces) {
             var region = enabled.get(province);
             if (region == null || region.level() != 1) {
-                throw BizException.badRequest("provinceCodes", "所选省份不存在或已停用，请重新选择生效地区");
+                throw TradeError.RULE_PROVINCE_INVALID.field("provinceCodes");
             }
         }
         for (String city : cities) {
             var region = enabled.get(city);
             if (region == null || region.level() != 2 || !provinces.contains(region.parentCode())) {
-                throw BizException.badRequest("cityCodes", "所选城市不可用或不属于已选省份，请重新选择生效地区");
+                throw TradeError.RULE_CITY_INVALID.field("cityCodes");
             }
         }
     }

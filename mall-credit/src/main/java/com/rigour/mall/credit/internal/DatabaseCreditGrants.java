@@ -1,8 +1,8 @@
 package com.rigour.mall.credit.internal;
 
+import com.rigour.mall.credit.api.CreditError;
 import com.rigour.mall.credit.api.CreditGrants;
 import com.rigour.mall.credit.api.PaymentTerms;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
 import org.springframework.dao.DuplicateKeyException;
@@ -28,7 +28,7 @@ class DatabaseCreditGrants implements CreditGrants {
     public BigDecimal openApproved(String clubCode, BigDecimal approvedLimit, long actorId) {
         if (actorId <= 0 || clubCode == null || clubCode.isBlank() || clubCode.length() > 64
                 || !clubCode.equals(clubCode.strip())) {
-            throw BizException.badRequest("请核实授信俱乐部编号和审批人员");
+            throw CreditError.GRANT_PARTIES_INVALID.exception();
         }
         var amount = approvedLimit == null ? terms.checkoutPolicy(true).accountLimit() : approvedLimit;
         DatabaseAccountRuleSettings.validateLimit(amount);
@@ -36,7 +36,7 @@ class DatabaseCreditGrants implements CreditGrants {
             mapper.open(ids.nextId(), clubCode, amount, actorId);
             return amount;
         } catch (DuplicateKeyException duplicate) {
-            throw BizException.stateConflict("授信账户已存在或开户记录冲突，请核对原账户");
+            throw CreditError.GRANT_ALREADY_EXISTS.exception();
         }
     }
 }

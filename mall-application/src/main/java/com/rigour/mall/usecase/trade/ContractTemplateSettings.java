@@ -4,7 +4,7 @@ import com.rigour.mall.contract.api.TemplateEdition;
 import com.rigour.mall.contract.api.TemplateManagement;
 import com.rigour.mall.contract.api.TemplateProfile;
 import com.rigour.mall.credit.api.PaymentTerms;
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,10 +51,11 @@ public class ContractTemplateSettings {
     public TemplateProfile publish(String code, int version, long id, long actor) {
         requireEditable(code, version);
         var edition = templates.profile(code).candidate();
-        if (edition == null || !Long.toString(id).equals(edition.versionId())) throw BizException.stateConflict("请先确认当前模板的待生效版本");
+        if (edition == null || !Long.toString(id).equals(edition.versionId())) throw TradeError.TEMPLATE_DRAFT_REQUIRED.exception();
         var missing = AgreementContent.unavailableAtCheckout(edition.content());
         if (!missing.isEmpty()) {
-            throw BizException.badRequest("content", "新单签署前无法确定" + String.join("、", missing) + "，请调整正文后重新确认");
+            throw TradeError.TEMPLATE_VARIABLES_UNAVAILABLE.field("content",
+                    TradeError.TEMPLATE_VARIABLES_UNAVAILABLE.detail().formatted(String.join("、", missing)));
         }
         return decorate(templates.publish(code, version, id, actor), false);
     }
@@ -70,10 +71,10 @@ public class ContractTemplateSettings {
         var retired = terms.readOnlyTemplateCodes();
         var profile = templates.profile(code);
         if (retired.contains(profile.templateCode())) {
-            throw BizException.stateConflict("历史账期对应的合同模板只可查阅");
+            throw TradeError.TEMPLATE_HISTORY_READ_ONLY.exception();
         }
         if (version != profile.version()) {
-            throw BizException.versionConflict("合同配置已更新，请刷新后确认");
+            throw TradeError.TEMPLATE_VERSION_CHANGED.exception();
         }
     }
 

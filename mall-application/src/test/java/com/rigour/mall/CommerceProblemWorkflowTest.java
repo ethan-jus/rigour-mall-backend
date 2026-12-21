@@ -41,6 +41,9 @@ class CommerceProblemWorkflowTest extends AdminHttpTestSupport {
             assertThat(paths.get(root + "/options").at("/get/responses/200").toString()).contains("AfterSaleOptions");
         }
         var schemas = docs.at("/components/schemas");
+        assertThat(schemas.at("/CommerceProblem/properties/reasonCode/pattern").asString()).isEqualTo("^[0-9]{8}$");
+        assertThat(schemas.at("/CommerceProblem/properties/reason/type").asString()).isEqualTo("string");
+        assertThat(schemas.at("/CommerceProblem/required").toString()).doesNotContain("reason");
         assertThat(schemas.at("/AfterSaleSelection/properties/receiptId/type").asString("")).isEqualTo("string");
         assertThat(schemas.at("/AfterSaleCheck/properties/itemId/type").asString("")).isEqualTo("string");
         assertThat(schemas.at("/AfterSaleShip/properties/fileIds/items/type").asString("")).isEqualTo("string");

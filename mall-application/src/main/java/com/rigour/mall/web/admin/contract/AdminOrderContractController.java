@@ -1,9 +1,9 @@
 package com.rigour.mall.web.admin.contract;
 
 import com.rigour.mall.config.OrderRequestLogFilter;
+import com.rigour.mall.contract.api.ContractError;
 import com.rigour.mall.contract.api.TemplateEdition;
 import com.rigour.mall.contract.api.TemplateProfile;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.usecase.trade.ContractSealUploads;
 import com.rigour.mall.usecase.trade.ContractTemplateSettings;
@@ -114,7 +114,7 @@ public class AdminOrderContractController {
         long actorId = ManageOrderSettings.require(actor, PERMISSION);
         var multipart = WebUtils.getNativeRequest(request, MultipartHttpServletRequest.class);
         if (multipart == null || multipart.getMultiFileMap().size() != 1 || multipart.getFiles("file").size() != 1) {
-            throw BizException.badRequest("file", "只能上传一张 PNG 电子章");
+            throw ContractError.SEAL_IMAGE_INVALID.field("file");
         }
         LOG.info("确认合同电子章入参 traceId={} 操作人={} 模板={} 版本={} 正文长度={} 文件字节={}",
                 MDC.get("orderTraceId"), actorId, templateCode, version, content.length(), file.getSize());

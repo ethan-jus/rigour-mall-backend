@@ -4,6 +4,7 @@ import static com.rigour.mall.usecase.finance.returns.ReturnSettlement.require;
 
 import com.rigour.mall.aftersale.api.AfterSaleCases;
 import com.rigour.mall.credit.api.ReturnCredits;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.OrderReturns;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.foundation.BizException;
@@ -45,12 +46,12 @@ public class ReturnGiftReviews {
         if (history.isEmpty()) return List.of();
         try {
             var ledger = ledgers.receivableByOrder(no, false);
-            require(ledger != null && order.pricingVersion() != null, "缺少成交版本或原应收");
+            require(ledger != null && order.pricingVersion() != null, FinanceError.GIFT_PRICE_MISSING);
             var posted = ReturnQuote.reconcile(order, lines, ledger, credits.find(no, false), history,
                     returns.parts(no), Map.of());
             var terms = new HashMap<Long, TradeOrderReads.GiftTerms>();
             for (var term : orders.giftTerms(no)) {
-                require(terms.put(term.id(), term) == null, "原赠品快照重复");
+                require(terms.put(term.id(), term) == null, FinanceError.GIFT_SNAPSHOT_DUPLICATE);
             }
             var handled = history.stream().map(OrderReturns.Entry::afterSaleNo).filter(Objects::nonNull)
                     .collect(Collectors.toSet());
@@ -60,7 +61,7 @@ public class ReturnGiftReviews {
                 require("RETURN_REFUND".equals(item.type()) && no.equals(item.orderNo())
                         && "DONE".equals(item.progress()) && item.received() == item.approved() && item.received() > 0
                         && gifts.stream().anyMatch(g -> g.id() == item.sourceId() && Objects.equals(item.skuCode(), g.skuCode())),
-                        "原赠品行退回凭据不符");
+                        FinanceError.GIFT_RETURN_MISMATCH);
                 received.merge(item.sourceId(), item.received(), Math::addExact);
             }
             return gifts.stream().map(g -> review(g, posted, terms.get(g.id()), received.getOrDefault(g.id(), 0))).toList();
@@ -73,12 +74,12 @@ public class ReturnGiftReviews {
                               TradeOrderReads.GiftTerms term, int recovered) {
         try {
             require(term != null && term.snapshot() != null && gift.shippedQty() >= gift.acceptedQty()
-                    && gift.acceptedQty() >= recovered && gift.acceptedQty() > 0, "赠品签收凭据不足");
+                    && gift.acceptedQty() >= recovered && gift.acceptedQty() > 0, FinanceError.GIFT_RECEIPT_MISSING);
             var rule = FrozenGiftRules.read(term.snapshot());
             require(rule != null && rule.gift() != null && rule.gift().unitMode() != null
                     && rule.gift().unitMode().name().equals(gift.saleUnit())
                     && Objects.equals(gift.packQty(), rule.gift().packQty())
-                    && Objects.equals(gift.saleQuantity(), rule.gift().quantity()), "赠品成交单位与快照不符");
+                    && Objects.equals(gift.saleQuantity(), rule.gift().quantity()), FinanceError.GIFT_UNIT_MISMATCH);
             var original = new ReturnGifts.Gift(posted.orderNo(), term.ruleNo(), rule.version(), gift.skuCode(),
                     gift.quantity(), gift.acceptedQty(), recovered, 0);
             var result = ReturnGifts.estimate(posted, original, rule);

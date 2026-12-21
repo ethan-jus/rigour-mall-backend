@@ -4,6 +4,7 @@ import static com.rigour.mall.usecase.finance.returns.ReturnSettlement.require;
 import static java.math.BigDecimal.ZERO;
 
 import com.rigour.mall.credit.api.ReturnCredits;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.OrderReturns.Entry;
 import com.rigour.mall.finance.api.OrderReturns.Part;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
@@ -24,9 +25,9 @@ final class ReturnQuote {
 
     static ReturnSettlement.Estimate calculate(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
             ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, Map<Long, Integer> selected) {
-        require(!selected.isEmpty(), "未匹配原实购行");
+        require(!selected.isEmpty(), FinanceError.RETURN_ITEM_NOT_FOUND);
         var result = reconcile(order, lines, balance, hold, entries, parts, selected);
-        require(!result.partialReceipt() && result.available().signum() > 0, "历史部分收款或申请金额为零");
+        require(!result.partialReceipt() && result.available().signum() > 0, FinanceError.RETURN_AMOUNT_UNAVAILABLE);
         return result;
     }
 
@@ -37,12 +38,12 @@ final class ReturnQuote {
         var remaining = new HashMap<>(inspected);
         for (var part : parts) {
             if (afterSaleNo.equals(part.afterSaleNo())) {
-                require(remaining.remove(part.itemId(), part.quantity()), "退货分摊与本次实收不一致");
+                require(remaining.remove(part.itemId(), part.quantity()), FinanceError.RETURN_RECEIVED_MISMATCH);
             }
         }
-        require(!inspected.isEmpty() && remaining.isEmpty(), "本次验收明细缺少退货分摊");
+        require(!inspected.isEmpty() && remaining.isEmpty(), FinanceError.RETURN_ALLOCATION_MISSING);
         var result = reconcile(order, lines, balance, hold, entries, parts, Map.of());
-        require(!result.partialReceipt() && result.available().signum() == 0, "退货实际分摊与应处理金额不符");
+        require(!result.partialReceipt() && result.available().signum() == 0, FinanceError.RETURN_ALLOCATION_MISMATCH);
     }
 
     static ReturnSettlement.Estimate reconcile(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
@@ -54,26 +55,26 @@ final class ReturnQuote {
         var processed = Processed.NONE;
         for (var e : entries) {
             require(e.receivableNo().equals(balance.accountNo()) && e.orderNo().equals(order.orderNo())
-                    && history.put(e.afterSaleNo(), e) == null && e.amount().signum() > 0, "历史调整与原应收不符");
+                    && history.put(e.afterSaleNo(), e) == null && e.amount().signum() > 0, FinanceError.RETURN_ACCOUNT_MISMATCH);
             processed = processed.plus(posting(e, e.amount()));
         }
         for (var p : parts) {
             var e = history.get(p.afterSaleNo());
             require(e != null && order.orderNo().equals(p.orderNo()) && order.pricingVersion() == p.priceVersion()
-                    && p.quantity() > 0 && p.amount().signum() >= 0, "退货分摊明细与原单不符");
+                    && p.quantity() > 0 && p.amount().signum() >= 0, FinanceError.RETURN_ALLOCATION_ORDER_MISMATCH);
             totals.merge(p.afterSaleNo(), p.amount(), BigDecimal::add);
             quantities.merge(p.itemId(), p.quantity(), Math::addExact);
             amounts.merge(p.itemId(), posting(e, p.amount()), Processed::plus);
         }
         for (var e : entries) {
-            require(e.amount().compareTo(totals.getOrDefault(e.afterSaleNo(), ZERO)) == 0, "历史退货分摊与财务调整不符");
+            require(e.amount().compareTo(totals.getOrDefault(e.afterSaleNo(), ZERO)) == 0, FinanceError.RETURN_HISTORY_MISMATCH);
         }
         require(balance.amount().add(processed.adjusted()).compareTo(order.payableAmount()) == 0,
-                "当前应收与原单及售后调整不符");
+                FinanceError.RETURN_NET_MISMATCH);
         require((order.settlementMode() == OrderSettlementMode.CASH && hold == null)
                 || (order.settlementMode() == OrderSettlementMode.CREDIT && hold != null
                     && order.clubCode() != null && Objects.equals(hold.clubCode(), order.clubCode())
-                    && Objects.equals(balance.clubCode(), order.clubCode())), "原单与授信主体不符");
+                    && Objects.equals(balance.clubCode(), order.clubCode())), FinanceError.RETURN_CREDIT_OWNER_MISMATCH);
         var credit = hold == null ? ReturnSettlement.Credit.NONE
                 : new ReturnSettlement.Credit(true, hold.reserved(), hold.released());
         var source = new ReturnSettlement.Order(order.orderNo(), order.pricingVersion(), order.settlementMode(),
@@ -84,33 +85,33 @@ final class ReturnQuote {
             if ("GIFT".equals(line.itemKind())) continue;
             require("SALE".equals(line.itemKind()) && line.orderId() == order.id() && line.saleQuantity() != null
                     && line.saleQuantity() > 0 && line.subtotal() != null && line.lineDiscountAmount() != null,
-                    "成交商品快照缺失");
+                    FinanceError.RETURN_SNAPSHOT_MISSING);
             int prior = quantities.getOrDefault(line.id(), 0);
             int now = remaining.getOrDefault(line.id(), 0);
-            require(now >= 0 && (long) prior + now <= line.acceptedQty(), "退货数量超过商品实签件数");
+            require(now >= 0 && (long) prior + now <= line.acceptedQty(), FinanceError.RETURN_QUANTITY_EXCEEDED);
             var previous = amounts.getOrDefault(line.id(), Processed.NONE);
             var sale = new ReturnSettlement.Line(order.orderNo(), line.id(), order.pricingVersion(), line.skuCode(),
                     line.saleQuantity(), line.quantity() / line.saleQuantity(), line.quantity(),
                     line.subtotal().add(line.lineDiscountAmount()), line.subtotal(), prior + now, previous);
             require(line.quantity() > 0 && ReturnSettlement.allocated(line.subtotal(), sale, prior)
-                    .compareTo(previous.total()) == 0, "历史退货件数与已分摊金额不符");
+                    .compareTo(previous.total()) == 0, FinanceError.RETURN_HISTORY_QUANTITY_MISMATCH);
             goods.add(sale);
             remaining.remove(line.id());
             quantities.remove(line.id());
         }
-        require(remaining.isEmpty() && quantities.isEmpty(), "未匹配原实购行");
+        require(remaining.isEmpty() && quantities.isEmpty(), FinanceError.RETURN_ITEM_NOT_FOUND);
         var result = ReturnSettlement.estimate(source, goods,
                 new ReturnSettlement.Freight(order.freightAmount(), ZERO, Processed.NONE));
         require(result.original().gross().compareTo(ReturnSettlement.money(order.goodsAmount())) == 0
                 && order.goodsAmount().subtract(ReturnSettlement.money(order.discountAmount()))
-                    .add(order.freightAmount()).compareTo(order.payableAmount()) == 0, "订单折扣与商品分摊金额不符");
+                    .add(order.freightAmount()).compareTo(order.payableAmount()) == 0, FinanceError.RETURN_DISCOUNT_MISMATCH);
         return result;
     }
 
     private static Processed posting(Entry e, BigDecimal amount) {
         boolean done = "COMPLETED".equals(e.status());
         if ("REDUCE_RECEIVABLE".equals(e.kind())) {
-            require(done && e.refundNo() == null, "存在未完成的应收调整");
+            require(done && e.refundNo() == null, FinanceError.RETURN_ADJUSTMENT_PENDING);
             return new Processed(amount, ZERO, ZERO, ZERO);
         }
         require("REFUND_CASH".equals(e.kind()) && e.refundNo() != null && e.refundAmount() != null
@@ -118,7 +119,7 @@ final class ReturnQuote {
                 && (done && "SUCCEEDED".equals(e.refundStatus())
                     || "PENDING".equals(e.status()) && ("PENDING".equals(e.refundStatus())
                         || "PROCESSING".equals(e.refundStatus()) || "FAILED".equals(e.refundStatus()))),
-                "退款记录状态或金额不符");
+                FinanceError.RETURN_REFUND_MISMATCH);
         // 失败未出款，但原分摊仍锁定给同一 TK 重试，不能再分配给另一张售后单。
         return done ? new Processed(ZERO, amount, ZERO, ZERO) : new Processed(ZERO, ZERO, ZERO, amount);
     }

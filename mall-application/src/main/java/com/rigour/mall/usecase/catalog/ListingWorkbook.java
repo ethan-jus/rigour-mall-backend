@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.catalog;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.dto.ListingImportDraft;
 import com.rigour.mall.catalog.api.dto.ListingImportPatch;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
@@ -155,7 +156,7 @@ final class ListingWorkbook {
                     continue;
                 }
                 if (result.size() == MAX_ROWS) {
-                    throw BizException.badRequest("每次最多导入 500 个非空数据行");
+                    throw SaleError.LISTING_IMPORT_ROW_LIMIT.exception();
                 }
                 int rowNumber = row.getRowNum() + 1;
                 try {
@@ -169,7 +170,7 @@ final class ListingWorkbook {
                 }
             }
             if (result.isEmpty()) {
-                throw BizException.badRequest("导入模板没有可处理的数据行，请填写实际商品");
+                throw SaleError.LISTING_IMPORT_EMPTY.exception();
             }
             return List.copyOf(result);
         } catch (BizException | DataAccessException expected) {
@@ -230,10 +231,10 @@ final class ListingWorkbook {
     private static void validateCells(Row row, int columns) {
         for (Cell cell : row) {
             if (cell.getCellType() == CellType.FORMULA) {
-                throw BizException.badRequest("导入单元格不能使用公式");
+                throw SaleError.LISTING_IMPORT_FORMULA_UNSUPPORTED.exception();
             }
             if (cell.getColumnIndex() >= columns && !blank(cell)) {
-                throw BizException.badRequest("数据行含模板以外的字段");
+                throw SaleError.LISTING_IMPORT_EXTRA_COLUMNS.exception();
             }
         }
     }
@@ -250,7 +251,7 @@ final class ListingWorkbook {
     static ListingImportPatch patch(String reference, String unit, String status, String published,
                                     Map<String, Map<String, String>> labels) {
         if (reference.isEmpty() || reference.length() > 160) {
-            throw BizException.badRequest("商品名称列请填写准确名称或 SKU 编码，最多 160 个字符");
+            throw SaleError.LISTING_IMPORT_PRODUCT_INVALID.exception();
         }
         SaleUnitMode mode = saleMode(unit, labels, false);
         ListingStatus target = listingStatus(status, labels);
@@ -259,10 +260,10 @@ final class ListingWorkbook {
             case "" -> null;
             case "UNPUBLISHED" -> false;
             case "PUBLISHED" -> true;
-            case null, default -> throw BizException.badRequest("发布状态无法识别，请填写已发布、未发布或留空");
+            case null, default -> throw SaleError.LISTING_IMPORT_PUBLICATION_INVALID.exception();
         };
         if (target != null && publish != null && publish != (target == ListingStatus.ON_SALE)) {
-            throw BizException.badRequest("商品状态与发布状态不一致，仅在售商品为已发布");
+            throw SaleError.LISTING_IMPORT_STATUS_MISMATCH.exception();
         }
         return new ListingImportPatch(reference, mode, target, publish);
     }
@@ -273,7 +274,7 @@ final class ListingWorkbook {
             case "PENDING" -> ListingStatus.PENDING;
             case "ON_SALE" -> ListingStatus.ON_SALE;
             case "OFF_SHELF" -> ListingStatus.OFF_SHELF;
-            case null, default -> throw BizException.badRequest("商品状态无法识别，请填写在售、待发布、停售或留空");
+            case null, default -> throw SaleError.LISTING_IMPORT_STATUS_INVALID.exception();
         };
     }
 
@@ -285,14 +286,14 @@ final class ListingWorkbook {
             case null, default -> null;
         };
         if (legacy && mode == null) {
-            throw BizException.badRequest("售卖单位无法识别，请填写按件或按箱");
+            throw SaleError.LISTING_IMPORT_UNIT_INVALID.exception();
         }
         // 十列模板的单位列同时承担主档单位回显和显式改售卖方式。重名时拒绝该行，避免回导改变原箱规。
         if (!legacy && mode != null) {
             var units = labels.getOrDefault("product_unit", Map.of());
             if (units.entrySet().stream().anyMatch(entry -> unit.equalsIgnoreCase(entry.getKey())
                     || unit.equalsIgnoreCase(entry.getValue().strip()))) {
-                throw BizException.badRequest("售卖单位与商品主单位重名，请留空保留原售卖方式或填写明确编码");
+                throw SaleError.LISTING_IMPORT_UNIT_AMBIGUOUS.exception();
             }
         }
         return mode;
@@ -309,7 +310,8 @@ final class ListingWorkbook {
                 continue;
             }
             if (code != null && !code.equals(entry.getKey())) {
-                throw BizException.badRequest(field + "名称存在歧义，请检查字典配置");
+                var reason = SaleError.LISTING_IMPORT_LABEL_AMBIGUOUS;
+                throw reason.exception(reason.detail().formatted(field));
             }
             code = entry.getKey();
         }
@@ -325,12 +327,12 @@ final class ListingWorkbook {
     private static ListingImportDraft legacyDraft(Row row, Map<String, Map<String, String>> labels) {
         String sku = text(row, 0, "SKU编码");
         if (sku.isEmpty() || sku.length() > 64) {
-            throw BizException.badRequest("SKU 编码须填写 1–64 个字符的文本");
+            throw SaleError.LISTING_IMPORT_SKU_INVALID.exception();
         }
         SaleUnitMode mode = saleMode(text(row, 1, "售卖单位"), labels, true);
         Long legacyPackQty = wholeNumber(row, 2, "箱规");
         if (legacyPackQty == null || legacyPackQty < 1 || legacyPackQty > Integer.MAX_VALUE) {
-            throw BizException.badRequest("箱规须填写大于 0 的整数");
+            throw SaleError.LISTING_IMPORT_PACKAGE_INVALID.exception();
         }
         String description = text(row, 3, "商品描述");
         String imageKeys = text(row, 4, "图片对象键");
@@ -349,7 +351,8 @@ final class ListingWorkbook {
             return "";
         }
         if (cell.getCellType() != CellType.STRING) {
-            throw BizException.badRequest(label + "须填写文本");
+            var reason = SaleError.LISTING_IMPORT_TEXT_REQUIRED;
+            throw reason.exception(reason.detail().formatted(label));
         }
         return cell.getStringCellValue().strip();
     }
@@ -371,9 +374,11 @@ final class ListingWorkbook {
                 return Long.valueOf(cell.getStringCellValue().strip());
             }
         } catch (ArithmeticException | NumberFormatException invalid) {
-            throw BizException.badRequest(label + "须填写有效整数");
+            var reason = SaleError.LISTING_IMPORT_INTEGER_REQUIRED;
+            throw reason.exception(reason.detail().formatted(label));
         }
-        throw BizException.badRequest(label + "须填写有效整数");
+        var reason = SaleError.LISTING_IMPORT_INTEGER_REQUIRED;
+        throw reason.exception(reason.detail().formatted(label));
     }
 
     private static boolean blank(Row row) {
@@ -391,6 +396,6 @@ final class ListingWorkbook {
     }
 
     private static BizException invalidTemplate() {
-        return BizException.badRequest("请上传按在售商品模板填写的有效 XLSX、XLS 或 CSV 文件");
+        return SaleError.LISTING_IMPORT_TEMPLATE_INVALID.exception();
     }
 }

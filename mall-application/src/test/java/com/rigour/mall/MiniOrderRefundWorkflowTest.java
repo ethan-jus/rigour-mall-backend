@@ -2,6 +2,7 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform;
@@ -131,6 +132,10 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
         var blocked = mini(45101, common, form, "apply");
         assertThat(blocked.statusCode()).isEqualTo(409);
         assertThat(blocked.body()).contains("须先处理关联发票或开票申请");
+        var problem = json.readTree(blocked.body());
+        assertThat(problem.path("reasonCode").isString()).isTrue();
+        assertThat(problem.path("reasonCode").asString()).isEqualTo("72000151");
+        assertThat(problem.path("reason").asString()).isEqualTo("REFUND_INVOICE_BLOCKED");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM aftersale_request WHERE order_no=?", Long.class, order)).isZero();
         jdbc.update("UPDATE finance_invoice_request SET status='CANCELLED' WHERE id=45603");
         transactions.executeWithoutResult(tx -> {
@@ -198,9 +203,7 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
                 .isInstanceOf(DataAccessException.class).hasMessageContaining("chk_trade_order_refund_progress");
         assertThatThrownBy(() -> jdbc.update("UPDATE trade_order SET refund_status='REFUNDED' WHERE order_no=?", order))
                 .isInstanceOf(DataAccessException.class).hasMessageContaining("chk_trade_order_refund_progress");
-        // 和落账 SQL 使用同一 UTC 时钟，宿主机和容器之间可能有时差。
-        Instant now = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", java.time.LocalDateTime.class)
-                .toInstant(java.time.ZoneOffset.UTC);
+        Instant now = receiptTime(startedAt(task.refundNo(), 1));
         assertThatThrownBy(() -> refunds.confirm(order, task.refundNo(), "ZF45502", task.amount(), "WX-R", now.plusSeconds(120)))
                 .isInstanceOf(BizException.class);
         assertThatThrownBy(() -> refunds.confirm(order, task.refundNo(), "ZF45502", task.amount(), "WX-R", now.minusSeconds(90)))
@@ -210,9 +213,9 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
                 .isInstanceOf(BizException.class);
         jdbc.update("UPDATE finance_payment_txn SET status='SUCCEEDED' WHERE id=45502");
         assertThatThrownBy(() -> refunds.confirm(order, task.refundNo(), "ZF45502", BigDecimal.TEN, "WX-R", now))
-                .isInstanceOf(BizException.class);
+                .isInstanceOf(BizException.class).hasMessageContaining("回执金额与申请退款金额不一致");
         assertThatThrownBy(() -> refunds.confirm(order, task.refundNo(), "ZF45503", task.amount(), "WX-R", now))
-                .isInstanceOf(BizException.class);
+                .isInstanceOf(BizException.class).hasMessageContaining("回执中的支付单与原付款单不一致");
         jdbc.update("UPDATE finance_payment_txn SET channel_txn_no='WX-MISMATCH' WHERE id=45502");
         assertThatThrownBy(() -> refunds.confirm(order, task.refundNo(), "ZF45502", task.amount(), "WX-R", now))
                 .isInstanceOf(BizException.class);
@@ -281,8 +284,7 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
             // 订单总额 240。即使第二笔回执本身正确，历史实退异常变为 81 也不得继续落账。
             jdbc.update("UPDATE finance_refund_txn SET refund_amount=81 WHERE refund_no=?", task.refundNo());
             jdbc.update("UPDATE finance_after_sale_adjustment SET amount=81 WHERE refund_no=?", task.refundNo());
-            var time = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", java.time.LocalDateTime.class)
-                    .toInstant(java.time.ZoneOffset.UTC);
+            var time = receiptTime(startedAt(secondTask.refundNo(), 1));
             assertThatThrownBy(() -> refunds.confirm(order, secondTask.refundNo(), "ZF45502", secondTask.amount(),
                     "WX-RB", time)).isInstanceOf(BizException.class).hasMessageContaining("累计退款超过原实收");
             tx.setRollbackOnly();
@@ -293,8 +295,7 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
             assertThat(secondTask.amount()).isEqualByComparingTo("160");
             assertThat(secondTask.refundNo()).isNotEqualTo(task.refundNo());
             progress("PENDING", 160, 80, version + 3);
-            var time = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", java.time.LocalDateTime.class)
-                    .toInstant(java.time.ZoneOffset.UTC);
+            var time = receiptTime(startedAt(secondTask.refundNo(), 1));
             refunds.confirm(order, secondTask.refundNo(), "ZF45502", secondTask.amount(), "WX-RB", time);
             refunds.confirm(order, task.refundNo(), "ZF45502", task.amount(), "WX-R", now);
             progress("REFUNDED", 0, 240, version + 4);
@@ -354,6 +355,14 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
                 .toInstant(java.time.ZoneOffset.UTC);
     }
 
+    /** 隔离容器校时曾回拨约 0.8 秒。仅轮询数据库时钟，不重发回执或改变回执的微秒边界。 */
+    private Instant receiptTime(Instant at) {
+        await().alias("数据库时钟须稳定越过退款回执时间").pollInSameThread()
+                .pollDelay(Duration.ZERO).pollInterval(Duration.ofMillis(50)).atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(databaseNow()).isAfterOrEqualTo(at.plusSeconds(1)));
+        return at;
+    }
+
     private void fullRefundAfterFailure(AfterSaleAccess sales, AfterSaleAccess local, List<Selection> both) {
         var no = buyer.apply(45101, order, "full", new Apply(Type.RETURN_REFUND, "全退", null, both, List.of())).afterSaleNo();
         commands.review(sales, order, no, "review-all", new Review(1, true, null));
@@ -369,19 +378,24 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
         var original = task.attempt();
         assertThat(task.amount()).isEqualByComparingTo("240");
         progress("PENDING", 240, 0, version + 1);
-        var accepted = startedAt(task.refundNo(), 1);
-        assertThatThrownBy(() -> refunds.processing(original, accepted.minusNanos(1000)))
-                .isInstanceOf(BizException.class).hasMessageContaining("时间");
+        var start = startedAt(task.refundNo(), 1);
+        // 模拟受理晚于申请 2 毫秒，单独校验申请前与申请后但早于受理的两种回执。
+        var accepted = receiptTime(start.plusMillis(2));
+        assertThatThrownBy(() -> refunds.processing(original, null))
+                .isInstanceOf(BizException.class).hasMessageContaining("缺少处理时间");
+        assertThatThrownBy(() -> refunds.processing(original, start.minusNanos(1000)))
+                .isInstanceOf(BizException.class).hasMessageContaining("早于本次退款申请时间");
         assertThatThrownBy(() -> refunds.processing(original, databaseNow().plusSeconds(3600)))
-                .isInstanceOf(BizException.class).hasMessageContaining("时间");
+                .isInstanceOf(BizException.class).hasMessageContaining("晚于系统当前时间");
         progress("PENDING", 240, 0, version + 1);
         refunds.processing(original, accepted);
         refunds.processing(original, accepted);
         assertThat(buyer.progress(45101, order).getFirst().settlementStatus()).isEqualTo("PROCESSING");
         progress("PENDING", 240, 0, version + 2);
         assertThatThrownBy(() -> refunds.retry(original)).isInstanceOf(BizException.class);
-        assertThatThrownBy(() -> refunds.fail(original, "REJECTED", accepted.minusMillis(1))).isInstanceOf(BizException.class);
-        var failed = databaseNow();
+        assertThatThrownBy(() -> refunds.fail(original, "REJECTED", accepted.minusMillis(1)))
+                .isInstanceOf(BizException.class).hasMessageContaining("早于上次退款回执时间");
+        var failed = receiptTime(databaseNow());
         refunds.fail(original, "REJECTED", failed);
         refunds.fail(original, "REJECTED", failed);
         assertThatThrownBy(() -> refunds.fail(original, "OTHER", failed)).isInstanceOf(BizException.class);
@@ -394,13 +408,14 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
         assertThat(retry.refundNo()).isEqualTo(task.refundNo());
         assertThat(retry.attemptNo()).isEqualTo(2);
         assertThat(refunds.settle(order, no)).isEqualTo(retry);
-        assertThatThrownBy(() -> refunds.fail(original, "REJECTED", failed)).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> refunds.fail(original, "REJECTED", failed))
+                .isInstanceOf(BizException.class).hasMessageContaining("退款已进入其他轮次");
         assertThatThrownBy(() -> refunds.confirm(order, task.refundNo(), task.paymentNo(), task.amount(), "WX-OLD", databaseNow()))
-                .isInstanceOf(BizException.class);
+                .isInstanceOf(BizException.class).hasMessageContaining("退款已进入其他轮次");
         progress("PENDING", 240, 0, version + 4);
-        var time = startedAt(task.refundNo(), 2);
+        var time = receiptTime(startedAt(task.refundNo(), 2));
         assertThatThrownBy(() -> refunds.confirm(retry.attempt(), "WX-ALL", time.minusNanos(1000)))
-                .isInstanceOf(BizException.class).hasMessageContaining("时间");
+                .isInstanceOf(BizException.class).hasMessageContaining("早于本次退款申请时间");
         refunds.confirm(retry.attempt(), "WX-ALL", time);
         refunds.confirm(retry.attempt(), "WX-ALL", time);
         assertThatThrownBy(() -> refunds.fail(retry.attempt(), "REJECTED", databaseNow())).isInstanceOf(BizException.class);

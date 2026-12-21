@@ -1,6 +1,6 @@
 package com.rigour.mall.usecase.finance;
 
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.integration.cos.FinanceObjectStorage;
 import com.rigour.mall.usecase.media.UploadType;
 import java.io.IOException;
@@ -28,13 +28,13 @@ public class FinanceFiles {
             String key = storage.upload(module, type.extension(), type.contentType(), file.getSize(), input);
             return json.writeValueAsString(Map.of("file_key", key, "url", ""));
         } catch (IOException e) {
-            throw BizException.badRequest("无法读取附件，请重新选择文件");
+            throw FinanceError.ATTACHMENT_UNREADABLE.exception();
         }
     }
 
     private String key(String ref) {
         String key = json.readTree(ref).path("file_key").asString("");
-        if (key.isBlank()) throw BizException.notFound("未找到有效的财务附件");
+        if (key.isBlank()) throw FinanceError.ATTACHMENT_NOT_FOUND.exception();
         return key;
     }
 

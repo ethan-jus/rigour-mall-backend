@@ -74,7 +74,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 经真实 HTTP 验证俱乐部审批、采购单扣减、额度预占和建单，签约放行后独立补推仓库。 */
+/** 经真实 HTTP 验证俱乐部审批、购物车扣减、额度预占和建单，签约放行后独立补推仓库。 */
 @Testcontainers
 @ActiveProfiles("local")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,

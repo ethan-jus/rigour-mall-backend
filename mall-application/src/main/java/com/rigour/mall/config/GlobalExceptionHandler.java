@@ -1,6 +1,7 @@
 package com.rigour.mall.config;
 
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.BusinessError;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.usecase.operations.BannerFieldError;
@@ -57,7 +58,7 @@ public class GlobalExceptionHandler {
             default -> null;
         };
         var errors = name == null ? null : List.of(new FieldViolation(name, ex.errorCode().name(), ex.getMessage()));
-        return problem(ex.httpStatus(), ex.errorCode().name(), ex.getMessage(), errors);
+        return problem(ex.httpStatus(), ex.errorCode().name(), ex.getMessage(), errors, ex.reason());
     }
 
     @ExceptionHandler(StaffPlatform.Problem.class)
@@ -226,16 +227,30 @@ public class GlobalExceptionHandler {
 
     private ResponseEntity<ProblemDetail> problem(
             int status, String code, String detail, List<FieldViolation> errors) {
-        if (businessRequest() && status == 500) detail = "系统繁忙，请稍后重试";
+        return problem(status, code, detail, errors, null);
+    }
+
+    private ResponseEntity<ProblemDetail> problem(
+            int status, String code, String detail, List<FieldViolation> errors, BusinessError reason) {
+        if (businessRequest() && status == 500) {
+            detail = "系统繁忙，请稍后重试";
+        }
         ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(status), detail);
         body.setProperty("code", code);
+        // 禁止从中文文案反推原因。未知系统错误不能暴露内部失败环节。
+        if (reason != null && status != 500) {
+            body.setProperty("reason", reason.name());
+            body.setProperty("reasonCode", reason.number());
+        }
         String catalogTraceId = MDC.get(CatalogRequestLogFilter.TRACE_KEY);
         if (MDC.get(OrderRequestLogFilter.TRACE_KEY) != null) {
             String traceId = MDC.get(OrderRequestLogFilter.TRACE_KEY);
-            log.warn("订单或财务请求未完成 traceId={} status={} code={}", traceId, status, code);
+            log.warn("订单或财务请求未完成 traceId={} status={} code={} reasonCode={}",
+                    traceId, status, code, reason == null ? null : reason.number());
             body.setProperty("traceId", traceId);
         } else if (catalogTraceId != null) {
-            log.warn("商品请求未完成 traceId={} status={} code={}", catalogTraceId, status, code);
+            log.warn("商品请求未完成 traceId={} status={} code={} reasonCode={}",
+                    catalogTraceId, status, code, reason == null ? null : reason.number());
             body.setProperty("traceId", catalogTraceId);
         }
         if (errors != null && !errors.isEmpty()) {

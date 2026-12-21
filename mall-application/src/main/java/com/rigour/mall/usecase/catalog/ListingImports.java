@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.catalog;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.enums.ListingDuplicateStrategy;
 import com.rigour.mall.catalog.api.enums.ListingImportMode;
@@ -64,7 +65,9 @@ public final class ListingImports {
             rows = workbook.read(filename, data);
         } catch (BizException invalid) {
             if (invalid.errorCode() != ErrorCode.INVALID_PARAMETER) throw invalid;
-            throw BizException.badRequest("file", invalid.getMessage());
+            throw invalid.reason() == null
+                    ? BizException.badRequest("file", invalid.getMessage())
+                    : invalid.reason().field("file", invalid.getMessage());
         }
         String requestHash = digest(data, mode, strategy);
 
@@ -163,19 +166,19 @@ public final class ListingImports {
 
     private static byte[] readFile(MultipartFile file) {
         if (file.isEmpty()) {
-            throw BizException.badRequest("file", "请上传在售商品 XLSX、XLS 或 CSV 导入文件");
+            throw SaleError.LISTING_IMPORT_FILE_REQUIRED.field("file");
         }
         if (file.getSize() > ListingWorkbook.MAX_FILE_BYTES) {
-            throw new BizException.InvalidField(ErrorCode.PAYLOAD_TOO_LARGE, "file", "导入文件不能超过 8 MiB，请拆分后再上传");
+            throw SaleError.LISTING_IMPORT_FILE_TOO_LARGE.field("file");
         }
         try (var input = file.getInputStream()) {
             byte[] data = input.readNBytes(ListingWorkbook.MAX_FILE_BYTES + 1);
             if (data.length > ListingWorkbook.MAX_FILE_BYTES) {
-                throw new BizException.InvalidField(ErrorCode.PAYLOAD_TOO_LARGE, "file", "导入文件不能超过 8 MiB，请拆分后再上传");
+                throw SaleError.LISTING_IMPORT_FILE_TOO_LARGE.field("file");
             }
             return data;
         } catch (IOException unreadable) {
-            throw BizException.badRequest("file", "无法读取在售商品导入文件，请重新选择文件");
+            throw SaleError.LISTING_IMPORT_FILE_UNREADABLE.field("file");
         }
     }
 

@@ -1,8 +1,8 @@
 package com.rigour.mall.trade.api;
 
 /**
- * 采购单持久化的购买意向。以基础件计量，与下单扣减口径一致，不保存价格。
- * @param id 采购单行主键，明细无业务编号
+ * 购物车持久化的购买意向。以基础件计量，与下单扣减口径一致，不保存价格。
+ * @param id 购物车行主键，明细无业务编号
  * @param offerId 在售编号
  * @param skuCode 商品规格编码
  * @param baseQuantity 购买的基础件数

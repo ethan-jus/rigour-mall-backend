@@ -1,5 +1,6 @@
 package com.rigour.mall.credit.internal;
 
+import com.rigour.mall.credit.api.CreditError;
 import com.rigour.mall.credit.api.CreditRepayments;
 import com.rigour.mall.credit.internal.CreditRepaymentMapper.Movement;
 import com.rigour.mall.credit.internal.CreditRepaymentMapper.Reservation;
@@ -86,6 +87,6 @@ class DatabaseCreditRepayments implements CreditRepayments {
     }
 
     private static BizException mismatch() {
-        return BizException.stateConflict("原订单、授信占额或账户余额不一致，已取消本次收款，请核对授信流水");
+        return CreditError.REPAYMENT_MISMATCH.exception();
     }
 }

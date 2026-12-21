@@ -2,6 +2,7 @@ package com.rigour.mall.usecase.finance.returns;
 
 import static com.rigour.mall.usecase.finance.returns.ReturnSettlement.require;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.OrderReturns;
 import com.rigour.mall.finance.api.OrderReturns.Entry;
@@ -57,7 +58,7 @@ public class AfterSaleSettlement {
     public Result settle(String orderNo, String afterSaleNo) {
         sales.settle(orderNo, afterSaleNo);
         var current = status(orderNo, afterSaleNo);
-        require(current != NOT_POSTED && current != REVIEW, "退货清算记录缺失或不一致");
+        require(current != NOT_POSTED && current != REVIEW, FinanceError.RETURN_SETTLEMENT_MISMATCH);
         return current;
     }
 
@@ -68,7 +69,7 @@ public class AfterSaleSettlement {
         var current = result(orderNo, entry);
         require(afterSaleNo.equals(entry.afterSaleNo())
                 && ("ADJUSTED".equals(current.status()) || "REFUNDED".equals(current.status())),
-                "未核实应收冲减或原路退款成功凭据");
+                FinanceError.RETURN_EVIDENCE_MISSING);
     }
 
     private static Result result(String orderNo, Entry entry) {

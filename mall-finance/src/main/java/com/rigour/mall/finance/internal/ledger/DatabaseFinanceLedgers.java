@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.internal.ledger;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.ledger.CashPaymentCandidate;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
@@ -13,7 +14,6 @@ import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.finance.api.ledger.LedgerVoucherFile;
 import com.rigour.mall.finance.api.ledger.PayableTerms;
 import com.rigour.mall.finance.internal.FinanceAmounts;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -91,18 +91,18 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
                 || !valid(terms.purchaseNo(), 32) || !valid(terms.supplierCode(), 64)
                 || !valid(terms.settlementMode(), 64) || terms.taxRate() != null && !valid(terms.taxRate(), 32)
                 || terms.invoiceType() != null && !valid(terms.invoiceType(), 64)) {
-            throw BizException.stateConflict("应付结算条件或验收凭据无效");
+            throw FinanceError.PAYABLE_EVIDENCE_INVALID.exception();
         }
         var bill = payable(terms.payableNo(), true);
         if (bill == null || !terms.payableNo().equals(bill.accountNo()) || !terms.purchaseNo().equals(bill.purchaseNo())
                 || !terms.supplierCode().equals(bill.supplierCode())) {
-            throw BizException.stateConflict("应付单与采购验收单或供应商不一致");
+            throw FinanceError.PAYABLE_ACCEPTANCE_MISMATCH.exception();
         }
         var saved = ledger.terms(List.of(terms.payableNo()), true);
         if (saved.size() == 1 && terms.equals(saved.getFirst())) return;
         if (!saved.isEmpty() || bill.invoiceNo() != null || !bill.paymentConsistent()
                 || ledger.captureTerms(terms, event.actorId(), bill.version()) != 1) {
-            throw BizException.stateConflict("应付单已办理或结算条件冲突，不能覆盖原始记录");
+            throw FinanceError.PAYABLE_TERMS_CONFLICT.exception();
         }
     }
 
@@ -185,7 +185,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
         postings.forEach(DatabaseFinanceLedgers::validatePosting);
         var manual = postings.stream().filter(post -> post.manual()).map(LedgerPosting::transactionNo).toList();
         if (!manual.isEmpty() && ledger.existingTransaction(manual)) {
-            throw BizException.stateConflict("该流水属于线上支付，请核对订单、支付状态及退款记录");
+            throw FinanceError.ONLINE_PAYMENT_CONFLICT.exception();
         }
         settleParts(postings);
         postings.forEach(this::postReceipt);
@@ -207,7 +207,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
                     || lines.stream().anyMatch(line -> line.partAmount().signum() <= 0 || line.paidAmount().signum() < 0
                     || line.partAmount().compareTo(line.paidAmount()) < 0
                     || (line.status() == LedgerStatus.PAID && line.partAmount().compareTo(line.paidAmount()) != 0))) {
-                throw BizException.stateConflict("分批到期明细与应收账款不一致，请财务核对后再收款");
+                throw FinanceError.DUE_LINES_MISMATCH.exception();
             }
         }
         int open = (int) parts.stream().filter(line -> line.status() == LedgerStatus.OPEN).count();
@@ -218,7 +218,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     private static void validatePosting(LedgerPosting post) {
         FinanceAmounts.requirePositive(post.amount());
         if (!FinanceNumber.validExternalSerial(post.transactionNo())) {
-            throw BizException.stateConflict("交易流水号缺失或格式无效，请核对凭据");
+            throw FinanceError.TRANSACTION_NUMBER_INVALID.exception();
         }
     }
 
@@ -255,7 +255,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Transactional(propagation = Propagation.MANDATORY)
     public void supplement(LedgerBalance balance, long actor, List<LedgerVoucherFile> files) {
         if (balance.lastPaymentNo() == null || files.isEmpty()) {
-            throw BizException.stateConflict("请核对已结清的付款记录和待补传图片");
+            throw FinanceError.SUPPLEMENT_PAYMENT_MISSING.exception();
         }
         expect(ledger.bumpVersion(balance, actor), 1);
         var images = images(balance.lastPaymentNo(), actor, files, LocalDateTime.now(ZoneOffset.UTC));
@@ -269,7 +269,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     private static void expect(int actual, int expected) {
         if (actual != expected) {
-            throw BizException.stateConflict("账款已变更或凭证未完整保存，请刷新后核对");
+            throw FinanceError.LEDGER_PROOF_CONFLICT.exception();
         }
     }
 }

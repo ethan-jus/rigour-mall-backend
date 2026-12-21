@@ -1,6 +1,7 @@
 package com.rigour.mall.usecase.finance;
 
 import com.rigour.mall.customer.api.OrderClubReads;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
@@ -8,7 +9,6 @@ import com.rigour.mall.finance.api.invoice.InvoiceAttachment;
 import com.rigour.mall.finance.api.invoice.InvoiceGroup;
 import com.rigour.mall.finance.api.invoice.InvoiceQuery;
 import com.rigour.mall.finance.api.invoice.InvoiceRow;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.OrderIdentityReads;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
@@ -54,8 +54,8 @@ public class InvoiceQueries {
                             String invoiceType, int page, int size) {
         InvoicePolicy.require(actor, InvoicePolicy.menu(status));
         var query = InvoicePolicy.filter(status, keyword, business, invoiceType);
-        if (page < 1) throw BizException.badRequest("page", "页码从 1 开始");
-        if (size < 1 || size > 100) throw BizException.badRequest("size", "每页条数应为 1 至 100 条");
+        if (page < 1) throw FinanceError.PAGE_INVALID.field("page");
+        if (size < 1 || size > 100) throw FinanceError.PAGE_SIZE_INVALID.field("size");
         // 在同一读快照一次按业务和税率分组，保留其他页签笔数，列表总数仍匹配全部筛选条件。
         var base = new InvoiceQuery(query.status(), query.keyword(), null, query.invoiceType());
         var stats = summarize(invoices.groups(base), query.businessType());
@@ -128,7 +128,7 @@ public class InvoiceQueries {
         InvoicePolicy.require(actor, "invoiceDone.preview");
         var row = visible(actor, requestNo);
         var original = invoices.files(row.invoiceNo()).stream().filter(f -> f.versionNo() == versionNo)
-                .findFirst().orElseThrow(() -> BizException.notFound("未找到该版本原件"));
+                .findFirst().orElseThrow(() -> FinanceError.INVOICE_VERSION_NOT_FOUND.exception());
         staff.record(actor, "财务管理", "读取发票原件", requestNo + " 版本 " + versionNo, true);
         LOG.info("读取发票原件 员工={} 申请={} 版本={} 当前版本={}", actor.access().id(), requestNo, versionNo, original.current());
         return original;
@@ -137,7 +137,7 @@ public class InvoiceQueries {
     private InvoiceRow visible(Actor actor, String no) {
         var row = invoices.find(no);
         if (row == null || !InvoicePolicy.allowed(actor, InvoicePolicy.menu(row.status()))) {
-            throw BizException.notFound("发票不存在或无权查看");
+            throw FinanceError.INVOICE_UNAVAILABLE.exception();
         }
         return row;
     }

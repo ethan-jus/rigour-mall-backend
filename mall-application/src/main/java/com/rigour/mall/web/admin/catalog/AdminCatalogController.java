@@ -1,5 +1,6 @@
 package com.rigour.mall.web.admin.catalog;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.dto.Filters;
 import com.rigour.mall.catalog.api.dto.Saved;
@@ -9,7 +10,6 @@ import com.rigour.mall.catalog.api.enums.ListingDuplicateStrategy;
 import com.rigour.mall.catalog.api.enums.ListingImportMode;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.config.CatalogRequestLogFilter;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.usecase.catalog.ListingImageLinks;
@@ -222,12 +222,12 @@ public class AdminCatalogController {
         try {
             mode = ListingImportMode.valueOf(importMode.strip());
         } catch (IllegalArgumentException invalid) {
-            throw BizException.badRequest("importMode", "请选择导入方式，仅新增或新增并更新已有数据");
+            throw SaleError.LISTING_IMPORT_MODE_INVALID.field("importMode");
         }
         try {
             strategy = ListingDuplicateStrategy.valueOf(duplicateStrategy.strip());
         } catch (IllegalArgumentException invalid) {
-            throw BizException.badRequest("duplicateStrategy", "请选择重复数据处理方式，跳过或覆盖");
+            throw SaleError.LISTING_IMPORT_STRATEGY_INVALID.field("duplicateStrategy");
         }
         // 只记录允许的扩展名，不把可能包含个人信息的原文件名或文件内容写入日志。
         String name = file.getOriginalFilename();
@@ -270,7 +270,7 @@ public class AdminCatalogController {
             @RequestParam(defaultValue = "20") int size) {
         manage.actions(actor);
         if (!"LISTING".equals(scene) && !"PROMOTION".equals(scene)) {
-            throw BizException.badRequest("scene", "请选择在售商品或促销规则选品场景");
+            throw SaleError.LISTING_PICKER_SCENE_INVALID.field("scene");
         }
         limit(keyword, 100, "keyword", "选品关键词");
         boolean promotion = "PROMOTION".equals(scene);
@@ -299,7 +299,8 @@ public class AdminCatalogController {
 
     private static void limit(String value, int maxLength, String field, String label) {
         if (value != null && value.length() > maxLength) {
-            throw BizException.badRequest(field, label + "不能超过 " + maxLength + " 个字符");
+            var reason = SaleError.LISTING_FILTER_TOO_LONG;
+            throw reason.field(field, reason.detail().formatted(label, maxLength));
         }
     }
 }

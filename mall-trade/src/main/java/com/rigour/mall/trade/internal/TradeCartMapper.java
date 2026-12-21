@@ -14,6 +14,14 @@ interface TradeCartMapper extends TradeCart {
                          @Param("lock") boolean lock);
 
     @Override
+    CartLine lockSku(@Param("userNo") String userNo, @Param("clubCode") String clubCode,
+                     @Param("skuCode") String skuCode);
+
+    @Override
+    List<CartLine> lockItems(@Param("userNo") String userNo, @Param("clubCode") String clubCode,
+                             @Param("itemIds") List<Long> itemIds);
+
+    @Override
     int insert(@Param("userNo") String userNo, @Param("clubCode") String clubCode, @Param("line") CartLine line);
 
     @Override

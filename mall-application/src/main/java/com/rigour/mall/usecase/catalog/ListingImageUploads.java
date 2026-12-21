@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.catalog;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.StaffPlatform;
@@ -55,7 +56,7 @@ public final class ListingImageUploads {
     public List<UploadedListingImage> upload(Actor actor, List<MultipartFile> files) {
         listingPermissions.requireImageUpload(actor);
         if (files.isEmpty() || files.size() > MAX_FILES) {
-            throw BizException.badRequest("files", "每次请上传 1 至 10 张商品效果图");
+            throw SaleError.LISTING_UPLOAD_COUNT_INVALID.field("files");
         }
 
         // 全批通过本地验证后才写入 COS，避免格式错误造成部分上传。
@@ -64,8 +65,14 @@ public final class ListingImageUploads {
             try {
                 types.add(UploadType.validate(files.get(i), false));
             } catch (BizException invalid) {
-                throw new BizException.InvalidField(invalid.errorCode(), "files[" + i + "]",
-                        "第 " + (i + 1) + " 张商品效果图上传失败，" + invalid.getMessage());
+                String field = "files[" + i + "]";
+                SaleError reason = switch (invalid.errorCode()) {
+                    case INVALID_PARAMETER -> SaleError.LISTING_UPLOAD_FILE_INVALID;
+                    case PAYLOAD_TOO_LARGE -> SaleError.LISTING_UPLOAD_TOO_LARGE;
+                    case INVALID_IMAGE -> SaleError.LISTING_UPLOAD_FORMAT_INVALID;
+                    default -> throw invalid;
+                };
+                throw reason.field(field, reason.detail().formatted(i + 1, invalid.getMessage()));
             }
         }
         var written = new ArrayList<UploadedListingImage>(files.size());
@@ -91,11 +98,13 @@ public final class ListingImageUploads {
         } catch (RuntimeException failure) {
             discardAttempted(List.copyOf(attemptedKeys));
             if (failure instanceof RejectedExecutionException) {
-                throw new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "商品效果图上传暂不可用，请稍后重试");
+                throw SaleError.LISTING_UPLOAD_REJECTED.exception();
             }
             if (failure instanceof BizException biz && (biz.errorCode() == ErrorCode.OBJECT_STORAGE_UNAVAILABLE
                     || biz.errorCode() == ErrorCode.OBJECT_STORAGE_UPSTREAM_FAILURE)) {
-                throw new BizException(biz.errorCode(), "商品效果图上传失败，请稍后重试", biz);
+                throw biz.errorCode() == ErrorCode.OBJECT_STORAGE_UPSTREAM_FAILURE
+                        ? SaleError.LISTING_UPLOAD_UPSTREAM_FAILURE.exception(biz)
+                        : SaleError.LISTING_UPLOAD_UNAVAILABLE.exception(biz);
             }
             throw failure;
         }
@@ -108,12 +117,12 @@ public final class ListingImageUploads {
 
     private UploadedListingImage uploadOne(MultipartFile file, UploadType type, Queue<String> attemptedKeys) {
         if (!uploadPermits.tryAcquire()) {
-            throw new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "商品效果图上传繁忙，请稍后重试");
+            throw SaleError.LISTING_UPLOAD_BUSY.exception();
         }
         try {
             String key = storage.newPublicImageKey(type.extension());
             String url = storage.publicImageUrl(key).orElseThrow(() ->
-                    new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "商品图片预览地址暂不可用，请稍后重新上传"));
+                    SaleError.LISTING_PREVIEW_UNAVAILABLE.exception());
             // 上游可能在超时后提交成功，补偿也覆盖已发起但结果未知的对象。
             attemptedKeys.add(key);
             storage.putPublicImage(key, type.contentType(), file.getSize(), () -> open(file));

@@ -1,9 +1,9 @@
 package com.rigour.mall.finance.internal.ledger;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.ledger.OrderReceivables;
 import com.rigour.mall.finance.internal.FinanceAmounts;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -27,12 +27,12 @@ class DatabaseOrderReceivables implements OrderReceivables {
     public String open(String orderNo, String clubCode, BigDecimal amount, LocalDate dueDate) {
         FinanceAmounts.requirePositive(amount);
         if (!FinanceNumber.validOrder(orderNo) || dueDate != null && (clubCode == null || clubCode.isBlank())) {
-            throw BizException.stateConflict("应收关联订单或账期主体无效");
+            throw FinanceError.RECEIVABLE_OWNER_INVALID.exception();
         }
         long id = ids.nextId();
         String no = FinanceNumber.RECEIVABLE.generate(id);
         if (mapper.open(id, no, orderNo, clubCode, amount, dueDate) != 1) {
-            throw BizException.stateConflict("无法生成订单应收");
+            throw FinanceError.RECEIVABLE_CREATION_FAILED.exception();
         }
         return no;
     }
@@ -52,7 +52,7 @@ class DatabaseOrderReceivables implements OrderReceivables {
         Long version = mapper.lockVersion(orderNo);
         if (version == null) return;
         if (mapper.change(orderNo, clubCode, previous, amount, version, actorId) != 1) {
-            throw BizException.stateConflict("应收已发生变化，不能调整或删除订单");
+            throw FinanceError.RECEIVABLE_CHANGED.exception();
         }
     }
 }

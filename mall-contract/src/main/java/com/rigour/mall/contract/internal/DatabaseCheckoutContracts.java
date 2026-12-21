@@ -1,11 +1,11 @@
 package com.rigour.mall.contract.internal;
 
 import com.rigour.mall.contract.api.CheckoutContracts;
+import com.rigour.mall.contract.api.ContractError;
 import com.rigour.mall.contract.api.ContractNumber;
 import com.rigour.mall.contract.api.ContractTemplate;
 import com.rigour.mall.contract.api.OrderContractView;
 import com.rigour.mall.contract.api.SignedCheckoutAgreement;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PrefixedId;
 import java.math.BigDecimal;
@@ -90,21 +90,21 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
                              BigDecimal amount, int days, LocalDate dueDate, SignedCheckoutAgreement evidence) {
         validateReferences(template, orderNo, contractNo, clubCode);
         if (evidence == null || !evidence.receiptMessage().startsWith("mall-credit-v1\n" + contractNo + "\n")) {
-            throw BizException.stateConflict("签署回执与本次合同不一致，请重新确认订单");
+            throw ContractError.SIGN_RECEIPT_MISMATCH.exception();
         }
         if (authority(clubCode, evidence.signerUserNo(), true) == null
                 || mapper.insertSigned(ids.nextId(), template, orderNo, contractNo, clubCode, amount, days, dueDate,
                         evidence) != 1) {
-            throw BizException.stateConflict("签约授权或合同版本已失效，请重新确认订单");
+            throw ContractError.SIGN_AUTHORIZATION_EXPIRED.exception();
         }
     }
 
     private static void validateReferences(ContractTemplate template, String orderNo, String contractNo, String clubCode) {
         if (!ORDER.matches(orderNo, ContractNumber.orderId(contractNo))) {
-            throw BizException.stateConflict("合同编号与销售订单不匹配，请重新确认订单");
+            throw ContractError.CONTRACT_ORDER_MISMATCH.exception();
         }
         if (blank(clubCode) || template == null || blank(template.templateCode())) {
-            throw BizException.stateConflict("缺少签约俱乐部或合同模板编号，请重新确认订单");
+            throw ContractError.CONTRACT_PARTIES_MISSING.exception();
         }
     }
 

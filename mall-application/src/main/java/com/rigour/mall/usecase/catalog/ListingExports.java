@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.catalog;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.dto.Actions;
 import com.rigour.mall.catalog.api.dto.Filters;
@@ -109,7 +110,7 @@ public class ListingExports {
     }
 
     private static BizException listChanged() {
-        return BizException.stateConflict("导出期间商品清单发生变化，请重新导出。");
+        return SaleError.LISTING_EXPORT_CHANGED.exception();
     }
 
     private static CellStyle headerStyle(SXSSFWorkbook workbook, CellStyle dataStyle) {

@@ -1,6 +1,5 @@
 package com.rigour.mall.trade.internal;
 
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.trade.api.AdminOrderRequestFact;
 import com.rigour.mall.trade.api.ExpiringCash;
@@ -8,6 +7,7 @@ import com.rigour.mall.trade.api.OrderInitialPrice;
 import com.rigour.mall.trade.api.OrderPriceBaseLine;
 import com.rigour.mall.trade.api.OrderPriceEvent;
 import com.rigour.mall.trade.api.OrderSalesAdjustment;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.internal.model.AdminOrderPriceVersion;
 import java.time.LocalDateTime;
@@ -70,11 +70,11 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
                 change.rate(), change.payableAmount(), change.ruleCode(), change.ruleName(), change.reason(),
                 change.actorId(), change.actorId());
         if (mapper.insert(row) != 1 || mapper.adjustPrice(change) != 1) {
-            throw BizException.versionConflict("订单已变化，请刷新后重试");
+            throw TradeError.ORDER_VERSION_CHANGED.exception();
         }
         mapper.retireCurrentPrice(change.orderId(), id, change.actorId());
         if (mapper.updateItems(change) != change.lines().size()) {
-            throw BizException.versionConflict("订单明细已变化，请刷新后重试");
+            throw TradeError.ORDER_ITEM_VERSION_CHANGED.exception();
         }
         return id;
     }
@@ -99,7 +99,7 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
     public void closeExpiredCash(ExpiringCash candidate, String channelReference) {
         if (mapper.closeExpiredCash(candidate) != 1 || mapper.logExpiry(ids.nextId(), candidate.orderNo()) != 1
                 || mapper.recordExpiry(ids.nextId(), candidate, channelReference) != 1) {
-            throw BizException.versionConflict("订单付款状态已变化，不能超时关闭");
+            throw TradeError.EXPIRY_PAYMENT_CHANGED.exception();
         }
     }
 
@@ -107,7 +107,7 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
     @Transactional(propagation = Propagation.MANDATORY)
     public void delete(long orderId, long version, long actorId) {
         if (mapper.deleteOrder(orderId, version, actorId) != 1) {
-            throw BizException.versionConflict("订单已变化，请刷新后重试");
+            throw TradeError.ORDER_VERSION_CHANGED.exception();
         }
         mapper.recordRemoval(ids.nextId(), orderId, actorId);
     }
@@ -156,7 +156,7 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
         var occurredAt = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
         if (mapper.release(order, releasedAt) != 1 || mapper.logRelease(ids.nextId(), order, occurredAt) != 1
                 || mapper.enqueueFulfillment(ids.nextId(), order.orderNo()) != 1) {
-            throw BizException.stateConflict("订单放行状态、时间或报价已变更");
+            throw TradeError.RELEASE_STATE_CHANGED.exception();
         }
     }
 }

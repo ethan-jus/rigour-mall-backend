@@ -1,12 +1,11 @@
 package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.contract.api.ContractNumber;
-import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.FileStorage;
 import com.rigour.mall.foundation.FileStorage.Metadata;
 import com.rigour.mall.foundation.FileStorage.Owner;
 import com.rigour.mall.integration.cos.CosObjectStorage;
+import com.rigour.mall.trade.api.TradeError;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.time.Instant;
@@ -39,7 +38,7 @@ public class SignedContractArchive {
             throw new IllegalStateException("签署文件必须在数据库事务外归档");
         }
         if (!ready()) {
-            throw new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "合同归档暂不可用，请稍后再试或更换支付方式");
+            throw TradeError.CONTRACT_ARCHIVE_UNAVAILABLE.exception();
         }
         var owner = owner(contractNo);
         var signature = ContractImages.signature(signaturePngBase64);
@@ -106,7 +105,7 @@ public class SignedContractArchive {
             @Override
             public void write(byte[] bytes, int offset, int length) {
                 if (length > MAX_SEAL_BYTES - size()) {
-                    throw BizException.stateConflict("合同电子章超过 8 MiB，请联系管理员");
+                    throw TradeError.SEAL_TOO_LARGE.exception();
                 }
                 super.write(bytes, offset, length);
             }
@@ -114,7 +113,7 @@ public class SignedContractArchive {
             @Override
             public void write(int value) {
                 if (size() >= MAX_SEAL_BYTES) {
-                    throw BizException.stateConflict("合同电子章超过 8 MiB，请联系管理员");
+                    throw TradeError.SEAL_TOO_LARGE.exception();
                 }
                 super.write(value);
             }

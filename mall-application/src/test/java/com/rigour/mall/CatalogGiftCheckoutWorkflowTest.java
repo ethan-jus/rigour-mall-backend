@@ -75,7 +75,7 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
                 "items", List.of(Map.of("offerId", "ZS39815", "skuCode", "CHECK-A", "quantity", 2)));
         assertThat(call(admin, "GET", RULES + "/" + number, null, null, 200)
                 .at("/gift/available").asBoolean()).isTrue();
-        // 采购单仅有赠品规格，未买条件商品时保留已公开条件及完整差额。
+        // 购物车仅有赠品规格，未买条件商品时保留已公开条件及完整差额。
         var cart = call(buyer, "POST", "/api/mini/v1/trade/cart/items",
                 Map.of("offerId", "ZS39816", "skuCode", "GIFT-B", "quantity", 2), "add-gift", 200);
         assertThat(cart.at("/promotionOptions/0/conditionSkuCode").asString()).isEqualTo("CHECK-A");

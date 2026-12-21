@@ -1,7 +1,9 @@
 package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.usecase.trade.checkout.MiniCart;
 import com.rigour.mall.usecase.trade.checkout.PurchaseLine;
 import java.math.BigDecimal;
@@ -9,12 +11,16 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -23,7 +29,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
-/** 实际 HTTP、MySQL、Redis 验证采购单和下单共用相同的主体、数量及乐观锁。 */
+/** 实际 HTTP、MySQL、Redis 验证购物车和下单共用相同的主体、数量及乐观锁。 */
 class MiniCartWorkflowTest extends AdminHttpTestSupport {
     private static final String CART = "/api/mini/v1/trade/cart";
     private static final String ITEMS = CART + "/items";
@@ -43,6 +49,8 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         call(null, "GET", CART, null, null, 401);
         call(token(39803), "GET", CART, null, null, 403);
         var invalidClub = call(member, "GET", CART + "?clubId=0", null, null, 400);
+        assertThat(invalidClub.get("reasonCode").isString()).isTrue();
+        assertThat(invalidClub.get("reasonCode").asString()).isEqualTo("71000240");
         assertThat(invalidClub.at("/errors/0/field").asString()).isEqualTo("clubId");
         assertThat(invalidClub.get("detail").asString()).contains("重新选择俱乐部");
         call(member, "GET", CART + "?clubId=39860", null, null, 404);
@@ -57,10 +65,14 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
             }
         }
         var minimum = call(member, "POST", ITEMS, boxes(1), "minimum", 409);
+        assertThat(minimum.get("reasonCode").isString()).isTrue();
+        assertThat(minimum.get("reasonCode").asString()).isEqualTo("71000256");
         assertThat(minimum.get("detail").asString()).contains("起订量", "增加购买数量");
         call(member, "POST", ITEMS, Map.of("offerId", CASE, "skuCode", "CHECK-B", "quantity", 2), "sku", 409);
         assertThat(get(member).get("items").size()).isZero();
 
+        reserveAndRollback(member);
+        concurrentWritesAndSafeClear(member, other);
         var rollback = new TransactionTemplate(transactionManager);
         rollback.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         rollback.executeWithoutResult(status -> {
@@ -103,8 +115,12 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         call(other, "DELETE", ITEMS + "/" + id + "?version=1", null, null, 404);
         patch(member, List.of(deselect, deselect), 400);
         var noEdit = patch(member, List.of(Map.of("itemId", id, "version", "1")), 400);
+        assertThat(noEdit.get("reasonCode").isString()).isTrue();
+        assertThat(noEdit.get("reasonCode").asString()).isEqualTo("71000168");
         assertThat(noEdit.at("/errors/0/field").asString()).isEqualTo("items[0]");
         var noVersion = patch(member, List.of(Map.of("itemId", id, "version", "0", "selected", false)), 400);
+        assertThat(noVersion.get("reasonCode").isString()).isTrue();
+        assertThat(noVersion.get("reasonCode").asString()).isEqualTo("71000242");
         assertThat(noVersion.at("/errors/0/field").asString()).isEqualTo("items[0].version");
         patch(member, List.of(Map.of("itemId", id, "version", "1", "quantity", 2.1)), 400);
         patch(member, List.of(Map.of("itemId", id, "version", "1", "quantity", 1)), 409);
@@ -124,6 +140,8 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         patch(member, List.of(changePiece, deselect), 409);
         assertThat(get(member).at("/items/0/selected").asBoolean()).isTrue();
         var changed = patch(member, List.of(changePiece, Map.of("itemId", id, "version", "3", "quantity", 4)), 200);
+        assertThat(changed.get("cartRevision")).isNotEqualTo(withPiece.get("cartRevision"));
+        assertThat(get(member).get("cartRevision")).isEqualTo(changed.get("cartRevision"));
         assertThat(changed.get("selectedQuantity").asLong()).isEqualTo(4);
         assertThat(changed.get("totalQuantity").asLong()).isEqualTo(5);
         jdbc.update("UPDATE catalog_sku SET base_price=11,version=version+1 WHERE sku_code='CHECK-A'");
@@ -140,6 +158,90 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         clubs(member, other);
     }
 
+    /** 模拟 Redis 占位提前丢失及被替换。数据库回滚，旧事务不能释放别人的占位。 */
+    private void reserveAndRollback(String member) throws Exception {
+        var tx = new TransactionTemplate(transactionManager);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        var line = new PurchaseLine(CASE, "CHECK-A", 2);
+        for (var requestKey : List.of("lost", "replaced", "renew")) {
+            var digest = MessageDigest.getInstance("SHA-256").digest(requestKey.getBytes(StandardCharsets.UTF_8));
+            var key = "rigour:mall:trade:cart:add:39801:" + HexFormat.of().formatHex(digest);
+            if ("renew".equals(requestKey)) {
+                tx.executeWithoutResult(status -> {
+                    cart.add(39801, null, line, requestKey);
+                    assertThat(tokens.expire(key, Duration.ofSeconds(30))).isTrue();
+                });
+                assertThat(tokens.getExpire(key)).isBetween(500L, 600L);
+                call(member, "DELETE", CART, null, null, 204);
+                continue;
+            }
+            assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+                cart.add(39801, null, line, requestKey);
+                if ("lost".equals(requestKey)) {
+                    assertThat(tokens.delete(key)).isTrue();
+                } else {
+                    tokens.opsForValue().set(key, "new-owner", Duration.ofMinutes(1));
+                }
+            })).isInstanceOf(BizException.class).hasMessageContaining("本次未加购");
+            assertThat(get(member).get("items").size()).isZero();
+            if ("replaced".equals(requestKey)) {
+                assertThat(tokens.opsForValue().get(key)).isEqualTo("new-owner");
+                call(member, "POST", ITEMS, boxes(2), requestKey, 409);
+            } else {
+                call(member, "POST", ITEMS, boxes(2), requestKey, 200);
+                assertThat(tokens.getExpire(key)).isBetween(500L, 600L);
+                call(member, "POST", ITEMS, boxes(2), requestKey, 409);
+                assertThat(get(member).at("/items/0/quantity").asInt()).isEqualTo(2);
+                call(member, "DELETE", CART, null, null, 204);
+            }
+        }
+    }
+
+    private void concurrentWritesAndSafeClear(String member, String other) throws Exception {
+        String empty = get(member).get("cartRevision").asString();
+        assertThat(empty).matches("[0-9a-f]{64}").isNotEqualTo(get(other).get("cartRevision").asString());
+        String clear = CART + "?cartRevision=";
+        call(member, "DELETE", clear + empty, null, null, 204);
+        var same = request(member, "POST", ITEMS, boxes(2), "parallel");
+        parallel(same, same, 200, 409);
+        var first = get(member);
+        assertThat(first.get("items").size()).isOne();
+        assertThat(first.at("/items/0/quantity").asInt()).isEqualTo(2);
+        String id = first.at("/items/0/itemId").asString();
+        String original = first.get("cartRevision").asString();
+        call(member, "DELETE", clear + empty, null, null, 409);
+        for (String bad : List.of("", "a".repeat(63), "g".repeat(64), "0".repeat(65))) {
+            call(member, "DELETE", clear + bad, null, null, 400);
+        }
+        parallel(request(member, "POST", ITEMS, boxes(1), "next1"), request(member, "POST", ITEMS, boxes(1), "next2"),
+                200, 200);
+        assertThat(get(member).at("/items/0/quantity").asInt()).isEqualTo(4);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=?", Integer.class, id))
+                .isEqualTo(48);
+        call(member, "DELETE", clear + original, null, null, 409);
+        var edit = request(member, "PATCH", ITEMS, Map.of("items",
+                List.of(Map.of("itemId", id, "version", "3", "selected", false))), null);
+        parallel(edit, edit, 200, 409);
+        var current = get(member);
+        assertThat(current.at("/items/0/selected").asBoolean()).isFalse();
+        money(current, "payableAmount", "0");
+        String confirmed = current.get("cartRevision").asString();
+        call(member, "DELETE", clear + confirmed, null, null, 204);
+        var added = call(member, "POST", ITEMS, boxes(4), "new", 200);
+        assertThat(added.get("cartRevision").asString()).isNotEqualTo(confirmed);
+        call(member, "DELETE", clear + confirmed, null, null, 409);
+        assertThat(get(member).at("/items/0/quantity").asInt()).isEqualTo(4);
+        call(member, "DELETE", clear + added.get("cartRevision").asString(), null, null, 204);
+    }
+
+    private List<HttpResponse<String>> parallel(HttpRequest left, HttpRequest right, int first, int second) throws Exception {
+        var a = client.sendAsync(left, HttpResponse.BodyHandlers.ofString());
+        var b = client.sendAsync(right, HttpResponse.BodyHandlers.ofString());
+        var replies = List.of(a.get(20, TimeUnit.SECONDS), b.get(20, TimeUnit.SECONDS));
+        assertThat(replies).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(first, second);
+        return replies;
+    }
+
     private void checkout(String member, String id) throws Exception {
         var purchase = new LinkedHashMap<String, Object>();
         purchase.put("source", "CART");
@@ -152,10 +254,22 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         money(quote, "discountAmount", "0");
         assertThat(quote.at("/items/0/defaultWarehouseCode").asString()).isEqualTo("QA-CART-HQ");
         purchase.put("quoteToken", quote.get("quoteToken").asString());
-        var order = call(member, "POST", ORDERS, purchase, "order", 201);
+        var previous = get(member).get("cartRevision").asString();
+        var submit = request(member, "POST", ORDERS, purchase, "order");
+        var replies = parallel(submit, submit, 201, 200);
+        var order = json.readTree(replies.getFirst().body());
+        assertThat(json.readTree(replies.getLast().body())).isEqualTo(order);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order WHERE user_no='QA-CART-MEMBER' " +
+                "AND payable_amount=264", Integer.class)).isOne();
         money(order, "payableAmount", "264");
         assertThat(call(member, "POST", ORDERS, purchase, "order", 200)).isEqualTo(order);
-        var after = get(member).at("/items/1");
+        call(member, "POST", ORDERS, purchase, "order-other-key", 409);
+        call(member, "POST", ITEMS, boxes(2), "add", 409);
+        call(member, "DELETE", CART + "?cartRevision=" + previous, null, null, 409);
+        var snapshot = get(member);
+        assertThat(snapshot.at("/items/0/selected").asBoolean()).isFalse();
+        assertThat(snapshot.at("/items/0/quantity").asInt()).isEqualTo(1);
+        var after = snapshot.at("/items/1");
         assertThat(after.get("version").asString()).isEqualTo("5");
         assertThat(after.get("quantity").asInt()).isEqualTo(2);
         assertThat(after.get("baseUnitQuantity").asInt()).isEqualTo(24);
@@ -181,6 +295,8 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         call(member, "POST", ITEMS + "?clubId=39861", boxes(3), "second", 200);
         assertThat(get(other).get("items").size()).isZero();
         call(other, "POST", ITEMS, boxes(4), "first", 200);
+        call(member, "DELETE", CART + "?clubId=39861&cartRevision=" + first.get("cartRevision").asString(),
+                null, null, 409);
         call(member, "DELETE", CART + "?clubId=39860", null, null, 204);
         assertThat(call(member, "GET", CART + "?clubId=39860", null, null, 200).get("items").size()).isZero();
         assertThat(get(other).at("/items/0/quantity").asInt()).isEqualTo(4);
@@ -217,7 +333,7 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         return call(token, "PATCH", ITEMS, Map.of("items", items), null, expected);
     }
 
-    private JsonNode call(String token, String method, String path, Object data, String key, int expected) throws Exception {
+    private HttpRequest request(String token, String method, String path, Object data, String key) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(15));
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
@@ -227,7 +343,11 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         }
         request.header("Content-Type", "application/json").method(method, data == null
                 ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(data)));
-        var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        return request.build();
+    }
+
+    private JsonNode call(String token, String method, String path, Object data, String key, int expected) throws Exception {
+        var response = client.send(request(token, method, path, data, key), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as("%s %s %s", method, path,
                 response.statusCode() == expected ? "" : response.body()).isEqualTo(expected);
         return response.body().isEmpty() ? null : json.readTree(response.body());
@@ -242,7 +362,7 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO customer_user_address(id,user_id,receiver_name,receiver_phone,province_code,city_code,district_code,detail_address)
-                VALUES (39811,39801,'收货人','13800000081','410000','410300','410311','采购单收货地址')
+                VALUES (39811,39801,'收货人','13800000081','410000','410300','410311','购物车收货地址')
                 """);
         jdbc.update("INSERT INTO iam_unit(id,code,name,kind) VALUES (39812,'QA-CART-HQ','总部仓','WAREHOUSE')");
         jdbc.update("""

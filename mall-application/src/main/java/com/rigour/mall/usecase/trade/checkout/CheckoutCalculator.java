@@ -4,10 +4,10 @@ import com.rigour.mall.catalog.api.CheckoutCatalog;
 import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutOffer;
 import com.rigour.mall.catalog.api.checkout.CheckoutPromotionItem;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.supply.api.OrderSupplierLabel;
 import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.trade.api.OrderSettlementMode;
@@ -47,13 +47,13 @@ public final class CheckoutCalculator {
         var lines = requested.stream().map(item -> price(item, offers.get(item.offerId()), lock)).toList();
         BigDecimal goods = lines.stream().map(OfferAmount::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
         if (goods.precision() > 18 || goods.signum() <= 0) {
-            throw BizException.badRequest("items", "商品总金额超出允许范围，请调整购买数量");
+            throw TradeError.GOODS_AMOUNT_INVALID.field("items");
         }
         BigDecimal rate = intent.settlementMode() == OrderSettlementMode.CASH
                 ? bestRate(levelRate, baseRate) : BigDecimal.ONE;
         BigDecimal payable = money(goods.multiply(rate));
         if (payable.signum() <= 0) {
-            throw BizException.stateConflict("优惠后应付金额不足一分，请调整购买数量或联系客服");
+            throw TradeError.PAYABLE_BELOW_CENT.exception();
         }
         var quantities = lines.stream().collect(Collectors.toMap(line -> line.offer().skuCode(), OfferAmount::baseQty));
         var rules = catalog.giftRules(requested.stream().map(PurchaseLine::skuCode).toList(), now, lock);
@@ -61,11 +61,11 @@ public final class CheckoutCalculator {
         var picked = rules.stream().filter(rule -> choice == null || rule.ruleNo().equals(choice))
                 .filter(rule -> eligible(rule, goods, quantities)).findFirst().orElse(null);
         if (choice != null && picked == null) {
-            throw unavailable(lock, "所选赠品已失效或未满足赠送条件，请重新选择赠品");
+            throw unavailable(lock, TradeError.GIFT_OPTION_INVALID);
         }
         // 实购和赠品都需要能完整冻结成交单位，禁止成交后从已变更的商品档案推算。
         if (picked != null && (picked.gift().baseUnit() == null || picked.gift().baseUnit().isBlank())) {
-            throw unavailable(lock, "赠品基础单位缺失，请联系客服核对");
+            throw unavailable(lock, TradeError.GIFT_BASE_UNIT_MISSING);
         }
         var options = rules.stream().map(rule -> option(rule, goods, quantities, picked, units)).toList();
         var warehouses = CheckoutWarehouses.resolve(supply, json, city, now, lock);
@@ -85,27 +85,27 @@ public final class CheckoutCalculator {
                 payable, rate, options, picked, lines.stream().map(OfferAmount::offer).toList());
     }
 
-    // 采购单与预结算共用销售单位换算、起订量和价格校验，避免加购后出现不同口径。
+    // 购物车与预结算共用销售单位换算、起订量和价格校验，避免加购后出现不同口径。
     static OfferAmount price(PurchaseLine line, CheckoutOffer offer, boolean lock) {
         if (offer == null) {
-            throw unavailable(lock, "商品已停售或暂不可售，请重新选择商品");
+            throw unavailable(lock, TradeError.OFFER_UNAVAILABLE);
         }
         if (!line.skuCode().equals(offer.skuCode())) {
-            throw unavailable(lock, "所选规格与在售商品不符，请重新选择规格");
+            throw unavailable(lock, TradeError.OFFER_SKU_MISMATCH);
         }
         if (offer.baseUnit() == null || offer.baseUnit().isBlank()) {
-            throw unavailable(lock, "商品基础单位缺失，请联系客服核对");
+            throw unavailable(lock, TradeError.SKU_UNIT_MISSING);
         }
         if (offer.packQty() < 1 || offer.baseUnitPrice().signum() <= 0) {
-            throw unavailable(lock, "商品的包装数量或售价异常，请联系客服");
+            throw unavailable(lock, TradeError.PACK_OR_PRICE_INVALID);
         }
         long units = (long) line.quantity() * offer.packQty();
         long minimum = (long) offer.minSaleQty() * ("BOX".equals(offer.skuSaleUom()) ? offer.skuPackQty() : 1);
         if (units < minimum) {
-            throw unavailable(lock, "购买数量未达到起订量，请增加购买数量");
+            throw unavailable(lock, TradeError.BELOW_MINIMUM);
         }
         if (units > Integer.MAX_VALUE) {
-            throw unavailable(lock, "商品换算后的件数过多，请减少购买数量");
+            throw unavailable(lock, TradeError.UNIT_QUANTITY_OVERFLOW);
         }
         BigDecimal price = money(offer.baseUnitPrice().multiply(BigDecimal.valueOf(offer.packQty())));
         return new OfferAmount(offer, line.quantity(), (int) units, price, price.multiply(BigDecimal.valueOf(line.quantity())));
@@ -115,7 +115,7 @@ public final class CheckoutCalculator {
     public static BigDecimal bestRate(BigDecimal levelRate, BigDecimal baseRate) {
         // 基础折扣关闭时由配置服务返回 1。匿名或无有效等级时只有基础折扣。
         if (!validRate(baseRate) || (levelRate != null && !validRate(levelRate))) {
-            throw BizException.stateConflict("现金折扣配置异常，请联系客服核对");
+            throw TradeError.CASH_DISCOUNT_INVALID.exception();
         }
         return (levelRate == null ? BigDecimal.ONE : levelRate).min(baseRate);
     }
@@ -159,7 +159,7 @@ public final class CheckoutCalculator {
             return 0;
         }
         if (condition.packQty() <= 0) {
-            throw BizException.stateConflict("促销条件的包装数量异常，请联系客服核对");
+            throw TradeError.PROMOTION_PACK_INVALID.exception();
         }
         int bought = quantities.getOrDefault(condition.skuCode(), 0) / condition.packQty();
         return Math.max(condition.quantity() - bought, 0);
@@ -196,7 +196,7 @@ public final class CheckoutCalculator {
         var item = rule.gift();
         long units = (long) item.quantity() * item.packQty();
         if (units <= 0 || units > Integer.MAX_VALUE) {
-            throw BizException.stateConflict("赠品数量配置异常，请联系客服核对");
+            throw TradeError.GIFT_QUANTITY_INVALID.exception();
         }
         return new OrderSubmissionGift(rule.ruleId(), item.skuId(), rule.ruleNo(), item.skuCode(),
                 item.productName(), (int) units,
@@ -206,8 +206,9 @@ public final class CheckoutCalculator {
                 FrozenGiftRules.snapshot(rule));
     }
 
-    private static BizException unavailable(boolean lock, String reason) {
-        return lock ? new BizException(ErrorCode.QUOTE_CHANGED, reason + "，请重新预结算")
-                : BizException.stateConflict(reason);
+    private static BizException unavailable(boolean lock, TradeError reason) {
+        return lock ? TradeError.QUOTED_OFFER_CHANGED.exception(
+                TradeError.QUOTED_OFFER_CHANGED.detail().formatted(reason.detail()))
+                : reason.exception();
     }
 }

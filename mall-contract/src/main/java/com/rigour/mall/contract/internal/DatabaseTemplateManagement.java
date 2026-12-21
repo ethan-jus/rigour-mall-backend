@@ -1,5 +1,6 @@
 package com.rigour.mall.contract.internal;
 
+import com.rigour.mall.contract.api.ContractError;
 import com.rigour.mall.contract.api.OrderContractView;
 import com.rigour.mall.contract.api.TemplateEdition;
 import com.rigour.mall.contract.api.TemplateManagement;
@@ -7,7 +8,6 @@ import com.rigour.mall.contract.api.TemplateProfile;
 import com.rigour.mall.contract.api.TemplateState;
 import com.rigour.mall.contract.internal.model.TemplateDraft;
 import com.rigour.mall.contract.internal.model.TemplateRow;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
@@ -41,14 +41,14 @@ class DatabaseTemplateManagement implements TemplateManagement {
         var rows = titles.entrySet().stream().filter(e -> !existing.contains(e.getKey()))
                 .map(e -> new TemplateManagementMapper.NewProfile(ids.nextId(), e.getKey(), e.getValue())).toList();
         if (!rows.isEmpty() && mapper.insertProfiles(rows, actorId) != rows.size()) {
-            throw BizException.stateConflict("合同模板创建失败，请刷新后重试");
+            throw ContractError.TEMPLATE_CREATE_FAILED.exception();
         }
     }
 
     @Override
     public long profileId(String templateCode) {
         var id = mapper.profileId(templateCode);
-        if (id == null) throw BizException.notFound("合同模板不存在");
+        if (id == null) throw ContractError.TEMPLATE_NOT_FOUND.exception();
         return id;
     }
 
@@ -67,7 +67,7 @@ class DatabaseTemplateManagement implements TemplateManagement {
     public TemplateEdition edition(String code, long id) {
         var row = mapper.edition(code, id);
         if (row == null) {
-            throw BizException.notFound("未找到该模板的合同版本");
+            throw ContractError.TEMPLATE_VERSION_NOT_FOUND.exception();
         }
         return edition(row);
     }
@@ -83,7 +83,7 @@ class DatabaseTemplateManagement implements TemplateManagement {
         var prior = current.candidate() == null ? current.active() : current.candidate();
         if (prior != null && prior.content().equals(body) && sealImage == null
                 && !(removeSeal && prior.sealFileKey() != null)) {
-            throw BizException.stateConflict("合同正文和电子章均无变化，请核对已有版本");
+            throw ContractError.TEMPLATE_UNCHANGED.exception();
         }
         // 对象键只来自后端受控上传。移除只影响新版本，既有版本保留签章。
         if (sealImage == null && !removeSeal && prior != null) {
@@ -94,7 +94,7 @@ class DatabaseTemplateManagement implements TemplateManagement {
         var draft = new TemplateDraft(ids.nextId(), code, mapper.nextVersion(code), current.title(), body,
                 sealImage, TemplateState.DRAFT.name(), actor);
         if (mapper.insert(draft) != 1) {
-            throw BizException.stateConflict("合同待生效版本保存失败，请刷新后重试");
+            throw ContractError.DRAFT_SAVE_FAILED.exception();
         }
         return profile(code);
     }
@@ -106,7 +106,7 @@ class DatabaseTemplateManagement implements TemplateManagement {
         // 两个更新共享主档锁。错用其他模板、已替换或已生效的版本会回滚整个操作。
         mapper.withdraw(code, TemplateState.ACTIVE.name(), actor);
         if (mapper.activate(code, id, actor) != 1) {
-            throw BizException.stateConflict("请先确认当前模板的待生效版本");
+            throw ContractError.TEMPLATE_UNCONFIRMED.exception();
         }
         return profile(code);
     }
@@ -115,37 +115,37 @@ class DatabaseTemplateManagement implements TemplateManagement {
     public OrderContractView agreement(String orderNo) {
         var result = mapper.agreement(orderNo);
         if (result == null) {
-            throw BizException.notFound("当前订单尚未关联合同");
+            throw ContractError.ORDER_CONTRACT_MISSING.exception();
         }
         return result;
     }
 
     private void advance(String code, int version, long actor) {
         if (mapper.advance(code, version, actor) != 1) {
-            throw BizException.versionConflict("模板不存在或已被修改，请刷新后确认");
+            throw ContractError.TEMPLATE_STALE.exception();
         }
     }
 
     private static String normalize(String content) {
         if (content == null || content.isBlank() || content.length() > 50000) {
-            throw BizException.badRequest("content", "请填写 1 至 50000 字的合同正文");
+            throw ContractError.TEMPLATE_LENGTH_INVALID.field("content");
         }
         var matcher = PLACEHOLDER.matcher(content);
         while (matcher.find()) {
             if (!VARIABLES.contains(matcher.group(1))) {
-                throw BizException.badRequest("content", "合同正文含不支持的变量，请从可用变量中重新选择");
+                throw ContractError.TEMPLATE_VARIABLE_UNKNOWN.field("content");
             }
         }
         var plain = matcher.replaceAll("");
         if (plain.contains("{{") || plain.contains("}}")) {
-            throw BizException.badRequest("content", "合同变量格式错误，请使用成对的双花括号");
+            throw ContractError.TEMPLATE_VARIABLE_INVALID.field("content");
         }
         return content.strip();
     }
 
     private static TemplateProfile view(List<TemplateRow> rows) {
         if (rows.isEmpty()) {
-            throw BizException.notFound("合同模板不存在");
+            throw ContractError.TEMPLATE_NOT_FOUND.exception();
         }
         var profile = rows.getFirst();
         return new TemplateProfile(profile.templateCode(), profile.title(), profile.version(),

@@ -1,12 +1,12 @@
 package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.finance.api.ledger.OrderReceivables;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPriceBaseLine;
 import com.rigour.mall.trade.api.OrderPriceChangeLine;
 import com.rigour.mall.trade.api.OrderSalesAdjustment;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.trade.view.OrderAdjustmentResult;
@@ -56,14 +56,14 @@ public class ManageOrderOperations {
         AdminOrderPermissions.require(actor, AdminOrderPermissions.DELETE);
         requireOrderNumber(orderNo);
         if (version <= 0) {
-            throw BizException.badRequest("version", "订单版本号无效，请刷新订单后重试");
+            throw TradeError.ORDER_VERSION_INVALID.field("version");
         }
         idempotency.run(actor.access().id(), "ORDER_DELETE", key, List.of(orderNo, version),
                 Boolean.class, () -> {
                     var order = lock(orderNo, version);
                     boolean related = policy.blocked(actor, Map.of(order.id(), order.orderNo())).contains(order.id());
                     if (!policy.mayDelete(actor, order, related)) {
-                        throw BizException.stateConflict("仅未成交且没有关联业务记录的现金订单可以删除");
+                        throw TradeError.ORDER_DELETE_NOT_ALLOWED.exception();
                     }
                     receivables.close(orderNo, order.clubCode(), order.payableAmount(), actor.access().id());
                     trade.delete(order.id(), version, actor.access().id());
@@ -85,26 +85,26 @@ public class ManageOrderOperations {
         String ruleName = null;
         if (restore) {
             if (command.ruleId() != null || command.rateBps() != null) {
-                throw BizException.badRequest(command.ruleId() != null ? "ruleId" : "rateBps",
-                        "恢复原折扣时请省略手动折扣及规则");
+                throw TradeError.RESTORE_DISCOUNT_ARGUMENTS.field(command.ruleId() != null ? "ruleId" : "rateBps");
             }
             var original = trade.initialPrice(order.id());
             if (!capability.canRestore() || original == null) {
-                throw BizException.stateConflict("当前订单无法恢复原折扣，请核对订单状态和调价记录");
+                throw TradeError.RESTORE_DISCOUNT_BLOCKED.exception();
             }
             amount = original.payableAmount();
             rate = original.rate();
         } else {
             if (command.ruleId() == null || command.rateBps() == null) {
-                throw BizException.badRequest(command.ruleId() == null ? "ruleId" : "rateBps",
-                        command.ruleId() == null ? "请选择授权的销售折扣规则" : "请选择销售折扣");
+                throw command.ruleId() == null
+                        ? TradeError.SALES_RULE_REQUIRED.field("ruleId")
+                        : TradeError.SALES_RATE_REQUIRED.field("rateBps");
             }
             var rule = policy.selectedRule(order, rules, command.ruleId(), command.rateBps());
             if (!capability.eligible()) {
-                throw BizException.stateConflict(capability.reason());
+                throw TradeError.SALES_DISCOUNT_BLOCKED.exception(capability.reason());
             }
             if (rule == null) {
-                throw BizException.stateConflict("所选规则或折扣不适用，请刷新订单后从可用档位中选择折扣");
+                throw TradeError.SALES_DISCOUNT_UNAVAILABLE.exception();
             }
             ruleId = Long.valueOf(rule.id());
             ruleName = rule.ruleName();
@@ -115,7 +115,7 @@ public class ManageOrderOperations {
         BigDecimal netGoods = amount.subtract(OrderOperatingPolicy.freight(order));
         BigDecimal discount = order.goodsAmount().subtract(netGoods);
         if (netGoods.signum() <= 0 || discount.signum() < 0) {
-            throw BizException.stateConflict("原始报价金额异常，无法调价，请核对订单金额和运费");
+            throw TradeError.ORIGINAL_PRICE_INVALID.exception();
         }
         int nextPriceVersion = Math.addExact(order.pricingVersion(), 1);
         var adjustment = new OrderSalesAdjustment(order.id(), order.orderNo(), order.version(), nextPriceVersion, actor.access().id(),
@@ -133,7 +133,7 @@ public class ManageOrderOperations {
         BigDecimal gross = snapshot.stream().map(line -> line.grossAmount()).reduce(BigDecimal.ZERO, BigDecimal::add);
         if (snapshot.isEmpty() || gross.compareTo(goodsAmount) != 0
                 || snapshot.stream().anyMatch(line -> line.grossAmount().signum() <= 0)) {
-            throw BizException.stateConflict("订单商品原价无法核对，不能分摊销售折扣");
+            throw TradeError.DISCOUNT_ALLOCATION_FAILED.exception();
         }
         // 恢复时沿用首版累计原价乘折扣率的分币顺序，避免先取整整单、再反推行折扣。
         // 历史报价没有精确折扣率时保留按已保存总额分摊的方式。
@@ -157,21 +157,21 @@ public class ManageOrderOperations {
 
     private OrderHead lock(String number, long version) {
         if (trade.lockOrder(number) == null) {
-            throw BizException.notFound("订单不存在");
+            throw TradeError.ORDER_NOT_FOUND.exception();
         }
         var order = reads.find(number);
         if (order == null || !number.equals(order.orderNo())) {
-            throw BizException.notFound("订单不存在");
+            throw TradeError.ORDER_NOT_FOUND.exception();
         }
         if (order.version() != version) {
-            throw BizException.versionConflict("订单已变化，请刷新后重试");
+            throw TradeError.ORDER_VERSION_CHANGED.exception();
         }
         return order;
     }
 
     static void requireOrderNumber(String number) {
         if (number == null || !ORDER_NUMBER.matcher(number).matches()) {
-            throw BizException.badRequest("orderNo", "订单编号无效，请从订单列表重新选择");
+            throw TradeError.ORDER_NUMBER_INVALID.field("orderNo");
         }
     }
 }

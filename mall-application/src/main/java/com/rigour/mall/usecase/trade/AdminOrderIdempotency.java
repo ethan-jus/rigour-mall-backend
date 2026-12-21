@@ -1,8 +1,7 @@
 package com.rigour.mall.usecase.trade;
 
-import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.trade.api.AdminOrderRequestFact;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -55,7 +54,7 @@ public class AdminOrderIdempotency {
 
     private AdminOrderRequestFact reserve(long actorId, String action, String key, Object request) {
         if (key == null || !REQUEST_KEY.matcher(key).matches()) {
-            throw BizException.badRequest("Idempotency-Key", "提交请求号无效，请刷新页面后重新提交");
+            throw TradeError.ADMIN_REQUEST_KEY_INVALID.field("Idempotency-Key");
         }
         String hash = digest(json.writeValueAsBytes(request));
         var reserved = trade.reserveRequest(actorId, action, key, hash);
@@ -63,7 +62,7 @@ public class AdminOrderIdempotency {
             throw new IllegalStateException("后台业务请求占位失败");
         }
         if (!hash.equals(reserved.requestHash())) {
-            throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于不同操作内容，请刷新并核对原操作结果");
+            throw TradeError.ADMIN_REQUEST_KEY_REUSED.exception();
         }
         return reserved;
     }

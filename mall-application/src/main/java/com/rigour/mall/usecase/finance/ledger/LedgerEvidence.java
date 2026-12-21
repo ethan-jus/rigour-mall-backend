@@ -1,9 +1,9 @@
 package com.rigour.mall.usecase.finance.ledger;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.finance.api.ledger.LedgerVoucherFile;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.finance.FinanceFiles;
@@ -55,24 +55,24 @@ public class LedgerEvidence {
                 : LedgerPolicy.granted(actor, menu + ".confirm")
                     || (!supplier && LedgerPolicy.granted(actor, "receivables.batchConfirm"));
         if (!allowed) {
-            throw BizException.forbidden("无权为当前账款上传凭证");
+            throw FinanceError.PROOF_UPLOAD_FORBIDDEN.exception();
         }
         if (!LedgerPolicy.open(row) && !supplement) {
-            throw BizException.stateConflict("账款状态不支持上传凭证");
+            throw FinanceError.PROOF_STATUS_INVALID.exception();
         }
         var order = supplier || row.orderNo() == null ? null : orders.find(row.orderNo());
         if (!supplier && (order == null || !LedgerPolicy.collectible(row, order,
                 ledgers.collectionTransactions(List.of(row.orderNo()), false)))) {
-            throw BizException.stateConflict("只有已放行且待全额确认的账期订单可以上传收款凭证");
+            throw FinanceError.PROOF_CREDIT_NOT_RELEASED.exception();
         }
         if (!supplier) contracts.check(order, row, false);
         if (!supplier && returns.pending(row.orderNo())) {
-            throw BizException.stateConflict(ReceivableReturns.BLOCK_REASON);
+            throw FinanceError.COLLECTION_RETURN_PENDING.exception();
         }
         String name = image.getOriginalFilename();
         if (name == null || name.isBlank() || name.length() > 200 || name.contains("/") || name.contains("\\")
                 || name.chars().anyMatch(Character::isISOControl) || image.isEmpty() || image.getSize() > 8L * 1024 * 1024) {
-            throw BizException.badRequest("file", "请上传文件名有效、大小不超过 8 MiB 的凭证图片");
+            throw FinanceError.PROOF_FILE_INVALID.field("file");
         }
         LOG.info("上传财务凭证，菜单={}，员工={}，文件字节数={}", menu, actor.access().id(), image.getSize());
         String ref = storage.upload(supplier ? "payable" : "receivable", image);
@@ -101,12 +101,12 @@ public class LedgerEvidence {
         }
         if (keys.size() > 10 || keys.stream().anyMatch(k -> k == null || k.isBlank() || k.length() > 512)
                 || new HashSet<>(keys).size() != keys.size()) {
-            throw BizException.badRequest("fileKeys", "凭证照片最多十张，不得为空或重复");
+            throw FinanceError.PROOF_LIST_INVALID.field("fileKeys");
         }
         var tickets = keys.stream().map(key -> ticket(actor, row, key)).toList();
         var data = redis.opsForValue().multiGet(tickets);
         if (data == null || data.size() != keys.size() || data.stream().anyMatch(Objects::isNull)) {
-            throw BizException.stateConflict("凭证归属或账款版本不匹配，或凭证已过期，请重新上传");
+            throw FinanceError.PROOF_INVALID.exception();
         }
         return data.stream().map(value -> json.readValue(value, LedgerVoucherFile.class)).toList();
     }

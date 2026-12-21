@@ -6,12 +6,14 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,15 +34,39 @@ public class CashPaymentRecovery {
     private final OrderFulfillmentRelease release;
     private final ClosedCashPaymentMapper closed;
     private final LocalDateTime since;
-    private CashPaymentCandidate closedAfter;
-    private CashPaymentCandidate after;
+    private final TradeOrderAdministration administration;
+    private Cursor closedCursor = Cursor.START;
+    private Cursor pendingCursor = Cursor.START;
+
+    // 两路查询均按到账时间、流水主键升序。超出当轮上界的部分留给下轮，避免持续满页挤掉早期异常。
+    private record Cursor(CashPaymentCandidate after, LocalDateTime through) {
+        private static final Cursor START = new Cursor(null, null);
+
+        List<CashPaymentCandidate> withinRound(List<CashPaymentCandidate> rows) {
+            if (through == null) {
+                return rows;
+            }
+            return rows.stream().takeWhile(row -> !row.paidAt().isAfter(through)).toList();
+        }
+    }
+
+    private Cursor advance(Cursor cursor, List<CashPaymentCandidate> rows) {
+        if (rows.size() < BATCH) {
+            return Cursor.START;
+        }
+        // 仅首个满页需要读取数据库 UTC 时刻。原查询已排除未来流水，后续沿用同一上界。
+        var through = cursor.through() == null ? administration.cashExpiryCutoff() : cursor.through();
+        return new Cursor(rows.getLast(), through);
+    }
 
     CashPaymentRecovery(FinanceLedgers finance, TradeOrderReads orders, CashPaymentSettlement settlement,
                         OrderFulfillmentRelease release, ClosedCashPaymentMapper closed,
+                        TradeOrderAdministration administration,
                         @Value("${mall.finance.cash.recovery.since}") String since) {
         this.finance = finance;
         this.orders = orders;
         this.closed = closed;
+        this.administration = administration;
         this.release = release;
         this.settlement = settlement;
         this.since = LocalDateTime.ofInstant(Instant.parse(since), ZoneOffset.UTC);
@@ -49,9 +75,9 @@ public class CashPaymentRecovery {
     /** 逐笔独立事务，单笔异常不阻塞后续；扫描到尾后从固定起点重试迟到及异常回执。 */
     @Scheduled(fixedDelay = 10000)
     public void retry() {
-        var payments = finance.pendingCash(since, after, BATCH);
+        var payments = pendingCursor.withinRound(finance.pendingCash(since, pendingCursor.after(), BATCH));
         if (payments.isEmpty()) {
-            after = null;
+            pendingCursor = Cursor.START;
             return;
         }
         var numbers = payments.stream().map(CashPaymentCandidate::orderNo).distinct().toList();
@@ -61,7 +87,9 @@ public class CashPaymentRecovery {
                 .collect(Collectors.toMap(OrderHead::orderNo, o -> o));
         for (var payment : payments) {
             var order = candidates.get(payment.orderNo());
-            if (order == null) continue;
+            if (order == null) {
+                continue;
+            }
             try {
                 if (order.workflowStatus() == OrderWorkflowStatus.PENDING_PAY) {
                     release.releaseCash(payment.orderNo(), payment.transactionNo());
@@ -74,13 +102,13 @@ public class CashPaymentRecovery {
                 LOG.error("现金到账补偿失败，下轮重试，订单号={}，异常类型={}", payment.orderNo(), ex.getClass().getSimpleName());
             }
         }
-        after = payments.size() < BATCH ? null : payments.getLast();
+        pendingCursor = advance(pendingCursor, payments);
     }
 
     /** 独立游标避免待核销队列堵塞关单核对。已成功留痕的流水由查询直接排除。 */
     @Scheduled(fixedDelay = 10000)
     public void reviewClosed() {
-        var payments = closed.pending(since, closedAfter, BATCH);
+        var payments = closedCursor.withinRound(closed.pending(since, closedCursor.after(), BATCH));
         for (var payment : payments) {
             try {
                 release.reviewClosedCash(payment.orderNo(), payment.transactionNo());
@@ -90,6 +118,6 @@ public class CashPaymentRecovery {
                 LOG.error("关单后到账核对失败，下轮重试，订单号={}，异常类型={}", payment.orderNo(), ex.getClass().getSimpleName());
             }
         }
-        closedAfter = payments.size() < BATCH ? null : payments.getLast();
+        closedCursor = advance(closedCursor, payments);
     }
 }

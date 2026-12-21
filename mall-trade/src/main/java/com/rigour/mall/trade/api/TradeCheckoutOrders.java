@@ -51,16 +51,16 @@ public interface TradeCheckoutOrders {
                       String approvalTokenHash);
 
     /**
-     * 报价前批量校验当前采购单是否含有全部实购行，且行已选中并有足量基础件数。
+     * 报价前批量校验当前购物车是否含有全部实购行，且行已选中并有足量基础件数。
      *
      * @param userNo 已鉴权的下单会员编号。
-     * @param clubCode 俱乐部采购场景的俱乐部编号，个人采购单为空。
+     * @param clubCode 俱乐部采购场景的俱乐部编号，个人购买时为空。
      * @param items 已按成交售卖单位换算基础件数，且没有重复货架的实购行。
      */
     void validateCart(String userNo, String clubCode, List<OrderSubmissionItem> items);
 
     /**
-     * 在同一买家锁下按货架和 SKU 批量扣减选中的足量采购单行，任一行变化时整体失败。
+     * 在同一买家锁下按货架和 SKU 批量扣减选中的足量购物车行，任一行变化时整体失败。
      *
      * @param userNo 已鉴权且锁定的下单会员编号。
      * @param clubCode 俱乐部采购场景的俱乐部编号，个人购物车为空。

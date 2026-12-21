@@ -1,8 +1,7 @@
 package com.rigour.mall.usecase.trade.checkout;
 
-import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.integration.sms.OrderApprovalSms;
+import com.rigour.mall.trade.api.TradeError;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -37,12 +36,12 @@ final class ApprovalChannel {
         Instant limit = now.plus(MAX_VALIDITY);
         Instant deadline = quoteExpiry.isBefore(limit) ? quoteExpiry : limit;
         if (!now.isBefore(deadline)) {
-            throw new BizException(ErrorCode.QUOTE_CHANGED, "报价已过期，请重新确认订单");
+            throw TradeError.QUOTE_EXPIRED.exception();
         }
         if ("CODE".equals(templateParams)) return new Validity(deadline, null);
         int minutes = (int) Duration.between(now, deadline).toMinutes();
         if (minutes < 1) {
-            throw new BizException(ErrorCode.QUOTE_CHANGED, "报价剩余不足一分钟，请重新预结算后获取验证码");
+            throw TradeError.QUOTE_LIFETIME_TOO_SHORT.exception();
         }
         return new Validity(now.truncatedTo(ChronoUnit.MICROS).plus(minutes, ChronoUnit.MINUTES), minutes);
     }

@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.internal.invoice;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
@@ -48,7 +49,7 @@ public class DatabaseInvoices implements FinanceInvoices {
 
     public InvoiceRow find(String no) {
         var rows = mapper.rows(null, no, 0, 2);
-        if (rows.size() > 1) throw BizException.stateConflict("申请号关联多个有效票据，请核对");
+        if (rows.size() > 1) throw FinanceError.INVOICE_MULTIPLE_ACTIVE.exception();
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
@@ -96,7 +97,7 @@ public class DatabaseInvoices implements FinanceInvoices {
         if (row.status() != InvoiceStatus.PENDING || row.invoiceNo() != null) throw stale();
         checkNumber(source);
         if (FinanceAmounts.invoiceTotal(row.requestNo(), items).compareTo(row.totalAmount()) != 0) {
-            throw BizException.stateConflict("开票分摊与申请金额不一致");
+            throw FinanceError.INVOICE_ALLOCATION_MISMATCH.exception();
         }
         changed(mapper.updateRequest(row, null, actor, "ISSUED"));
         changed(documents.insert(new InvoiceDocumentRow(ids.nextId(), row.requestNo(), source.invoiceNo(),
@@ -131,7 +132,7 @@ public class DatabaseInvoices implements FinanceInvoices {
     private void checkNumber(InvoiceSource source) {
         FinanceNumber.INVOICE.requireGenerated(source.invoiceNo());
         if (mapper.existsNumber(source.invoiceNo())) {
-            throw BizException.duplicate("该发票内部编号已登记");
+            throw FinanceError.INVOICE_NUMBER_EXISTS.exception();
         }
     }
 
@@ -153,7 +154,7 @@ public class DatabaseInvoices implements FinanceInvoices {
     }
 
     private static BizException stale() {
-        return BizException.versionConflict("票据或关联账款已变化，请刷新后重试");
+        return FinanceError.INVOICE_VERSION_CHANGED.exception();
     }
 
     private static void changed(int count) {

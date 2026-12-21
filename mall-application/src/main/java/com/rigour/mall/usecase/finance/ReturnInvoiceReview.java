@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.finance;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
 import com.rigour.mall.foundation.BizException;
 import java.math.BigDecimal;
@@ -49,6 +50,6 @@ final class ReturnInvoiceReview {
     }
 
     private static BizException incomplete() {
-        return BizException.stateConflict("开票分摊或红冲依据不完整，请财务逐单核对");
+        return FinanceError.INVOICE_RETURN_EVIDENCE_MISSING.exception();
     }
 }

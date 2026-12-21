@@ -2,7 +2,7 @@ package com.rigour.mall.web.mini.trade;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.rigour.mall.config.MiniBuyerPrincipal;
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms;
 import com.rigour.mall.usecase.finance.returns.BuyerReturns;
 import io.swagger.v3.oas.annotations.Operation;
@@ -43,7 +43,7 @@ class MiniOrderRefundController {
                                  List<@NotNull @Valid RefundSelection> items) {
         @JsonAnySetter
         void unknown(String name, Object value) {
-            throw BizException.badRequest(name, "只需提交签收明细和数量");
+            throw TradeError.RETURN_LINES_ONLY.field(name);
         }
     }
 
@@ -53,7 +53,7 @@ class MiniOrderRefundController {
                          @NotNull @Size(min = 1, max = 10) List<@NotNull @Positive Long> fileIds) {
         @JsonAnySetter
         void unknown(String name, Object value) {
-            throw BizException.badRequest(name, "无需提交退款金额、编号或审核结果");
+            throw TradeError.RETURN_READ_ONLY_FIELDS.field(name);
         }
     }
 
@@ -70,7 +70,7 @@ class MiniOrderRefundController {
     AfterSaleForms.Result apply(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
             @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 64) String key, @Valid @RequestBody RefundRequest body) {
         if (body.fileIds().stream().distinct().count() != body.fileIds().size()) {
-            throw BizException.badRequest("fileIds", "请勿重复选择同一张售后照片");
+            throw TradeError.RETURN_PHOTO_DUPLICATE.field("fileIds");
         }
         return returns.apply(buyer.userId(), orderNo, key, new AfterSaleForms.Apply(AfterSaleForms.Type.RETURN_REFUND,
                 body.reason(), body.description(), body.items().stream().map(RefundSelection::selection).toList(), body.fileIds()));

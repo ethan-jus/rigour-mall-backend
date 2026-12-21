@@ -1,6 +1,6 @@
 package com.rigour.mall.trade.internal;
 
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeProductDisableGuard;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
@@ -21,7 +21,7 @@ class DatabaseProductDisableGuard implements TradeProductDisableGuard {
     public boolean hasPendingCashOrder(String productCode) {
         if (productCode == null || productCode.isBlank() || !productCode.equals(productCode.strip())
                 || productCode.codePointCount(0, productCode.length()) > 64) {
-            throw BizException.badRequest("productCode", "请使用有效的商品主档编码");
+            throw TradeError.PRODUCT_CODE_INVALID.field("productCode");
         }
         return mapper.pendingCashPurchase(productCode);
     }
@@ -36,7 +36,7 @@ class DatabaseProductDisableGuard implements TradeProductDisableGuard {
             throw new IllegalStateException("商品停用须在显式 READ_COMMITTED 写事务内锁定主档后重新校验");
         }
         if (hasPendingCashOrder(productCode)) {
-            throw BizException.stateConflict("该商品存在待支付的现金订单，暂不能停用");
+            throw TradeError.PRODUCT_PENDING_CASH_ORDERS.exception();
         }
     }
 }

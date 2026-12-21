@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.catalog;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.PromotionCatalog;
 import com.rigour.mall.catalog.api.promotion.PromotionDefaultEdit;
 import com.rigour.mall.catalog.api.promotion.PromotionEdit;
@@ -7,7 +8,6 @@ import com.rigour.mall.catalog.api.promotion.PromotionFilters;
 import com.rigour.mall.catalog.api.promotion.PromotionPage;
 import com.rigour.mall.catalog.api.promotion.PromotionRule;
 import com.rigour.mall.catalog.api.promotion.PromotionSaved;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
@@ -109,7 +109,7 @@ public class ManagePromotions {
 
     private static void requireAll(Actor actor, String permission) {
         if (actor.access().permissions().get(permission) != Scope.ALL) {
-            throw BizException.forbidden("没有对全部买赠规则执行此操作的权限，请联系管理员授权");
+            throw SaleError.PROMOTION_SCOPE_FORBIDDEN.exception();
         }
     }
 }

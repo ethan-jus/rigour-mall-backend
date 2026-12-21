@@ -4,6 +4,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.supply.api.DispatchWarehouse;
 import com.rigour.mall.supply.api.OrderFulfillment;
 import com.rigour.mall.supply.api.OrderSupplyReads;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import java.util.Map;
@@ -48,25 +49,25 @@ public class OrderFulfillmentDispatcher {
                 || l.orderId() != orderId || l.id() <= 0 || l.quantity() <= 0
                 || l.shippedQty() != 0 || l.acceptedQty() != 0 || l.skuCode() == null || l.skuCode().isBlank()
                 || (l.defaultWarehouseCode() != null && l.defaultWarehouseCode().isBlank()))) {
-            throw BizException.stateConflict("订单成交明细、数量或默认发货仓不完整");
+            throw TradeError.DISPATCH_DATA_INCOMPLETE.exception();
         }
         long missing = lines.stream().filter(l -> l.defaultWarehouseCode() == null).count();
         if (missing > 0) {
             // 已有任务（含撤销）、配送或差异记录时不能补改原接单参数，避免同键异参或重复分仓。
             if (!routes.operationalOrders(Map.of(orderId, no)).isEmpty()) {
                 LOG.warn("订单已有仓储记录但成交仓码缺失，暂停分仓，订单号={} 缺仓行数={}", no, missing);
-                throw BizException.stateConflict("订单已有仓储记录，不能补改原发货仓");
+                throw TradeError.WAREHOUSE_ASSIGNMENT_LOCKED.exception();
             }
             // 仅补齐下单时未分配的总部仓。先提交仓码，下一轮才请求仓储，避免超时重试同键异参。
             var address = orders.address(orderId);
-            if (address == null) throw BizException.stateConflict("待分仓订单缺少收货地址快照");
+            if (address == null) throw TradeError.DISPATCH_ADDRESS_MISSING.exception();
             String code = DispatchWarehouse.preferredHeadquarters(routes.dispatchCandidates(address.cityCode(), true));
             if (code == null) {
                 LOG.warn("暂无可用总部仓，保留待推请求，订单号={} 待分配行数={}", no, missing);
                 return false;
             }
             if (writes.assignMissingWarehouses(no, code) != missing) {
-                throw BizException.stateConflict("待分配的订单明细已变化，请重新核对");
+                throw TradeError.DISPATCH_ITEMS_CHANGED.exception();
             }
             LOG.info("补齐订单缺失总部仓，下一轮推送，订单号={} 总部仓={} 明细行数={}", no, code, missing);
             return false;
@@ -84,7 +85,7 @@ public class OrderFulfillmentDispatcher {
             var snapshot = OrderFulfillmentSnapshot.created(no, orderId, lines, result);
             if (snapshot == null) {
                 LOG.warn("createFulfillment 订单、任务、分仓、数量或阶段不符，忽略回包，订单号={}", no);
-                throw BizException.stateConflict("仓库接单结果的订单、明细、分仓、数量或阶段不符");
+                throw TradeError.WAREHOUSE_RESPONSE_MISMATCH.exception();
             }
             LOG.info("createFulfillment 接单回包校验通过，订单号={} 阶段={} {} 耗时毫秒={}",
                     no, result.stage(), snapshot.logSummary(), (System.nanoTime() - start) / 1_000_000);

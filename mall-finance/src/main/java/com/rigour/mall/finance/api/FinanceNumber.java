@@ -67,6 +67,6 @@ public enum FinanceNumber {
     }
 
     private BizException invalid() {
-        return BizException.stateConflict(label + "编号无效，未保存单据");
+        return FinanceError.DOCUMENT_NUMBER_INVALID.exception(FinanceError.DOCUMENT_NUMBER_INVALID.detail().formatted(label));
     }
 }

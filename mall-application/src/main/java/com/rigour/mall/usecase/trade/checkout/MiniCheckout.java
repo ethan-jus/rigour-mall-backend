@@ -1,6 +1,7 @@
 package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.catalog.api.dto.Image;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.contract.api.ContractNumber;
@@ -21,8 +22,6 @@ import com.rigour.mall.credit.api.CreditConditions;
 import com.rigour.mall.customer.api.CheckoutClub;
 import com.rigour.mall.customer.api.CheckoutCustomerReads;
 import com.rigour.mall.finance.api.ledger.OrderReceivables;
-import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.CheckoutBuyer;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.integration.cos.CosObjectStorage;
@@ -124,7 +123,7 @@ public class MiniCheckout {
         if (terms != null) {
             var text = contracts.preview(facts.template());
             if (text == null) {
-                throw BizException.stateConflict("账期合同已变更，请重新选择支付方式");
+                throw TradeError.CHECKOUT_CONTRACT_CHANGED.exception();
             }
             preview = preview(facts, text, now, orderId, false, units);
         }
@@ -147,11 +146,11 @@ public class MiniCheckout {
     public ApprovalQuote checkApprovalQuote(OrderIntention requested, String quoteToken) {
         var buyer = activeBuyer(requested.buyerId());
         var club = subjects.select(buyer, requested.clubId(), false);
-        if (club == null) throw BizException.badRequest("个人采购无需负责人验证");
+        if (club == null) throw TradeError.PERSONAL_APPROVAL_NOT_NEEDED.exception();
         var intent = requested.withClub(club.clubId());
         var ticket = tickets.read(quoteToken, intent);
         if (orders.hasUsedQuote(buyer.userNo(), QuoteTickets.hash(quoteToken))) {
-            throw BizException.stateConflict("本次报价已提交，请查看原订单");
+            throw TradeError.APPROVAL_QUOTE_SUBMITTED.exception();
         }
         var now = LocalDateTime.now(ZoneOffset.UTC);
         var facts = resolve(intent, buyer, club, ticket.selectionId(), now, false, ProductUnitLabels.CODES);
@@ -163,7 +162,7 @@ public class MiniCheckout {
 
     private CheckoutBuyer activeBuyer(long id) {
         var buyer = buyers.lockActiveBuyer(id);
-        if (buyer == null) throw BizException.unauthorized("会员状态已变化，请重新登录");
+        if (buyer == null) throw TradeError.MEMBER_SESSION_CHANGED.exception();
         return buyer;
     }
 
@@ -171,7 +170,7 @@ public class MiniCheckout {
     public SubmittedOrder submissionResult(long buyerId, String key) {
         var buyer = activeBuyer(buyerId);
         var saved = orders.find(buyer.userNo(), tickets.digest(buyerId, key));
-        if (saved == null) throw BizException.notFound("暂未查到提交结果，请用原请求号稍后再查，切勿重复下单");
+        if (saved == null) throw TradeError.SUBMISSION_RESULT_MISSING.exception();
         var receipt = saved.receipt();
         var agreement = receipt.settlementMode() == OrderSettlementMode.CREDIT
                 ? contracts.forBuyer(receipt.orderNo(), saved.clubCode(), buyer.userNo()) : null;
@@ -183,12 +182,12 @@ public class MiniCheckout {
 
     private SigningPage signingPage(CheckoutFacts facts, QuoteTicket ticket, LocalDateTime now, boolean lock) {
         var text = contracts.preview(facts.template());
-        if (text == null || ticket.orderId() == null) throw BizException.stateConflict("请重新预结算并确认合同");
+        if (text == null || ticket.orderId() == null) throw TradeError.CHECKOUT_QUOTE_REQUIRED.exception();
         // 正文与报价共用字典展示名，签约前有相关单位更名时要求重新阅读，现金提交无需读合同字典。
         var current = preview(facts, text, now, ticket.orderId(), lock, dictionaries.productUnits());
-        if (!current.signable()) throw BizException.stateConflict(current.signBlockReason());
+        if (!current.signable()) throw TradeError.SIGNING_BLOCKED.exception(current.signBlockReason());
         if (!current.agreementDigest().equals(ticket.agreementDigest())) {
-            throw BizException.stateConflict("合同或签约信息已变化，请重新预结算并签署");
+            throw TradeError.SIGNING_AGREEMENT_CHANGED.exception();
         }
         return new SigningPage(current, text.sealFileKey(), facts.buyer().userNo(), ticket.orderId());
     }
@@ -197,7 +196,7 @@ public class MiniCheckout {
     public CheckoutResult submit(OrderIntention requested, String key, String token, String note, String approval,
             CreditSignature signature) {
         if (signature != null && requested.settlementMode() != OrderSettlementMode.CREDIT) {
-            throw BizException.badRequest("creditSignature", "现金支付请勿提交账期签名");
+            throw TradeError.CASH_SIGNATURE_FORBIDDEN.field("creditSignature");
         }
         var first = transaction.execute(tx -> process(requested, key, token, note, approval, signature, null));
         if (first.completed() != null) return first.completed();
@@ -247,12 +246,12 @@ public class MiniCheckout {
             var replayScope = requested.clubId() == null ? requested.withClub(
                     saved.clubCode() == null ? null : customers.originalClubId(saved.clubCode())) : requested;
             if (!requestDigest(replayScope, tokenHash, note, approvalHash, signature).equals(saved.requestHash())) {
-                throw new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "该请求号已用于其他下单内容，请先核对我的订单，避免重复下单");
+                throw TradeError.SUBMISSION_KEY_REUSED.exception();
             }
             return new Step(result(saved.receipt(), true, signature != null), null);
         }
         if (orders.hasUsedQuote(buyer.userNo(), tokenHash)) {
-            throw new BizException(ErrorCode.QUOTE_CHANGED, "该报价已下单，请查看原订单");
+            throw TradeError.QUOTE_ALREADY_USED.exception();
         }
         var club = subjects.select(buyer, requested.clubId(), true);
         var intent = requested.withClub(club == null ? null : club.clubId());
@@ -260,7 +259,7 @@ public class MiniCheckout {
         String requestHash = requestDigest(intent, tokenHash, note, approvalHash, signature);
         var ticket = tickets.read(token, intent);
         if (intent.clubId() != null && (approval == null || approval.isBlank())) {
-            throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "请先完成本次订单的负责人验证");
+            throw TradeError.CHECKOUT_APPROVAL_REQUIRED.exception();
         }
         var now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
         var facts = resolve(intent, buyer, club, ticket.selectionId(), now, true, ProductUnitLabels.CODES);
@@ -271,11 +270,11 @@ public class MiniCheckout {
             if (intent.source() == CheckoutSource.CART) orders.validateCart(buyer.userNo(), club.clubCode(), prices.items());
             var page = signingPage(facts, ticket, now, true);
             if (signature == null || !page.preview().agreementDigest().equals(signature.agreementDigest())) {
-                throw BizException.stateConflict("请先阅读本次预结算合同并由实际下单人手写签署");
+                throw TradeError.CHECKOUT_SIGNATURE_REQUIRED.exception();
             }
             if (signed == null) return new Step(null, page);
             if (!signed.content().equals(page.preview().content()) || !signed.signerUserNo().equals(buyer.userNo())) {
-                throw BizException.stateConflict("签署信息已变化，请重新预结算");
+                throw TradeError.SIGNATURE_CHANGED.exception();
             }
         }
         LOG.info("下单复核通过 traceId={} 结算方式={} 货架数={} 赠品行数={} 应付={}",
@@ -300,7 +299,7 @@ public class MiniCheckout {
                     club.clubCode(), prices.payable(), term.days(), dueDate, signed);
         }
         var receipt = orders.create(draft);
-        // 验证凭证、采购单扣减、额度、已签合同和放行共享同一提交点，任何环节失败均无建单副作用。
+        // 验证凭证、购物车扣减、额度、已签合同和放行共享同一提交点，任何环节失败均无建单副作用。
         if (club != null) {
             orders.bindApproval(receipt.orderNo(), buyer.userNo(), club.clubCode(), club.ownerPhone(), tokenHash, approvalHash);
         }
@@ -314,7 +313,7 @@ public class MiniCheckout {
         if (term != null) {
             credit.reserve(term, receipt.orderNo(), prices.payable());
             if (!release.releaseCredit(receipt.orderNo(), contractNumber(receipt))) {
-                throw BizException.stateConflict("本次账期订单未能放行，请核对签署状态");
+                throw TradeError.CREDIT_RELEASE_FAILED.exception();
             }
         }
         // 仅新建现金单通知到期处理。重放分支已提前返回，回滚不会投递。
@@ -328,20 +327,20 @@ public class MiniCheckout {
         // 先锁主配置、再取各档位，顺序与后台保存一致，复核期间配置不可切换。
         var policy = subjects.policy(lock);
         if (intent.settlementMode() == OrderSettlementMode.CASH && !subjects.cashEnabled(lock)) {
-            throw BizException.stateConflict("现金即时支付已停用，请查看可用支付方式或联系客服");
+            throw TradeError.CASH_PAYMENT_DISABLED.exception();
         }
         // 编号只取服务端已复核的主档，避免新订单再落成只能通过 ID 查询的历史单。
         if (buyer.userNo() == null || buyer.userNo().isBlank()
                 || club != null && (club.clubCode() == null || club.clubCode().isBlank())) {
-            throw BizException.stateConflict("会员或俱乐部资料不完整，请联系管理员补全编号");
+            throw TradeError.BUYER_REFERENCE_MISSING.exception();
         }
         if (club != null && (club.ownerPhone() == null || club.ownerPhone().isBlank())) {
-            throw BizException.stateConflict("俱乐部未配置有效的验证负责人，请联系管理员");
+            throw TradeError.CLUB_APPROVER_MISSING.exception();
         }
         var address = club == null ? customers.personalAddress(buyer.userId(), intent.addressId(), lock)
                 : customers.clubAddress(buyer.userId(), buyer.verifiedPhone(), club.clubId(), intent.addressId(), lock);
         if (address == null) {
-            throw BizException.notFound("收货地址不存在或不可用，请重新选择收货地址");
+            throw TradeError.ADDRESS_NOT_FOUND.exception();
         }
         var prices = calculator.calculate(intent, address.cityCode(), club == null ? null : club.levelDiscountRate(),
                 policy.cashRate(), choice, now, lock, units);
@@ -350,14 +349,14 @@ public class MiniCheckout {
         if (intent.settlementMode() == OrderSettlementMode.CREDIT) {
             term = credit.conditions(club.clubCode(), intent.termCode(), lock);
             if (term == null || !term.termCode().equals(intent.termCode())) {
-                throw BizException.stateConflict("所选账期档位不可用，请重新选择支付方式");
+                throw TradeError.TERM_UNAVAILABLE.exception();
             }
             if (term.availableAmount().compareTo(prices.payable()) < 0) {
-                throw BizException.stateConflict("俱乐部可用账期额度不足，请调整购买数量或更换支付方式");
+                throw TradeError.CREDIT_INSUFFICIENT.exception();
             }
             template = contracts.active(term.templateCode(), lock);
             if (template == null) {
-                throw BizException.stateConflict("所选账期档位的合同尚未生效，请更换档位或联系管理员");
+                throw TradeError.TERM_CONTRACT_INACTIVE.exception();
             }
         }
         return new CheckoutFacts(buyer, club, address, prices, term, template, orders.paymentPolicy(now), policy.remindDays());
@@ -365,8 +364,8 @@ public class MiniCheckout {
 
     private static void requireSettlement(OrderIntention intent, CheckoutClub club) {
         if (intent.settlementMode() == OrderSettlementMode.CREDIT && (club == null || !club.creditAllowed() || !MiniCheckoutSubjects.creditRole(club.purchaseRole()))) {
-            throw BizException.forbidden(club == null ? "个人采购仅支持微信支付，请切换支付方式"
-                    : "仅已开通账期权限的店长或负责人可使用账期支付，请改用微信支付或联系管理员");
+            throw (club == null
+                    ? TradeError.PERSONAL_CREDIT_FORBIDDEN : TradeError.CREDIT_ROLE_FORBIDDEN).exception();
         }
     }
 

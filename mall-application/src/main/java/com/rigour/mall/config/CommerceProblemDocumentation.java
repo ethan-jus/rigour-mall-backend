@@ -43,6 +43,9 @@ final class CommerceProblemDocumentation implements OpenApiCustomizer {
         problem.addProperty("title", new StringSchema().description("HTTP 状态标题"))
                 .addProperty("status", new IntegerSchema().description("HTTP 状态码"))
                 .addProperty("code", new StringSchema().description("供客户端判断的稳定业务编码"))
+                .addProperty("reason", new StringSchema().description("可选，业务异常枚举名，供定位原因"))
+                .addProperty("reasonCode", new StringSchema().pattern("^[0-9]{8}$")
+                        .description("可选，业务异常的八位编号，按字符串读取。缺失时使用 code"))
                 .addProperty("detail", new StringSchema().description("面向用户的中文提示，请勿按文案判断业务"))
                 .addProperty("traceId", new StringSchema().description("与响应头 X-Trace-Id 一致，供排查日志"))
                 .addProperty("errors", new ArraySchema().items(field).description("能定位到具体字段时返回"));

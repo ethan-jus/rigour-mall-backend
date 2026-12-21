@@ -52,6 +52,9 @@ interface OrderReturnsMapper extends OrderReturns {
     int startAttempt(@Param("id") long id, @Param("refundNo") String refundNo, @Param("attemptNo") int attemptNo);
 
     @Override
+    ReceiptWindow receiptWindow(@Param("refundNo") String refundNo, @Param("attemptNo") int attemptNo);
+
+    @Override
     int recordAttempt(@Param("entry") Entry entry, @Param("attemptNo") int attemptNo, @Param("status") String status,
                       @Param("failureCode") String failureCode, @Param("time") LocalDateTime time);
 

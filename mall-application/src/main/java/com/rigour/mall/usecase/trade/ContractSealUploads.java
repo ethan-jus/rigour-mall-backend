@@ -2,8 +2,8 @@ package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.contract.api.TemplateProfile;
 import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.FileStorage;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.media.UploadType;
 import java.io.IOException;
 import java.util.Locale;
@@ -39,7 +39,7 @@ public class ContractSealUploads {
         try (var input = file.getInputStream()) {
             seal = storage.upload(upload, input);
         } catch (IOException error) {
-            throw BizException.badRequest("file", "无法读取电子章，请重新选择");
+            throw TradeError.SEAL_READ_FAILED.field("file");
         }
         try {
             var ref = json.writeValueAsString(Map.of("file_key", seal.objectKey(), "url", ""));
@@ -61,23 +61,26 @@ public class ContractSealUploads {
         try {
             type = UploadType.validate(file, false);
         } catch (BizException failure) {
-            String reason = failure.errorCode() == ErrorCode.INVALID_IMAGE
-                    ? "电子章图片无效，请重新上传完整的 PNG 图片" : failure.getMessage();
-            throw new BizException.InvalidField(failure.errorCode(), "file", reason);
+            throw switch (failure.errorCode()) {
+                case INVALID_IMAGE -> TradeError.SEAL_IMAGE_INVALID.field("file");
+                case PAYLOAD_TOO_LARGE -> TradeError.SEAL_FILE_TOO_LARGE.field("file", failure.getMessage());
+                case INVALID_PARAMETER -> TradeError.SEAL_FILE_INVALID.field("file", failure.getMessage());
+                default -> failure;
+            };
         }
         if (type != UploadType.PNG || file.getOriginalFilename() == null
                 || !file.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".png")) {
-            throw BizException.badRequest("file", "电子章仅支持 PNG 图片");
+            throw TradeError.SEAL_PNG_REQUIRED.field("file");
         }
         var decoder = ImageIO.getImageReadersByFormatName("PNG").next();
         try (var raw = file.getInputStream(); var source = new MemoryCacheImageInputStream(raw)) {
             decoder.setInput(source, true, true);
             if ((long) decoder.getWidth(0) * decoder.getHeight(0) > 16_777_216L) {
-                throw BizException.badRequest("file", "电子章像素总数不能超过 16777216，请降低分辨率后重新上传");
+                throw TradeError.SEAL_PIXEL_LIMIT.field("file");
             }
             decoder.read(0);
         } catch (IOException | IllegalArgumentException error) {
-            throw BizException.badRequest("file", "电子章 PNG 图片损坏，请重新选择");
+            throw TradeError.SEAL_PNG_CORRUPTED.field("file");
         } finally {
             decoder.dispose();
         }

@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.finance;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
@@ -143,7 +144,7 @@ public class MiniInvoiceQueries {
     public PageResponse<MiniInvoiceSummary> page(long buyerId, InvoiceStatus status, int page, int size) {
         PageResponse.validate(page, size);
         if (status == InvoiceStatus.NOT_APPLIED) {
-            throw BizException.badRequest("status", "请选择待开票或已开票");
+            throw FinanceError.INVOICE_STATUS_INVALID.field("status");
         }
         String userNo = userNo(buyerId);
         long total = 0;
@@ -204,7 +205,7 @@ public class MiniInvoiceQueries {
         String userNo = userNo(buyerId);
         var row = visible(userNo, requestNo);
         if (row.status() != InvoiceStatus.ISSUED || row.fileName() == null || row.fileRef() == null) {
-            throw BizException.notFound("当前发票原件尚未提供");
+            throw FinanceError.INVOICE_ORIGINAL_MISSING.exception();
         }
         var items = invoices.allocations(List.of(row.requestNo()));
         if (!authorized(userNo, row, items, heads(items))) throw unavailable();
@@ -214,7 +215,7 @@ public class MiniInvoiceQueries {
     private String userNo(long buyerId) {
         var buyer = buyers.findActiveBuyer(buyerId);
         if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()) {
-            throw BizException.forbidden("当前会员无法查询开票记录");
+            throw FinanceError.INVOICE_MEMBER_FORBIDDEN.exception();
         }
         return buyer.userNo();
     }
@@ -277,6 +278,6 @@ public class MiniInvoiceQueries {
     }
 
     private static BizException unavailable() {
-        return BizException.notFound("开票申请不存在或无权查看");
+        return FinanceError.INVOICE_APPLICATION_UNAVAILABLE.exception();
     }
 }

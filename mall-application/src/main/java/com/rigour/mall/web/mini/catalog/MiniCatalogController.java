@@ -1,12 +1,12 @@
 package com.rigour.mall.web.mini.catalog;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.dto.Category;
 import com.rigour.mall.catalog.api.dto.Product;
 import com.rigour.mall.catalog.api.dto.MiniProductDetail;
 import com.rigour.mall.catalog.api.dto.ProductSearch;
 import com.rigour.mall.catalog.api.enums.CatalogSort;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.usecase.catalog.MiniCatalogQueries;
 import io.swagger.v3.oas.annotations.Operation;
@@ -52,10 +52,10 @@ class MiniCatalogController {
             @Parameter(description = "收货城市六位编码，提供时须属于所选省份。")
             @RequestParam(required = false) String cityCode) {
         if (categoryCode != null && categoryCode.length() > 64) {
-            throw BizException.badRequest("categoryCode", "品类编码不能超过 64 个字符，请重新选择品类");
+            throw SaleError.MINI_CATEGORY_TOO_LONG.field("categoryCode");
         }
         if (keyword != null && keyword.length() > 100) {
-            throw BizException.badRequest("keyword", "商品搜索关键词不能超过 100 个字符");
+            throw SaleError.MINI_KEYWORD_TOO_LONG.field("keyword");
         }
         return queries.products(new ProductSearch(categoryCode, keyword, sort, page, size), provinceCode, cityCode);
     }
@@ -72,7 +72,7 @@ class MiniCatalogController {
             @Parameter(description = "收货城市六位编码，提供时须属于所选省份。")
             @RequestParam(required = false) String cityCode) {
         if (saleProductNo.length() > 40) {
-            throw BizException.notFound("商品不存在或已下架，请返回商品列表重新选择");
+            throw SaleError.MINI_PRODUCT_UNAVAILABLE.exception();
         }
         return queries.product(saleProductNo, quantity, provinceCode, cityCode);
     }

@@ -533,6 +533,9 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         var payload = json.readTree(result.body());
         if (expected == 200) return payload.get("requestNo").asString();
         assertThat(payload.path("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(payload.path("reasonCode").isString()).isTrue();
+        assertThat(payload.path("reasonCode").asString()).matches("72[0-9]{6}");
+        assertThat(payload.path("reason").asString()).matches("[A-Z][A-Z0-9_]+");
         assertThat(payload.path("status").asInt()).isEqualTo(expected);
         assertThat(payload.path("traceId").asString()).isNotBlank().isEqualTo(result.headers().firstValue("X-Trace-Id").orElseThrow());
         return payload.path("detail").asString();

@@ -3,10 +3,10 @@ package com.rigour.mall.usecase.trade.checkout;
 import com.rigour.mall.credit.api.PaymentTerms;
 import com.rigour.mall.customer.api.CheckoutClub;
 import com.rigour.mall.customer.api.CheckoutCustomerReads;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.CheckoutBuyer;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.TradeError;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,13 +62,13 @@ public class MiniCheckoutSubjects {
                 return null;
             }
             if (clubs.size() > 1) {
-                throw BizException.badRequest("clubId", "当前有多个可采购俱乐部，请先选择俱乐部");
+                throw TradeError.CLUB_SELECTION_REQUIRED.field("clubId");
             }
             selected = clubs.getFirst().clubId();
         }
         var club = customers.club(buyer.userId(), buyer.verifiedPhone(), selected, lock);
         if (club == null) {
-            throw BizException.notFound("所选俱乐部不存在或无采购权限，请重新选择俱乐部");
+            throw TradeError.CLUB_INVISIBLE.exception();
         }
         return club;
     }
@@ -91,7 +91,7 @@ public class MiniCheckoutSubjects {
 
     private static void requireVerified(CheckoutBuyer buyer) {
         if (buyer == null || buyer.verifiedPhone() == null || buyer.verifiedPhone().isBlank() || buyer.phoneVerifiedAt() == null) {
-            throw BizException.forbidden("请先完成下单手机号核验");
+            throw TradeError.BUYER_PHONE_REQUIRED.exception();
         }
     }
 

@@ -69,6 +69,12 @@ public interface OrderReturns {
     /** 保留每轮渠道尝试，使用相同退款单号，不能重新建立退款。 */
     int startAttempt(long id, String refundNo, int attemptNo);
 
+    /** 仅在回执条件更新未命中时查证。三个时刻均为数据库 UTC，上一笔通知时间可为空。 */
+    record ReceiptWindow(LocalDateTime startedAt, LocalDateTime notifiedAt, LocalDateTime databaseNow) {}
+
+    /** 按商户退款单号及原轮次定位，缺少有效记录时返回空。不得用于绕过写入校验。 */
+    ReceiptWindow receiptWindow(String refundNo, int attemptNo);
+
     /** 锁定本次尝试结果，同轮次只允许待处理到处理中或终态的单向推进。 */
     int recordAttempt(Entry entry, int attemptNo, String status, String failureCode, LocalDateTime time);
 

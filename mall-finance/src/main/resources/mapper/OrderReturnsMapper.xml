@@ -69,6 +69,11 @@
         WHERE refund_no=#{refundNo} AND status='PENDING' AND deleted=0 AND channel='WECHAT' AND currency='CNY'
           AND channel_refund_no IS NULL AND refunded_at IS NULL
     </insert>
+    <select id="receiptWindow" resultType="com.rigour.mall.finance.api.OrderReturns$ReceiptWindow" useCache="false">
+        SELECT created_at AS started_at, notified_at, UTC_TIMESTAMP(6) AS database_now
+        FROM finance_order_refund_attempt
+        WHERE refund_no=#{refundNo} AND attempt_no=#{attemptNo} AND deleted=0
+    </select>
     <update id="recordAttempt">
         UPDATE finance_order_refund_attempt
         SET status=#{status}, failure_code=#{failureCode}, notified_at=#{time}, version=version+1

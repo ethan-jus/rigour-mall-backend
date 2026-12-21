@@ -203,6 +203,9 @@ class CatalogListingImportWorkflowTest {
         byte[] csv = (header + row + row + "未知商品\r\n").getBytes(StandardCharsets.UTF_8);
         var wrongType = response(400, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-bad-extension", "test.xls", XLS));
         assertThat(wrongType.at("/errors/0/field").asString()).isEqualTo("file");
+        assertThat(wrongType.get("reason").asString()).isEqualTo("LISTING_IMPORT_TEMPLATE_INVALID");
+        assertThat(wrongType.get("reasonCode").isString()).isTrue();
+        assertThat(wrongType.get("reasonCode").asString()).isEqualTo("73000081");
         assertThat(wrongType.get("detail").asString()).contains("在售商品模板");
         var wrongMode = response(400, upload(token, csv, "UNKNOWN", "SKIP", "csv-bad-mode", "test.csv", "text/csv"));
         assertThat(wrongMode.at("/errors/0/field").asString()).isEqualTo("importMode");
