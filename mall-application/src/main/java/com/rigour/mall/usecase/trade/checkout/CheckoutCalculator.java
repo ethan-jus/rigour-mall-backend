@@ -175,7 +175,11 @@ public final class CheckoutCalculator {
                         gift.skuSpec(), gift.packQty(), units.base(gift.baseUnit())),
                 rule.minOrderAmount().signum() == 0 ? null : rule.minOrderAmount().subtract(goods)
                         .max(BigDecimal.ZERO).setScale(2, RoundingMode.CEILING),
-                condition == null ? null : remaining(condition, quantities), condition == null ? null : unit(condition, units));
+                condition == null ? null : remaining(condition, quantities), condition == null ? null : unit(condition, units),
+                rule.minOrderAmount(), condition == null ? null : condition.skuCode(),
+                condition == null ? null : condition.productName(), condition == null ? null : condition.quantity(),
+                condition == null ? null : quantities.getOrDefault(condition.skuCode(), 0) / condition.packQty(),
+                condition == null ? null : condition.packQty());
     }
 
     private static String unit(CheckoutPromotionItem item, ProductUnitLabels units) {
@@ -198,7 +202,8 @@ public final class CheckoutCalculator {
                 item.productName(), (int) units,
                 warehouses.code(item.categoryCode(), item.parentCategoryCode(), item.rootCategoryCode()),
                 item.productCode(), item.skuSpec(), item.unitMode().name(), item.quantity(), item.packQty(),
-                item.baseUnit(), item.categoryName(), suppliers.get(item.supplierCode()));
+                item.baseUnit(), item.categoryName(), suppliers.get(item.supplierCode()),
+                FrozenGiftRules.snapshot(rule));
     }
 
     private static BizException unavailable(boolean lock, String reason) {

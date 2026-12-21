@@ -24,6 +24,22 @@ public class PaymentSettings {
         this.templates = templates;
     }
 
+    /** 仅返回生效版本对应的档位，不为账期操作人开放模板、正文或印章。 */
+    @Transactional(readOnly = true)
+    public AccountSettings read() {
+        return withContracts(terms.read());
+    }
+
+    private AccountSettings withContracts(AccountSettings rules) {
+        var codes = rules.modes().stream().map(AccountSettings.Mode::templateCode)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        var active = contracts.activeTemplates(codes).stream().map(t -> t.templateCode()).collect(Collectors.toSet());
+        var ready = rules.modes().stream().filter(m -> m.templateCode() != null && active.contains(m.templateCode()))
+                .map(AccountSettings.Mode::termCode).toList();
+        return new AccountSettings(rules.version(), rules.cashDiscountEnabled(), rules.cashDiscount(), rules.accountLimit(),
+                rules.remindDays(), rules.defaultTermCode(), rules.modes(), rules.risk(), ready);
+    }
+
     @Transactional
     public AccountSettings save(PaymentTerms.Change change, long actor) {
         var before = terms.read();
@@ -44,12 +60,12 @@ public class PaymentSettings {
                 throw BizException.stateConflict(mode.name() + "缺少生效合同，请先配置合同，再启用或设为默认");
             }
         }
-        return after;
+        return withContracts(after);
     }
 
     @Transactional
     public AccountSettings risk(PaymentTerms.RiskChange change, long actor) {
         terms.saveRisk(change, actor);
-        return terms.read();
+        return read();
     }
 }

@@ -5,6 +5,11 @@ import java.util.List;
 
 /** 所属领域向订单查询开放的只读数据。 */
 public interface TradeOrderReads {
+    /** 原赠品行编号、活动编号与成交快照，供退货时核实原门槛。 */
+    record GiftTerms(long id, String ruleNo, String snapshot) {}
+
+    List<GiftTerms> giftTerms(String orderNo);
+
     /** 从授权应收单关联的非空订单号中筛出账期订单，不加载地址和价格快照。 */
     List<String> creditOrders(List<String> orderNos);
 
@@ -24,7 +29,12 @@ public interface TradeOrderReads {
     List<OrderDefaultWarehouse> defaultWarehouses(List<String> orderNos);
 
     /** 读取订单成交销售行及赠品。 */
-    List<OrderReadLine> lines(long orderId);
+    default List<OrderReadLine> lines(long orderId) {
+        return linesByOrders(List.of(orderId));
+    }
+
+    /** 按已授权的订单批量读取实购行和赠品快照，订单内实购优先，各按行主键升序。 */
+    List<OrderReadLine> linesByOrders(List<Long> orderIds);
 
     /** 读取成交地址快照，无快照时返回 null。 */
     OrderAddress address(long orderId);

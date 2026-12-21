@@ -1,0 +1,15 @@
+package com.rigour.mall.usecase.finance;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+/** 本人待申请的已完成订单，库存、退款及占用变化后以提交时的加锁结果为准。 */
+public record MiniInvoiceCandidate(
+        @Schema(description = "订单编号。") String orderNo,
+        @Schema(description = "下单时的采购主体，个人订单为空。仅同一主体允许合开。") String clubCode,
+        @Schema(description = "下单时间（UTC）。") Instant createdAt,
+        @Schema(description = "订单应付额（元），不可替代可开净额。") BigDecimal payableAmount,
+        @Schema(description = "已核实实收扣除成功退款及有效占用后的可开净额（元）。") BigDecimal availableAmount,
+        @Schema(description = "订单成交商品快照，含赠品。") List<MiniInvoiceDetail.Product> products) {}

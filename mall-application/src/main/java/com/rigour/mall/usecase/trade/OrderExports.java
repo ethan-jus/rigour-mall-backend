@@ -4,6 +4,7 @@ import com.rigour.mall.credit.api.AccountSettings;
 import com.rigour.mall.credit.api.PaymentTerms;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
+import com.rigour.mall.usecase.trade.view.OrderGoods;
 import com.rigour.mall.usecase.trade.view.OrderListRow;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -72,7 +73,7 @@ public class OrderExports {
         var filters = orders.filters(criteria);
         // 跨批次、跨午夜写出同一份文件时，预警计算沿用同一个北京时间日期和风控口径。
         LocalDate today = LocalDate.now(BEIJING);
-        var risk = terms.read().risk();
+        var policy = terms.read();
         String name = "订单列表-" + today;
         int sheetNo = 1;
         Sheet sheet = sheet(workbook, styles, name, sheetNo, ORDER_HEADERS);
@@ -94,12 +95,12 @@ public class OrderExports {
                 text(row, 0, item.orderNo());
                 text(row, 1, item.clubName());
                 text(row, 2, item.buyerName());
-                text(row, 3, item.goods().productName());
+                text(row, 3, goodsLabel(item.goods()));
                 amount(row, 4, item.goodsAmount(), styles.money);
                 text(row, 5, "COD".equals(item.termCode()) && "CREDIT".equals(item.settlementMode())
                         ? label(labels, "trade_credit_rule_type", "COD")
                         : label(labels, "trade_order_pay_mode", item.settlementMode()));
-                text(row, 6, warning(item, today, risk, labels));
+                text(row, 6, warning(item, today, policy.risk(), policy.remindDays(), labels));
                 discount(row, 7, item.discountRateBps(), styles, labels);
                 amount(row, 8, item.payableAmount(), styles.money);
                 text(row, 9, warehouses(item.warehouseNames()));
@@ -152,7 +153,12 @@ public class OrderExports {
         return detail.items().size();
     }
 
-    static String warning(OrderListRow item, LocalDate today, AccountSettings.Risk risk,
+    static String goodsLabel(OrderGoods goods) {
+        if (goods.lineCount() <= 1) return goods.productName();
+        return goods.productName() + " 等 " + goods.lineCount() + " 项";
+    }
+
+    static String warning(OrderListRow item, LocalDate today, AccountSettings.Risk risk, int remindDays,
                           Map<String, Map<String, String>> labels) {
         if (!"CREDIT".equals(item.settlementMode()) || Integer.valueOf(0).equals(item.creditDays())
                 || !"RELEASED".equals(item.paymentStage()) || "CANCELED".equals(item.paymentStatus())) return "—";
@@ -169,7 +175,9 @@ public class OrderExports {
         else if (elapsed >= risk.stageTwoDays()) stage = "CONTROL";
         else if (elapsed >= risk.stageOneDays()) stage = "FOLLOW_UP";
         else stage = overdue > 0 ? "OVERDUE" : "NOT_DUE";
-        String status = label(labels, "trade_credit_due_status", stage);
+        String status = "NOT_DUE".equals(stage) && -overdue <= remindDays
+                ? "到期提醒" : label(labels, "trade_credit_due_status", stage);
+        if (overdue == 0) return prefix + status + " 今日到期";
         if ("OVERDUE".equals(stage)) return prefix + status + " " + overdue + " 天";
         return prefix + status + (overdue > 0 ? " 逾期 " + overdue : " 剩 " + -overdue) + " 天";
     }

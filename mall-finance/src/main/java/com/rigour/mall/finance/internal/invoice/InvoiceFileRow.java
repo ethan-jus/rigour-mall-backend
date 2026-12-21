@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
  * @param printedNo 该版票面号码，未登记为空。
  * @param issuedAt 该版开具时间（UTC），未登记为空。
  * @param fileRef 私桶 JSON 文件引用。
+ * @param fileSize 本版字节数，历史未记录时为空。
  * @param isCurrent 是否当前下载版本。
  * @param createdBy 上传人。
  * @param updatedBy 最后经办人。
@@ -28,6 +29,7 @@ public record InvoiceFileRow(
         String printedNo,
         LocalDateTime issuedAt,
         String fileRef,
+        Integer fileSize,
         int isCurrent,
         long createdBy,
         long updatedBy) {}

@@ -67,10 +67,29 @@ class MiniCatalogWorkflowTest extends AdminHttpTestSupport {
         assertThat(more.at("/promotions/0/eligible").asBoolean()).isTrue();
         assertThat(more.at("/promotions/0/giftSkuCode").asString()).isEqualTo("CHECK-B");
         assertMoney(more, "/cashAmount", "360.00");
+        assertMoney(more, "/promotions/0/minOrderAmount", "330.00");
+        assertThat(more.at("/promotions/0/conditionSkuCode").asString()).isEqualTo("CHECK-A");
+        assertThat(more.at("/promotions/0/conditionPackQty").asInt()).isEqualTo(12);
+        assertThat(more.at("/promotions/0/requiredQty").asInt()).isEqualTo(3);
+        assertThat(shopper.read(local + "&quantity=4").at("/purchase/promotions/0/purchasedQty").asInt()).isEqualTo(4);
         assertThat(shopper.get(local + "&quantity=1").statusCode()).isEqualTo(400);
         assertThat(shopper.get(detail + "?cityCode=410300").statusCode()).isEqualTo(400);
         assertThat(shopper.get(detail + "?provinceCode=440000&cityCode=410300").statusCode()).isEqualTo(400);
 
+        // 10000 箱、每箱 100 件恰为单件货架最大起订数量。另一异常组合不能拖垮同页其他两款。
+        jdbc.update("UPDATE catalog_sku SET sale_uom='BOX',min_sale_qty=10000,pieces_per_box=100 WHERE sku_code='CHECK-B'");
+        assertThat(shopper.read("products/" + SMALL).at("/purchase/minOrderQuantity").asInt()).isEqualTo(1_000_000);
+        jdbc.update("UPDATE catalog_sku SET pieces_per_box=101 WHERE sku_code='CHECK-B'");
+        for (String query : new String[] {"products", "products?sort=PRICE_ASC", filter}) {
+            assertThat(shopper.read(query).get("total").asInt()).isEqualTo(2);
+        }
+        assertThat(shopper.get("products/" + SMALL).statusCode()).isEqualTo(404);
+        jdbc.update("UPDATE catalog_sku SET sale_uom='PIECE',min_sale_qty=2,pieces_per_box=10,"
+                + "base_price=9999999999999999.99 WHERE sku_code='CHECK-B'");
+        assertThat(shopper.read("products?sort=PRICE_ASC").get("total").asInt()).isEqualTo(2);
+        assertThat(shopper.get("products/" + SMALL).statusCode()).isEqualTo(404);
+        jdbc.update("UPDATE catalog_sku SET min_sale_qty=1 WHERE sku_code='CHECK-B'");
+        assertThat(shopper.read(filter).get("total").asInt()).isEqualTo(3);
         // 异常规格不能占用热门分页位置，赠品也要按当前主档复核。零价仍可展示。
         jdbc.update("UPDATE catalog_sku SET min_sale_qty=0 WHERE sku_code='CHECK-B'");
         assertThat(shopper.read(filter).get("total").asLong()).isEqualTo(2);

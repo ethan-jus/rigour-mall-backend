@@ -6,6 +6,23 @@ import java.util.List;
 
 /** 销售退货的分摊和清算记录。写入方须在同一事务内先锁销售订单，再锁原应收。 */
 public interface OrderReturns {
+    /** 原路退款当前尝试。渠道回查必须以原商户退款号及当前轮次为准。 */
+    record Dispatch(long id, String orderNo, String refundNo, String paymentNo, BigDecimal amount,
+                    String status, int attemptNo) {}
+
+    List<Dispatch> pendingRefunds(long after);
+
+    /** 重投仅携带关联号，金额、库存与账款在原清算流程重新核验。 */
+    record Posting(long id, String orderNo, String afterSaleNo, int retries, long version) {}
+
+    int enqueue(long id, String orderNo, String afterSaleNo);
+
+    List<Posting> duePostings();
+
+    int resolve(Posting task, String status);
+
+    int posted(String orderNo, String afterSaleNo);
+
     /** 财务调减或原路退款。退款凭据只在服务间传递。 */
     record Entry(long id, String orderNo, String afterSaleNo, String receivableNo, String kind,
                  BigDecimal amount, String status, String refundNo, String paymentNo, String channelNo,

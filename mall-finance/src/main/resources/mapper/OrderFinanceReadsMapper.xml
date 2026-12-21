@@ -38,6 +38,7 @@
             SELECT o.order_id, <include refid="invoiceStatus"/> AS status,
                    r.invoice_type, d.doc_type AS document_type, r.created_at AS applied_at, d.issued_at,
                    d.id AS document_id, r.id AS request_id, r.request_no,
+                   r.user_no AS applicant_user_no, r.club_code AS applicant_club_code,
                    EXISTS (SELECT 1 FROM finance_invoice_file_version v WHERE v.invoice_no = d.invoice_no
                            AND v.is_current = 1 AND v.deleted = 0) AS has_file
             FROM authorized o
@@ -46,9 +47,9 @@
             <include refid="invoiceDocument"/>
         )
         <!-- 同一订单优先取最近有效蓝票，否则取最近待开票申请。 -->
-        SELECT order_id, status, invoice_type, document_type, applied_at, issued_at, request_no, has_file
+        SELECT order_id, status, invoice_type, document_type, applied_at, issued_at, request_no, has_file, applicant_user_no, applicant_club_code
         FROM (
-            SELECT order_id, status, invoice_type, document_type, applied_at, issued_at, request_no, has_file,
+            SELECT order_id, status, invoice_type, document_type, applied_at, issued_at, request_no, has_file, applicant_user_no, applicant_club_code,
                    ROW_NUMBER() OVER (
                        PARTITION BY order_id ORDER BY (status='ISSUED') DESC,
                            issued_at DESC, applied_at DESC, document_id DESC, request_id DESC

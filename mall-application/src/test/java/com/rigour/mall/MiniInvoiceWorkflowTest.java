@@ -57,6 +57,15 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         seedOrder(3923, "MINI-INV-A");
         seedOrder(3924, "MINI-INV-A");
         seedOrder(3925, "MINI-INV-B");
+        jdbc.update("""
+                INSERT INTO trade_order_item(id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,
+                    sku_spec_snapshot,ordered_qty,unit_price,line_payable_amount,base_unit_snapshot)
+                VALUES (39220,'DD3922','SAL39220','QA-A','SKU-A','原商品','标准装',3,60,180,'套')
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_gift(id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty)
+                VALUES (39220,'DD3922','QA-RULE','SKU-B','原赠品',2)
+                """);
         recovery.retry();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE created_by IS NULL", Long.class)).isEqualTo(4);
         assertThat(apply(member, List.of("DD3922", "DD3923"), 409))
@@ -74,6 +83,21 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         get(member, "?page=0", 400);
         assertThat(get(member, "", 200).path("total").asInt()).isZero();
 
+        get(null, "/candidates", 401);
+        get(member, "/candidates?page=0", 400);
+        get(member, "/candidates?size=101", 400);
+        var candidates = get(member, "/candidates?size=2&page=1", 200);
+        assertThat(candidates.path("total").asInt()).isEqualTo(3);
+        assertThat(candidates.path("items").size()).isEqualTo(2);
+        assertThat(candidates.toString()).doesNotContain("DD3925", "DD3926");
+        var tail = get(member, "/candidates?size=2&page=2", 200);
+        assertThat(tail.path("items").size()).isOne();
+        assertThat(tail.at("/items/0/orderNo").asString()).isEqualTo("DD3922");
+        assertThat(tail.at("/items/0/availableAmount").asInt()).isEqualTo(180);
+        assertThat(tail.at("/items/0/products/0/baseUnit").asString()).isEqualTo("套");
+        assertThat(tail.at("/items/0/products/1/itemKind").asString()).isEqualTo("GIFT");
+        assertThat(get(other, "/candidates?userNo=MINI-INV-A", 200).at("/items/0/orderNo").asString()).isEqualTo("DD3925");
+
         // 合开不允许一笔错归属的收款混入其他已收订单，且不能留下部分占用。
         jdbc.update("UPDATE finance_receipt SET club_code='CL-OTHER' WHERE bank_serial_no='WX-MI3923'");
         assertThat(canApply(member)).isFalse();
@@ -89,6 +113,29 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(item.toString()).doesNotContain("taxNo", "receiveEmail", "fileRef");
         var detail = get(member, path, 200);
         assertThat(detail.at("/invoice/status").asString()).isEqualTo("PENDING");
+        assertThat(detail.at("/orders/0/quantity").asInt()).isEqualTo(3);
+        assertThat(detail.at("/orders/0/products")).isEqualTo(tail.at("/items/0/products"));
+        // 历史只开部分的订单按余量再次申请，详情、候选和实际提交共用同一规则。
+        jdbc.update("UPDATE finance_invoice_order SET applied_amount=120 WHERE request_no=? AND order_no='DD3923'", no);
+        jdbc.update("UPDATE finance_invoice_request SET total_amount=300 WHERE request_no=?", no);
+        assertThat(canApply(member)).isTrue();
+        assertThat(get(member, "/candidates", 200).at("/items/1/availableAmount").asInt()).isEqualTo(60);
+        jdbc.update("UPDATE finance_invoice_request SET user_no='MINI-INV-B' WHERE request_no=?", no);
+        var wrongOwner = orderDetail(member, "DD3923");
+        assertThat(wrongOwner.path("invoiceRequestNo").isNull()).isTrue();
+        assertThat(wrongOwner.path("canApplyInvoice").asBoolean()).isFalse();
+        assertThat(get(member, "/candidates", 200).path("total").asInt()).isOne();
+        assertThat(apply(member, List.of("DD3923"), 409)).isEqualTo(InvoiceBlockReason.ALLOCATION);
+        get(other, path, 404);
+        jdbc.update("UPDATE finance_invoice_request SET user_no='MINI-INV-A' WHERE request_no=?", no);
+        String rest = apply(member, List.of("DD3923"));
+        assertThat(get(member, "/" + rest, 200).at("/invoice/totalAmount").asInt()).isEqualTo(60);
+        assertThat(canApply(member)).isFalse();
+        transactions.executeWithoutResult(tx -> invoices.cancel(invoices.find(rest), 3901));
+        jdbc.update("UPDATE finance_invoice_order SET applied_amount=180 WHERE request_no=? AND order_no='DD3923'", no);
+        jdbc.update("UPDATE finance_invoice_request SET total_amount=360 WHERE request_no=?", no);
+        assertThat(get(member, "/candidates", 200).path("total").asInt()).isOne();
+        assertThat(get(member, "/candidates", 200).at("/items/0/orderNo").asString()).isEqualTo("DD3924");
         assertThat(detail.at("/orders/1/amount").asInt()).isEqualTo(180);
         assertThat(detail.at("/history/0/eventType").asString()).isEqualTo("SUBMIT");
         assertThat(detail.path("receiveEmail").asString()).isEqualTo("finance@example.test");
@@ -104,7 +151,29 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         transactions.executeWithoutResult(tx -> invoices.issue(invoices.find(no), invoices.allocations(List.of(no)),
                 source("old"), 3901));
         transactions.executeWithoutResult(tx -> invoices.replace(invoices.find(no), source("new"), 3901));
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO finance_invoice_document(id,request_no,invoice_no,doc_type,status,amount)
+                VALUES (3983,?,'FP3983','BLUE','ISSUED',360)
+                """, no)).isInstanceOf(org.springframework.dao.DuplicateKeyException.class)
+                .hasMessageContaining("uk_invoice_issued_blue_request");
+        jdbc.update("""
+                INSERT INTO finance_invoice_document(id,request_no,invoice_no,doc_type,status,amount,deleted)
+                VALUES (3983,?,'FP3983','BLUE','ISSUED',360,1)
+                """, no);
         String pending = apply(member, List.of("DD3924"));
+        jdbc.update("UPDATE finance_invoice_order SET applied_amount=179.99 WHERE request_no=?", pending);
+        var safe = get(member, "?size=1", 200);
+        assertThat(safe.path("total").asInt()).isOne();
+        assertThat(safe.at("/items/0/requestNo").asString()).isEqualTo(no);
+        get(member, "/" + pending, 404);
+        assertThat(canApply(member, "DD3924")).isFalse();
+        assertThat(apply(member, List.of("DD3924"), 409)).isEqualTo(InvoiceBlockReason.ALLOCATION);
+        jdbc.update("UPDATE finance_invoice_order SET applied_amount=180 WHERE request_no=?", pending);
+        jdbc.update("UPDATE trade_order SET club_code='CL-OTHER' WHERE order_no='DD3923'");
+        assertThat(get(member, "", 200).path("total").asInt()).isOne();
+        get(member, path, 404);
+        get(member, path + "/original", 404);
+        jdbc.update("UPDATE trade_order SET club_code='CL-INV' WHERE order_no='DD3923'");
         String foreign = apply(other, List.of("DD3925"));
         var second = get(member, "?size=1&page=2", 200);
         assertThat(second.path("total").asInt()).isEqualTo(2);
@@ -118,6 +187,8 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(current.at("/invoice/invoiceNo").asString()).isEqualTo("new-number");
         assertThat(current.at("/invoice/issuedAt").isNull()).isTrue();
         assertThat(current.path("fileName").asString()).isEqualTo("new.pdf");
+        assertThat(current.path("fileSize").asInt()).isEqualTo(3);
+        assertThat(current.path("contentType").asString()).isEqualTo("application/pdf");
         assertThat(current.path("history").size()).isEqualTo(3);
         assertThat(current.toString()).doesNotContain("old", "file_key", "operator", "remark", "FP3979");
         assertThat(get(other, path + "/original", 404).path("detail").asString()).isEqualTo("开票申请不存在或无权查看");
@@ -155,6 +226,9 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         // 原申请分摊断链，但有效蓝票仍记载本单，不能再次开具。
         jdbc.update("UPDATE finance_invoice_order SET deleted=1 WHERE request_no=? AND order_no='DD3923'", no);
         assertInvalidAllocation(member);
+        assertThat(get(member, "", 200).path("total").asInt()).isOne();
+        get(member, path, 404);
+        get(member, path + "/original", 404);
         jdbc.update("UPDATE finance_invoice_order SET deleted=0 WHERE request_no=? AND order_no='DD3923'", no);
         // 模拟票务同步中断。蓝票没有关联到申请、已软删或先标已红冲时不展示，也不允许重复开票。
         jdbc.update("UPDATE finance_invoice_document SET request_no='KP3990' WHERE invoice_no='FP3979'");
@@ -385,6 +459,12 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("UPDATE finance_payment_txn SET price_version_no=2 WHERE id=3926");
         assertThat(apply(member, order, 409)).contains("账期收款流水");
         jdbc.update("UPDATE finance_payment_txn SET price_version_no=1 WHERE id=3926");
+        var candidate = get(member, "/candidates", 200);
+        // DD3924 先前已撤销申请，开票占用已释放，也必须重新出现在候选中。
+        assertThat(candidate.path("total").asInt()).isEqualTo(2);
+        assertThat(candidate.at("/items/1/orderNo").asString()).isEqualTo("DD3924");
+        assertThat(candidate.at("/items/0/orderNo").asString()).isEqualTo("DD3926");
+        assertThat(candidate.at("/items/0/availableAmount").asInt()).isEqualTo(150);
         String request = apply(member, order);
         assertThat(get(member, "/" + request, 200).at("/invoice/totalAmount").asInt()).isEqualTo(150);
     }
@@ -393,17 +473,25 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         return canApply(token, "DD3923");
     }
 
-    private boolean canApply(String token, String orderNo) throws Exception {
+    private JsonNode orderDetail(String token, String orderNo) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/mini/v1/trade/orders/" + orderNo))
                 .header("Authorization", "Bearer " + token).GET().build();
         var result = http.send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
-        return json.readTree(result.body()).get("canApplyInvoice").asBoolean();
+        return json.readTree(result.body());
+    }
+
+    private boolean canApply(String token, String orderNo) throws Exception {
+        var detail = orderDetail(token, orderNo);
+        boolean eligible = detail.get("canApplyInvoice").asBoolean();
+        assertThat(detail.path("availableInvoiceAmount").asDouble() > 0).isEqualTo(eligible);
+        assertThat(detail.path("invoiceBlockReason").isNull()).isEqualTo(eligible);
+        return eligible;
     }
 
     private InvoiceSource source(String name) {
         return new InvoiceSource("FP3979", name + "-number", null, name + ".pdf",
-                json.writeValueAsString(Map.of("file_key", "invoice/" + name + ".pdf", "url", "")));
+                json.writeValueAsString(Map.of("file_key", "invoice/" + name + ".pdf", "url", "")), "new".equals(name) ? 3 : null);
     }
 
     private String apply(String token, List<String> orders) throws Exception {

@@ -13,6 +13,7 @@ import com.rigour.mall.catalog.api.enums.SaleUnitMode;
  * @param unitMode 保存配置使用的销售单位。
  * @param baseUnit 商品基本计量单位。
  * @param packQty 当前生效的基础件数换算，缺失规格时仅展示历史配置。
+ * @param available 当前规格、品类和换算数量能否参与买赠。
  */
 public record PromotionLineRow(
         String ruleNo,
@@ -22,4 +23,5 @@ public record PromotionLineRow(
         int quantity,
         SaleUnitMode unitMode,
         String baseUnit,
-        int packQty) {}
+        int packQty,
+        boolean available) {}

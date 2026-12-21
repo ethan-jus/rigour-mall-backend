@@ -69,18 +69,30 @@ class OrderExportsTest {
     }
 
     @Test
+    void listSummaryCountsSaleRowsInsteadOfUnits() {
+        assertThat(OrderExports.goodsLabel(new OrderGoods("球拍", 12, "件", null, 2))).isEqualTo("球拍 等 2 项");
+        assertThat(OrderExports.goodsLabel(new OrderGoods("球拍", 12, "件", null, 1))).isEqualTo("球拍");
+    }
+
+    @Test
     void warningUsesActualDueDateAndConfiguredRiskBasis() {
         var today = LocalDate.of(2026, 7, 1);
-        assertThat(OrderExports.warning(credit("UNPAID", today, "PENDING_SIGN"), today, RISK, LABELS)).isEqualTo("—");
-        assertThat(OrderExports.warning(credit("PAID", today.minusDays(91)), today, RISK, LABELS)).endsWith("已结清");
-        assertThat(OrderExports.warning(credit("CANCELED", today), today, RISK, LABELS)).isEqualTo("—");
-        assertThat(OrderExports.warning(credit("UNPAID", null), today, RISK, LABELS)).isEqualTo("—");
-        assertThat(OrderExports.warning(credit("UNPAID", today), today, RISK, LABELS)).contains("未到期", "剩 0 天");
-        assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(45)), today, RISK, LABELS)).contains("跟进");
-        assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(60)), today, RISK, LABELS)).contains("管控");
+        assertThat(OrderExports.warning(credit("UNPAID", today, "PENDING_SIGN"), today, RISK, 3, LABELS)).isEqualTo("—");
+        assertThat(OrderExports.warning(credit("PAID", today.minusDays(91)), today, RISK, 3, LABELS)).endsWith("已结清");
+        assertThat(OrderExports.warning(credit("CANCELED", today), today, RISK, 3, LABELS)).isEqualTo("—");
+        assertThat(OrderExports.warning(credit("UNPAID", null), today, RISK, 3, LABELS)).isEqualTo("—");
+        assertThat(OrderExports.warning(credit("UNPAID", today), today, RISK, 3, LABELS)).endsWith("到期提醒 今日到期");
+        assertThat(OrderExports.warning(credit("UNPAID", today.plusDays(3)), today, RISK, 3, LABELS))
+                .endsWith("到期提醒 剩 3 天");
+        assertThat(OrderExports.warning(credit("UNPAID", today.plusDays(4)), today, RISK, 3, LABELS))
+                .endsWith("未到期 剩 4 天");
+        assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(1)), today, RISK, 3, LABELS))
+                .endsWith("已逾期 1 天");
+        assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(45)), today, RISK, 3, LABELS)).contains("跟进");
+        assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(60)), today, RISK, 3, LABELS)).contains("管控");
         var aging = new AccountSettings.Risk("AGING", true, 45, 60);
-        assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(30)), today, aging, LABELS)).contains("管控");
-        assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(90)), today, aging, LABELS)).contains("人工评估");
+        assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(30)), today, aging, 3, LABELS)).contains("管控");
+        assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(90)), today, aging, 3, LABELS)).contains("人工评估");
     }
 
     @Test

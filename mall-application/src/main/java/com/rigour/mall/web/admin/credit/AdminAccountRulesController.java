@@ -27,11 +27,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/admin/v1/credit/account-rules")
 public class AdminAccountRulesController {
     private static final Logger LOG = LoggerFactory.getLogger(AdminAccountRulesController.class);
-    private final PaymentTerms terms;
     private final PaymentSettings settings;
 
-    AdminAccountRulesController(PaymentTerms terms, PaymentSettings settings) {
-        this.terms = terms;
+    AdminAccountRulesController(PaymentSettings settings) {
         this.settings = settings;
     }
 
@@ -40,7 +38,7 @@ public class AdminAccountRulesController {
     @Operation(operationId = "orderAdminAccountRules", summary = "订单支付方式与账期配置查询")
     AccountSettings read(@RequestAttribute Actor actor, HttpServletRequest request) {
         ManageOrderSettings.require(actor, "orders");
-        return summary(request, terms.read());
+        return summary(request, settings.read());
     }
 
     @PutMapping

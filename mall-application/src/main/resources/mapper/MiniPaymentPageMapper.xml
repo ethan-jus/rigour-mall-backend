@@ -21,7 +21,10 @@
     <sql id="paymentFilter">
         LEFT JOIN finance_receivable r ON o.pay_mode='CREDIT' AND r.order_no=o.order_no AND r.deleted=0
         <include refid="com.rigour.mall.trade.internal.MemberOrderMapper.scope"/>
-        AND CASE
+        AND <include refid="paymentState"/> = #{filters.paymentStatus}
+    </sql>
+    <sql id="paymentState">
+        CASE
             WHEN o.pay_mode='CREDIT' AND r.status='CLOSED' AND r.received_amount=0
                  AND r.receivable_amount=o.payable_amount AND r.adjusted_amount=o.payable_amount
                  AND o.payable_amount>0 THEN 'CANCELED'
@@ -31,8 +34,40 @@
             WHEN o.pay_mode='CASH' AND (<include refid="cashPaid"/>) THEN 'PAID'
             WHEN <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.closed"/> THEN 'CANCELED'
             ELSE 'UNPAID'
-        END = #{filters.paymentStatus}
+        END
     </sql>
+
+    <!-- 以原付款、俱乐部、签约人、冻结账期和原应收核对。关联活动仅用于排除异常，不展开多条明细。 -->
+    <select id="creditSummary" resultType="com.rigour.mall.usecase.trade.MiniCreditSummary">
+        SELECT COUNT(CASE WHEN state='UNPAID' THEN 1 END) AS unpaid_count,
+               COUNT(CASE WHEN state='PAID' THEN 1 END) AS paid_count,
+               COUNT(CASE WHEN state='UNPAID' AND overdue THEN 1 END) AS overdue_count
+        FROM (
+            SELECT <include refid="paymentState"/> AS state,
+                   (o.status IN ('TO_SHIP','PARTIAL_SHIPPED','SHIPPED','COMPLETED')
+                    AND r.due_date &lt; #{today} AND o.credit_term_days > 0
+                    AND r.due_date=DATE_ADD(DATE(o.created_at + INTERVAL 8 HOUR), INTERVAL o.credit_term_days DAY)
+                    AND CAST(o.club_code AS BINARY)=CAST(r.club_code AS BINARY)
+                    AND r.receivable_amount=o.payable_amount AND r.adjusted_amount>=0
+                    AND r.received_amount &lt; r.receivable_amount-r.adjusted_amount
+                    AND ((r.status='OPEN' AND r.received_amount=0) OR (r.status='PARTIAL_PAID' AND r.received_amount>0))
+                    AND EXISTS (SELECT 1 FROM contract_order_agreement a WHERE a.order_no=o.order_no AND a.deleted=0
+                        AND a.status='SIGNED' AND a.signed_at IS NOT NULL AND a.due_date=r.due_date
+                        AND a.contract_amount=o.payable_amount AND a.credit_days=o.credit_term_days
+                        AND CAST(a.club_code AS BINARY)=CAST(o.club_code AS BINARY)
+                        AND CAST(a.signer_user_no AS BINARY)=CAST(o.user_no AS BINARY))
+                    AND NOT EXISTS (SELECT 1 FROM finance_payment_txn t WHERE t.order_no=o.order_no
+                        AND t.biz_type='SALES_ORDER' AND t.deleted=0
+                        AND t.status IN ('PENDING','PROCESSING','SUCCEEDED','RECONCILE_NEEDED'))
+                    AND NOT EXISTS (SELECT 1 FROM finance_refund_txn f LEFT JOIN finance_payment_txn t ON t.txn_no=f.payment_txn_no
+                        WHERE f.order_no=o.order_no AND (t.id IS NULL OR t.biz_type='SALES_ORDER'))) AS overdue
+            FROM trade_order o
+            LEFT JOIN trade_order_price_version p ON p.order_no=o.order_no AND p.version_no=o.current_price_version_no AND p.deleted=0
+            LEFT JOIN finance_receivable r ON r.order_no=o.order_no AND r.deleted=0
+            <include refid="com.rigour.mall.trade.internal.MemberOrderMapper.scope"/>
+            AND o.pay_mode='CREDIT'
+        ) visible
+    </select>
 
     <select id="count" resultType="long">
         SELECT COUNT(*) FROM trade_order o

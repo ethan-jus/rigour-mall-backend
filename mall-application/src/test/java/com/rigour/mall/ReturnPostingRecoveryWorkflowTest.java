@@ -1,0 +1,124 @@
+package com.rigour.mall;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
+import com.rigour.mall.usecase.aftersale.AfterSaleCommands;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Apply;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Check;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Quality;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Return;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.ReturnMode;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Review;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Selection;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Type;
+import com.rigour.mall.usecase.finance.returns.RefundReconciliation;
+import com.rigour.mall.usecase.finance.returns.RefundReconciliation.Receipt;
+import com.rigour.mall.usecase.finance.returns.RefundReconciliation.State;
+import com.rigour.mall.usecase.finance.returns.SalesReturns;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
+import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
+import com.rigour.mall.usecase.aftersale.FinancePostingRecovery;
+import com.rigour.mall.usecase.finance.returns.BuyerReturns;
+import java.math.BigDecimal;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+
+class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
+    @Autowired AfterSaleCommands commands;
+    @Autowired AfterSaleQueries queries;
+    @Autowired StaffPlatform staff;
+    @Autowired FinancePostingRecovery recovery;
+    @Autowired BuyerReturns buyer;
+    @Autowired SalesReturns salesReturns;
+    @Autowired RefundReconciliation refunds;
+    @MockitoBean RefundReconciliation.Channel channel;
+
+    @Test
+    void giftHasNoCashShareAndFailedPostingSurvivesInspectionReplay() throws Exception {
+        var warehouse = paidOrder();
+        var actor = new Actor(staff.access("developer"), "127.0.0.1");
+        var sales = AfterSaleAccess.admin(actor, null);
+        var local = AfterSaleAccess.admin(actor, warehouse);
+        // 赠品与实购同一 SKU，原满 300 元赠一件。门槛只读取已冻结版本。
+        jdbc.update("""
+                INSERT INTO trade_order_gift (id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty,delivered_qty,
+                    sale_unit,sale_quantity,pieces_per_box,promotion_snapshot)
+                VALUES(45303,'DD45201','MZ45303','CHECK-A','赠品',1,1,'SINGLE',1,1,
+                    '{"ruleNo":"MZ45303","ruleType":"DEFAULT_GIFT","minOrderAmount":300,"version":2,
+                      "ruleId":45303,"gift":{"skuCode":"CHECK-A","quantity":1,"packQty":1,"unitMode":"SINGLE",
+                      "baseUnit":"件","skuId":8101,"skuVersion":1,"productId":8110}}')
+                """);
+        seed(45403, warehouse, 45303, 8101, "CHECK-A");
+        jdbc.update("UPDATE supply_fulfillment_line SET item_kind='GIFT' WHERE id=45403");
+        jdbc.update("UPDATE supply_shipment_item SET order_item_id=NULL,order_gift_id=45303,is_gift=1 WHERE id=45403");
+        jdbc.update("UPDATE trade_delivery_acceptance_item SET item_kind='GIFT' WHERE id=45403");
+        var gift = new Selection(45403, 1);
+        var lines = List.of(new Selection(45401, 1), gift);
+        assertThatThrownBy(() -> commands.apply(sales, order, "gift",
+                new Apply(Type.RETURN_REFUND, "仅赠品", null, List.of(gift), List.of())))
+                .isInstanceOf(BizException.class).hasMessageContaining("实购商品");
+        var quote = buyer.estimate(45101, order, lines);
+        assertThat(quote.items()).hasSize(1);
+        assertThat(quote.refundAmount()).isEqualByComparingTo("80");
+        var no = commands.apply(sales, order, "both", new Apply(Type.RETURN_REFUND, "退货", null, lines, List.of())).afterSaleNo();
+        commands.review(sales, order, no, "approve", new Review(1, true, null));
+        commands.register(sales, order, no, "return", new Return(2, ReturnMode.PICKUP, null, null, "已交接", List.of()));
+        var items = queries.detail(sales, order, no).items();
+        commands.check(local, order, no, "first", new Check(3, items.getFirst().itemId(), 1, Quality.QUALIFIED, null, List.of()));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_return_posting", Long.class)).isZero();
+        var form = new Check(4, items.getLast().itemId(), 1, Quality.QUALIFIED, null, List.of());
+        jdbc.execute("ALTER TABLE finance_refund_txn ADD CONSTRAINT qa_abort CHECK (refund_no IS NULL)");
+        try {
+            var result = commands.check(local, order, no, "last", form);
+            assertThat(commands.check(local, order, no, "last", form)).isEqualTo(result);
+            assertThat(queries.detail(sales, order, no).items()).allMatch(i -> i.stockReceived() && i.received() == 1);
+            runDue();
+            assertThat(jdbc.queryForObject("SELECT retries FROM finance_return_posting WHERE status='WAITING'", Integer.class)).isOne();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_return_line", Long.class)).isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE finance_refund_txn DROP CHECK qa_abort");
+        }
+        runDue();
+        recovery.run();
+        assertThat(jdbc.queryForObject("SELECT status FROM finance_return_posting", String.class)).isEqualTo("POSTED");
+        assertThat(jdbc.queryForObject("SELECT refund_amount FROM finance_refund_txn", BigDecimal.class)).isEqualByComparingTo("80");
+        assertThat(jdbc.queryForObject("SELECT item_id FROM finance_return_line", Long.class)).isEqualTo(45301L);
+        assertThat(jdbc.queryForObject("SELECT refunding_amount FROM trade_order WHERE order_no=?", BigDecimal.class, order))
+                .isEqualByComparingTo("80");
+        var attempt = salesReturns.settle(order, no).attempt();
+        var now = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", java.time.LocalDateTime.class)
+                .toInstant(java.time.ZoneOffset.UTC);
+        when(channel.query(attempt)).thenThrow(new IllegalStateException("timeout"))
+                .thenReturn(new Receipt(attempt, State.UNKNOWN, null, null))
+                .thenReturn(new Receipt(attempt, State.NOT_FOUND, null, null))
+                .thenReturn(new Receipt(attempt, State.SUCCEEDED, "WX-RECOVER", now));
+        when(channel.submit(attempt)).thenThrow(new IllegalStateException("channel accepted but response lost"));
+        refunds.reconcile();
+        refunds.reconcile();
+        verify(channel, never()).submit(attempt);
+        refunds.reconcile();
+        assertThat(salesReturns.settle(order, no).status()).isEqualTo("PENDING");
+        refunds.reconcile();
+        refunds.reconcile();
+        verify(channel).submit(attempt);
+        salesReturns.confirm(attempt, "WX-RECOVER", now);
+        assertThat(jdbc.queryForObject("SELECT refunded_amount FROM trade_order WHERE order_no=?", BigDecimal.class, order))
+                .isEqualByComparingTo("80");
+        assertThat(jdbc.queryForObject("SELECT status FROM finance_refund_txn", String.class)).isEqualTo("SUCCEEDED");
+        commands.close(sales, order, no, "closed", new com.rigour.mall.usecase.aftersale.AfterSaleForms.Closure(5, "结案"));
+    }
+
+    private void runDue() {
+        jdbc.update("UPDATE finance_return_posting SET next_at=UTC_TIMESTAMP(6) WHERE status='WAITING'");
+        recovery.run();
+    }
+}

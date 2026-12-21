@@ -3,6 +3,7 @@ package com.rigour.mall.usecase.finance;
 import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.finance.api.invoice.InvoiceQuery;
+import com.rigour.mall.finance.api.invoice.InvoiceRow;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
@@ -67,6 +68,16 @@ final class InvoicePolicy {
             throw BizException.stateConflict("供应商票种无法唯一对应有效财务票种，请核对供应商档案和开票字典");
         }
         return matches.getFirst().code();
+    }
+
+    /** 老申请可原样保留较长字段。只对新值执行原型长度，并且在幂等回放之后检查。 */
+    static void checkLengths(InvoiceProfile profile, InvoiceRow previous) {
+        if (previous == null || !profile.title().equals(previous.title())) {
+            clean(profile.title(), 100, "title", "发票抬头");
+        }
+        if (previous == null || !java.util.Objects.equals(profile.receiveEmail(), previous.receiveEmail())) {
+            clean(profile.receiveEmail(), 120, "receiveEmail", "收票邮箱");
+        }
     }
 
     static InvoiceProfile validate(InvoiceProfile p) {

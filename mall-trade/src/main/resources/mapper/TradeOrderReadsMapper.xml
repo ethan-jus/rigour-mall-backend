@@ -132,13 +132,24 @@
         GROUP BY order_no, default_warehouse_code
         ORDER BY order_no, warehouse_code
     </select>
-    <select id="lines" resultType="com.rigour.mall.trade.api.OrderReadLine">
+    <sql id="lineOrders">
+        <include refid="orderLink"/>
+        WHERE o.deleted = 0 AND d.deleted = 0
+        <choose>
+            <when test="orderIds != null and !orderIds.isEmpty()">
+                AND o.id IN
+                <foreach collection="orderIds" item="orderId" open="(" close=")" separator=",">#{orderId}</foreach>
+            </when>
+            <otherwise>AND 1 = 0</otherwise>
+        </choose>
+    </sql>
+    <select id="linesByOrders" resultType="com.rigour.mall.trade.api.OrderReadLine">
         SELECT o.id AS order_id, d.id, d.spu_name_snapshot AS product_name, d.sku_spec_snapshot AS sku_spec,
                d.ordered_qty AS quantity, d.shipped_qty, d.accepted_qty, d.unit_price, d.line_payable_amount AS subtotal, 'SALE' AS item_kind,
                d.product_code, d.sku_code, d.cover_file_snapshot->>'$.file_key' AS cover_file_key, d.line_discount_amount, d.default_warehouse_code,
                d.sale_product_no, d.sale_unit, d.sale_quantity, d.sale_unit_price,
                d.pieces_per_box AS pack_qty, d.base_unit_snapshot, d.category_name_snapshot, d.supplier_name_snapshot
-        FROM trade_order_item d <include refid="oneOrder"/>
+        FROM trade_order_item d <include refid="lineOrders"/>
         UNION ALL
         SELECT o.id, d.id, d.gift_name_snapshot, d.sku_spec_snapshot, d.planned_qty, d.delivered_qty,
                COALESCE((SELECT SUM(i.accepted_qty)
@@ -148,8 +159,8 @@
                d.product_code, d.sku_code, NULL, NULL, d.default_warehouse_code, NULL, d.sale_unit, d.sale_quantity,
                CASE WHEN d.sale_unit IS NOT NULL THEN 0 END,
                d.pieces_per_box, d.base_unit_snapshot, d.category_name_snapshot, d.supplier_name_snapshot
-        FROM trade_order_gift d <include refid="oneOrder"/>
-        ORDER BY item_kind DESC, id
+        FROM trade_order_gift d <include refid="lineOrders"/>
+        ORDER BY order_id, item_kind DESC, id
     </select>
     <select id="address" resultType="com.rigour.mall.trade.api.OrderAddress">
         SELECT d.receiver_name, d.receiver_phone, d.province_code, d.city_code, d.district_code, d.detail_address
@@ -203,5 +214,9 @@
     <select id="buyerOrderCount" resultType="long">
         SELECT COUNT(*) FROM trade_order
         WHERE deleted = 0 AND user_no = #{userNo}
+    </select>
+    <select id="giftTerms" resultType="com.rigour.mall.trade.api.TradeOrderReads$GiftTerms">
+        SELECT id, rule_no, CAST(promotion_snapshot AS CHAR CHARACTER SET utf8mb4) AS snapshot
+        FROM trade_order_gift WHERE order_no = #{orderNo} AND deleted = 0
     </select>
 </mapper>

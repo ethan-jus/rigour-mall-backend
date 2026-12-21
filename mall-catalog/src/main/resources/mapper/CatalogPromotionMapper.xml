@@ -52,11 +52,14 @@
     </select>
     <select id="lines" resultType="com.rigour.mall.catalog.internal.model.PromotionLineRow">
         SELECT i.rule_no, i.item_role, i.sku_code, COALESCE(p.name, i.sku_code) AS product_name,
-               i.quantity, i.unit_mode, COALESCE(p.unit_name, '件') AS base_unit,
-               <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionLinePack"/> AS pack_qty
+               i.quantity, i.unit_mode, COALESCE(p.unit_name, '') AS base_unit,
+               <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionLinePack"/> AS pack_qty,
+               IF(<include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionAvailability"/>, 1, 0) AS available
         FROM catalog_promo_gift_rule_item i
         LEFT JOIN catalog_sku s ON s.sku_code = i.sku_code
         LEFT JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
+        LEFT JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
         <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionListing"/>
         WHERE i.deleted = 0 AND i.rule_no IN
         <foreach item="ruleNo" collection="ruleNos" open="(" separator="," close=")">#{ruleNo}</foreach>

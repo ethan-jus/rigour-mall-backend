@@ -127,6 +127,8 @@ class CatalogListingService implements ListingCatalog {
     }
 
     private ListingRow createListing(long staffId, Edit edit, SkuRow sku, ListingStatus target) {
+        checkPack(sku.skuCode(), null, target, edit.saleUnitMode(),
+                casePackQty(edit, sku.defaultPackQty()), sku.defaultPackQty());
         long id = idGenerator.nextId();
         Instant createdAt = Instant.now();
         String saleProductNo = CatalogBusinessCode.LISTING.format(id);
@@ -198,6 +200,8 @@ class CatalogListingService implements ListingCatalog {
         if (target == null) {
             requireSku(row.productCode(), row.skuCode(), row.status() == ListingStatus.ON_SALE);
         }
+        checkPack(row.skuCode(), row.status(), target == null ? row.status() : target, edit.saleUnitMode(),
+                casePackQty(edit, row.casePackQty()), row.defaultPackQty());
         if (mapper.updateContent(row.id(), row.version(), edit.saleUnitMode(), edit.boxQty(),
                 casePackQty(edit, row.casePackQty()), edit.description(), target, staffId) != 1) {
             throw changed();
@@ -221,6 +225,7 @@ class CatalogListingService implements ListingCatalog {
         ListingRow row = requireVersion(saleProductNo, version);
         if (row.status() != target) {
             checkTransition(row, target, false);
+            checkPack(row.skuCode(), row.status(), target, row.saleUnitMode(), row.casePackQty(), row.defaultPackQty());
             if (mapper.updateStatus(row.id(), version, target, staffId) != 1) {
                 throw changed();
             }
@@ -339,7 +344,7 @@ class CatalogListingService implements ListingCatalog {
         var result = new HashMap<String, ListingImportSkuResolution>();
         for (var row : mapper.importSkuCodes(productReferences)) {
             String reference = productReferences.get(row.inputOrdinal() - 1);
-            boolean ambiguous = !row.exactSkuCode() && row.candidateCount() > 1;
+            boolean ambiguous = row.candidateCount() > 1;
             result.put(reference, new ListingImportSkuResolution(ambiguous ? null : row.skuCode(), ambiguous,
                     row.saleProductNo(), row.version()));
         }
@@ -396,6 +401,8 @@ class CatalogListingService implements ListingCatalog {
             requireSku(row.productCode(), row.skuCode(), row.status() == ListingStatus.ON_SALE);
         }
         // 不替换图集、描述或主档。切换售卖方式只调整换算量，实际箱规始终沿用当前货架。
+        checkPack(row.skuCode(), row.status(), changeStatus ? target : row.status(),
+                changeUnit ? patch.saleUnitMode() : row.saleUnitMode(), row.casePackQty(), row.defaultPackQty());
         if (mapper.updateImportedFields(row.saleProductNo(), row.version(), changeUnit ? patch.saleUnitMode() : null,
                 row.casePackQty(), changeStatus ? target : null, staffId) != 1) {
             throw changed();
@@ -469,6 +476,20 @@ class CatalogListingService implements ListingCatalog {
                 row.categoryName(), offer.listPrice(), row.description(),
                 mapper.images(List.of(row.saleProductNo())).stream().map(CatalogListingService::image).toList(),
                 List.of(offer), offer.buyable(), null);
+    }
+
+    private void checkPack(String skuCode, ListingStatus previous, ListingStatus next,
+                           SaleUnitMode unit, int casePack, int masterPack) {
+        boolean withdrawing = previous == ListingStatus.ON_SALE && next != ListingStatus.ON_SALE;
+        if (!withdrawing && !mapper.minimumFitsPack(skuCode, unit == SaleUnitMode.CASE ? casePack : 1)) {
+            throw BizException.stateConflict("起订数量或金额超出下单范围，请核对商品起订量、售价和销售箱规");
+        }
+        if (next == ListingStatus.ON_SALE || withdrawing) {
+            String rule = mapper.overflowingPromotion(skuCode, withdrawing ? masterPack : casePack);
+            if (rule != null) {
+                throw BizException.stateConflict("箱规变更将导致买赠数量超出范围，请先调整促销规则 " + rule);
+            }
+        }
     }
 
     private void checkTransition(ListingRow row, ListingStatus target, boolean replacingImages) {

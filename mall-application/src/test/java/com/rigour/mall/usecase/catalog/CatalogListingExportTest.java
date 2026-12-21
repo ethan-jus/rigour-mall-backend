@@ -11,6 +11,7 @@ import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.dto.Actions;
 import com.rigour.mall.catalog.api.dto.Filters;
 import com.rigour.mall.catalog.api.dto.Listing;
+import com.rigour.mall.catalog.api.dto.ListingImportSkuResolution;
 import com.rigour.mall.catalog.api.dto.ListingPage;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
@@ -96,6 +97,9 @@ class CatalogListingExportTest {
             assertThat(first.getCell(8).getStringCellValue()).isEqualTo("暂停销售");
             assertThat(first.getCell(9).getStringCellValue()).isEqualTo("未公开");
             var published = sheet.getRow(2);
+            assertThat(published.getCell(0).getStringCellValue()).isEqualTo("SKU-2");
+            assertThat(published.getCell(0).getCellComment().getString().getString()).contains("真实商品 2", "SKU-2");
+            assertThat(sheet.getRow(3).getCell(0).getStringCellValue()).isEqualTo("SKU:SKU-3");
             assertThat(published.getCell(3).getCellType()).isEqualTo(CellType.BLANK);
             assertThat(published.getCell(6).getCellType()).isEqualTo(CellType.BLANK);
             assertThat(published.getCell(7).getNumericCellValue()).isZero();
@@ -263,6 +267,16 @@ class CatalogListingExportTest {
     }
 
     private void seedPage(int page, List<Listing> items) {
+        var references = items.stream().flatMap(row -> java.util.stream.Stream.of(row.productName(), row.skuCode()))
+                .distinct().toList();
+        var resolutions = new java.util.HashMap<String, ListingImportSkuResolution>();
+        for (var row : items) {
+            var valid = new ListingImportSkuResolution(row.skuCode(), false, null, null);
+            var conflict = new ListingImportSkuResolution(null, true, null, null);
+            resolutions.put(row.productName(), List.of("SKU-2", "SKU-3").contains(row.skuCode()) ? conflict : valid);
+            resolutions.put(row.skuCode(), row.skuCode().equals("SKU-3") ? conflict : valid);
+        }
+        when(catalog.resolveImportSkus(references)).thenReturn(resolutions);
         when(catalog.list(new Filters(null, null, null, null, page, 100), READ_ONLY))
                 .thenReturn(new ListingPage(items, 101, page, 100, null));
     }

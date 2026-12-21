@@ -15,7 +15,7 @@ public record CartView(
         @Schema(description = "预估现金优惠（元），基础现金折扣与俱乐部等级折扣择优，不叠加。") BigDecimal discountAmount,
         @Schema(description = "预估现金应付（元），不含运费。") BigDecimal payableAmount,
         @Schema(description = "预估现金折扣系数，1 表示无优惠。") BigDecimal discountRate,
-        @Schema(description = "已勾选商品的赠品门槛与差额，实际选择在预结算时确认。") List<PromotionChoice> promotionOptions) {
+        @Schema(description = "按已勾选商品计算公开买赠门槛、进度与差额，实际选择在预结算时确认。") List<PromotionChoice> promotionOptions) {
 
     /** 可售时以在售编号、SKU 编码和销售单位数提交预结算，失效行不计价。 */
     public record CartItem(

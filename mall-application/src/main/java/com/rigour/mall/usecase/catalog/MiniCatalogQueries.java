@@ -189,7 +189,8 @@ public class MiniCatalogQueries {
             var gift = option.gift();
             return new MiniGiftProgress(option.selectionId(), option.ruleName(), option.eligible(),
                     gift.skuCode(), gift.productName(), gift.quantity(), gift.unitName(), option.remainingAmount(),
-                    option.remainingQty(), option.unitName());
+                    option.remainingQty(), option.unitName(), option.minOrderAmount(), option.conditionSkuCode(),
+                    option.conditionName(), option.requiredQty(), option.purchasedQty(), option.conditionPackQty());
         }).toList();
         boolean hq = direct != null && (direct.contains(stock.categoryCode())
                 || (stock.parentCategoryCode() != null && direct.contains(stock.parentCategoryCode()))

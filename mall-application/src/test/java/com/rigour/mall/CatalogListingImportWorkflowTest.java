@@ -283,10 +283,10 @@ class CatalogListingImportWorkflowTest {
             sheet.createRow(3).createCell(0).setCellValue("导入商品");
             sheet.createRow(4).createCell(0).setCellValue("IMPORT-SKU-A");
             var publishing = sheet.createRow(5);
-            publishing.createCell(0).setCellValue("PROTOTYPE-SKU-B");
+            publishing.createCell(0).setCellValue("SKU:PROTOTYPE-SKU-B");
             publishing.createCell(8).setCellValue("在售");
             publishing.createCell(9).setCellValue(true);
-            sheet.createRow(6).createCell(0).setCellValue("prototype-sku-b");
+            sheet.createRow(6).createCell(0).setCellValue("SKU:prototype-sku-b");
             sheet.createRow(7).createCell(0).setCellValue("不存在的商品");
             workbook.write(output);
             ready = output.toByteArray();
@@ -303,6 +303,13 @@ class CatalogListingImportWorkflowTest {
         assertThat(response.get("errors").get(2).get("rowNumber").asInt()).isEqualTo(8);
         assertThat(response.get("errors").get(2).get("message").asString()).contains("未匹配到启用");
         assertThat(number("PROTOTYPE-SKU-B")).isNotBlank();
+        // C 的名称等于 B 的规格编码。歧义旧表禁止覆盖 B，也不能新增 C。
+        var conflict = importCsv(token, csv("prototype-sku-b,,,,整箱,,,,待发布,FALSE"),
+                "CREATE_OR_UPDATE", "OVERWRITE", "ambiguous-name-code");
+        assertThat(conflict.get("failedCount").asInt()).isOne();
+        assertThat(conflict.at("/errors/0/message").asString()).contains("SKU:");
+        assertThat(jdbc.queryForObject("SELECT version FROM catalog_listing WHERE sku_code='PROTOTYPE-SKU-B'",
+                Long.class)).isOne();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM catalog_listing WHERE sku_code = 'PROTOTYPE-SKU-C'",
                 Integer.class)).isZero();
         assertThat(response(200, upload(token, ready, "CREATE_OR_UPDATE", "OVERWRITE", "prototype-ten", "test.xls", XLS)))
@@ -367,7 +374,7 @@ class CatalogListingImportWorkflowTest {
         byte[] changes = csv("IMPORT-SKU-B,,,,单个,,,,,",
                 "IMPORT-SKU-B,假品类,999,321,按整箱销售,假供应商,200,101,正在售卖,公开展示",
                 "PROTOTYPE-SKU-A,,,,整箱,,,,在售,TRUE",
-                "PROTOTYPE-SKU-B,,,,整箱,,,,待发布,FALSE",
+                "SKU:PROTOTYPE-SKU-B,,,,整箱,,,,待发布,FALSE",
                 // 末行字段合法但状态不允许。该行报错时按倒序继续寻找本 SKU 最后一条有效行。
                 "IMPORT-SKU-B,,,,单个,,,,停售,FALSE");
         assertThat(importCsv(token, changes, "CREATE_ONLY", "OVERWRITE", "ten-create-only")

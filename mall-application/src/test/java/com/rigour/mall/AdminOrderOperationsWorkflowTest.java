@@ -137,7 +137,7 @@ class AdminOrderOperationsWorkflowTest {
             assertThat(row.getCell(0).getStringCellValue()).isEqualTo("DD39511");
             assertThat(row.getCell(1).getStringCellValue()).isEmpty();
             assertThat(row.getCell(2).getStringCellValue()).isEqualTo("验收订单买家");
-            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("测试巧粉");
+            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("测试巧粉 等 2 项");
             assertThat(row.getCell(4).getNumericCellValue()).isEqualTo(150);
             assertThat(row.getCell(5).getStringCellValue()).isEqualTo("现金支付");
             assertThat(row.getCell(6).getStringCellValue()).isEqualTo("—");

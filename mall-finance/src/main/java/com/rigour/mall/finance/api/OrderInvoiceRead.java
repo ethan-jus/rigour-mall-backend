@@ -7,6 +7,8 @@ import java.time.LocalDateTime;
  *
  * @param hasFile 是否存在可预览的当前原件。
  * @param requestNo 有效申请号，用于按权限重新查询原件。
+ * @param applicantUserNo 原申请人的会员编号，内部核验使用。
+ * @param applicantClubCode 原申请的采购主体，个人订单为空。
  * @param orderId 本次授权的订单内部 ID，用于批量归并。
  * @param status PENDING 待开票或 ISSUED 已开票。
  * @param invoiceType 申请票种，VAT_NORMAL 普票、VAT_SPECIAL 专票。
@@ -22,4 +24,4 @@ public record OrderInvoiceRead(
         LocalDateTime appliedAt,
         LocalDateTime issuedAt,
         String requestNo,
-        boolean hasFile) {}
+        boolean hasFile, String applicantUserNo, String applicantClubCode) {}

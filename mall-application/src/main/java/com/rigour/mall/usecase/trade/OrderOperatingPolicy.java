@@ -59,12 +59,21 @@ class OrderOperatingPolicy {
 
     /** 手动改价、删除和会员取消都要排除已关联的付款、履约、签约及售后数据。 */
     Set<Long> activityOrders(Map<Long, String> orders) {
+        return activityOrders(orders, true);
+    }
+
+    /** 超时关闭保留客户原始授权。下单前的短信授权不等同于支付、签约或发货。 */
+    boolean blocksExpiry(OrderHead head) {
+        return !activityOrders(Map.of(head.id(), head.orderNo()), false).isEmpty();
+    }
+
+    private Set<Long> activityOrders(Map<Long, String> orders, boolean includeApproval) {
         var orderIds = List.copyOf(orders.keySet());
         var blocked = new HashSet<>(finance.financialActivityOrders(orders));
         blocked.addAll(supply.operationalOrders(orders));
         blocked.addAll(afterSale.activityOrders(orders));
         contracts.agreementsOnPage(orders).forEach(row -> blocked.add(row.orderId()));
-        blocked.addAll(trade.activityOrders(orderIds));
+        blocked.addAll(includeApproval ? trade.activityOrders(orderIds) : trade.fulfillmentActivityOrders(orderIds));
         return blocked;
     }
 

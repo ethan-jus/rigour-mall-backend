@@ -29,6 +29,9 @@ public interface FinanceLedgers {
     /** 按应付编号读取有效账款，不存在返回空。 */
     LedgerBalance payable(String payableNo, boolean lock);
 
+    /** 按已授权的应付编号批量读取原始条件，未收到确认事件的历史应付没有记录。 */
+    Map<String, PayableTerms> terms(List<String> payableNos);
+
     /** 仅当实际有效收款核销覆盖净应收且账款已付清时返回真，交易放行不能替代财务确认。 */
     boolean confirmed(String receivableNo);
 

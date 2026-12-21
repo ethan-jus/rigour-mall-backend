@@ -47,6 +47,7 @@ import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.trade.api.TradeOrderRefunds;
 import com.rigour.mall.usecase.trade.view.OrderAfterSale;
 import com.rigour.mall.usecase.trade.view.OrderAmounts;
 import com.rigour.mall.usecase.trade.view.OrderDetail;
@@ -107,6 +108,7 @@ public class ManageOrderQueries {
     private final OrderSupplyReads supply;
     private final OrderFulfillmentQuery fulfillment;
     private final OrderFinanceReads finance;
+    private final TradeOrderRefunds refundProgress;
     private final InvoiceEligibility invoiceEligibility;
     private final FinanceLedgers ledgers;
     private final OrderAfterSaleReads afterSale;
@@ -123,7 +125,8 @@ public class ManageOrderQueries {
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
                        OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files,
                        SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment, InvoiceEligibility invoiceEligibility,
-                       AfterSaleQueries saleQueries, AfterSaleCases cases) {
+                       AfterSaleQueries saleQueries, AfterSaleCases cases, TradeOrderRefunds refundProgress) {
+        this.refundProgress = refundProgress;
         this.cases = cases;
         this.saleQueries = saleQueries;
         this.fulfillment = fulfillment;
@@ -394,7 +397,7 @@ public class ManageOrderQueries {
         var warnings = OrderPaymentWarnings.onPage(finance, ledgers, orderKey);
         boolean confirmed = warnings.confirmed().containsKey(order.orderNo());
         var payment = payment(actor, order.orderNo(), paymentStatus,
-                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due, requests);
+                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due, requests, warnings.refunds().containsKey(order.id()));
 
         var agreements = order.settlementMode() == OrderSettlementMode.CREDIT
                 ? index(contract.agreementsOnPage(orderKey), OrderAgreementFact::orderId)
@@ -545,11 +548,11 @@ public class ManageOrderQueries {
     }
 
     private OrderPayment payment(Actor actor, String orderNo, String status, String financialStatus, Instant due,
-                                 List<OrderAfterSale> requests) {
+                                 List<OrderAfterSale> requests, boolean hasRefund) {
         if (!AdminOrderPermissions.allowed(actor, AdminOrderPermissions.AFTER_SALE)) {
             var latest = finance.latestRefund(orderNo);
             return new OrderPayment(status, financialStatus, due,
-                    latest == null ? "NOT_REQUIRED" : refundStatus(latest.status()),
+                    latest == null ? unresolvedRefund(orderNo, hasRefund) : refundStatus(latest.status()),
                     latest == null ? null : latest.refundNo(), null);
         }
         var related = requests.stream().map(OrderAfterSale::afterSaleNo).collect(Collectors.toSet());
@@ -560,7 +563,16 @@ public class ManageOrderQueries {
                 .toList();
         var latest = history.isEmpty() ? null : history.getFirst();
         return new OrderPayment(status, financialStatus, due,
-                latest == null ? "NOT_REQUIRED" : latest.status(), latest == null ? null : latest.refundNo(), history);
+                latest == null ? unresolvedRefund(orderNo, hasRefund) : latest.status(), latest == null ? null : latest.refundNo(), history);
+    }
+
+    // 财务有退款但无法核实原支付归属时，保留异常提示。仅可展示本单已落库的在途进度，
+    // 不返回未核验的退款编号、金额或成功状态，也不将缺失凭据解释为无需退款。
+    private String unresolvedRefund(String orderNo, boolean hasRefund) {
+        if (!hasRefund) return "NOT_REQUIRED";
+        var snapshot = refundProgress.find(orderNo);
+        return snapshot != null && "PENDING".equals(snapshot.status()) && snapshot.refunding() != null
+                && snapshot.refunding().signum() > 0 ? "PROCESSING" : null;
     }
 
     private static String refundStatus(String raw) {

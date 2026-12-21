@@ -20,4 +20,16 @@ public record PromotionChoice(
         @Schema(description = "指定商品尚差销售单位数，无数量门槛时为空。")
         Integer remainingQty,
         @Schema(description = "指定商品门槛单位，无数量门槛时为空。")
-        String unitName) {}
+        String unitName,
+        @Schema(description = "原折前金额门槛，0 表示不限。")
+        BigDecimal minOrderAmount,
+        @Schema(description = "条件商品规格编码，默认满赠为空。")
+        String conditionSkuCode,
+        @Schema(description = "条件商品名称，默认满赠为空。")
+        String conditionName,
+        @Schema(description = "按条件单位计算的原始数量门槛。")
+        Integer requiredQty,
+        @Schema(description = "已选购的完整条件单位数，超出门槛时不截断。")
+        Integer purchasedQty,
+        @Schema(description = "每个条件单位折合的基础件数。")
+        Integer conditionPackQty) {}

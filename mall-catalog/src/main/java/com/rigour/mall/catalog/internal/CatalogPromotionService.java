@@ -268,9 +268,10 @@ class CatalogPromotionService implements PromotionCatalog {
     }
 
     private void validateSavedItem(PromotionItem item, String role) {
-        requireSku(item.skuCode(), role);
+        var sku = requireSku(item.skuCode(), role);
+        int packQty = item.unitMode() == SaleUnitMode.SINGLE ? 1 : sku.packQty();
         // 生效时按当前有效箱规复核，避免历史数量与新箱规相乘后溢出。
-        if (item.quantity() < 1 || item.packQty() < 1 || (long) item.quantity() * item.packQty() > Integer.MAX_VALUE) {
+        if (item.quantity() < 1 || packQty < 1 || (long) item.quantity() * packQty > Integer.MAX_VALUE) {
             throw BizException.stateConflict("买赠数量超出范围，请核对规则数量和箱规后重新保存");
         }
     }
@@ -349,7 +350,7 @@ class CatalogPromotionService implements PromotionCatalog {
     private static PromotionItem item(List<PromotionLineRow> lines, String role) {
         return lines.stream().filter(line -> role.equals(line.itemRole()))
                 .map(line -> new PromotionItem(line.skuCode(), line.productName(), line.quantity(), line.unitMode(),
-                        line.baseUnit(), line.packQty()))
+                        line.baseUnit(), line.packQty(), line.available()))
                 .findFirst().orElse(null);
     }
 

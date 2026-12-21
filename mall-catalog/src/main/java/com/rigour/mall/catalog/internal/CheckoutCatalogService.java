@@ -31,7 +31,16 @@ final class CheckoutCatalogService implements CheckoutCatalog {
     @Override
     public List<CheckoutGiftRule> giftRules(List<String> skuCodes, LocalDateTime nowUtc, boolean lock) {
         requireWriteTransaction(lock);
-        var heads = mapper.giftHeads(skuCodes, nowUtc, lock);
+        return rules(skuCodes, nowUtc, lock, false);
+    }
+
+    @Override
+    public List<CheckoutGiftRule> cartGiftRules(LocalDateTime nowUtc) {
+        return rules(List.of(), nowUtc, false, true);
+    }
+
+    private List<CheckoutGiftRule> rules(List<String> skuCodes, LocalDateTime nowUtc, boolean lock, boolean cart) {
+        var heads = mapper.giftHeads(skuCodes, nowUtc, lock, cart);
         if (heads.isEmpty()) {
             return List.of();
         }

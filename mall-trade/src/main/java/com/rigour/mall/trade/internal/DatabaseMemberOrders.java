@@ -40,10 +40,22 @@ class DatabaseMemberOrders implements MemberOrders {
     }
 
     @Override
+    public List<PendingReminder> pendingReminders(long after, int limit) {
+        return db.pendingReminders(after, limit);
+    }
+
+    @Override
+    @Transactional
+    public void finishReminder(long id, String receiptNo) {
+        db.finishReminder(id, receiptNo);
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(String orderNo, long version, String userNo, long buyerId, OrderWorkflowStatus from, boolean cancel) {
         if (db.change(orderNo, version, userNo, from, cancel) != 1
-                || db.logAction(ids.nextId(), orderNo, buyerId, from, cancel) != 1) {
+                || db.logAction(ids.nextId(), orderNo, buyerId, from, cancel) != 1
+                || (!cancel && db.enqueueReminder(ids.nextId(), orderNo, version) != 1)) {
             throw BizException.stateConflict("订单状态已更新，请刷新后重试");
         }
     }

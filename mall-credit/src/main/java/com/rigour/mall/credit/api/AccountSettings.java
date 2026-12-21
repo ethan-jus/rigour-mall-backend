@@ -12,9 +12,16 @@ import java.util.List;
  * @param defaultTermCode 首选支付档位
  * @param modes 当前档位，不含退役档
  * @param risk 独立内部风控参数
+ * @param contractReadyTerms 具备生效合同的支付档位编号，仅管理端账期配置查询使用。
  */
 public record AccountSettings(long version, boolean cashDiscountEnabled, BigDecimal cashDiscount, BigDecimal accountLimit, int remindDays,
-                              String defaultTermCode, List<Mode> modes, Risk risk) {
+                              String defaultTermCode, List<Mode> modes, Risk risk, List<String> contractReadyTerms) {
+    /** 模块内部读取不包含合同域资料，由配置用例批量核验。 */
+    public AccountSettings(long version, boolean cashDiscountEnabled, BigDecimal cashDiscount, BigDecimal accountLimit,
+                           int remindDays, String defaultTermCode, List<Mode> modes, Risk risk) {
+        this(version, cashDiscountEnabled, cashDiscount, accountLimit, remindDays, defaultTermCode, modes, risk, List.of());
+    }
+
     /** @param termCode 唯一业务编号
      * @param name 档位名称
      * @param days 账期天数

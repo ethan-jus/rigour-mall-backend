@@ -69,7 +69,11 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var published = client.write("POST", versions + "/" + versionId + "/publication", Map.of("version",2),200);
         assertThat(Instant.parse(published.at("/active/confirmedAt").asString())).isEqualTo(confirmed);
         assertThat(Instant.parse(published.at("/active/activatedAt").asString())).isAfterOrEqualTo(confirmed);
+        assertThat(client.read(SETTINGS).get("contractReadyTerms").valueStream().map(v -> v.asString()).toList())
+                .contains(saved.at("/modes/2/termCode").asString());
         saved = client.write("PUT", SETTINGS, activate, 200);
+        assertThat(saved.get("contractReadyTerms").valueStream().map(v -> v.asString()).toList())
+                .contains(saved.at("/modes/2/termCode").asString());
         version++;
         assertThat(saved.at("/modes/2/enabled").asBoolean()).isTrue();
         assertThat(saved.get("defaultTermCode")).isEqualTo(saved.at("/modes/2/termCode"));
@@ -122,5 +126,14 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
                 Map.of("version", 6), 400);
         assertThat(client.read(template).at("/active/versionNo").asInt()).isEqualTo(2);
         assertThat(client.get("trade/orders/DD404/contract").statusCode()).isEqualTo(404);
+        for (String code : List.of("CT-COD", "CT-30")) {
+            String create = TEMPLATES + "/" + code + "/versions";
+            var candidate = client.write("POST", create, Map.of("version", 1, "content", "账期 {{账期天数}} 天"), 200);
+            client.write("POST", create + "/" + candidate.at("/candidate/versionId").asString() + "/publication",
+                    Map.of("version", 2), 200);
+        }
+        var configured = client.read(SETTINGS);
+        assertThat(configured.get("contractReadyTerms").valueStream().map(v -> v.asString()).toList())
+                .contains("COD", "NET15", "NET30");
     }
 }

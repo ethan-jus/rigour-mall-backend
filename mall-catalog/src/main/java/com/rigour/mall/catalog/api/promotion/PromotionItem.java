@@ -11,6 +11,7 @@ import com.rigour.mall.catalog.api.enums.SaleUnitMode;
  * @param unitMode 按基础单位或整箱计算。
  * @param baseUnit 商品基础计量单位。
  * @param packQty 每个规则单位所含的基础件数。
+ * @param available 当前规格、品类和换算数量能否参与买赠。
  */
 public record PromotionItem(
         String skuCode,
@@ -18,4 +19,5 @@ public record PromotionItem(
         int quantity,
         SaleUnitMode unitMode,
         String baseUnit,
-        int packQty) {}
+        int packQty,
+        boolean available) {}

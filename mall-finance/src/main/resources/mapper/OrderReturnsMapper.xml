@@ -98,4 +98,35 @@
           AND f.created_at &lt;= #{refundedAt} AND #{refundedAt} &lt;= UTC_TIMESTAMP(6)
           AND f.channel_refund_no IS NULL AND f.refunded_at IS NULL
     </update>
+    <insert id="enqueue">
+        INSERT INTO finance_return_posting(id,order_no,aftersale_no,next_at)
+        VALUES(#{id},#{orderNo},#{no},UTC_TIMESTAMP(6) + INTERVAL 1 MINUTE)
+    </insert>
+    <select id="duePostings" resultType="com.rigour.mall.finance.api.OrderReturns$Posting">
+        SELECT id,order_no,aftersale_no,retries,version FROM finance_return_posting
+        WHERE status='WAITING' AND deleted=0 AND next_at &lt;= UTC_TIMESTAMP(6)
+        ORDER BY next_at,id LIMIT 32
+    </select>
+    <update id="resolve">
+        UPDATE finance_return_posting
+        SET status=#{status},next_at=TIMESTAMPADD(MINUTE,1 &lt;&lt; retries,UTC_TIMESTAMP(6)),
+            retries=retries+1,version=version+1
+        WHERE id=#{task.id} AND version=#{task.version} AND status='WAITING' AND deleted=0
+    </update>
+    <update id="posted">
+        UPDATE finance_return_posting SET status='POSTED',version=version+1
+        WHERE order_no=#{orderNo} AND aftersale_no=#{no} AND status!='POSTED' AND deleted=0
+    </update>
+    <select id="pendingRefunds" resultType="com.rigour.mall.finance.api.OrderReturns$Dispatch">
+        SELECT t.id,a.order_no,t.refund_no,f.payment_txn_no,a.amount,t.status,t.attempt_no
+        FROM finance_order_refund_attempt t
+        JOIN finance_refund_txn f ON f.refund_no=t.refund_no AND f.status=t.status AND f.deleted=0
+        JOIN finance_after_sale_adjustment a ON a.refund_no=t.refund_no AND a.order_no=f.order_no
+            AND a.status='PENDING' AND a.deleted=0
+        WHERE t.id &gt; #{after} AND t.status IN ('PENDING','PROCESSING') AND t.deleted=0
+          AND f.channel='WECHAT' AND f.currency='CNY' AND f.refunded_at IS NULL AND f.channel_refund_no IS NULL
+          AND NOT EXISTS (SELECT 1 FROM finance_order_refund_attempt n
+              WHERE n.refund_no=t.refund_no AND n.attempt_no &gt; t.attempt_no)
+        ORDER BY t.id LIMIT 32
+    </select>
 </mapper>

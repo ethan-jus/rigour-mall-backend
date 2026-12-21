@@ -20,6 +20,8 @@ interface MiniPaymentPageMapper {
      */
     record Query(String userNo, List<String> clubs, OrderReadFilters filters, LocalDate today, long offset, int size) {}
 
+    MiniCreditSummary creditSummary(Query query);
+
     long count(Query query);
     List<OrderPaymentCandidate> rows(Query query);
 

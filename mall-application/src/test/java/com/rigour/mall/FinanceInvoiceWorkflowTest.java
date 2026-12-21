@@ -12,6 +12,7 @@ import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.integration.cos.FinanceObjectStorage;
+import com.rigour.mall.finance.api.ledger.PayableTerms;
 import com.rigour.mall.usecase.finance.InvoiceCommands;
 import com.rigour.mall.usecase.finance.InvoiceQueries;
 import java.io.ByteArrayInputStream;
@@ -43,6 +44,8 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private static final String SUPPLIER_NUMBER = "26001234567890123456";
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired InvoiceCommands commands;
+    @Autowired org.springframework.context.ApplicationEventPublisher events;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
     @Autowired InvoiceQueries queries;
     @Autowired StaffPlatform staff;
     @MockitoBean FinanceObjectStorage storage;
@@ -141,6 +144,51 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         verifyOrderKeyword(admin);
         verifyNetIssueAndReplay(admin, token);
         verifyExportSnapshot(admin);
+        verifySupplierTerms(admin, token);
+    }
+
+    /** 模拟已授权的采购确认事件。应付、导出和进项登记不得随后续供应商档案修改而漂移。 */
+    private void verifySupplierTerms(Browser admin, String token) throws Exception {
+        jdbc.update("""
+                INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,purchase_receipt_no,payable_amount)
+                VALUES (37953,'AP37953','SUP-INV','PR37953',280)
+                """);
+        var terms = new PayableTerms("AP37953", "PR37953", "SUP-INV", "月结 30 天", "13%", "LOCAL");
+        var event = new PayableTerms.Confirmed(terms, 3791);
+        var mismatched = new PayableTerms("AP37953", "PR37954", "SUP-INV", "月结 30 天", "13%", "LOCAL");
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx ->
+                events.publishEvent(new PayableTerms.Confirmed(mismatched, 3791)))).isInstanceOf(BizException.class);
+        transactions.executeWithoutResult(tx -> {
+            events.publishEvent(event);
+            tx.setRollbackOnly();
+        });
+        String account = "finance/payables/AP37953";
+        assertThat(admin.read(account).at("/account/version").asInt()).isOne();
+        transactions.executeWithoutResult(tx -> events.publishEvent(event));
+        transactions.executeWithoutResult(tx -> events.publishEvent(event));
+        var conflict = new PayableTerms("AP37953", "PR37953", "SUP-INV", "现结", "9%", "LOCAL");
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx ->
+                events.publishEvent(new PayableTerms.Confirmed(conflict, 3791)))).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE supply_supplier SET settlement_mode='现结',tax_rate='9%',invoice_type='OTHER' WHERE supplier_code='SUP-INV'");
+        var bill = admin.read(account).get("account");
+        assertThat(bill.path("version").asInt()).isEqualTo(2);
+        assertThat(bill.path("settlementMode").asString()).isEqualTo("月结 30 天");
+        assertThat(bill.path("taxRate").asString()).isEqualTo("13%");
+        assertThat(bill.path("invoiceType").asString()).isEqualTo("LOCAL");
+        var filter = "?keyword=AP37953&settlementMode=" + java.net.URLEncoder.encode("月结 30 天", java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(admin.read("finance/payables" + filter).path("total").asInt()).isOne();
+        var export = admin.download("finance/payables/export" + filter);
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(export.body()))) {
+            var row = book.getSheetAt(0).getRow(1);
+            assertThat(row.getCell(6).getStringCellValue()).isEqualTo("月结 30 天");
+            assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(0.13);
+        }
+        upload(token, BASE + "/supplier/AP37953", 2);
+        var ticket = admin.read(BASE + "/AP37953");
+        assertThat(ticket.get("invoiceType").asString()).isEqualTo("VAT_NORMAL");
+        assertThat(ticket.get("taxRate").asString()).isEqualTo("13%");
+        transactions.executeWithoutResult(tx -> events.publishEvent(event));
+        assertThat(admin.read(account).at("/account/version").asInt()).isEqualTo(3);
     }
 
     /** 红冲后按净额重开。模拟原件传输期间原单发生新的退款，提交必须重新核验。 */

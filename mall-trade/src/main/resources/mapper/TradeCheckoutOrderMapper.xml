@@ -69,14 +69,14 @@
     </insert>
 
     <insert id="insertGifts">
-        INSERT INTO trade_order_gift (
+        INSERT INTO trade_order_gift (promotion_snapshot,
             id, order_no, rule_no, sku_code, gift_name_snapshot, planned_qty, default_warehouse_code,
             product_code, sku_spec_snapshot, sale_unit, sale_quantity, pieces_per_box,
             base_unit_snapshot, category_name_snapshot, supplier_name_snapshot, created_at, updated_at
         )
         VALUES
         <foreach collection="gifts" item="row" separator=",">
-            (#{row.id}, #{orderNo}, #{row.snapshot.ruleNo},
+            (#{row.snapshot.promotionSnapshot}, #{row.id}, #{orderNo}, #{row.snapshot.ruleNo},
              #{row.snapshot.skuCode}, #{row.snapshot.productName}, #{row.snapshot.quantity}, #{row.snapshot.defaultWarehouseCode},
              #{row.snapshot.productCode}, #{row.snapshot.skuSpec}, #{row.snapshot.saleUnit}, #{row.snapshot.saleQuantity}, #{row.snapshot.packQuantity},
              #{row.snapshot.baseUnit}, #{row.snapshot.categoryName}, #{row.snapshot.supplierName}, #{createdAt}, #{createdAt})

@@ -16,7 +16,8 @@ interface CheckoutCatalogMapper {
 
     /** 读取所购规格涉及的有效规则主体及有效默认规则主体。 */
     List<CheckoutGiftRuleHead> giftHeads(@Param("skuCodes") List<String> skuCodes,
-                                       @Param("nowUtc") LocalDateTime nowUtc, @Param("lock") boolean lock);
+                                       @Param("nowUtc") LocalDateTime nowUtc, @Param("lock") boolean lock,
+                                       @Param("cart") boolean cart);
 
     /** 批量读取规则关联的、商品主档有效的门槛及赠品规格。 */
     List<CheckoutGiftItemRow> giftItems(@Param("ruleNos") List<String> ruleNos, @Param("lock") boolean lock);

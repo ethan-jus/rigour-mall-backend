@@ -16,6 +16,16 @@ public interface MemberOrders {
      * @param items 本页候选记录 */
     record CandidatePage(long total, List<OrderPaymentCandidate> items) {}
 
+    /** @param id 持久化通知主键，跨实例和重试保持不变
+     * @param orderNo 已核验的客户订单编号 */
+    record PendingReminder(long id, String orderNo) {}
+
+    /** 按已登记的操作游标获取待仓储回执的催发货任务。 */
+    List<PendingReminder> pendingReminders(long after, int limit);
+
+    /** 首次有效回执完成任务。若投递前订单已结束，则凭据编号为空，不计入已送达。 */
+    void finishReminder(long id, String receiptNo);
+
     /** 已锁定本人订单，按版本和原状态取消或记录催发货，写入客户操作记录。 */
     void record(String orderNo, long version, String userNo, long buyerId, OrderWorkflowStatus from, boolean cancel);
 }

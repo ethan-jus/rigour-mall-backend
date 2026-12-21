@@ -18,7 +18,8 @@ package com.rigour.mall.trade.api;
  * @param baseUnit 成交时商品基础单位。
  * @param categoryName 成交时商品品类名称。
  * @param supplierName 成交时的供应商名称，缺失时保持空值。
+ * @param promotionSnapshot 结算使用的活动规则及单位箱规快照。
  */
 public record OrderSubmissionGift(long ruleId, long skuId, String ruleNo, String skuCode, String productName, int quantity, String defaultWarehouseCode,
         String productCode, String skuSpec, String saleUnit, int saleQuantity, int packQuantity,
-        String baseUnit, String categoryName, String supplierName) {}
+        String baseUnit, String categoryName, String supplierName, String promotionSnapshot) {}

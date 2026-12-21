@@ -1,6 +1,7 @@
 package com.rigour.mall.finance.internal.invoice;
 
 import com.rigour.mall.finance.api.FinanceNumber;
+import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
 import com.rigour.mall.finance.api.invoice.InvoiceAttachment;
@@ -92,6 +93,7 @@ public class DatabaseInvoices implements FinanceInvoices {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void issue(InvoiceRow row, List<InvoiceAllocation> items, InvoiceSource source, long actor) {
+        if (row.status() != InvoiceStatus.PENDING || row.invoiceNo() != null) throw stale();
         checkNumber(source);
         if (FinanceAmounts.invoiceTotal(row.requestNo(), items).compareTo(row.totalAmount()) != 0) {
             throw BizException.stateConflict("开票分摊与申请金额不一致");
@@ -143,7 +145,7 @@ public class DatabaseInvoices implements FinanceInvoices {
         int next = previous.isEmpty() ? 1 : previous.getFirst().versionNo() + 1;
         if (!previous.isEmpty()) changed(mapper.retire(source.invoiceNo(), actor));
         changed(files.insert(new InvoiceFileRow(ids.nextId(), source.invoiceNo(), next, source.fileName(),
-                source.printedNo(), source.issuedAt(), source.fileRef(), 1, actor, actor)));
+                source.printedNo(), source.issuedAt(), source.fileRef(), source.fileSize(), 1, actor, actor)));
     }
 
     private void event(String no, long actor, String type, String note) {

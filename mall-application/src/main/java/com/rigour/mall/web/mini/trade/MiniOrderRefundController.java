@@ -50,7 +50,7 @@ class MiniOrderRefundController {
     @Schema(additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
     record RefundRequest(@NotBlank @Size(max = 32) String reason, @Size(max = 500) String description,
                          @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid RefundSelection> items,
-                         @NotNull @Size(max = 10) List<@NotNull @Positive Long> fileIds) {
+                         @NotNull @Size(min = 1, max = 10) List<@NotNull @Positive Long> fileIds) {
         @JsonAnySetter
         void unknown(String name, Object value) {
             throw BizException.badRequest(name, "无需提交退款金额、编号或审核结果");
@@ -69,6 +69,9 @@ class MiniOrderRefundController {
     @Operation(summary = "提交订单退货退款申请", operationId = "applyOrderRefund")
     AfterSaleForms.Result apply(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
             @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 64) String key, @Valid @RequestBody RefundRequest body) {
+        if (body.fileIds().stream().distinct().count() != body.fileIds().size()) {
+            throw BizException.badRequest("fileIds", "请勿重复选择同一张售后照片");
+        }
         return returns.apply(buyer.userId(), orderNo, key, new AfterSaleForms.Apply(AfterSaleForms.Type.RETURN_REFUND,
                 body.reason(), body.description(), body.items().stream().map(RefundSelection::selection).toList(), body.fileIds()));
     }

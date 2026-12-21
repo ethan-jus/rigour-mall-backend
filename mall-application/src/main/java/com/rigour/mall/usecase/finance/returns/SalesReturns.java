@@ -134,9 +134,6 @@ public class SalesReturns {
             require(LedgerPolicy.creditPaymentMatches(order, balance, ledgers.collectionTransactions(List.of(no), lock),
                     refundStarted), "账期收款流水与原单核销不一致，请联系财务核对");
         }
-        if (lock) {
-            require(lines.stream().noneMatch(line -> "GIFT".equals(line.itemKind())), "含赠品订单须先复核赠品退回或豁免");
-        }
         require(!invoiceEligibility.blocksRefund(order), "须先处理关联发票或开票申请");
         return balance;
     }
@@ -168,8 +165,9 @@ public class SalesReturns {
         var lines = orders.lines(order.id());
         var inspected = inspectedQuantities(head, lines);
         var balance = checkedBalance(order, lines, true, true, entries);
-        ReturnQuote.verifyPosted(order, lines, balance, credit.find(orderNo, true), entries, returns.parts(orderNo),
+        var verified = ReturnQuote.verifyPosted(order, lines, balance, credit.find(orderNo, true), entries, returns.parts(orderNo),
                 afterSaleNo, inspected);
+        verifyGifts(head, lines, verified, entries);
         if ("REFUND_CASH".equals(entry.kind())) {
             var payment = originalPayment(orderNo, balance);
             require(payment.number().equals(entry.paymentNo()) && order.pricingVersion().equals(payment.priceVersion())
@@ -195,6 +193,7 @@ public class SalesReturns {
         var lines = orders.lines(order.id());
         var selected = inspectedQuantities(head, lines);
         var quote = quote(order, lines, selected, true);
+        verifyGifts(head, lines, quote, returns.entries(orderNo));
         var balance = ledgers.receivableByOrder(orderNo, true);
         boolean refund = quote.refund().signum() > 0;
         long id = ids.nextId();
@@ -219,16 +218,16 @@ public class SalesReturns {
         }
         require(returns.addEntry(entry) == 1, "财务处理记录保存失败");
         if (refund) saveProgress(orderNo, payment, balance);
+        returns.posted(orderNo, afterSaleNo);
         return instruction(entry);
     }
 
     private Map<Long, Integer> inspectedQuantities(AfterSaleCases.Head head, List<OrderReadLine> lines) {
         // 同一实购行可分批退。同号赠品、验收错货和跨单行均不得进入原实购行分摊。
-        var skus = new HashMap<Long, String>();
+        record Source(String kind, long id) {}
+        var skus = new HashMap<Source, String>();
         for (var line : lines) {
-            if ("SALE".equals(line.itemKind())) {
-                skus.put(line.id(), line.skuCode());
-            }
+            require(skus.put(new Source(line.itemKind(), line.id()), line.skuCode()) == null, "原订单行重复");
         }
         // 同一事件可验收多行，同一行也可分次验收。重复的事件明细不能凑足核准件数。
         record CheckKey(long eventId, long itemId) {}
@@ -247,18 +246,61 @@ public class SalesReturns {
             if (!head.no().equals(item.no())) {
                 continue;
             }
-            require(head.orderNo().equals(item.orderNo()) && "SALE".equals(item.kind())
-                    && item.skuCode() != null && item.skuCode().equals(skus.get(item.sourceId())),
+            require(head.orderNo().equals(item.orderNo()) && ("SALE".equals(item.kind()) || "GIFT".equals(item.kind()))
+                    && item.skuCode() != null && item.skuCode().equals(skus.get(new Source(item.kind(), item.sourceId()))),
                     "退货商品与原订单规格不符");
             require("DONE".equals(item.progress()) && item.approved() > 0
                     && item.received() == item.approved() && item.applied() >= item.approved(), "存在未核实的退货行");
             require(Objects.equals(checks.remove(item.id()), (long) item.received()), "验收存在差异或缺少验收记录");
+            if ("GIFT".equals(item.kind())) continue;
             long quantity = (long) selected.getOrDefault(item.sourceId(), 0) + item.received();
             require(quantity <= Integer.MAX_VALUE, "退货累计件数超限");
             selected.put(item.sourceId(), (int) quantity);
         }
         require(checks.isEmpty(), "存在未匹配退货行的验收记录");
         return selected;
+    }
+
+    /** 赠品只按回库件数核对。既往已入账的退货可累计，其他未清算申请、换货不作退回证明。 */
+    private void verifyGifts(AfterSaleCases.Head head, List<OrderReadLine> lines, ReturnSettlement.Estimate quote,
+                             List<Entry> entries) {
+        var gifts = lines.stream().filter(l -> "GIFT".equals(l.itemKind())).toList();
+        if (gifts.isEmpty()) return;
+        var terms = new HashMap<Long, TradeOrderReads.GiftTerms>();
+        for (var term : orders.giftTerms(head.orderNo())) {
+            require(terms.put(term.id(), term) == null, "原赠品快照重复");
+        }
+        require(terms.size() == gifts.size(), "原赠品行与成交快照不符");
+        var included = new HashSet<String>();
+        included.add(head.no());
+        for (var entry : entries) included.add(entry.afterSaleNo());
+        var received = new HashMap<Long, Long>();
+        for (var item : cases.items(List.of(head.orderNo()))) {
+            if (!included.contains(item.no()) || !"GIFT".equals(item.kind())) continue;
+            require("RETURN_REFUND".equals(item.type()) && head.orderNo().equals(item.orderNo())
+                    && "DONE".equals(item.progress()) && item.received() == item.approved() && item.received() > 0
+                    && gifts.stream().anyMatch(l -> l.id() == item.sourceId() && l.skuCode().equals(item.skuCode())),
+                    "赠品退回凭据与原单不符");
+            received.merge(item.sourceId(), (long) item.received(), Math::addExact);
+        }
+        for (var gift : gifts) {
+            var term = terms.get(gift.id());
+            long count = received.getOrDefault(gift.id(), 0L);
+            require(term != null && gift.quantity() > 0 && gift.acceptedQty() == gift.quantity()
+                    && gift.shippedQty() == gift.quantity() && count <= gift.quantity(), "赠品签收或退回件数待核实");
+            if (term.snapshot() == null) {
+                require(count == gift.quantity(), "历史活动缺少成交快照，须核实赠品全部退回");
+                continue;
+            }
+            var rule = com.rigour.mall.usecase.trade.checkout.FrozenGiftRules.read(term.snapshot());
+            require(rule != null && rule.gift() != null && rule.gift().unitMode() != null
+                    && rule.gift().unitMode().name().equals(gift.saleUnit())
+                    && Objects.equals(gift.packQty(), rule.gift().packQty())
+                    && Objects.equals(gift.saleQuantity(), rule.gift().quantity()), "赠品成交单位与快照不符");
+            var original = new ReturnGifts.Gift(head.orderNo(), term.ruleNo(), rule.version(), gift.skuCode(),
+                    gift.quantity(), gift.acceptedQty(), (int) count, 0);
+            require(ReturnGifts.estimate(quote, original, rule).toRecover() == 0, "未达原赠送门槛，须核实赠品退回");
+        }
     }
 
     private static Instruction instruction(Entry e) {
@@ -314,6 +356,21 @@ public class SalesReturns {
         saveProgress(entry.orderNo(), payment, balance);
         return new Instruction(entry.orderNo(), entry.afterSaleNo(), entry.refundNo(), entry.paymentNo(),
                 entry.amount(), "PENDING", failed.attemptNo() + 1);
+    }
+
+    /** 每次实际投递前短事务重验，事务外访问渠道。禁止把过期的尝试、已开票或错账送往渠道。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void verifyDispatch(Attempt attempt) {
+        var entry = locked(attempt);
+        require("PENDING".equals(entry.status()) && "PENDING".equals(entry.refundStatus())
+                && Objects.equals(entry.attemptNo(), attempt.attemptNo())
+                && entry.channelNo() == null && entry.refundedAt() == null, "当前退款已处理或轮次发生变化");
+        var order = orders.find(entry.orderNo());
+        require(order != null && !invoiceEligibility.blocksRefund(order), "须先处理关联发票或开票申请");
+        var balance = confirmedBalance(entry);
+        var payment = originalPayment(entry.orderNo(), balance);
+        require(payment.number().equals(attempt.paymentNo()), "发起退款的支付凭据已变更");
+        progressFact(entry.orderNo(), payment, balance);
     }
 
     private Entry locked(Attempt attempt) {
@@ -416,6 +473,10 @@ public class SalesReturns {
 
     /** 在同一订单锁内按售后调整与退款流水重新汇总。冲减应收不出款，异常关联不推进订单。 */
     private void saveProgress(String orderNo, OrderReturns.Payment payment, LedgerBalance balance) {
+        require(progress.save(progressFact(orderNo, payment, balance)) == 1, "原订单退款进度已变更");
+    }
+
+    private TradeOrderRefunds.Progress progressFact(String orderNo, OrderReturns.Payment payment, LedgerBalance balance) {
         var order = orders.find(orderNo);
         require(order != null && orderNo.equals(order.orderNo()) && order.pricingVersion() != null
                 && order.pricingVersion().equals(payment.priceVersion()) && LedgerPolicy.matchesAmount(balance, order),
@@ -459,7 +520,7 @@ public class SalesReturns {
             }
         }
         require(pending.add(succeeded).add(failed).compareTo(balance.paidAmount()) <= 0, "累计退款超过原实收");
-        require(progress.save(new TradeOrderRefunds.Progress(orderNo, order.version(), balance.paidAmount(),
-                pending, succeeded, failed.signum() > 0)) == 1, "原订单退款进度已变更");
+        return new TradeOrderRefunds.Progress(orderNo, order.version(), balance.paidAmount(),
+                pending, succeeded, failed.signum() > 0);
     }
 }

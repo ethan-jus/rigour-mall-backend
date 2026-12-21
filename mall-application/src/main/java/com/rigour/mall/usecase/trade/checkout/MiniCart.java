@@ -237,7 +237,7 @@ public class MiniCart {
         var payable = goods.multiply(rate).setScale(2, RoundingMode.HALF_UP);
         var options = new ArrayList<PromotionChoice>();
         if (!quantities.isEmpty()) {
-            for (var rule : catalog.giftRules(List.copyOf(quantities.keySet()), now, false)) {
+            for (var rule : catalog.cartGiftRules(now)) {
                 options.add(CheckoutCalculator.option(rule, goods, quantities, null, units));
             }
         }

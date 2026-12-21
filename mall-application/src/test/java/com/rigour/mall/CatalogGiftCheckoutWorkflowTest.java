@@ -42,6 +42,10 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
         assertThat(find(picker, "CHECK-A").get("defaultPackQty").asInt()).isEqualTo(6);
         assertThat(find(picker, "GIFT-B").get("defaultPackQty").asInt()).isEqualTo(6);
         verifyGiftPack(admin, 6);
+        var defaultInput = Map.of("enabled", true, "version", 0, "minOrderAmount", 1,
+                "gift", Map.of("skuCode", "GIFT-B", "quantity", 1, "unitMode", "SINGLE"));
+        String defaultNo = call(admin, "PUT", "/api/admin/v1/promotions/default", defaultInput, "save-default", 200)
+                .get("ruleNo").asString();
         var saved = call(admin, "POST", RULES, rule, "save", 201);
         String number = saved.get("ruleNo").asString();
         String path = RULES + "/" + number + "/status";
@@ -50,6 +54,9 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
 
         for (String category : List.of("PARENT-GIFT", "SUB-GIFT")) {
             jdbc.update("UPDATE catalog_category SET published=0 WHERE code=?", category);
+            var unavailable = call(admin, "GET", RULES + "/" + number, null, null, 200);
+            assertThat(unavailable.at("/gift/available").asBoolean()).isFalse();
+            assertThat(unavailable.at("/condition/available").asBoolean()).isTrue();
             var stats = call(admin, "GET", CATALOG + "/listings", null, null, 200).get("stats");
             assertThat(stats.get("onSaleCount").asLong()).isEqualTo(2);
             assertThat(stats.get("visibleCount").asLong()).isEqualTo(1);
@@ -65,7 +72,31 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
         call(admin, "PATCH", path, activate, "activate", 200);
         var purchase = Map.of("addressId", "39811", "settlementMode", "CASH",
                 "items", List.of(Map.of("offerId", "ZS39815", "skuCode", "CHECK-A", "quantity", 2)));
+        assertThat(call(admin, "GET", RULES + "/" + number, null, null, 200)
+                .at("/gift/available").asBoolean()).isTrue();
+        // 采购单仅有赠品规格，未买条件商品时保留已公开条件及完整差额。
+        var cart = call(buyer, "POST", "/api/mini/v1/trade/cart/items",
+                Map.of("offerId", "ZS39816", "skuCode", "GIFT-B", "quantity", 2), "add-gift", 200);
+        assertThat(cart.at("/promotionOptions/0/conditionSkuCode").asString()).isEqualTo("CHECK-A");
+        assertThat(cart.at("/promotionOptions/0/purchasedQty").asInt()).isZero();
+        assertThat(cart.at("/promotionOptions/0/requiredQty").asInt()).isEqualTo(2);
+        assertThat(cart.at("/promotionOptions/0/remainingQty").asInt()).isEqualTo(2);
+        // 先保存的默认满赠主键更小。商品买赠优先，手选仍遵循明确选择。
+        call(admin, "PATCH", RULES + "/" + defaultNo + "/status", activate, "activate-default", 200);
+        jdbc.update("UPDATE catalog_category SET published=0 WHERE code='PARENT-GIFT'");
+        var paused = call(admin, "GET", RULES + "/" + number, null, null, 200);
+        assertThat(paused.get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(paused.at("/gift/available").asBoolean()).isFalse();
+        assertThat(call(buyer, "POST", ORDERS + "/quote", purchase, null, 200).get("promotionOptions")).isEmpty();
+        jdbc.update("UPDATE catalog_category SET published=1 WHERE code='PARENT-GIFT'");
+        var priority = call(buyer, "POST", ORDERS + "/quote", purchase, null, 200);
+        assertThat(priority.at("/promotionOptions/0/selectionId").asString()).isEqualTo(number);
+        assertThat(priority.at("/promotionOptions/0/selected").asBoolean()).isTrue();
+        assertThat(priority.at("/promotionOptions/1/selected").asBoolean()).isFalse();
         var request = new LinkedHashMap<String, Object>(purchase);
+        request.put("promotionSelectionIds", List.of(defaultNo));
+        var manual = call(buyer, "POST", ORDERS + "/quote", request, null, 200);
+        assertThat(manual.at("/promotionOptions/1/selected").asBoolean()).isTrue();
         request.put("promotionSelectionIds", List.of(number));
         var quoted = call(buyer, "POST", ORDERS + "/quote", request, null, 200);
         assertThat(quoted.at("/promotionOptions/0/gift/packQty").asInt()).isEqualTo(6);
@@ -91,6 +122,14 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForObject("SELECT planned_qty FROM trade_order_gift WHERE order_no=?", Integer.class, no))
                 .isEqualTo(6);
 
+        assertFrozenGift(no, number, 6);
+        // 生效后尝试停售，按主档箱规回退会使赠品超限，必须回滚货架操作。
+        jdbc.update("UPDATE catalog_promo_gift_rule_item SET quantity=200000000 WHERE rule_no=? AND item_role='GIFT'", number);
+        var blocked = call(admin, "PATCH", CATALOG + "/listings/ZS39816/status",
+                Map.of("status", "OFF_SHELF", "version", 1), "overflow-rollback", 409);
+        assertThat(blocked.get("detail").asString()).contains("买赠数量", number);
+        verifyGiftPack(admin, 6);
+        jdbc.update("UPDATE catalog_promo_gift_rule_item SET quantity=1 WHERE rule_no=? AND item_role='GIFT'", number);
         // 同一条生效促销，停售前的报价须重算，旧订单仍保留每箱 6 件的成交记录。
         var oldQuote = call(buyer, "POST", ORDERS + "/quote", request, null, 200);
         submission.put("quoteToken", oldQuote.get("quoteToken").asString());
@@ -110,6 +149,8 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("UPDATE catalog_category SET name='改后品类' WHERE code='SUB-GIFT'");
         jdbc.update("UPDATE catalog_spu SET unit_name='盒', name='改后商品' WHERE code='GIFT-P'");
         jdbc.update("UPDATE catalog_sku SET spec_summary='改后规格',pieces_per_box=18");
+        assertFrozenGift(no, number, 6);
+        assertFrozenGift(second, number, 12);
         jdbc.update("UPDATE supply_supplier SET name='改后供应商' WHERE supplier_code='SUP-01'");
         var member = call(buyer, "GET", ORDERS + "/" + no, null, null, 200);
         var gift = find(member, "GIFT-B");
@@ -131,6 +172,17 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
             assertThat(line.at("/sale/packQty").asInt()).isEqualTo(6);
             assertThat(line.at("/sale/quantity").asInt()).isEqualTo(sku.equals("CHECK-A") ? 2 : 1);
         }
+    }
+
+    private void assertFrozenGift(String orderNo, String ruleNo, int giftPack) {
+        var snapshot = json.readTree(jdbc.queryForObject(
+                "SELECT promotion_snapshot FROM trade_order_gift WHERE order_no=?", String.class, orderNo));
+        assertThat(snapshot.get("ruleNo").asString()).isEqualTo(ruleNo);
+        assertThat(snapshot.get("version").asLong()).isEqualTo(2);
+        assertThat(snapshot.at("/condition/packQty").asInt()).isEqualTo(6);
+        assertThat(snapshot.at("/condition/quantity").asInt()).isEqualTo(2);
+        assertThat(snapshot.at("/gift/packQty").asInt()).isEqualTo(giftPack);
+        assertThat(snapshot.at("/gift/skuSpec").asString()).isEqualTo("蓝色");
     }
 
     private void verifyGiftPack(String admin, int expected) throws Exception {
