@@ -11,6 +11,7 @@ import java.time.LocalDateTime;
  * @param issuedAt 该版开具时间（UTC），未登记为空。
  * @param fileRef 私桶文件引用。
  * @param uploadedAt 上传时间（UTC）。
+ * @param uploadedBy 本版原件创建员工 ID，旧版缺失时为空。
  * @param current 是否当前原件。
  */
 public record InvoiceAttachment(
@@ -20,4 +21,5 @@ public record InvoiceAttachment(
         LocalDateTime issuedAt,
         String fileRef,
         LocalDateTime uploadedAt,
+        Long uploadedBy,
         boolean current) {}

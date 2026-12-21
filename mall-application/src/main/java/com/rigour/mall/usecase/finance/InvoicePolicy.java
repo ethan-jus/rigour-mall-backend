@@ -59,16 +59,20 @@ final class InvoicePolicy {
 
     /** 供应商主档存本组编码。兼容直接存财务编码的旧档案，其他编码须在两组启用项间唯一匹配。 */
     static String supplierType(String raw, Map<String, List<DictOption>> options) {
+        String result = supplierTypeIfMapped(raw, options);
+        if (result == null) throw FinanceError.INVOICE_SUPPLIER_TYPE_INVALID.exception();
+        return result;
+    }
+
+    /** 待收进项的旧票种无法唯一映射时仍展示应付，但不能按错误票种登记。 */
+    static String supplierTypeIfMapped(String raw, Map<String, List<DictOption>> options) {
         String code = raw.strip();
         var source = options.get("invoice_type").stream().filter(item -> code.equals(item.code())).findFirst();
         var matches = options.get("finance_invoice_type").stream()
                 .filter(item -> code.equals(item.code()) || source.isPresent()
                         && (code.equals(item.label()) || source.get().label().equals(item.label())))
                 .toList();
-        if (matches.size() != 1 || !TYPES.contains(matches.getFirst().code())) {
-            throw FinanceError.INVOICE_SUPPLIER_TYPE_INVALID.exception();
-        }
-        return matches.getFirst().code();
+        return matches.size() == 1 && TYPES.contains(matches.getFirst().code()) ? matches.getFirst().code() : null;
     }
 
     /** 老申请可原样保留较长字段。只对新值执行原型长度，并且在幂等回放之后检查。 */

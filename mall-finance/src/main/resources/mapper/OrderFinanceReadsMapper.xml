@@ -38,7 +38,8 @@
             SELECT o.order_id, <include refid="invoiceStatus"/> AS status,
                    r.invoice_type, d.doc_type AS document_type, r.created_at AS applied_at, d.issued_at,
                    d.id AS document_id, r.id AS request_id, r.request_no,
-                   r.user_no AS applicant_user_no, r.club_code AS applicant_club_code,
+                   CASE WHEN <include refid="com.rigour.mall.finance.internal.invoice.MiniInvoiceMapper.memberLink"/>
+                        THEN r.user_no END AS applicant_user_no, r.club_code AS applicant_club_code,
                    EXISTS (SELECT 1 FROM finance_invoice_file_version v WHERE v.invoice_no = d.invoice_no
                            AND v.is_current = 1 AND v.deleted = 0) AS has_file
             FROM authorized o

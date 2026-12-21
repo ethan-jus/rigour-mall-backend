@@ -2,22 +2,30 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.finance.internal.invoice.MiniInvoiceMapper">
     <!-- 申请主单决定可见范围。与财务共用待开、有效蓝票及红冲判定，严禁按俱乐部放宽到其他申请人。 -->
+    <!-- 申请及已开票都只认同一笔订单，不能仅比较行数相等。后台保留异常关联供财务追溯。 -->
+    <sql id="memberLink">
+        r.total_amount > 0
+        AND (SELECT COUNT(*) FROM finance_invoice_order x WHERE x.request_no = r.request_no AND x.deleted = 0) = 1
+        AND EXISTS (
+            SELECT 1 FROM finance_invoice_order x
+            WHERE x.request_no = r.request_no AND x.deleted = 0 AND x.applied_amount = r.total_amount
+            AND (d.id IS NULL OR (
+                d.amount = r.total_amount
+                AND (SELECT COUNT(*) FROM finance_invoice_document_order y
+                     WHERE y.invoice_no = d.invoice_no AND y.deleted = 0) = 1
+                AND EXISTS (SELECT 1 FROM finance_invoice_document_order y
+                            WHERE y.invoice_no = d.invoice_no AND y.deleted = 0
+                              AND y.order_no = x.order_no AND y.allocated_amount = x.applied_amount)
+            ))
+        )
+    </sql>
     <sql id="visible">
         FROM finance_invoice_request r
         LEFT JOIN finance_invoice_document d ON d.request_no = r.request_no
             AND d.doc_type = 'BLUE' AND d.deleted = 0
         LEFT JOIN finance_invoice_file_version v ON v.invoice_no = d.invoice_no AND v.deleted = 0 AND v.is_current = 1
         WHERE r.user_no = #{userNo}
-          AND (d.id IS NULL OR (
-              d.amount = r.total_amount
-              AND (SELECT COUNT(*) FROM finance_invoice_document_order a
-                   WHERE a.invoice_no = d.invoice_no AND a.deleted = 0)
-                = (SELECT COUNT(*) FROM finance_invoice_order o WHERE o.request_no = r.request_no AND o.deleted = 0)
-              AND NOT EXISTS (
-                  SELECT 1 FROM finance_invoice_order o WHERE o.request_no = r.request_no AND o.deleted = 0
-                  AND (SELECT COUNT(*) FROM finance_invoice_document_order a WHERE a.invoice_no = d.invoice_no
-                       AND a.order_no = o.order_no AND a.deleted = 0 AND a.allocated_amount = o.applied_amount) != 1)
-          ))
+          AND <include refid="memberLink"/>
           AND <include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.active"/>
         <if test="status != null">AND IF(d.id IS NULL, 'PENDING', 'ISSUED') = #{status}</if>
     </sql>

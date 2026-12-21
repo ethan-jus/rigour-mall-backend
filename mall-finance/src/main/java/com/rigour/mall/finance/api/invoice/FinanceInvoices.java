@@ -6,6 +6,9 @@ import java.util.List;
 public interface FinanceInvoices {
     List<InvoiceRow> page(InvoiceQuery query, long offset, int size);
     List<InvoiceGroup> groups(InvoiceQuery query);
+    /** 按主键倒序查询待收进项票的应付单。find 仍只返回真实申请或已登记进项票。 */
+    List<PendingSupplierInvoice> pendingSuppliers(String payableNo, Long before, long offset, int limit);
+    List<PendingSupplierGroup> pendingSupplierGroups();
     InvoiceRow find(String no);
     List<InvoiceAllocation> allocations(List<String> requests);
     List<InvoiceAttachment> files(String invoiceNo);

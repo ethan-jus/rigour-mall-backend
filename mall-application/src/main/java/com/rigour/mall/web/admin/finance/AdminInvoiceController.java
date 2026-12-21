@@ -159,8 +159,8 @@ public class AdminInvoiceController {
 
     @PostMapping(value = "/{requestNo}/issue", consumes = "multipart/form-data")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "financeInvoiceIssue", summary = "销项发票开具结果登记",
-            description = "由财务线下开票后登记原件。")
+    @Operation(operationId = "financeInvoiceIssue", summary = "待开票原件登记",
+            description = "商户传申请号，供应商传应付单号。供应商还须具备应付登记进项票权限，仅限首次登记。支持单个 PDF 或图片。")
     public InvoiceMutation issue(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
                                  @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
                                  @RequestParam long version, @RequestParam(required = false) String invoiceNo,

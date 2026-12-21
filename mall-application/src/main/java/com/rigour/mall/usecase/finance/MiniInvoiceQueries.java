@@ -252,19 +252,15 @@ public class MiniInvoiceQueries {
         return heads;
     }
 
-    /** 历史申请逐张核对申请人、主体、唯一关联和分摊总额，单张异常不影响同页其他申请。 */
+    /** 逐张核对申请人、主体、唯一订单及本单金额，单张异常不影响同页其他申请。 */
     private static boolean authorized(String userNo, MiniInvoiceRecord row, List<InvoiceAllocation> items,
                                       Map<String, OrderHead> heads) {
-        if (items.isEmpty() || items.size() > 50
-                || items.stream().map(InvoiceAllocation::orderNo).distinct().count() != items.size()) return false;
-        BigDecimal amount = BigDecimal.ZERO;
-        for (var item : items) {
-            var head = heads.get(item.orderNo());
-            if (head == null || !userNo.equals(head.userNo()) || !Objects.equals(row.clubCode(), head.clubCode())
-                    || !row.requestNo().equals(item.requestNo()) || item.amount().signum() <= 0) return false;
-            amount = amount.add(item.amount());
-        }
-        return amount.compareTo(row.totalAmount()) == 0;
+        if (items.size() != 1) return false;
+        var item = items.getFirst();
+        var head = heads.get(item.orderNo());
+        return head != null && userNo.equals(head.userNo()) && Objects.equals(row.clubCode(), head.clubCode())
+                && row.requestNo().equals(item.requestNo()) && item.amount() != null && item.amount().signum() > 0
+                && item.amount().compareTo(row.totalAmount()) == 0;
     }
 
     private static MiniInvoiceSummary summary(MiniInvoiceRecord row, List<String> numbers) {

@@ -134,6 +134,11 @@ public class InvoiceCommands {
     public InvoiceMutation issue(Actor actor, String no, String key, MultipartFile file, long version,
                                  String number, String dateText) {
         InvoicePolicy.require(actor, "invoicePending.issue");
+        // 从应付事实识别进项，不能信任前端传入的业务类型。重放也必须重新验权。
+        if (ledgers.payable(no, false) != null) {
+            InvoicePolicy.require(actor, "payables.invoice");
+            return upload(actor, no, key, "INV_AP_ISSUE", file, version, number, dateText);
+        }
         return upload(actor, no, key, "INV_ISSUE", file, version, number, dateText);
     }
 
@@ -208,9 +213,10 @@ public class InvoiceCommands {
                 return "登记开票";
             };
         }
+        boolean firstReceipt = "INV_AP_ISSUE".equals(action);
         var bill = ledgers.payable(no, true);
         if (bill == null) {
-            if ("INV_SUPPLIER".equals(action)) throw FinanceError.PAYABLE_NOT_FOUND.exception();
+            if (firstReceipt || "INV_SUPPLIER".equals(action)) throw FinanceError.PAYABLE_NOT_FOUND.exception();
             invoices.lock(no, input.version());
         } else if (bill.status() == LedgerStatus.CLOSED) {
             throw FinanceError.PAYABLE_CLOSED.exception();
@@ -218,6 +224,8 @@ public class InvoiceCommands {
             throw FinanceError.PAYABLE_VERSION_CHANGED.exception();
         }
         var existing = invoices.find(no);
+        // 待开票入口只做首次登记。旧页面、并发上传和其他入口抢先登记均不能变成换件。
+        if (firstReceipt && existing != null) throw FinanceError.INVOICE_UPDATED.exception();
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
             if (existing.version() != input.version()) throw FinanceError.INVOICE_UPDATED.exception();
             if (existing.payableNo() == null) {
@@ -229,7 +237,7 @@ public class InvoiceCommands {
                 return "替换发票原件";
             };
         }
-        if (!"INV_SUPPLIER".equals(action) || bill == null) throw FinanceError.INVOICE_ISSUED_NOT_FOUND.exception();
+        if ((!firstReceipt && !"INV_SUPPLIER".equals(action)) || bill == null) throw FinanceError.INVOICE_ISSUED_NOT_FOUND.exception();
         var supplier = supply.suppliers(List.of(bill.supplierCode())).stream().findFirst()
                 .orElseThrow(() -> FinanceError.INVOICE_SUPPLIER_MISSING.exception());
         var terms = ledgers.terms(List.of(bill.accountNo())).get(bill.accountNo());

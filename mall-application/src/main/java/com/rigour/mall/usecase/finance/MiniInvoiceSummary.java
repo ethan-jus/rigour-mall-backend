@@ -18,4 +18,4 @@ public record MiniInvoiceSummary(
         @Schema(description = "当前原件票面号码，未登记为空。", maxLength = 100) String invoiceNo,
         @Schema(description = "当前票面开具时间（UTC），未登记为空。") Instant issuedAt,
         @Schema(description = "是否可下载当前原件，已开票但缺少附件时为 false。") boolean hasFile,
-        @Schema(description = "本人申请关联的销售订单编号。新申请仅一笔，历史记录保留原关联。") List<String> orderNos) {}
+        @Schema(description = "本人申请关联的唯一销售订单编号。关联异常的申请不向会员展示。") List<String> orderNos) {}
