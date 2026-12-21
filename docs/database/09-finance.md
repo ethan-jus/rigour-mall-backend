@@ -456,13 +456,13 @@ erDiagram
 
 ### 进项票待登记查询
 
-V202612211840 为应付增加 invoice_pending，默认 0，约束仅接受 0 或 1，索引 idx_payable_invoice_pending 覆盖标记、删除标志和主键。迁移不推断历史待开记录。上游有明确待开依据时，在原有事务内调用 FinanceLedgers.markInvoicePending，传应付编号、供应商编码、当前版本和经办人。只允许同一供应商且未关闭、未收票的应付，重复标记不重复升版。登记时清除标记并同事务保存进项及文件，失败回滚。未接到明确待开通知的应付可从供应商账款直接登记。
+V202612211922 为应付增加 invoice_pending，默认 0，约束仅接受 0 或 1，索引 idx_payable_invoice_pending 覆盖标记、删除标志和主键。迁移不推断历史待开记录。上游有明确待开依据时，在原有事务内调用 FinanceLedgers.markInvoicePending，传应付编号、供应商编码、当前版本和经办人。只允许同一供应商且未关闭、未收票的应付，重复标记不重复升版。登记时清除标记并同事务保存进项及文件，失败回滚。未接到明确待开通知的应付可从供应商账款直接登记。
 
 待开票仅取已标记的有效应付，排除同一应付编号、同一供应商已有有效进项票的账款。AP 是关联和首次登记的业务键，没有销项申请或订单关系。保存后重新核对真实进项票和文件版本。原件版本的上传人按创建审计信息批量查询，仅向获授权的详情提供 uploadedByName，旧版查不到时返回空值。
 
 ### 签收明细及应收分期的签收编号
 
-[V202612211830](../../mall-application/src/main/resources/db/migration/V202612211830__acceptance_business_links.sql) 为 `trade_delivery_acceptance_item` 和 `finance_receivable_part` 增加可空的 `acceptance_no`，分别建立 `idx_acceptance_item_no (acceptance_no, deleted)` 和 `idx_receivable_part_acceptance_no (acceptance_no)`。编号取自 `trade_delivery_acceptance.acceptance_no`。同一签收回执可有多行实购或赠品，也可以没有对应的应收分期。分期未关联签收、原回执未采集编号时不推测编号，不新建分期，不变更应收金额、账期和核销结果。
+[V202612211920](../../mall-application/src/main/resources/db/migration/V202612211920__acceptance_business_links.sql) 为 `trade_delivery_acceptance_item` 和 `finance_receivable_part` 增加可空的 `acceptance_no`，分别建立 `idx_acceptance_item_no (acceptance_no, deleted)` 和 `idx_receivable_part_acceptance_no (acceptance_no)`。编号取自 `trade_delivery_acceptance.acceptance_no`。同一签收回执可有多行实购或赠品，也可以没有对应的应收分期。分期未关联签收、原回执未采集编号时不推测编号，不新建分期，不变更应收金额、账期和核销结果。
 
 1. 升级前执行迁移首段校验。出现多行错误时，单独执行 `checked_links` 内的查询，排查孤立签收引用或应收与签收不属于同一订单的历史关联。确认真实关系后再升级，禁止按时间或金额猜测。
 2. 一期保留旧列供滚动部署和售后读取，交易新签收在同一事务中写入主单编号及兼容键。重放先核对签收号与批次号，再核对明细。关联始终使用相同的物理主从关系，已记录的编号必须与主单逐字节一致。矛盾行不计入赠品签收，异常批次不能用于开票。暂不启用按签收自动拆分应收。
