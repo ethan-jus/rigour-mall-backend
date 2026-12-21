@@ -19,7 +19,7 @@ final class OrderContractFiles {
         return signedUrl(key);
     }
 
-    private String signedUrl(String key) {
+    String signedUrl(String key) {
         if (key == null || key.isBlank()) return null;
         try {
             return storage.signPrivateGet(key);

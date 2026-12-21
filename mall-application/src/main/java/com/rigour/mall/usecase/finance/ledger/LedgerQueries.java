@@ -43,6 +43,7 @@ import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 跨域账款投影。按主键游标批查原单与主档，金额只取真实账款，不用当前商品价格推算。 */
@@ -86,12 +87,14 @@ public class LedgerQueries {
         return scan(actor, filter, "payables", finance::payables, rows -> payableRows(actor, rows), null);
     }
 
-    /** 不在导出过程中持有长事务。 */
+    /** 同一份账款的各批数据共用快照，完成工作簿数据采集后再写入网络响应。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public long exportReceivables(Actor actor, LedgerFilter filter, Consumer<ReceivableRow> sink) {
         return scan(actor, filter, "receivables", finance::receivables, rows -> receivableRows(actor, rows), sink).total();
     }
 
     /** 导出复用列表筛选和权限范围。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public long exportPayables(Actor actor, LedgerFilter filter, Consumer<PayableRow> sink) {
         return scan(actor, filter, "payables", finance::payables, rows -> payableRows(actor, rows), sink).total();
     }
@@ -115,7 +118,7 @@ public class LedgerQueries {
         String invoiceStatus = filter.invoiceStatus();
         boolean byInvoice = invoiceStatus != null && !invoiceStatus.isBlank();
         if (byInvoice && !List.of("PENDING", "ISSUED").contains(invoiceStatus)) {
-            throw BizException.badRequest("invoiceStatus", "请选择未收进项票或已收进项票");
+            throw BizException.badRequest("invoiceStatus", "请选择待开票或已开票");
         }
         LOG.info("查询账款，员工={}，菜单={}，状态={}，关键字长度={}，页码={}，每页={}，导出={}",
                 actor.access().id(), menu, filter.status(), keyword.length(), filter.page(), filter.size(), sink != null);
@@ -301,17 +304,22 @@ public class LedgerQueries {
     private List<PayableRow> payableRows(Actor actor, List<LedgerBalance> rows) {
         var codes = rows.stream().map(LedgerBalance::supplierCode).distinct().toList();
         var receipts = rows.stream().map(LedgerBalance::purchaseNo).filter(Objects::nonNull).distinct().toList();
+        var terms = finance.terms(rows.stream().map(LedgerBalance::accountNo).toList());
         var suppliers = supply.suppliers(codes).stream().collect(Collectors.toMap(LedgerSupplier::supplierCode, Function.identity()));
         var goods = receipts.isEmpty() ? Map.<String, List<LedgerPurchase>>of()
                 : supply.purchases(receipts).stream().collect(Collectors.groupingBy(LedgerPurchase::receiptNo));
         return rows.stream().map(row -> {
             var supplier = suppliers.get(row.supplierCode());
+            // 原始条件中的空税率或空票种也属于快照。只有未接收确认事件的旧账才读取供应商现值。
+            var snapshot = terms.get(row.accountNo());
+            String mode = snapshot != null ? snapshot.settlementMode() : supplier == null ? null : supplier.settlementMode();
+            String tax = snapshot != null ? snapshot.taxRate() : supplier == null ? null : supplier.taxRate();
+            String type = snapshot != null ? snapshot.invoiceType() : supplier == null ? null : supplier.invoiceType();
             String names = row.purchaseNo() == null ? null : goods.getOrDefault(row.purchaseNo(), List.of()).stream()
                     .filter(item -> item.supplierCode() == null || item.supplierCode().equals(row.supplierCode()))
                     .map(item -> item.productName() + " × " + item.quantity()).collect(Collectors.joining("、"));
             return new PayableRow(row.accountNo(), row.purchaseNo(), row.supplierCode(), supplier == null ? null : supplier.name(),
-                    supplier == null ? null : supplier.shortName(), names, supplier == null ? null : supplier.settlementMode(),
-                    supplier == null ? null : supplier.taxRate(), supplier == null ? null : supplier.invoiceType(),
+                    supplier == null ? null : supplier.shortName(), names, mode, tax, type,
                     row.invoiceNo() == null ? InvoiceStatus.PENDING : InvoiceStatus.ISSUED, row.accountNo(),
                     row.printedNo(), utc(row.invoiceIssuedAt()),
                     LedgerPolicy.granted(actor, "payables.supplement") && LedgerPolicy.supplementable(row),

@@ -21,6 +21,11 @@ import java.time.LocalDate;
  * @param sealFileKey 订单冻结版本的印章对象键。
  * @param signedAt 签署时间，未签署时为空。
  * @param signedSnapshot 已冻结签署原文时为真，不可再次展开变量。
+ * @param partyAName 已签快照中的采购主体，不取当前主档。
+ * @param partyBName 已签快照中的销售主体。
+ * @param signerName 本次签署的甲方经办人。
+ * @param signatureFileKey 管理端归属校验用的手签图片键。
+ * @param signatureDigest 签署留档记录的图片摘要。
  */
 public record OrderContractView(
         String orderNo,
@@ -36,4 +41,6 @@ public record OrderContractView(
         Instant signedAt,
         String signedPdfKey,
         String sealFileKey,
-        boolean signedSnapshot) {}
+        boolean signedSnapshot,
+        String partyAName, String partyBName, String signerName,
+        String signatureFileKey, String signatureDigest) {}

@@ -95,15 +95,22 @@
         <!-- 申请分摊保留占用。蓝票明细缺失或重复时，不能把无法展示的发票当作没有开过票。 -->
         WITH held AS (
             SELECT o.order_no, SUM(o.applied_amount) AS amount, NULL AS detached,
-                   MIN(o.applied_amount > 0 AND CASE
+                   MIN(o.applied_amount > 0 AND r.total_amount = (
+                       SELECT IF(MIN(x.applied_amount) > 0 AND COUNT(*) = COUNT(DISTINCT x.order_no),
+                                 SUM(x.applied_amount), 0)
+                       FROM finance_invoice_order x WHERE x.request_no = r.request_no AND x.deleted = 0
+                   ) AND CASE
                        WHEN d.id IS NULL THEN r.status IN ('PENDING', 'NEED_SUPPLEMENT')
-                       WHEN d.status = 'ISSUED' THEN o.applied_amount &lt;=> (
+                       WHEN d.status = 'ISSUED' THEN d.amount = r.total_amount AND o.applied_amount &lt;=> (
                            SELECT IF(COUNT(*) = 1, MAX(a.allocated_amount), NULL)
                            FROM finance_invoice_document_order a
                            WHERE a.invoice_no = d.invoice_no AND a.order_no = o.order_no AND a.deleted = 0
                        )
                        ELSE FALSE
-                   END) AS allocation_valid
+                   END) AND COUNT(DISTINCT CAST(r.user_no AS BINARY)) = 1
+                       AND (COUNT(r.club_code) = 0 OR (COUNT(r.club_code) = COUNT(*)
+                            AND COUNT(DISTINCT CAST(r.club_code AS BINARY)) = 1)) AS allocation_valid,
+                   MIN(r.user_no) AS user_no, MIN(r.club_code) AS club_code
             FROM finance_invoice_order o
             JOIN finance_invoice_request r ON r.request_no = o.request_no
             LEFT JOIN finance_invoice_document d ON d.request_no = r.request_no AND d.doc_type = 'BLUE' AND d.deleted = 0
@@ -117,7 +124,7 @@
             GROUP BY o.order_no
             UNION ALL
             <!-- 反向核对仍有效的蓝票。申请分摊断链也必须阻止重复开票，不能把同一笔申请和票面重复相加。 -->
-            SELECT a.order_no, NULL, SUM(a.allocated_amount), FALSE
+            SELECT a.order_no, NULL, SUM(a.allocated_amount), FALSE, NULL, NULL
             FROM finance_invoice_document_order a
             JOIN finance_invoice_document d ON d.invoice_no = a.invoice_no AND d.doc_type = 'BLUE' AND d.deleted = 0
             WHERE a.deleted = 0 AND a.order_no IN
@@ -130,7 +137,8 @@
             AND <include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>
             GROUP BY a.order_no
         )
-        SELECT order_no, COALESCE(SUM(amount), SUM(detached)) AS amount, MIN(allocation_valid) AS allocation_valid
+        SELECT order_no, COALESCE(SUM(amount), SUM(detached)) AS amount, MIN(allocation_valid) AS allocation_valid,
+               MIN(user_no) AS user_no, MIN(club_code) AS club_code
         FROM held GROUP BY order_no
     </select>
     <select id="lock" resultType="long">

@@ -32,66 +32,35 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import com.rigour.mall.foundation.FileStorage;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import static org.mockito.Mockito.when;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.rigour.mall.usecase.finance.ledger.CashPaymentSettlement;
 import com.rigour.mall.usecase.finance.returns.BuyerReturns;
 import com.rigour.mall.usecase.finance.returns.SalesReturns;
 import com.rigour.mall.usecase.trade.MiniMemberOrders;
 import java.math.BigDecimal;
 
 /** 隔离 MySQL 和 Redis。模拟微信到账与验签回执，审核和仓库验收使用实际公共服务。 */
-class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
+class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
     @Autowired AfterSaleCommands commands;
     @Autowired AfterSaleQueries queries;
     @Autowired StaffPlatform staff;
+    @MockitoBean FileStorage files;
     @Autowired SalesReturns refunds;
     @Autowired MiniMemberOrders orders;
     @Autowired BuyerReturns buyer;
     @Autowired TransactionTemplate transactions;
-    @Autowired CashPaymentSettlement cash;
     @Autowired StringRedisTemplate tokens;
-    private static final String order = "DD45201";
     private static final String endpoint = "trade/orders/" + order + "/refunds";
-    private final Browser admin = new Browser();
 
     @Test
     void paidOrderReturnsOnlyAllocatedGoodsAndDoesNotPayOnApplication() throws Exception {
-        admin.login("developer", BOOTSTRAP, 200);
-        jdbc.update("""
-                INSERT INTO identity_user (id,user_no,display_name)
-                VALUES (45101,'BUYER45101','测试买家'),(45102,'OTHER45102','其他用户')
-                """);
-        jdbc.update("""
-                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,goods_amount,
-                    discount_amount,payable_amount,status,created_at,paid_at,completed_at,current_price_version_no,freight_amount)
-                VALUES (45201,'DD45201','PERSONAL','CASH','BUYER45101',300,60,240,'COMPLETED',
-                    UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE,UTC_TIMESTAMP(6)-INTERVAL 10 SECOND,
-                    UTC_TIMESTAMP(6)-INTERVAL 1 SECOND,1,0)
-                """);
-        jdbc.update("""
-                INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
-                VALUES (45202,'DD45201',1,'SYSTEM_QUOTE',300,0.8,240)
-                """);
-        jdbc.update("""
-                INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,sku_spec_snapshot,
-                    ordered_qty,shipped_qty,accepted_qty,unit_price,sale_quantity,line_discount_amount,line_payable_amount)
-                VALUES (45301,'DD45201','ZS41001','CHECK-A','CHECK-A','商品A','标准装',1,1,1,100,1,20,80),
-                       (45302,'DD45201','ZS41002','CHECK-B','CHECK-B','商品B','标准装',1,1,1,200,1,40,160)
-                """);
-        jdbc.update("INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount) VALUES (45501,'AR45501','DD45201',240)");
-        jdbc.update("""
-                INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                SELECT 45502,'ZF45502',order_no,'WECHAT','WX45502',240,'SUCCEEDED',paid_at,current_price_version_no
-                FROM trade_order WHERE order_no='DD45201'
-                """);
-        assertThat(cash.settle(order, "WX45502")).isTrue();
-        var warehouse = warehouse(admin, "退货验收仓").get("id").asLong();
-        seed(45401, warehouse, 45301, 8101, "CHECK-A");
-        seed(45402, warehouse, 45302, 8102, "CHECK-B");
+        var warehouse = paidOrder();
         var items = List.of(new Selection(45401, 1));
         var preview = endpoint + "/estimate";
         assertThat(mini(45102, preview, Map.of("items", items), "foreign").statusCode()).isEqualTo(404);
@@ -121,9 +90,21 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         assertThat(json.readTree(all.body()).get("refundAmount").asDouble()).isEqualTo(240);
         assertThat(json.readTree(all.body()).get("items").size()).isEqualTo(2);
         assertThat(mini(45101, preview, Map.of("items", List.of(second, second)), "duplicate").statusCode()).isEqualTo(409);
-        var body = Map.of("reason", "退货", "items", items, "fileIds", List.of());
+        var owner = new FileStorage.Owner("aftersale_apply", 45201);
+        for (long id = 1; id <= 14; id++) {
+            when(files.metadata(owner, id)).thenReturn(new FileStorage.Metadata(id, FileStorage.Bucket.PRIVATE,
+                    "photo-" + id + ".jpg", "photo.jpg", "image/jpeg", 100, "test", FileStorage.Uploader.CUSTOMER,
+                    id == 14 ? 45102 : 45101, Instant.now()));
+        }
+        for (var invalid : List.of(List.of(), List.of(1, 1), List.of(1,2,3,4,5,6,7,8,9,10,11))) {
+            assertThat(mini(45101, endpoint, Map.of("reason", "退货", "items", items, "fileIds", invalid),
+                    "bad-photos").statusCode()).isEqualTo(400);
+        }
+        assertThat(mini(45101, endpoint, Map.of("reason", "退货", "items", items, "fileIds", List.of(14)),
+                "other-photo").statusCode()).isEqualTo(404);
+        var body = Map.of("reason", "退货", "items", items, "fileIds", List.of(1));
         var common = "orders/" + order + "/after-sales";
-        var form = new Apply(Type.RETURN_REFUND, "退货", null, items, List.of());
+        var form = new Apply(Type.RETURN_REFUND, "退货", null, items, List.of(1L));
         assertThat(mini(45102, common, form, "foreign").statusCode()).isEqualTo(404);
         var decimal = Map.of("type", "RETURN_REFUND", "reason", "退货",
                 "items", List.of(Map.of("receiptId", "45401", "quantity", 1.2)), "fileIds", List.of());
@@ -157,7 +138,7 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
             tx.setRollbackOnly();
         });
         // 合并申请被驳回后恢复可退数量。原键只能回放，允许新键改成只退 A。
-        var rejectedBody = Map.of("reason", "两件合并退货", "items", both, "fileIds", List.of());
+        var rejectedBody = Map.of("reason", "两件合并退货", "items", both, "fileIds", List.of(2,3,4,5,6,7,8,9,10,11));
         var rejected = mini(45101, endpoint, rejectedBody, "both-rejected");
         assertThat(rejected.statusCode()).as(rejected.body()).isEqualTo(201);
         var prior = json.readTree(rejected.body()).get("afterSaleNo").asString();
@@ -285,7 +266,7 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         var rest = mini(45101, preview, Map.of("items", onlyB), "rest");
         assertThat(rest.statusCode()).as(rest.body()).isEqualTo(200);
         assertThat(json.readTree(rest.body()).get("refundAmount").asDouble()).isEqualTo(160);
-        var next = mini(45101, endpoint, Map.of("items", onlyB, "reason", "单退 B", "fileIds", List.of()), "apply-b");
+        var next = mini(45101, endpoint, Map.of("items", onlyB, "reason", "单退 B", "fileIds", List.of(12)), "apply-b");
         assertThat(next.statusCode()).as(next.body()).isEqualTo(201);
         var nextNo = json.readTree(next.body()).get("afterSaleNo").asString();
         commands.review(sales, order, nextNo, "approve-b", new Review(1, true, null));
@@ -445,36 +426,6 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
                   AND paid_at IS NOT NULL AND payable_amount=240 AND goods_amount=300 AND discount_amount=60
                   AND refund_status=? AND refunding_amount=? AND refunded_amount=? AND version=?
                 """, Long.class, order, status, pending, refunded, version)).as(status).isOne();
-    }
-
-    private void seed(int id, long warehouse, int source, int sku, String code) {
-        String no = "QA-SHIP-" + id;
-        jdbc.update("""
-                INSERT INTO supply_fulfillment_task (id,task_no,order_no,warehouse_id,status)
-                VALUES (?,?,?,?,'SHIPPED')
-                """, id, "QA-TASK-" + id, order, warehouse);
-        jdbc.update("""
-                INSERT INTO supply_fulfillment_line
-                    (id,task_id,item_kind,source_line_id,sku_id,sku_code,product_name,quantity,shipped_qty)
-                VALUES (?,?,'SALE',?,?,?,'退货商品',1,1)
-                """, id, id, source, sku, code);
-        jdbc.update("""
-                INSERT INTO supply_shipment (id,shipment_no,task_id,order_no,warehouse_id,status,shipped_at)
-                VALUES (?,?,?,?,?,'SHIPPED',UTC_TIMESTAMP())
-                """, id, no, id, order, warehouse);
-        jdbc.update("""
-                INSERT INTO supply_shipment_item (id,shipment_id,order_item_id,order_gift_id,sku_id,is_gift,shipped_qty)
-                VALUES (?,?,?,NULL,?,0,1)
-                """, id, id, source, sku);
-        jdbc.update("""
-                INSERT INTO trade_delivery_acceptance
-                    (id,order_no,shipment_no,acceptance_no,accept_mode,confirmer_id,accepted_at)
-                VALUES (?,?,?,?,'BUYER_CONFIRM',?,UTC_TIMESTAMP())
-                """, id, order, no, "QA-RECEIPT-" + id, 45101);
-        jdbc.update("""
-                INSERT INTO trade_delivery_acceptance_item (id,acceptance_id,order_item_id,item_kind,accepted_qty)
-                VALUES (?,?,?,'SALE',1)
-                """, id, id, source);
     }
 
     private HttpResponse<String> mini(long user, String path, Object body, String key) throws Exception {

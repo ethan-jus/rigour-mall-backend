@@ -14,7 +14,15 @@ import java.math.BigDecimal;
  * @param remainingAmount 尚差的折前商品总额，单位为人民币元，无金额门槛时为空
  * @param remainingQty 按活动计量单位尚差的数量，无数量门槛时为空
  * @param unitName 活动门槛的计量单位展示名，无数量门槛时为空
+ * @param minOrderAmount 原始折前商品金额门槛，0 表示不限
+ * @param conditionSkuCode 条件规格编码，默认满赠为空
+ * @param conditionName 条件商品名，默认满赠为空
+ * @param requiredQty 原始数量门槛，默认满赠为空
+ * @param purchasedQty 已购的完整条件单位数，不截断
+ * @param conditionPackQty 每个条件单位包含的基础件数
  */
 public record MiniGiftProgress(String selectionId, String ruleName, boolean eligible, String giftSkuCode,
                                String giftName, int giftQuantity, String giftUnit, BigDecimal remainingAmount,
-                               Integer remainingQty, String unitName) {}
+                               Integer remainingQty, String unitName, BigDecimal minOrderAmount,
+                               String conditionSkuCode, String conditionName, Integer requiredQty,
+                               Integer purchasedQty, Integer conditionPackQty) {}

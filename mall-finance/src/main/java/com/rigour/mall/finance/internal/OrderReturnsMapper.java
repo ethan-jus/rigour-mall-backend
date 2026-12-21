@@ -10,6 +10,21 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 interface OrderReturnsMapper extends OrderReturns {
     @Override
+    List<Dispatch> pendingRefunds(@Param("after") long after);
+
+    @Override
+    int enqueue(@Param("id") long id, @Param("orderNo") String orderNo, @Param("no") String afterSaleNo);
+
+    @Override
+    List<Posting> duePostings();
+
+    @Override
+    int resolve(@Param("task") Posting task, @Param("status") String status);
+
+    @Override
+    int posted(@Param("orderNo") String orderNo, @Param("no") String afterSaleNo);
+
+    @Override
     List<Entry> entries(@Param("orderNo") String orderNo);
 
     @Override

@@ -439,3 +439,10 @@ erDiagram
 待开或待补资料的申请若已关联蓝票，也要核对红冲依据。仅将蓝票标成已红冲不能释放原占用，原申请尚未关账也不能据此重复申请。待开且未出票的正常申请仍可登记。
 
 退款汇总按授权订单号定位，再按商户支付流水号核对原支付。无法取得原支付、原销售支付被删除或指向另一订单时，退款不计入实退，订单标记退款异常并阻止按原价开票。明细不返回未核实归属的流水。原支付明确属于其他业务时，仍按业务类型隔离。此次未改表结构、索引或历史数据。
+
+## 发票唯一性、应付历史与退货复核
+
+- V202612211226 对 finance_invoice_document 的有效已开蓝票按 request_no 设条件唯一索引。冲突需核实凭证后处理，不自动去重。finance_invoice_file_version.file_size 存原件实际字节数，旧版未知留空。
+- V202612211227 在 finance_supplier_payable 保存 settlement_mode_snapshot、tax_rate_snapshot、invoice_type_snapshot 和 terms_recorded_at。收到真实确认凭据时记录，不回填未知历史。“待开票”按有效进项票判断，按应付单去重，不创建虚构的销项申请。
+- V202612211320 新增 finance_return_posting。以 aftersale_no 唯一对应核收清算待办，order_no 追溯原单，按 status、deleted、next_at、id 找到期记录，version 防覆盖。WAITING 等待，POSTED 已入账，REVIEW 需核对。已入账不代表已退款。重放仍复核原支付、退货收货和库存依据。
+- 发布顺序先后端再管理端。回退应用时保留增量表、列、索引与已产生业务记录，先核对在途待办和退款，禁止删除待办或重放出款。

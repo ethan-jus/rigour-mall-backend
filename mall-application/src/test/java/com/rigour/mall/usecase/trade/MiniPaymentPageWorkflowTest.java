@@ -17,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 /** 与原先的逐批财务核对及堆排序对照，覆盖跨页、空范围、关单、不同价格版本及异常流水。 */
 class MiniPaymentPageWorkflowTest extends AdminHttpTestSupport {
     @Autowired MiniPaymentPageMapper pages;
+    @Autowired CashOrderExpiry expiry;
     @Autowired MemberOrders members;
     @Autowired OrderFinanceReads finance;
 
@@ -69,12 +70,61 @@ class MiniPaymentPageWorkflowTest extends AdminHttpTestSupport {
             assertThat(pages.page(new MiniPaymentPageMapper.Query("PAGER", List.of(), filter, today, 999, 10)).items()).isEmpty();
         }
         var unpaid = filters(OrderSettlementMode.CREDIT, OrderPaymentStatus.UNPAID);
+        var summaryScope = new MiniPaymentPageMapper.Query("PAGER", List.of("CL-PAGE"), unpaid, today, 2, 10);
+        // 210 笔账期跨页，已收 1 笔，全部冲减 1 笔。历史单缺少签约证据，不生成逾期催缴提示。
+        assertThat(pages.creditSummary(summaryScope)).isEqualTo(new MiniCreditSummary(208, 1, 0));
+        assertThat(pages.creditSummary(new MiniPaymentPageMapper.Query("PAGER", List.of("CL-OTHER"), unpaid, today, 0, 10)))
+                .isEqualTo(new MiniCreditSummary(0, 0, 0));
+        assertThat(pages.creditSummary(new MiniPaymentPageMapper.Query("pager", List.of("CL-PAGE"), unpaid, today, 0, 10)))
+                .isEqualTo(new MiniCreditSummary(0, 0, 0));
         var expected = new MiniPendingCreditPage(2, 10, today);
         OrderPaymentMatch.matches(finance, unpaid, all.subList(10, all.size())).forEach(expected::add);
         var page = pages.page(new MiniPaymentPageMapper.Query("PAGER", List.of(), unpaid, today, 2, 10));
         assertThat(page.total()).isEqualTo(208);
         assertThat(page.items()).extracting(OrderPaymentCandidate::id).startsWith(97001L, 97210L);
         assertThat(page.items()).containsExactlyElementsOf(expected.rows().stream().map(OrderPaymentMatch::order).toList());
+    }
+
+    @Test
+    void expiryClosesOnlyUntouchedLocalOrderWithoutAnyPaymentAttempt() {
+        for (long id : List.of(98121L, 98122L, 98123L, 98124L)) {
+            String no = "DD" + id;
+            jdbc.update("""
+                    INSERT INTO trade_order(id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,
+                         discount_amount,payable_amount,status,created_at,pay_expire_at,current_price_version_no)
+                    VALUES (?,?,'CLUB','CASH','QA-EXPIRY','QA-CASH',100,0,100,'PENDING_PAY',
+                        UTC_TIMESTAMP(6)-INTERVAL 2 HOUR,UTC_TIMESTAMP(6)-INTERVAL 1 HOUR,1)
+                    """, id, no);
+            jdbc.update("""
+                    INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
+                    VALUES (?,?,1,'SYSTEM_QUOTE',100,1,100)
+                    """, id, no);
+            if (id != 98123L) jdbc.update("""
+                    INSERT INTO trade_order_submission(id,order_no,request_key,request_hash,quote_hash,original_deadline)
+                    SELECT id,order_no,SHA2(order_no,256),SHA2(order_no,256),SHA2(order_no,256),pay_expire_at
+                    FROM trade_order WHERE order_no=?
+                    """, no);
+            if (id == 98122L) jdbc.update("""
+                    INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,price_version_no)
+                    VALUES (?, ?, ?, 'WECHAT', 'QA-EXPIRY', 100, 'PROCESSING',1)
+                    """, id, "ZF" + id, no);
+            if (id != 98124L) jdbc.update("""
+                    INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,status)
+                    VALUES (?, ?, ?, 'QA-CASH',100,'OPEN')
+                    """, id, "AR" + id, no);
+        }
+        expiry.scan();
+        expiry.scan();
+        assertThat(jdbc.queryForList("""
+                SELECT status FROM trade_order WHERE user_no='QA-EXPIRY' AND deleted=0 ORDER BY order_no
+                """, String.class)).containsExactly("CLOSED","PENDING_PAY","PENDING_PAY","PENDING_PAY");
+        assertThat(jdbc.queryForList("""
+                SELECT status FROM finance_receivable WHERE club_code='QA-CASH' ORDER BY order_no
+                """, String.class)).containsExactly("CLOSED","OPEN","OPEN");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_admin_request WHERE request_key='DD98121' AND action_code='CASH_TIMEOUT'
+                AND result_json->>'$.source'='NO_ATTEMPT'
+                """, Long.class)).isOne();
     }
 
     private OrderReadFilters filters(OrderSettlementMode mode, OrderPaymentStatus payment) {

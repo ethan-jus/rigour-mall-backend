@@ -23,6 +23,10 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface CatalogListingMapper extends BaseMapper<ListingInsert> {
+    boolean minimumFitsPack(@Param("skuCode") String skuCode, @Param("packQty") int packQty);
+
+    String overflowingPromotion(@Param("skuCode") String skuCode, @Param("packQty") int packQty);
+
     List<ListingRow> list(@Param("filters") Filters filters, @Param("offset") long offset);
 
     long count(@Param("filters") Filters filters);

@@ -27,6 +27,7 @@ import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderReadFilters;
+import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
@@ -120,15 +121,8 @@ public class MiniMemberOrders {
         if (keyword != null && keyword.length() > 100) {
             throw BizException.badRequest("keyword", "订单号关键字不能超过 100 个字符");
         }
-        if (clubCode != null && (clubCode.isBlank() || clubCode.length() > 64)) {
-            throw BizException.badRequest("clubCode", "俱乐部编码不能为空且不能超过 64 个字符");
-        }
         var buyer = buyer(buyerId);
-        var codes = managed ? managedClubs(buyer) : List.<String>of();
-        if (clubCode != null) {
-            if (!managed || !codes.contains(clubCode)) throw BizException.forbidden("仅负责人可按所负责的门店查询");
-            codes = List.of(clubCode);
-        }
+        var codes = scope(buyer, managed, clubCode);
         var filters = new OrderReadFilters(keyword == null || keyword.isBlank() ? null : keyword.strip(),
                 List.of(), List.of(), mode, status, payment, null, null, null, null);
         long offset = (long) (page - 1) * size;
@@ -143,7 +137,10 @@ public class MiniMemberOrders {
         }
         if (matches.isEmpty()) return PageResponse.of(List.of(), count, page, size);
         var numbers = matches.stream().collect(Collectors.toMap(m -> m.order().id(), m -> m.order().orderNo()));
-        var goods = orders.goods(List.copyOf(numbers.keySet())).stream()
+        var ids = List.copyOf(numbers.keySet());
+        var saleLines = orders.linesByOrders(ids).stream().filter(line -> "SALE".equals(line.itemKind()))
+                .collect(Collectors.groupingBy(OrderReadLine::orderId));
+        var goods = orders.goods(ids).stream()
                 .collect(Collectors.toMap(OrderGoodsSummary::orderId, Function.identity()));
         var invoices = finance.invoices(numbers).stream()
                 .collect(Collectors.toMap(OrderInvoiceRead::orderId, Function.identity(), (a, b) -> a));
@@ -160,7 +157,7 @@ public class MiniMemberOrders {
             boolean remindable = pendingBills.containsKey(head.id())
                     && warnings.describe(head, m.status().name(), m.receivable(), agreements) == null;
             return summary(buyer, head, goods.get(head.id()), m.status(), m.receivable(), invoices.get(head.id()),
-                    remindable ? remindDays : null, today);
+                    remindable ? remindDays : null, today, preview(saleLines.getOrDefault(head.id(), List.of())));
         }).toList();
         return PageResponse.of(result, count, page, size);
     }
@@ -170,9 +167,38 @@ public class MiniMemberOrders {
                 .collect(Collectors.toMap(OrderAgreementFact::orderId, Function.identity()));
     }
 
+    private List<String> scope(CheckoutBuyer buyer, boolean managed, String clubCode) {
+        if (clubCode != null && (clubCode.isBlank() || clubCode.length() > 64)) {
+            throw BizException.badRequest("clubCode", "俱乐部编码不能为空且不能超过 64 个字符");
+        }
+        // 本人历史采购范围始终由 user_no 限定。门店过滤只能缩小范围，不能把本人提升为负责人。
+        var codes = managed ? managedClubs(buyer) : List.<String>of();
+        if (clubCode == null) return codes;
+        if (managed && !codes.contains(clubCode)) throw BizException.forbidden("只能查看当前负责的门店订单");
+        return List.of(clubCode);
+    }
+
+    /** 与账期订单两个页签共用可见范围和支付筛选，统计不受页码影响。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public MiniCreditSummary creditSummary(long buyerId, boolean managed, String clubCode) {
+        var buyer = buyer(buyerId);
+        var codes = scope(buyer, managed, clubCode);
+        var filters = new OrderReadFilters(null, List.of(), List.of(), OrderSettlementMode.CREDIT,
+                null, null, null, null, null, null);
+        return paymentPages.creditSummary(new MiniPaymentPageMapper.Query(managed ? null : buyer.userNo(), codes,
+                filters, LocalDate.now(BEIJING), 0, 0));
+    }
+
+    private List<MiniOrderSummary.PreviewItem> preview(List<OrderReadLine> lines) {
+        return lines.stream().filter(l -> "SALE".equals(l.itemKind())).limit(3)
+                .map(l -> new MiniOrderSummary.PreviewItem(l.skuCode(), l.productName(), l.skuSpec(),
+                        l.coverFileKey() == null ? null : images.publicImageUrl(l.coverFileKey()).orElse(null),
+                        l.quantity(), l.baseUnitSnapshot(), l.saleQuantity(), l.saleUnit())).toList();
+    }
+
     private static MiniOrderSummary summary(CheckoutBuyer buyer, OrderHead head, OrderGoodsSummary goods,
                                          OrderPaymentStatus payment, OrderReceivableFact bill, OrderInvoiceRead invoice,
-                                         Integer remindDays, LocalDate today) {
+                                         Integer remindDays, LocalDate today, List<MiniOrderSummary.PreviewItem> preview) {
         Boolean released = head.settlementMode() == OrderSettlementMode.CREDIT
                 ? head.paymentStage() == OrderPaymentStage.RELEASED : null;
         BigDecimal outstanding = Boolean.TRUE.equals(released) && bill != null
@@ -184,9 +210,7 @@ public class MiniMemberOrders {
                 && payment == OrderPaymentStatus.UNPAID && head.workflowStatus() != OrderWorkflowStatus.CLOSED
                 && head.workflowStatus() != OrderWorkflowStatus.CANCELLED && head.workflowStatus() != OrderWorkflowStatus.PENDING_PAY
                 && head.workflowStatus() != OrderWorkflowStatus.PENDING_SIGN) {
-            var orderDate = utc(head.createdAt()).atZone(BEIJING).toLocalDate();
-            var first = bill.dueDate().minusDays(remindDays);
-            remindDate = first.isBefore(orderDate) ? orderDate : first;
+            remindDate = CreditReminderDelivery.firstDate(head, bill.dueDate(), remindDays);
         }
         boolean reminderDue = remindDate != null && !today.isBefore(remindDate) && !today.isAfter(bill.dueDate());
         return new MiniOrderSummary(head.orderNo(), head.version(), head.clubCode(), buyer.userNo().equals(head.userNo()),
@@ -197,7 +221,8 @@ public class MiniMemberOrders {
                 head.termCode(), head.creditDays(), released, outstanding,
                 payment == OrderPaymentStatus.PAID && outstanding != null && outstanding.signum() == 0 ? utc(bill.settledAt()) : null,
                 remindDate == null ? null : remindDays, remindDate, reminderDue, head.pricingVersion(),
-                OrderOperatingPolicy.discountSource(head));
+                OrderOperatingPolicy.discountSource(head), outstanding == null ? null : bill.receivedAmount(),
+                outstanding == null ? null : bill.adjustedAmount(), preview);
     }
 
     /** 历史部分核销只展示剩余金额。状态与余额矛盾时不向会员展示错误的应还数。 */
@@ -228,12 +253,13 @@ public class MiniMemberOrders {
         var warnings = OrderPaymentWarnings.onPage(finance, ledgers, key);
         var signed = credit ? agreements(key) : Map.<Long, OrderAgreementFact>of();
         var warning = warnings.describe(order, payment.name(), bill, signed);
+        var orderLines = orders.lines(order.id());
         var summary = summary(buyer, order, orders.goods(List.of(order.id())).stream().findFirst().orElse(null),
                 payment, bill, invoice, credit && warning == null && payment == OrderPaymentStatus.UNPAID
-                        ? terms.checkoutPolicy(false).remindDays() : null, LocalDate.now(BEIJING));
+                        ? terms.checkoutPolicy(false).remindDays() : null, LocalDate.now(BEIJING), preview(orderLines));
         var sales = afterSales.byOrder(no).stream().filter(row -> row.orderItemId() != null)
                 .collect(Collectors.groupingBy(row -> new OrderLineKey(row.itemKind(), row.orderItemId())));
-        var lines = orders.lines(order.id()).stream().map(line -> new MiniOrderDetail.Item(Long.toString(line.id()),
+        var lines = orderLines.stream().map(line -> new MiniOrderDetail.Item(Long.toString(line.id()),
                 line.itemKind(), line.saleProductNo(), line.skuCode(), line.productName(), line.skuSpec(),
                 line.coverFileKey() == null ? null : images.publicImageUrl(line.coverFileKey()).orElse(null),
                 line.saleUnit(), line.saleQuantity(), line.saleUnitPrice(), line.quantity(), line.shippedQty(),
@@ -241,13 +267,17 @@ public class MiniMemberOrders {
                         sales.getOrDefault(new OrderLineKey(line.itemKind(), line.id()), List.of())),
                 line.defaultWarehouseCode(), line.packQty(), line.baseUnitSnapshot(), line.categoryNameSnapshot())).toList();
         boolean confirmed = warnings.confirmed().containsKey(order.orderNo());
-        boolean eligible = summary.mine() && invoice == null && invoiceEligibility.preview(order,
+        var invoiceDecision = summary.mine() ? invoiceEligibility.preview(order,
                 !afterSales.pendingOrders(key).isEmpty(), warnings.confirmed().get(no),
-                warnings.payments().getOrDefault(no, List.of()), signed, warnings.refunds().get(order.id()), bill).reason() == null;
+                warnings.payments().getOrDefault(no, List.of()), signed, warnings.refunds().get(order.id()), bill) : null;
         var refund = progress.find(no);
         return new MiniOrderDetail(summary, order.goodsAmount(), order.discountAmount(), order.freightAmount(),
                 summary.mine() ? address(order.id()) : null, lines, shipments(order, summary.mine()), confirmed,
-                summary.mine() && invoice != null ? invoice.requestNo() : null, eligible,
+                summary.mine() && invoice != null && order.userNo().equals(invoice.applicantUserNo())
+                        && java.util.Objects.equals(order.clubCode(), invoice.applicantClubCode()) ? invoice.requestNo() : null,
+                invoiceDecision != null && invoiceDecision.reason() == null,
+                invoiceDecision == null ? null : invoiceDecision.amount(),
+                invoiceDecision == null ? null : invoiceDecision.reason(),
                 summary.mine() && (cancellable(order) || stoppable(order, false)), summary.mine() && canRemind(order),
                 refund == null ? null : refund.status(), refund == null ? null : refund.refunding(),
                 refund == null ? null : refund.refunded());
@@ -350,7 +380,7 @@ public class MiniMemberOrders {
         return policy.activityOrders(Map.of(head.id(), head.orderNo())).isEmpty();
     }
 
-    private static boolean canRemind(OrderHead head) {
+    static boolean canRemind(OrderHead head) {
         return head.workflowStatus() == OrderWorkflowStatus.TO_SHIP || head.workflowStatus() == OrderWorkflowStatus.PARTIAL_SHIPPED;
     }
 

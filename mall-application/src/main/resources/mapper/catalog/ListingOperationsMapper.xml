@@ -18,7 +18,7 @@
           OR EXISTS (SELECT 1 FROM trade_order_gift g WHERE g.rule_no = r.legacy_rule_no))
     </select>
     <select id="suppliers" resultType="com.rigour.mall.usecase.catalog.ListingSupplierOption">
-        SELECT supplier_code, name AS supplier_name
+        SELECT supplier_code, name AS supplier_name, short_name AS supplier_short_name
         FROM supply_supplier
         WHERE deleted = 0
         ORDER BY name, id

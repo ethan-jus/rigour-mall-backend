@@ -40,6 +40,30 @@ class InvoicePolicyTest {
     }
 
     @Test
+    void checksNewLengthsAndKeepsTaxNumberBoundaries() {
+        String title = "票".repeat(100);
+        String email = "a".repeat(116) + "@b.c";
+        for (int n : List.of(8, 32)) {
+            var profile = new InvoiceProfile(title, "x".repeat(n), email, "VAT_SPECIAL", null);
+            InvoicePolicy.checkLengths(InvoicePolicy.validate(profile), null);
+        }
+        for (int n : List.of(7, 33)) {
+            var profile = new InvoiceProfile(title, "x".repeat(n), email, "VAT_SPECIAL", null);
+            assertThatThrownBy(() -> InvoicePolicy.validate(profile)).isInstanceOf(BizException.class);
+        }
+        for (int n : List.of(101, 128, 129)) {
+            var profile = new InvoiceProfile("票".repeat(n), null, email, "VAT_NORMAL", null);
+            assertThatThrownBy(() -> InvoicePolicy.checkLengths(InvoicePolicy.validate(profile), null))
+                    .isInstanceOf(BizException.class);
+        }
+        for (int n : List.of(121, 128, 129)) {
+            var profile = new InvoiceProfile(title, null, "x".repeat(n - email.length()) + email, "VAT_NORMAL", null);
+            assertThatThrownBy(() -> InvoicePolicy.checkLengths(InvoicePolicy.validate(profile), null))
+                    .isInstanceOf(BizException.class);
+        }
+    }
+
+    @Test
     void supplierCodeMustResolveToOneSupportedFinanceType() {
         var supplier = List.of(new DictOption("LOCAL", "普票", 1, true, null),
                 new DictOption("增值税专用发票", "进项专票", 2, true, null));

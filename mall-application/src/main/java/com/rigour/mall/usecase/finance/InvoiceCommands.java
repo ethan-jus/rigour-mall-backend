@@ -85,6 +85,7 @@ public class InvoiceCommands {
         if (orders == null) throw BizException.badRequest("orderNos", "请选择需要开票的订单");
         return tx.execute(status -> retries.run(buyerId, "MINI_INVOICE", key, List.of(orders, profile),
                 InvoiceMutation.class, () -> {
+                    InvoicePolicy.checkLengths(profile, null);
                     var buyer = buyers.findActiveBuyer(buyerId);
                     if (buyer == null) throw BizException.forbidden("会员已停用");
                     var heads = eligibility.lock(orders, buyer.userNo());
@@ -105,6 +106,7 @@ public class InvoiceCommands {
                 .noneMatch(v -> profile.taxRate().equals(v.code()))) throw BizException.badRequest("taxRate", "请重新选择有效税率");
         return write(actor, no, "INV_EDIT", key, List.of(no, version, profile), () -> {
             var row = pending(no, version);
+            InvoicePolicy.checkLengths(profile, row);
             invoices.revise(row, profile, actor.access().id());
             return "编辑待开票资料";
         });
@@ -168,11 +170,12 @@ public class InvoiceCommands {
         var input = new InvoiceUpload(invoiceNo, date, number != null, dateText != null,
                 type.displayName(file), hash(file), version);
         var request = List.of(no, input);
+        int fileSize = Math.toIntExact(file.getSize());
         // 短事务只做幂等和业务预检。回滚占位并释放全部行锁后再传原件。
         var replay = tx.execute(status -> {
             status.setRollbackOnly();
             var prior = retries.replay(actor.access().id(), action, key, request, InvoiceMutation.class);
-            if (prior == null) prepare(actor, no, action, input);
+            if (prior == null) prepare(actor, no, action, input, fileSize);
             return prior;
         });
         if (replay != null) return replay;
@@ -183,7 +186,7 @@ public class InvoiceCommands {
         try {
             var result = write(actor, no, action, key, request, () -> {
                 // 上传期间可能已改版、退款、撤销或被同键请求抢先登记，必须按当前事实复核。
-                String note = prepare(actor, no, action, input).apply(ref);
+                String note = prepare(actor, no, action, input, fileSize).apply(ref);
                 attached.set(true);
                 return note;
             });
@@ -195,13 +198,13 @@ public class InvoiceCommands {
     }
 
     /** 预检与提交共享校验，只有最终加锁复核成功后才使用本次独立上传的文件键。 */
-    private Function<String, String> prepare(Actor actor, String no, String action, InvoiceUpload input) {
+    private Function<String, String> prepare(Actor actor, String no, String action, InvoiceUpload input, int fileSize) {
         long user = actor.access().id();
         if ("INV_ISSUE".equals(action)) {
             var row = pending(no, input.version());
             var rows = eligibility.recheck(row);
             return ref -> {
-                invoices.issue(row, rows, source(input, ref, null), user);
+                invoices.issue(row, rows, source(input, ref, fileSize, null), user);
                 return "登记开票";
             };
         }
@@ -218,31 +221,32 @@ public class InvoiceCommands {
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
             if (existing.version() != input.version()) throw BizException.versionConflict("发票已更新，请刷新后核对最新记录");
             return ref -> {
-                invoices.replace(existing, source(input, ref, existing), user);
+                invoices.replace(existing, source(input, ref, fileSize, existing), user);
                 return "替换发票原件";
             };
         }
         if (!"INV_SUPPLIER".equals(action) || bill == null) throw BizException.stateConflict("未找到已开票记录");
         var supplier = supply.suppliers(List.of(bill.supplierCode())).stream().findFirst()
                 .orElseThrow(() -> BizException.stateConflict("未找到关联供应商"));
-        String type = supplier.invoiceType() == null || supplier.invoiceType().isBlank() ? null
-                : InvoicePolicy.supplierType(supplier.invoiceType(),
-                        dictionaries.options(List.of("invoice_type", "finance_invoice_type")));
-        var profile = new InvoiceProfile(supplier.name(), null, null, type, supplier.taxRate());
+        var terms = ledgers.terms(List.of(bill.accountNo())).get(bill.accountNo());
+        String raw = terms == null ? supplier.invoiceType() : terms.invoiceType();
+        String type = raw == null || raw.isBlank() ? null : InvoicePolicy.supplierType(raw,
+                dictionaries.options(List.of("invoice_type", "finance_invoice_type")));
+        var profile = new InvoiceProfile(supplier.name(), null, null, type, terms == null ? supplier.taxRate() : terms.taxRate());
         return ref -> {
-            invoices.supplier(no, input.version(), profile, source(input, ref, null), user);
+            invoices.supplier(no, input.version(), profile, source(input, ref, fileSize, null), user);
             return "登记供应商发票";
         };
     }
 
     /** 内部编号仅用于关联原件和订单。旧客户端换件未传字段时沿用原值，显式留空才清除。 */
-    private InvoiceSource source(InvoiceUpload input, String ref, InvoiceRow previous) {
+    private InvoiceSource source(InvoiceUpload input, String ref, int fileSize, InvoiceRow previous) {
         String code = previous == null ? FinanceNumber.INVOICE.generate(ids.nextId()) : previous.invoiceNo();
         String printed = previous != null && !input.numberProvided() ? previous.printedNo() : input.invoiceNo();
         LocalDateTime issued = input.issuedAt() == null ? null
                 : input.issuedAt().atStartOfDay(ZONE).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
         if (previous != null && !input.dateProvided()) issued = previous.issuedAt();
-        return new InvoiceSource(code, printed, issued, input.fileName(), ref);
+        return new InvoiceSource(code, printed, issued, input.fileName(), ref, fileSize);
     }
 
     private InvoiceMutation write(Actor actor, String no, String action, String key, Object input, Supplier<String> run) {

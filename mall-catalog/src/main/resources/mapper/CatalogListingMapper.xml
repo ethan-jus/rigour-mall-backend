@@ -37,7 +37,7 @@
     </sql>
     <!-- 与预结算、加购共用 SKU 基础计价条件。保留零价商品的展示，不能将缺失的箱规或起订量当成 1。 -->
     <sql id="validSaleTerms">
-        s.sale_uom IN ('PIECE', 'BOX')
+        s.sale_uom IN ('PIECE', 'BOX') AND p.unit_name REGEXP '[^[:space:]]'
         AND s.pieces_per_box &gt; 0 AND s.min_sale_qty &gt; 0 AND s.base_price &gt;= 0
     </sql>
     <sql id="saleableSku">
@@ -81,9 +81,39 @@
             </when>
         </choose>
     </sql>
+    <!-- 与预结算统一，在过滤、计数、分页前验证最低成交量。DIV 保留整除边界，避免浮点舍入。 -->
+    <sql id="salePack">IF(l.sale_unit_mode = 'CASE', l.box_qty, 1)</sql>
+    <sql id="minimumUnits">
+        (1 + ((CAST(s.min_sale_qty AS DECIMAL(22,0)) * IF(s.sale_uom = 'BOX', s.pieces_per_box, 1) - 1)
+            DIV NULLIF(<include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.salePack"/>, 0)))
+    </sql>
+    <sql id="minimumFits">
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.minimumUnits"/> BETWEEN 1 AND 1000000
+        AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.minimumUnits"/>
+            * <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.salePack"/> BETWEEN 1 AND 2147483647
+        AND ROUND(s.base_price * <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.salePack"/>, 2)
+            * <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.minimumUnits"/> &lt; 10000000000000000
+    </sql>
+    <select id="minimumFitsPack" resultType="boolean">
+        SELECT IF(<include refid="minimumFits"/>, 1, 0)
+        FROM catalog_sku s
+        CROSS JOIN (SELECT 'CASE' AS sale_unit_mode, #{packQty} AS box_qty) l
+        WHERE s.sku_code = #{skuCode}
+        FOR SHARE OF s
+    </select>
+    <!-- 持有规格写锁后校验货架变动对已启用买赠的影响，包含条件和赠品两类行。 -->
+    <select id="overflowingPromotion" resultType="string">
+        SELECT r.rule_no FROM catalog_promo_gift_rule_item i
+        JOIN catalog_promo_gift_rule r ON r.rule_no = i.rule_no
+        WHERE i.sku_code = #{skuCode} AND i.deleted = 0 AND i.unit_mode = 'CASE'
+            AND r.channel_code = 'MINI_PROGRAM' AND r.deleted = 0 AND r.enabled = 1 AND r.rule_status = 'ACTIVE'
+            AND CAST(i.quantity AS DECIMAL(22,0)) * #{packQty} &gt; 2147483647
+        LIMIT 1 FOR SHARE
+    </select>
     <sql id="publicListing">
         <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.liveChannel"/>
         AND l.status = 'ON_SALE'
+        AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.minimumFits"/>
         AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.visibleCatalogSku"/>
     </sql>
     <sql id="publicSearchFilters">
@@ -113,6 +143,12 @@
         CASE WHEN i.unit_mode = 'SINGLE' THEN 1
              WHEN s.sku_code IS NULL THEN i.pack_qty
              ELSE <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionCasePack"/> END
+    </sql>
+    <sql id="promotionAvailability">
+        <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.visibleCatalogSku"/>
+        AND i.quantity &gt; 0
+        AND CAST(i.quantity AS DECIMAL(22,0))
+            * <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionLinePack"/> BETWEEN 1 AND 2147483647
     </sql>
     <sql id="skuColumns">
         p.code AS product_code, p.name AS product_name,
@@ -224,30 +260,41 @@
                     product_reference VARCHAR(160) PATH '$'
                 )
             ) j
-        ), eligible_skus AS (
-            SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 1 AS exact_sku_code
+        ), matched_skus AS (
+            <!-- 旧文件的名称可能等于另一个规格编码。必须先找出所有身份，再判断哪一个能写，
+                 否则原商品停用时会把文件静默应用到仍启用的另一商品。 -->
+            SELECT i.input_ordinal, s.sku_code, 1 AS exact_sku_code
             FROM input_refs i
             JOIN catalog_sku s ON s.sku_code = i.product_reference
-            JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
-            JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-            WHERE <include refid="validCatalogSku"/>
             UNION ALL
-            SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 0 AS exact_sku_code
+            SELECT i.input_ordinal, s.sku_code, 0 AS exact_sku_code
             FROM input_refs i
             JOIN catalog_spu p ON p.name = i.product_reference
-            JOIN catalog_sku s ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
-            JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-            WHERE <include refid="validCatalogSku"/> AND s.sku_code &lt;&gt; i.product_reference
+            JOIN catalog_sku s ON <include refid="skuProductLink"/>
+            UNION ALL
+            SELECT i.input_ordinal, s.sku_code, 1 AS exact_sku_code
+            FROM input_refs i
+            JOIN catalog_sku s ON s.sku_code = SUBSTRING(i.product_reference, 5)
+            WHERE LEFT(i.product_reference, 4) = 'SKU:'
+        ), candidates AS (
+            SELECT input_ordinal, sku_code, MAX(exact_sku_code) AS exact_sku_code
+            FROM matched_skus
+            GROUP BY input_ordinal, sku_code
         ), ranked AS (
-            SELECT input_ordinal, sku_code, exact_sku_code,
-                   COUNT(*) OVER (PARTITION BY input_ordinal) AS candidate_count,
-                   ROW_NUMBER() OVER (PARTITION BY input_ordinal ORDER BY exact_sku_code DESC, sku_id) AS match_rank
-            FROM eligible_skus
+            SELECT i.input_ordinal, i.sku_code, i.exact_sku_code,
+                   COUNT(*) OVER (PARTITION BY i.input_ordinal) AS candidate_count,
+                   IF(<include refid="validCatalogSku"/>, 1, 0) AS eligible,
+                   ROW_NUMBER() OVER (PARTITION BY i.input_ordinal ORDER BY
+                       IF(<include refid="validCatalogSku"/>, 1, 0) DESC, i.exact_sku_code DESC, s.id) AS match_rank
+            FROM candidates i
+            JOIN catalog_sku s ON s.sku_code = i.sku_code
+            LEFT JOIN catalog_spu p ON <include refid="skuProductLink"/>
+            LEFT JOIN catalog_category c ON <include refid="productCategoryLink"/>
         )
         SELECT r.input_ordinal, r.sku_code, r.exact_sku_code, r.candidate_count, l.sale_product_no, l.version
         FROM ranked r
         LEFT JOIN catalog_listing l ON l.sku_code = r.sku_code AND <include refid="liveChannel"/>
-        WHERE r.match_rank = 1
+        WHERE r.match_rank = 1 AND r.eligible = 1
     </select>
 
     <select id="lockAvailableSku" resultType="com.rigour.mall.catalog.internal.model.SkuRow">
@@ -262,7 +309,7 @@
         <if test="productCode != null">
             AND p.code = #{productCode}
         </if>
-        FOR SHARE
+        FOR UPDATE OF s FOR SHARE OF p, c<if test="requirePublished">, cp, cg</if>
     </select>
     <update id="updateContent">
         UPDATE catalog_listing

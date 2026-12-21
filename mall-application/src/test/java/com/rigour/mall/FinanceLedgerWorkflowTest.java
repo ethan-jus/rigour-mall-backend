@@ -9,7 +9,12 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
+import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.usecase.finance.ledger.LedgerFilter;
+import com.rigour.mall.usecase.finance.ledger.LedgerQueries;
 import com.rigour.mall.integration.cos.FinanceObjectStorage;
 import com.rigour.mall.usecase.finance.ledger.CashPaymentSettlement;
 import java.io.ByteArrayInputStream;
@@ -23,6 +28,7 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -48,6 +54,8 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
             "未付金额", "结算方式", "付款到期日", "税率", "付款状态");
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired FinanceLedgers ledgers;
+    @Autowired LedgerQueries queries;
+    @Autowired StaffPlatform staff;
     @Autowired TransactionTemplate transactions;
     @Autowired CashPaymentSettlement settlement;
     @MockitoBean FinanceObjectStorage storage;
@@ -69,6 +77,64 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         verifyOverdueAmount(admin);
         collect(admin, token);
         pay(admin, token);
+        exactLargeAmount(admin, token);
+        verifySnapshotExport();
+    }
+
+    private void exactLargeAmount(Browser admin, String token) throws Exception {
+        jdbc.update("""
+                INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount)
+                VALUES (39643,'AP39643','SUP-QA',70368744177664.01)
+                """);
+        var amount = "70368744177664.01";
+        export(admin, AP + "/export?keyword=AP39643", AP_HEADERS, row ->
+                assertThat(row.getCell(3).getStringCellValue()).isEqualTo(amount));
+        post(token, AP + "/AP39643/confirm", "exact-cent", Map.of("version", 1,
+                "transactionNo", "BK-BIG-01", "amount", amount), 200);
+        assertThat(jdbc.queryForObject("SELECT paid_amount FROM finance_supplier_payable WHERE id=39643",
+                java.math.BigDecimal.class)).isEqualByComparingTo(amount);
+    }
+
+    /** 先读 200 笔，再让另一个事务关闭第一笔和最后一笔。同份导出必须保持查询时点。 */
+    private void verifySnapshotExport() {
+        jdbc.update("""
+                INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount)
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201)
+                SELECT 710000+i,CONCAT('AP',710000+i),'SUP-QA',10 FROM n
+                """);
+        var actor = new Actor(staff.access("developer"), "127.0.0.1");
+        var filter = new LedgerFilter("AP71", LedgerStatus.OPEN, null, null, null, 1, 20);
+        var rows = new java.util.HashSet<String>();
+        var total = queries.exportPayables(actor, filter, row -> {
+            assertThat(rows.add(row.payableNo())).isTrue();
+            if (rows.size() == 200) {
+                assertThat(CompletableFuture.supplyAsync(() -> jdbc.update("""
+                        UPDATE finance_supplier_payable SET status='CLOSED' WHERE id IN (710001,710201)
+                        """)).orTimeout(10, TimeUnit.SECONDS).join()).isEqualTo(2);
+            }
+        });
+        assertThat(total).isEqualTo(201);
+        assertThat(rows).hasSize(201).contains("AP710001", "AP710201");
+        assertThat(queries.exportPayables(actor, filter, row -> {})).isEqualTo(199);
+
+        jdbc.update("""
+                INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount)
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201)
+                SELECT 720000+i,CONCAT('AR',720000+i),CONCAT('DD',720000+i),10 FROM n
+                """);
+        var incoming = new LedgerFilter("AR72", LedgerStatus.OPEN, null, null, null, 1, 20);
+        rows.clear();
+        var arTotal = queries.exportReceivables(actor, incoming, row -> {
+            assertThat(rows.add(row.receivableNo())).isTrue();
+            if (rows.size() == 200) {
+                assertThat(CompletableFuture.supplyAsync(() -> jdbc.update("""
+                        UPDATE finance_receivable SET status='CLOSED' WHERE id IN (720001,720201)
+                        """)).orTimeout(10, TimeUnit.SECONDS).join()).isEqualTo(2);
+            }
+        });
+        assertThat(arTotal).isEqualTo(201);
+        assertThat(rows).hasSize(201).contains("AR720001", "AR720201");
+        assertThat(queries.exportReceivables(actor, incoming, row -> {})).isEqualTo(199);
     }
 
     private void permissions(Browser admin) throws Exception {

@@ -7,6 +7,7 @@ import com.rigour.mall.trade.api.OrderSettlementMode;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * 订单摘要，只提供可展示的状态和金额。
@@ -28,6 +29,9 @@ import java.time.LocalDate;
  * @param termCode 成交时的账期档位编码，现金单或未留存档位时为空。
  * @param creditDays 成交时的账期天数，现金单或未留存天数时为空。
  * @param creditReleased 账期单是否已放行，现金单为空。放行不能代替合同签署凭证。
+ * @param receivedAmount 账期应收的实际核销金额，元，不含退货冲减。缺少有效账款时为空。
+ * @param adjustedAmount 账期应收的累计调减金额，元，非实收。缺少有效账款时为空。
+ * @param previewItems 实购商品的前三行成交快照，按明细顺序，排除赠品。
  * @param outstandingAmount 已放行账期的实际未收金额（元），非账期、未放行或应收异常时为空。
  * @param remindDays 当前配置的提前提醒天数，0 表示到期当日，不适用时为空。
  * @param remindDate 北京时间提醒开始日期，不早于下单日，无需提醒时为空。
@@ -41,4 +45,9 @@ public record MiniOrderSummary(String orderNo, long version, String clubCode, bo
         InvoiceStatus invoiceStatus, BigDecimal payableAmount, LocalDate dueDate, Instant paymentDeadlineAt,
         String productName, long quantity, long lineCount, String termCode, Integer creditDays,
         Boolean creditReleased, BigDecimal outstandingAmount, Instant settledAt, Integer remindDays,
-        LocalDate remindDate, boolean reminderDue, Integer pricingVersion, String discountSource) {}
+        LocalDate remindDate, boolean reminderDue, Integer pricingVersion, String discountSource,
+        BigDecimal receivedAmount, BigDecimal adjustedAmount, List<PreviewItem> previewItems) {
+    /** 商品成交行。基础件数与所购销售单位数量分列，历史单未留存的规格及单位保持空值。 */
+    public record PreviewItem(String skuCode, String productName, String skuSpec, String imageUrl,
+                              int quantity, String baseUnit, Integer saleQuantity, String saleUnit) {}
+}

@@ -15,10 +15,13 @@ import static org.mockito.Mockito.when;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.supply.api.OrderFulfillment;
 import com.rigour.mall.supply.api.OrderSupplyReads;
+import com.rigour.mall.supply.api.OrderWarehouseTask;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderShipments;
 import com.rigour.mall.usecase.finance.InvoiceBlockReason;
+import com.rigour.mall.usecase.trade.CashOrderExpiry;
+import com.rigour.mall.usecase.trade.WarehouseReminderDelivery;
 import com.rigour.mall.usecase.trade.OrderFulfillmentDispatcher;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.math.BigDecimal;
@@ -63,7 +66,7 @@ import tools.jackson.databind.ObjectMapper;
 /** 用真实 MySQL、Redis 和 HTTP 验证现金订单从确认到后台可查的交易闭环。 */
 @Testcontainers
 @ActiveProfiles("local")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "mall.trade.fulfillment.cron=-")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"mall.trade.fulfillment.cron=-", "mall.trade.cash.expiry.cron=-"})
 class MiniOrderCheckoutWorkflowTest {
     @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
     @Container static final GenericContainer<?> redis = new GenericContainer<>("redis:8.2.11").withExposedPorts(6379);
@@ -94,6 +97,10 @@ class MiniOrderCheckoutWorkflowTest {
     @Autowired OrderFulfillmentRelease releases;
     @Autowired OrderFulfillmentDispatcher dispatcher;
     @Autowired TradeOrderAdministration orderCommands;
+    @Autowired CashOrderExpiry expiry;
+    @Autowired WarehouseReminderDelivery reminders;
+    @MockitoBean WarehouseReminderDelivery.Channel reminderChannel;
+    @MockitoBean CashOrderExpiry.Channel paymentChannel;
     @Autowired TradeOrderShipments shipments;
     @Autowired TradeOrderAcceptances acceptances;
     @Autowired TransactionTemplate tx;
@@ -348,6 +355,8 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(mine.at("/order/outstandingAmount").isNull()).isTrue();
         assertThat(mine.at("/order/settledAt").isNull()).isTrue();
         assertThat(mine.get("items").size()).isEqualTo(3);
+        assertThat(mine.at("/order/previewItems").valueStream().map(i -> i.get("skuCode").asString()).toList())
+                .containsExactlyInAnyOrder("QA-SKU-CASE", "QA-SKU-PIECE");
         assertThat(mine.at("/address/receiverPhone").asString()).contains("****");
         assertThat(body(200, send("GET", path + "/logistics", null, buyerToken, null)).isEmpty()).isTrue();
         body(404, send("GET", path, null, otherToken, null));
@@ -374,43 +383,102 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=? AND to_status='CANCELLED'
                 """, Long.class, orderNo)).isEqualTo(1);
-        verifyClosedPayment(orderNo, buyerToken, adminToken);
+        verifyClosedPayment(orderNo, buyerToken, adminToken, "CANCELLED", 39898L);
+        verifyExpiry(buyerToken, adminToken, purchase);
         verifyWarehouseFallbacks(buyerToken, purchase);
     }
 
+    private void verifyExpiry(String buyer, String admin, Map<String, Object> purchase) throws Exception {
+        var quote = body(200, send("POST", ORDERS + "/quote", purchase, buyer, null));
+        var created = body(201, send("POST", ORDERS, submission(purchase, quoteToken(quote), null), buyer, "qa-expiry"));
+        String no = created.get("orderNo").asString();
+        expiry.scan();
+        verify(paymentChannel, never()).confirmClosedUnpaid(any());
+        jdbc.update("""
+                UPDATE trade_order SET created_at=UTC_TIMESTAMP(6)-INTERVAL 1 HOUR,
+                    pay_expire_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE order_no=?
+                """, no);
+        // 单独篡改付款截止时间不能触发关单，必须符合首次提交的冻结记录。
+        expiry.scan();
+        verify(paymentChannel, never()).confirmClosedUnpaid(any());
+        jdbc.update("""
+                UPDATE trade_order_submission s JOIN trade_order o ON o.order_no=s.order_no
+                SET s.original_deadline=o.pay_expire_at WHERE s.order_no=?
+                """, no);
+        // 无回执、查单失败、查单期间并发改版，均不得关闭订单或应收。
+        when(paymentChannel.confirmClosedUnpaid(any())).thenReturn(null)
+                .thenThrow(new IllegalStateException("模拟查单超时"))
+                .thenAnswer(invocation -> {
+                    jdbc.update("UPDATE trade_order SET version=version+1 WHERE order_no=?", no);
+                    return new CashOrderExpiry.Confirmation(invocation.getArgument(0), "QA-STALE");
+                }).thenAnswer(invocation -> new CashOrderExpiry.Confirmation(invocation.getArgument(0), "QA-CLOSED"));
+        for (int i = 0; i < 3; i++) {
+            expiry.scan();
+            assertState(no, "PENDING_PAY");
+        }
+        // 历史单出现出库事实时，即使渠道确认也不能超时关闭。
+        jdbc.update("UPDATE trade_order_item SET shipped_qty=1 WHERE order_no=?", no);
+        expiry.scan();
+        assertState(no, "PENDING_PAY");
+        jdbc.update("UPDATE trade_order_item SET shipped_qty=0 WHERE order_no=?", no);
+        jdbc.execute("""
+                ALTER TABLE trade_order_status_log ADD CONSTRAINT ck_qa_timeout
+                CHECK (to_status <> 'CLOSED' OR from_status <> 'PENDING_PAY')
+                """);
+        try {
+            expiry.scan();
+            assertState(no, "PENDING_PAY");
+            assertThat(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM finance_receivable WHERE order_no=? AND status='OPEN' AND deleted=0
+                    """, Long.class, no)).isOne();
+        } finally {
+            jdbc.execute("ALTER TABLE trade_order_status_log DROP CHECK ck_qa_timeout");
+        }
+        expiry.scan();
+        expiry.scan();
+        assertState(no, "CLOSED");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=? AND from_status='PENDING_PAY'
+                AND to_status='CLOSED' AND operator_type='SYSTEM'
+                """, Long.class, no)).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_admin_request WHERE request_key=? AND action_code='CASH_TIMEOUT'
+                  AND result_json->>'$.source'='CHANNEL_CLOSED' AND result_json->>'$.reference'='QA-CLOSED'
+                """, Long.class, no)).isOne();
+        verifyClosedPayment(no, buyer, admin, "CLOSED", 39899L);
+    }
+
     /** 已取消与超时关闭都可能遇到实扣。两个端口的列表、详情和放行事务必须保持同一结论。 */
-    private void verifyClosedPayment(String no, String buyer, String admin) throws Exception {
-        assertThatThrownBy(() -> releases.releaseCash(no, "WX-LATE")).isInstanceOf(BizException.class);
+    private void verifyClosedPayment(String no, String buyer, String admin, String state, long id) throws Exception {
+        String transaction = "WX-LATE-" + id;
+        assertThatThrownBy(() -> releases.releaseCash(no, transaction)).isInstanceOf(BizException.class);
         jdbc.update("""
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                SELECT 39898,'ZF39898',order_no,'WECHAT','WX-LATE',payable_amount,'SUCCEEDED',
+                SELECT ?,?,order_no,'WECHAT',?,payable_amount,'SUCCEEDED',
                        UTC_TIMESTAMP(6),current_price_version_no FROM trade_order WHERE order_no=?
-                """, no);
-        for (String state : List.of("CANCELLED", "CLOSED")) {
-            if (state.equals("CLOSED")) jdbc.update("UPDATE trade_order SET status='CLOSED' WHERE order_no=?", no);
-            assertThat(releases.releaseCash(no, "WX-LATE")).isFalse();
-            assertThat(releases.releaseCash(no, "WX-LATE")).isFalse();
-            assertThatThrownBy(() -> releases.releaseCash(no, "WX-OTHER")).isInstanceOf(BizException.class);
-            assertState(no, state);
-            assertThat(body(200, send("GET", ORDERS + "/" + no, null, buyer, null))
-                    .at("/order/paymentStatus").asString()).isEqualTo("CANCELED");
-            assertThat(body(200, send("GET", ORDERS + "?keyword=" + no, null, buyer, null))
-                    .at("/items/0/paymentStatus").asString()).isEqualTo("CANCELED");
-            assertThat(body(200, send("GET", ADMIN_ORDERS + "/" + no, null, admin, null))
-                    .at("/payment/paymentStatus").asString()).isEqualTo("CANCELED");
-            assertThat(body(200, send("GET", ADMIN_ORDERS + "?keyword=" + no + "&paymentStatus=PAID", null, admin, null))
-                    .path("total").asLong()).isZero();
-        }
+                """, id, "ZF" + id, transaction, no);
+        assertThat(releases.releaseCash(no, transaction)).isFalse();
+        assertThat(releases.releaseCash(no, transaction)).isFalse();
+        assertThatThrownBy(() -> releases.releaseCash(no, "WX-OTHER")).isInstanceOf(BizException.class);
+        assertState(no, state);
+        assertThat(body(200, send("GET", ORDERS + "/" + no, null, buyer, null))
+                .at("/order/paymentStatus").asString()).isEqualTo("CANCELED");
+        assertThat(body(200, send("GET", ORDERS + "?keyword=" + no, null, buyer, null))
+                .at("/items/0/paymentStatus").asString()).isEqualTo("CANCELED");
+        assertThat(body(200, send("GET", ADMIN_ORDERS + "/" + no, null, admin, null))
+                .at("/payment/paymentStatus").asString()).isEqualTo("CANCELED");
+        assertThat(body(200, send("GET", ADMIN_ORDERS + "?keyword=" + no + "&paymentStatus=PAID", null, admin, null))
+                .path("total").asLong()).isZero();
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order_admin_request WHERE action_code='REVIEW_CLOSED_PAYMENT'
-                AND request_key='ZF39898' AND JSON_UNQUOTE(result_json)=?
-                """, Long.class, no)).isOne();
+                AND request_key=? AND JSON_UNQUOTE(result_json)=?
+                """, Long.class, "ZF" + id, no)).isOne();
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order o JOIN finance_receivable r ON r.order_no=o.order_no
                 WHERE o.order_no=? AND o.paid_at IS NULL AND r.status='CLOSED' AND r.deleted=1
                 """, Long.class, no)).isOne();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no='WX-LATE'", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no=?", Long.class, transaction)).isZero();
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order_admin_request WHERE request_key=?
                   AND action_code IN ('RELEASE_ORDER','CREATE_FULFILLMENT')
@@ -744,6 +812,7 @@ class MiniOrderCheckoutWorkflowTest {
             });
             boolean last = code.equals("QA-WH-HQ");
             assertState(orderNo, last ? "SHIPPED" : "PARTIAL_SHIPPED");
+            if (!last) verifyPendingReminder(orderNo, buyerToken);
             assertThat(send("POST", invoices, request, buyerToken, "qa-early-" + code).statusCode()).isEqualTo(409);
             var accepted = new TradeOrderAcceptances.Acceptance(orderNo, batch, "ACK-" + code,
                     TradeOrderAcceptances.Mode.LOGISTICS, null, Instant.now(), List.of(),
@@ -830,6 +899,46 @@ class MiniOrderCheckoutWorkflowTest {
                 SELECT JSON_UNQUOTE(result_json) FROM trade_order_admin_request
                 WHERE actor_id=0 AND action_code='CREATE_FULFILLMENT' AND request_key=? AND deleted=0
                 """, String.class, orderNo);
+    }
+
+    private void verifyPendingReminder(String no, String token) throws Exception {
+        String path = ORDERS + "/" + no;
+        var order = body(200, send("GET", path, null, token, null)).get("order");
+        String url = path + "/reminders?version=" + order.get("version").asLong();
+        for (int i = 0; i < 2; i++) {
+            assertThat(send("POST", url, null, token, "qa-remind-partial").statusCode()).isEqualTo(204);
+        }
+        assertThat(send("POST", url, null, token, "qa-remind-stale").statusCode()).isEqualTo(409);
+        Long id = jdbc.queryForObject("SELECT id FROM trade_order WHERE order_no=?", Long.class, no);
+        Long key = jdbc.queryForObject("""
+                SELECT id FROM trade_order_admin_request WHERE action_code='WAREHOUSE_REMINDER'
+                AND request_key LIKE CONCAT(?,':%') AND result_json IS NULL
+                """, Long.class, no);
+        org.mockito.Mockito.doReturn(List.of(new OrderWarehouseTask(id, "QA-LY", "已发仓"),
+                new OrderWarehouseTask(id, "QA-HQ", "待发仓"))).when(routing).tasks(Map.of(id, no));
+        // 模拟仓储按任务状态去重。第一次已受理但回执丢失，第二次串回执，第三次正确回查。
+        var notified = new java.util.HashSet<String>();
+        var attempt = new java.util.concurrent.atomic.AtomicInteger();
+        when(reminderChannel.remindPending(key.toString(), no, List.of("QA-LY","QA-HQ"))).thenAnswer(call -> {
+            List<String> tasks = call.getArgument(2);
+            tasks.stream().filter("QA-HQ"::equals).forEach(task -> notified.add(key + "-" + task));
+            return switch (attempt.incrementAndGet()) {
+                case 1 -> throw new IllegalStateException("模拟回执丢失");
+                case 2 -> new WarehouseReminderDelivery.Receipt("OTHER", "QA-OTHER");
+                default -> new WarehouseReminderDelivery.Receipt(key.toString(), "QA-OK");
+            };
+        });
+        try {
+            for (int i = 0; i < 4; i++) reminders.deliver();
+        } finally {
+            org.mockito.Mockito.reset(routing);
+        }
+        assertThat(attempt).hasValue(3);
+        assertThat(notified).containsExactly(key + "-QA-HQ");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_admin_request WHERE id=? AND result_json->>'$.status'='ACCEPTED'
+                    AND result_json->>'$.receiptNo'='QA-OK'
+                """, Long.class, key)).isOne();
     }
 
     private void assertState(String orderNo, String expected) {

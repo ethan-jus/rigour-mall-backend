@@ -76,11 +76,27 @@ public class InvoiceEligibility {
     }
 
     Map<String, BigDecimal> available(List<OrderHead> heads, String excluding) {
+        var decisions = evaluateBatch(heads, excluding, true);
+        Map<String, BigDecimal> result = new HashMap<>();
+        for (var head : heads) {
+            var available = decisions.get(head.orderNo());
+            if (available.reason() != null) throw BizException.stateConflict(available.reason());
+            result.put(head.orderNo(), available.amount());
+        }
+        return result;
+    }
+
+    /** 待申请列表按同一快照批量计算，展示结果不替代提交时的加锁复核。 */
+    public Map<String, Decision> previewBatch(List<OrderHead> heads) {
+        return heads.isEmpty() ? Map.of() : evaluateBatch(heads, null, false);
+    }
+
+    private Map<String, Decision> evaluateBatch(List<OrderHead> heads, String excluding, boolean lock) {
         var numbers = heads.stream().map(OrderHead::orderNo).toList();
-        var confirmed = ledgers.lockByOrders(numbers);
-        var payments = ledgers.collectionTransactions(numbers, true).stream()
+        var confirmed = lock ? ledgers.lockByOrders(numbers) : ledgers.confirmedByOrders(numbers);
+        var payments = ledgers.collectionTransactions(numbers, lock).stream()
                 .collect(Collectors.groupingBy(LedgerTransaction::orderNo));
-        var signed = contracts.load(heads, true);
+        var signed = contracts.load(heads, lock);
         var scope = heads.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
         // 未核销的账期单中也包括已全额冲减的订单，只补查缺失的账款，不按单循环查库。
         var missing = heads.stream().filter(h -> h.settlementMode() == OrderSettlementMode.CREDIT && !confirmed.containsKey(h.orderNo()))
@@ -92,14 +108,12 @@ public class InvoiceEligibility {
                 .collect(Collectors.toMap(OrderRefundSummary::orderId, Function.identity()));
         var used = invoices.reserved(numbers, excluding).stream()
                 .collect(Collectors.toMap(InvoiceReservation::orderNo, Function.identity()));
-        Map<String, BigDecimal> result = new HashMap<>();
+        Map<String, Decision> result = new HashMap<>();
         for (var head : heads) {
             var no = head.orderNo();
             var decision = evaluate(head, pending.contains(head.id()), confirmed.get(no), payments.getOrDefault(no, List.of()),
                     signed, refunds.get(head.id()), unpaid.get(head.id()));
-            var available = subtractReserved(decision, used.get(no));
-            if (available.reason() != null) throw BizException.stateConflict(available.reason());
-            result.put(no, available.amount());
+            result.put(no, subtractReserved(head, decision, used.get(no)));
         }
         return result;
     }
@@ -111,7 +125,7 @@ public class InvoiceEligibility {
         var decision = evaluate(head, pendingAfterSale, bill, entries, signed, refund, receivable);
         if (decision.reason() != null) return decision;
         var used = invoices.reserved(List.of(head.orderNo()), null).stream().findFirst().orElse(null);
-        return subtractReserved(decision, used);
+        return subtractReserved(head, decision, used);
     }
 
     /** 撤销与退货重试同样保留未解除的开票占用。不能仅检查有完整展示资料的发票。 */
@@ -120,9 +134,12 @@ public class InvoiceEligibility {
                 || !finance.invoices(Map.of(head.id(), head.orderNo())).isEmpty();
     }
 
-    private static Decision subtractReserved(Decision decision, InvoiceReservation used) {
+    private static Decision subtractReserved(OrderHead head, Decision decision, InvoiceReservation used) {
         if (decision.reason() != null || used == null) return decision;
-        if (!used.allocationValid()) return Decision.blocked(InvoiceBlockReason.ALLOCATION);
+        if (!used.allocationValid() || !Objects.equals(used.userNo(), head.userNo())
+                || !Objects.equals(used.clubCode(), head.clubCode())) {
+            return Decision.blocked(InvoiceBlockReason.ALLOCATION);
+        }
         var free = decision.amount().subtract(used.amount());
         return free.signum() <= 0 ? Decision.blocked(InvoiceBlockReason.NO_BALANCE) : new Decision(free, null);
     }

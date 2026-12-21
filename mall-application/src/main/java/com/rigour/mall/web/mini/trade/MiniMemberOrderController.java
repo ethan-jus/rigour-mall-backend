@@ -9,6 +9,7 @@ import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.AcceptedLine;
+import com.rigour.mall.usecase.trade.MiniCreditSummary;
 import com.rigour.mall.usecase.trade.MiniMemberOrders;
 import com.rigour.mall.usecase.trade.MiniOrderDetail;
 import com.rigour.mall.usecase.trade.MiniOrderSignatures;
@@ -68,7 +69,7 @@ class MiniMemberOrderController {
             description = "默认查询本人订单，负责人可按授权查询本门店订单。")
     PageResponse<MiniOrderSummary> orders(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
             @Parameter(description = "默认本人，true 仅查询当前负责的门店") @RequestParam(defaultValue = "false") boolean managed,
-            @Parameter(description = "负责人视图可限定单一俱乐部编码") @RequestParam(required = false) String clubCode,
+            @Parameter(description = "本人订单可按历史俱乐部筛选，负责人视图仅限当前负责的俱乐部") @RequestParam(required = false) String clubCode,
             @Parameter(description = "订单号关键字，最长100字符") @RequestParam(required = false) String keyword,
             @RequestParam(required = false) OrderSettlementMode settlementMode,
             @RequestParam(required = false) OrderPaymentStatus paymentStatus,
@@ -80,6 +81,20 @@ class MiniMemberOrderController {
         var result = orders.page(buyer.userId(), managed, clubCode, keyword, settlementMode, paymentStatus, orderStatus, page, size);
         OrderRequestLogFilter.result(request, Map.of("命中单数", result.total(), "返回单数", result.items().size()));
         return result;
+    }
+
+    @GetMapping("/credit-summary")
+    @ApiResponse(responseCode = "200", description = "授权范围内的账期订单跨页统计", useReturnTypeSchema = true)
+    @Operation(summary = "账期订单页签和逾期提醒数", operationId = "miniCreditSummary",
+            description = "对应账期订单列表，按北京时间下单日和冻结账期判断逾期，不含已全额冲减未收款订单。")
+    MiniCreditSummary creditSummary(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
+            @Parameter(description = "默认本人，true 仅查询当前负责的门店") @RequestParam(defaultValue = "false") boolean managed,
+            @Parameter(description = "单一俱乐部编码，省略则使用可见范围") @RequestParam(required = false) String clubCode,
+            HttpServletRequest request) {
+        var summary = orders.creditSummary(buyer.userId(), managed, clubCode);
+        OrderRequestLogFilter.result(request, Map.of("待支付", summary.unpaidCount(), "已支付", summary.paidCount(),
+                "逾期", summary.overdueCount()));
+        return summary;
     }
 
     @GetMapping("/{orderNo}")
@@ -150,7 +165,7 @@ class MiniMemberOrderController {
 
     @PostMapping("/{orderNo}/reminders")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "会员订单催发货登记", description = "记录催发货时间和操作，不代表仓管已读。", operationId = "remindMiniOrder")
+    @Operation(summary = "会员订单催发货登记", description = "记录催发货时间、操作和待投递任务。仓储回执单独核实，登记成功不表示仓管已读。", operationId = "remindMiniOrder")
     @ApiResponse(responseCode = "409", description = "当前无需发货、版本冲突或请求键冲突")
     void remind(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
                 @RequestParam long version, @RequestHeader("Idempotency-Key") String key, HttpServletRequest request) {

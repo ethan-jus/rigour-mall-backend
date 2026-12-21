@@ -54,6 +54,44 @@
         UPDATE trade_order_price_version SET is_active=0, version=version+1, updated_by=#{actorId}, updated_at=UTC_TIMESTAMP(6)
         WHERE <include refid="orderScope"/> AND id&lt;&gt;#{newId} AND is_active=1 AND deleted=0
     </update>
+    <sql id="expiredCashScope">
+        status='PENDING_PAY' AND pay_mode='CASH' AND deleted=0
+        AND pay_expire_at &lt; UTC_TIMESTAMP(6) AND pay_expire_at &gt; created_at
+        AND paid_at IS NULL AND completed_at IS NULL AND cancelled_at IS NULL
+        AND payable_amount &gt; 0 AND current_price_version_no &gt; 0
+        AND EXISTS (SELECT 1 FROM trade_order_submission s
+                    WHERE s.order_no=trade_order.order_no AND s.original_deadline=trade_order.pay_expire_at AND s.deleted=0)
+        AND EXISTS (SELECT 1 FROM trade_order_price_version p
+                    WHERE p.order_no=trade_order.order_no AND p.version_no=trade_order.current_price_version_no
+                      AND p.adjusted_amount=trade_order.payable_amount AND p.deleted=0 AND p.is_active=1)
+    </sql>
+    <select id="expiredCash" resultType="com.rigour.mall.trade.api.ExpiringCash">
+        SELECT id, order_no, version, current_price_version_no AS pricing_version, payable_amount, pay_expire_at AS deadline
+        FROM trade_order WHERE <include refid="expiredCashScope"/>
+        <if test="after != null">
+            AND (pay_expire_at &gt; #{after.deadline} OR (pay_expire_at=#{after.deadline} AND id &gt; #{after.id}))
+        </if>
+        ORDER BY pay_expire_at, id LIMIT #{limit}
+    </select>
+    <update id="closeExpiredCash">
+        UPDATE trade_order
+        SET status='CLOSED', cancelled_at=UTC_TIMESTAMP(6), cancel_reason='现金订单超时未支付',
+            version=version+1, updated_at=UTC_TIMESTAMP(6), updated_by=NULL
+        WHERE id=#{id} AND order_no=#{orderNo} AND version=#{version} AND current_price_version_no=#{pricingVersion}
+          AND payable_amount=#{payableAmount} AND pay_expire_at=#{deadline} AND <include refid="expiredCashScope"/>
+    </update>
+    <insert id="logExpiry">
+        INSERT INTO trade_order_status_log (id,order_no,from_status,to_status,operator_type,remark,occurred_at)
+        VALUES (#{id},#{orderNo},'PENDING_PAY','CLOSED','SYSTEM','付款超时，未发生扣款',UTC_TIMESTAMP(6))
+    </insert>
+    <insert id="recordExpiry">
+        INSERT INTO trade_order_admin_request
+          (id,actor_id,action_code,request_key,request_hash,result_json,created_by,updated_by)
+        VALUES (#{id},0,'CASH_TIMEOUT',#{o.orderNo},SHA2(CONCAT('expiry-',#{o.orderNo},'-',#{o.version}),256),
+                JSON_OBJECT('state','CLOSED','version',#{o.version},'pricingVersion',#{o.pricingVersion},
+                    'payableAmount',#{o.payableAmount},'deadline',#{o.deadline},
+                    'source',IF(#{reference} IS NULL,'NO_ATTEMPT','CHANNEL_CLOSED'),'reference',#{reference}),0,0)
+    </insert>
     <update id="deleteOrder">
         UPDATE trade_order
         SET status='CLOSED', cancelled_at=COALESCE(cancelled_at,UTC_TIMESTAMP(6)), deleted=1, version=version+1,
@@ -70,13 +108,19 @@
         JOIN trade_order o ON d.order_no = o.order_no
         WHERE o.id IN <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
     </sql>
-    <select id="activityOrders" resultType="long">
+    <sql id="fulfillmentActivity">
         SELECT o.id FROM trade_order_item d <include refid="activityScope"/>
           AND (d.shipped_qty &gt; 0 OR d.accepted_qty &gt; 0)
         UNION
         SELECT o.id FROM trade_order_gift d <include refid="activityScope"/> AND d.delivered_qty &gt; 0
         UNION
         SELECT o.id FROM trade_delivery_acceptance d <include refid="activityScope"/>
+    </sql>
+    <select id="fulfillmentActivityOrders" resultType="long">
+        <include refid="fulfillmentActivity"/>
+    </select>
+    <select id="activityOrders" resultType="long">
+        <include refid="fulfillmentActivity"/>
         UNION
         SELECT o.id FROM trade_club_order_verification d <include refid="activityScope"/>
     </select>

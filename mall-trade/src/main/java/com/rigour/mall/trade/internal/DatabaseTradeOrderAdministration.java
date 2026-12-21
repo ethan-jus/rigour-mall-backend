@@ -3,6 +3,7 @@ package com.rigour.mall.trade.internal;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.trade.api.AdminOrderRequestFact;
+import com.rigour.mall.trade.api.ExpiringCash;
 import com.rigour.mall.trade.api.OrderInitialPrice;
 import com.rigour.mall.trade.api.OrderPriceBaseLine;
 import com.rigour.mall.trade.api.OrderPriceEvent;
@@ -79,12 +80,31 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
     }
 
     @Override
+    public List<ExpiringCash> expiredCash(ExpiringCash after, int limit) {
+        return mapper.expiredCash(after, limit);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void closeExpiredCash(ExpiringCash candidate, String channelReference) {
+        if (mapper.closeExpiredCash(candidate) != 1 || mapper.logExpiry(ids.nextId(), candidate.orderNo()) != 1
+                || mapper.recordExpiry(ids.nextId(), candidate, channelReference) != 1) {
+            throw BizException.versionConflict("订单付款状态已变化，不能超时关闭");
+        }
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void delete(long orderId, long version, long actorId) {
         if (mapper.deleteOrder(orderId, version, actorId) != 1) {
             throw BizException.versionConflict("订单已变化，请刷新后重试");
         }
         mapper.recordRemoval(ids.nextId(), orderId, actorId);
+    }
+
+    @Override
+    public List<Long> fulfillmentActivityOrders(List<Long> orderIds) {
+        return mapper.fulfillmentActivityOrders(orderIds);
     }
 
     @Override

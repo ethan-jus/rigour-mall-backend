@@ -11,6 +11,7 @@ import com.rigour.mall.finance.api.ledger.LedgerPosting;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.finance.api.ledger.LedgerVoucherFile;
+import com.rigour.mall.finance.api.ledger.PayableTerms;
 import com.rigour.mall.finance.internal.FinanceAmounts;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -72,6 +74,41 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Override
     public LedgerBalance payable(String no, boolean lock) {
         return no == null ? null : ledger.payables(no, null, 1, lock, null, null, 0).stream().findFirst().orElse(null);
+    }
+
+    @Override
+    public Map<String, PayableTerms> terms(List<String> numbers) {
+        return numbers.isEmpty() ? Map.of() : ledger.terms(numbers, false).stream()
+                .collect(Collectors.toMap(PayableTerms::payableNo, Function.identity()));
+    }
+
+    /** 仅锁定已有且来源一致的应付。不生成新单，也不让晚到或重复事件覆盖已确认的结算条件。 */
+    @EventListener
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void captureTerms(PayableTerms.Confirmed event) {
+        var terms = event.terms();
+        if (terms == null || event.actorId() <= 0 || !valid(terms.payableNo(), 32)
+                || !valid(terms.purchaseNo(), 32) || !valid(terms.supplierCode(), 64)
+                || !valid(terms.settlementMode(), 64) || terms.taxRate() != null && !valid(terms.taxRate(), 32)
+                || terms.invoiceType() != null && !valid(terms.invoiceType(), 64)) {
+            throw BizException.stateConflict("应付结算条件或验收凭据无效");
+        }
+        var bill = payable(terms.payableNo(), true);
+        if (bill == null || !terms.payableNo().equals(bill.accountNo()) || !terms.purchaseNo().equals(bill.purchaseNo())
+                || !terms.supplierCode().equals(bill.supplierCode())) {
+            throw BizException.stateConflict("应付单与采购验收单或供应商不一致");
+        }
+        var saved = ledger.terms(List.of(terms.payableNo()), true);
+        if (saved.size() == 1 && terms.equals(saved.getFirst())) return;
+        if (!saved.isEmpty() || bill.invoiceNo() != null || !bill.paymentConsistent()
+                || ledger.captureTerms(terms, event.actorId(), bill.version()) != 1) {
+            throw BizException.stateConflict("应付单已办理或结算条件冲突，不能覆盖原始记录");
+        }
+    }
+
+    private static boolean valid(String value, int length) {
+        return value != null && !value.isBlank() && value.equals(value.strip()) && value.length() <= length
+                && value.codePoints().noneMatch(Character::isISOControl);
     }
 
     @Override

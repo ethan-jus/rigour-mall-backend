@@ -159,6 +159,23 @@
         <if test="lock">FOR UPDATE OF p</if>
     </select>
 
+    <select id="terms" resultType="com.rigour.mall.finance.api.ledger.PayableTerms">
+        SELECT payable_no, purchase_receipt_no AS purchase_no, supplier_code,
+               settlement_mode_snapshot AS settlement_mode, tax_rate_snapshot AS tax_rate, invoice_type_snapshot AS invoice_type
+        FROM finance_supplier_payable WHERE deleted = 0 AND terms_recorded_at IS NOT NULL AND payable_no IN
+        <foreach collection="numbers" item="no" open="(" close=")" separator=",">#{no}</foreach>
+        <if test="lock">FOR UPDATE</if>
+    </select>
+    <update id="captureTerms">
+        UPDATE finance_supplier_payable
+        SET settlement_mode_snapshot = #{terms.settlementMode}, tax_rate_snapshot = #{terms.taxRate},
+            invoice_type_snapshot = #{terms.invoiceType}, terms_recorded_at = UTC_TIMESTAMP(6),
+            version = version + 1, updated_by = #{actor}
+        WHERE payable_no = #{terms.payableNo} AND supplier_code = #{terms.supplierCode}
+          AND purchase_receipt_no = #{terms.purchaseNo} AND version = #{version} AND deleted = 0
+          AND terms_recorded_at IS NULL AND status = 'OPEN' AND paid_amount = 0
+    </update>
+
     <sql id="settleablePayment">
         p.biz_type = 'SALES_ORDER' AND p.status = 'SUCCEEDED' AND p.deleted = 0
         AND p.currency = 'CNY' AND p.paid_at IS NOT NULL AND TRIM(p.channel_txn_no) != ''

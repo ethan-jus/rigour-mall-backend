@@ -22,6 +22,15 @@ public interface TradeOrderAdministration {
     /** 保存销售调整或恢复操作及新报价，返回新增记录ID。 */
     long adjustPrice(OrderSalesAdjustment adjustment);
 
+    /** 按截止时刻和主键读取已超时、尚未放行的正额现金订单。 */
+    List<ExpiringCash> expiredCash(ExpiringCash after, int limit);
+
+    /** 已核实无付款风险，在应收关闭的同一事务中保留订单，记录本地无支付尝试或渠道查单凭据。 */
+    void closeExpiredCash(ExpiringCash candidate, String channelReference);
+
+    /** 仅核对履约事实，排除下单前的负责人短信授权。 */
+    List<Long> fulfillmentActivityOrders(List<Long> orderIds);
+
     /** 对通过业务保护的未成交订单关闭并逻辑删除。 */
     void delete(long orderId, long version, long actorId);
 

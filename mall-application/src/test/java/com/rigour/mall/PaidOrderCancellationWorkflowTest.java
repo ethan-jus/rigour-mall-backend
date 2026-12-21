@@ -96,6 +96,14 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
         assertThat(mini(BUYER, route(original, "PS999", orders.detail(BUYER, original).order().version()),
                 received(96201, 2), "cancelled-sign").statusCode()).isEqualTo(409);
         refunds.processing(attempt, now());
+        // 隔离故障注入。原支付暂不可见时不能误报无需退款，也不可泄漏未核实的退款明细。
+        jdbc.update("UPDATE finance_payment_txn SET deleted=1 WHERE order_no=?", original);
+        var unresolved = admin.read("trade/orders/" + original);
+        assertThat(unresolved.at("/order/paymentWarning").asString()).contains("退款渠道异常");
+        assertThat(unresolved.at("/payment/refundStatus").asString()).isEqualTo("PROCESSING");
+        assertThat(unresolved.at("/payment/refundNo").isNull()).isTrue();
+        assertThat(unresolved.at("/payment/refunds").size()).isZero();
+        jdbc.update("UPDATE finance_payment_txn SET deleted=0 WHERE order_no=?", original);
         assertThatThrownBy(() -> refunds.retry(attempt)).isInstanceOf(BizException.class);
         var failedAt = now();
         refunds.fail(attempt, "NOT_SENT", failedAt);

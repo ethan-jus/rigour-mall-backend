@@ -8,6 +8,7 @@ import com.rigour.mall.finance.api.ledger.LedgerHistoryLine;
 import com.rigour.mall.finance.api.ledger.LedgerPosting;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
+import com.rigour.mall.finance.api.ledger.PayableTerms;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -29,6 +30,10 @@ interface LedgerMapper {
                                  @Param("limit") int limit, @Param("lock") boolean lock,
                                  @Param("status") LedgerStatus status, @Param("pendingInvoice") Boolean pendingInvoice,
                                  @Param("offset") long offset);
+
+    List<PayableTerms> terms(@Param("numbers") List<String> numbers, @Param("lock") boolean lock);
+
+    int captureTerms(@Param("terms") PayableTerms terms, @Param("actor") long actor, @Param("version") long version);
 
     List<LedgerBalance> confirmedOrders(@Param("orderNos") List<String> orderNos, @Param("lock") boolean lock);
 

@@ -35,6 +35,17 @@
           AND (r.valid_from IS NULL OR r.valid_from &lt;= #{nowUtc})
           AND (r.valid_to IS NULL OR r.valid_to &gt; #{nowUtc})
           AND (r.rule_type = 'DEFAULT_GIFT'
+              <if test="cart">
+                  OR (r.rule_type = 'PRODUCT_GIFT' AND EXISTS (
+                      SELECT 1
+                      <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.listingTables"/>
+                      <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
+                      JOIN catalog_promo_gift_rule_item trigger_item ON trigger_item.sku_code = s.sku_code
+                      WHERE trigger_item.rule_no = r.rule_no AND trigger_item.item_role = 'CONDITION'
+                        AND trigger_item.deleted = 0
+                        AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.publicListing"/>
+                  ))
+              </if>
               <if test="!skuCodes.isEmpty()">
                   OR (r.rule_type = 'PRODUCT_GIFT' AND EXISTS (
                       SELECT 1 FROM catalog_promo_gift_rule_item trigger_item
@@ -44,7 +55,7 @@
                   ))
               </if>
           )
-        ORDER BY r.id
+        ORDER BY CASE WHEN r.rule_type = 'PRODUCT_GIFT' THEN 0 ELSE 1 END, r.id
         <if test="lock">FOR SHARE OF r</if>
     </select>
 
@@ -61,7 +72,7 @@
         <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.categoryAncestors"/>
         <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionListing"/>
         WHERE i.deleted = 0
-          AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.visibleCatalogSku"/>
+          AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionAvailability"/>
           AND i.rule_no IN
         <foreach collection="ruleNos" item="ruleNo" open="(" separator="," close=")">#{ruleNo}</foreach>
         ORDER BY i.rule_no, i.item_role, i.id

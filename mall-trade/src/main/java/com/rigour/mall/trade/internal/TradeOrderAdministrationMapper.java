@@ -2,6 +2,7 @@ package com.rigour.mall.trade.internal;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.rigour.mall.trade.api.AdminOrderRequestFact;
+import com.rigour.mall.trade.api.ExpiringCash;
 import com.rigour.mall.trade.api.OrderInitialPrice;
 import com.rigour.mall.trade.api.OrderPriceBaseLine;
 import com.rigour.mall.trade.api.OrderPriceEvent;
@@ -34,6 +35,16 @@ interface TradeOrderAdministrationMapper extends BaseMapper<AdminOrderPriceVersi
 
     int retireCurrentPrice(@Param("orderId") long orderId, @Param("newId") long newId,
                            @Param("actorId") long actorId);
+
+    List<ExpiringCash> expiredCash(@Param("after") ExpiringCash after, @Param("limit") int limit);
+
+    int closeExpiredCash(ExpiringCash candidate);
+
+    int logExpiry(@Param("id") long id, @Param("orderNo") String orderNo);
+
+    int recordExpiry(@Param("id") long id, @Param("o") ExpiringCash candidate, @Param("reference") String reference);
+
+    List<Long> fulfillmentActivityOrders(@Param("orderIds") List<Long> orderIds);
 
     int deleteOrder(@Param("orderId") long orderId, @Param("version") long version, @Param("actorId") long actorId);
 

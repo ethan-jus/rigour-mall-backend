@@ -4,9 +4,17 @@
     <sql id="scope">
         WHERE
         <choose>
-            <when test="userNo != null">o.user_no = #{userNo}</when>
+            <when test="userNo != null">
+                o.user_no = #{userNo} AND CAST(o.user_no AS BINARY)=CAST(#{userNo} AS BINARY)
+                <if test="clubs != null and !clubs.isEmpty()">
+                    AND CAST(o.club_code AS BINARY) IN
+                    <foreach collection="clubs" item="code" open="(" separator="," close=")">CAST(#{code} AS BINARY)</foreach>
+                </if>
+            </when>
             <when test="clubs != null and !clubs.isEmpty()">
                 o.club_code IN <foreach collection="clubs" item="code" open="(" separator="," close=")">#{code}</foreach>
+                AND CAST(o.club_code AS BINARY) IN
+                <foreach collection="clubs" item="code" open="(" separator="," close=")">CAST(#{code} AS BINARY)</foreach>
             </when>
             <otherwise>1=0</otherwise>
         </choose>
@@ -29,6 +37,26 @@
         </if>
         ORDER BY o.created_at DESC, o.id DESC LIMIT #{size}
     </select>
+    <!-- 每次会员实际登记对应一个投递键。回执和原操作日志分开保存，重试不重复修改订单。 -->
+    <insert id="enqueueReminder">
+        INSERT INTO trade_order_admin_request (id, actor_id, action_code, request_key, request_hash, created_by, updated_by)
+        VALUES (#{id},0,'WAREHOUSE_REMINDER',CONCAT(#{no},':',#{version}),
+                SHA2(CONCAT('remind-',#{no},'-',#{version}),256),0,0)
+    </insert>
+    <sql id="pendingReminder">
+        actor_id=0 AND action_code='WAREHOUSE_REMINDER' AND result_json IS NULL AND deleted=0
+    </sql>
+    <select id="pendingReminders" resultType="com.rigour.mall.trade.api.MemberOrders$PendingReminder">
+        SELECT id,SUBSTRING_INDEX(request_key,':',1) AS order_no FROM trade_order_admin_request
+        WHERE <include refid="pendingReminder"/> AND id &gt; #{after}
+        ORDER BY id LIMIT #{limit}
+    </select>
+    <update id="finishReminder">
+        UPDATE trade_order_admin_request
+        SET result_json=JSON_OBJECT('status',IF(#{receiptNo} IS NULL,'STOPPED','ACCEPTED'),'receiptNo',#{receiptNo}),
+            version=version+1, updated_at=UTC_TIMESTAMP(6), updated_by=0
+        WHERE id=#{id} AND <include refid="pendingReminder"/>
+    </update>
     <update id="change">
         UPDATE trade_order SET
         <choose>

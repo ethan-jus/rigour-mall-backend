@@ -56,6 +56,16 @@ public class SignedContractArchive {
     }
 
     /** 仅在确认本次文件未被引用时调用。并发请求共用合同编号，不能按编号整批删。 */
+    /** 只允许展示归属本订单、由客户归档、与签署快照摘要相同的私桶手签图片。 */
+    public boolean hasSignature(long orderId, String contractNo, String key, String digest) {
+        if (key == null || key.isBlank() || digest == null || digest.isBlank()
+                || !ContractNumber.fromOrderId(orderId).equals(contractNo)) return false;
+        return files.list(owner(contractNo)).stream().anyMatch(file ->
+                file.bucket() == FileStorage.Bucket.PRIVATE && file.uploader() == FileStorage.Uploader.CUSTOMER
+                        && key.equals(file.objectKey()) && "image/png".equals(file.mimeType())
+                        && digest.equalsIgnoreCase(file.sha256()));
+    }
+
     public void discard(String contractNo, ArchivedSignature archived) {
         var owner = owner(contractNo);
         try {

@@ -18,6 +18,9 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 interface TradeOrderReadsMapper extends TradeOrderReads {
     @Override
+    List<GiftTerms> giftTerms(@Param("orderNo") String orderNo);
+
+    @Override
     List<PendingShipmentLine> pendingShipmentLines(@Param("orderNo") String orderNo,
                                                    @Param("shipmentNos") List<String> shipmentNos);
 
@@ -42,7 +45,7 @@ interface TradeOrderReadsMapper extends TradeOrderReads {
     List<OrderDefaultWarehouse> defaultWarehouses(@Param("orderNos") List<String> orderNos);
 
     @Override
-    List<OrderReadLine> lines(@Param("orderId") long orderId);
+    List<OrderReadLine> linesByOrders(@Param("orderIds") List<Long> orderIds);
 
     @Override
     OrderAddress address(@Param("orderId") long orderId);

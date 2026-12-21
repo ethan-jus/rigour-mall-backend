@@ -61,12 +61,14 @@ public class BuyerReturns {
         var selected = new HashMap<Long, Integer>();
         for (var item : items) {
             var origin = goods.get(item.receiptId());
-            if (origin == null || !"SALE".equals(origin.itemKind()) || !seen.add(item.receiptId())
+            if (origin == null || !("SALE".equals(origin.itemKind()) || "GIFT".equals(origin.itemKind())) || !seen.add(item.receiptId())
                     || item.quantity() < 1 || item.quantity() > origin.available()) {
                 throw BizException.stateConflict("请按可退实签明细选择商品，不能重复或超过可申请数量");
             }
+            if ("GIFT".equals(origin.itemKind())) continue;
             selected.merge(origin.sourceId(), item.quantity(), Math::addExact);
         }
+        if (selected.isEmpty()) throw BizException.badRequest("items", "请至少选择一项已实签的实购商品");
         var quote = settlement.quote(orderNo, selected, false);
         return new Quote(orderNo, quote.priceVersion(), quote.refund(), quote.adjustment(),
                 quote.lines().stream().filter(line -> selected.containsKey(line.itemId()))
@@ -101,7 +103,7 @@ public class BuyerReturns {
     @Transactional(readOnly = true)
     public List<Progress> progress(long buyerId, String orderNo) {
         sales.options(AfterSaleAccess.buyer(buyerId), orderNo);
-        Map<String, OrderReturns.Entry> posted = returns.entries(orderNo).stream()
+        Map<String, OrderReturns.Entry> posted = returns.entries(orderNo).stream().filter(e -> e.afterSaleNo() != null)
                 .collect(Collectors.toMap(OrderReturns.Entry::afterSaleNo, Function.identity()));
         return cases.heads(orderNo).stream().filter(h -> "RETURN_REFUND".equals(h.type())).map(h -> {
             var entry = posted.get(h.no());

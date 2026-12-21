@@ -20,7 +20,14 @@ public class AdminOrderIdempotency {
     private final TradeOrderAdministration trade;
     private final ObjectMapper json;
 
-    AdminOrderIdempotency(TradeOrderAdministration trade, ObjectMapper json) {
+    /** 仅首次执行成功、提交事务前发布。与请求记录同事务，不传递原始请求、凭证和联系方式。 */
+    public record OrderOperation(String action, String orderNo, Object result) {}
+
+    private final org.springframework.context.ApplicationEventPublisher events;
+
+    AdminOrderIdempotency(TradeOrderAdministration trade, ObjectMapper json,
+                          org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.trade = trade;
         this.json = json;
     }
@@ -32,6 +39,10 @@ public class AdminOrderIdempotency {
             return json.readValue(reserved.resultJson(), type);
         }
         T result = operation.get();
+        if (("AF_WAREHOUSE_CHECK_STAFF".equals(action) || "AF_APPLY_STAFF".equals(action))
+                && request instanceof java.util.List<?> args && args.getFirst() instanceof String orderNo) {
+            events.publishEvent(new OrderOperation(action, orderNo, result));
+        }
         trade.completeRequest(actorId, action, key, json.writeValueAsString(result));
         return result;
     }

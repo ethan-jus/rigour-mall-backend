@@ -47,6 +47,8 @@ import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.finance.returns.ReturnGiftReviews;
+import com.rigour.mall.trade.api.TradeOrderRefunds;
 import com.rigour.mall.usecase.trade.view.OrderAfterSale;
 import com.rigour.mall.usecase.trade.view.OrderAmounts;
 import com.rigour.mall.usecase.trade.view.OrderDetail;
@@ -100,6 +102,7 @@ public class ManageOrderQueries {
     private static final Set<String> AFTER_SALE_PENDING = Set.of("PENDING_REVIEW", "APPROVED", "RETURNING", "INSPECTING");
 
     private final SystemDictionaries dictionaries;
+    private final ReturnGiftReviews giftReviews;
     private final TradeOrderReads trade;
     private final OrderIdentityReads identity;
     private final OrderClubReads customer;
@@ -107,6 +110,7 @@ public class ManageOrderQueries {
     private final OrderSupplyReads supply;
     private final OrderFulfillmentQuery fulfillment;
     private final OrderFinanceReads finance;
+    private final TradeOrderRefunds refundProgress;
     private final InvoiceEligibility invoiceEligibility;
     private final FinanceLedgers ledgers;
     private final OrderAfterSaleReads afterSale;
@@ -123,7 +127,10 @@ public class ManageOrderQueries {
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
                        OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files,
                        SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment, InvoiceEligibility invoiceEligibility,
-                       AfterSaleQueries saleQueries, AfterSaleCases cases) {
+                       AfterSaleQueries saleQueries, AfterSaleCases cases, TradeOrderRefunds refundProgress,
+                       ReturnGiftReviews giftReviews) {
+        this.giftReviews = giftReviews;
+        this.refundProgress = refundProgress;
         this.cases = cases;
         this.saleQueries = saleQueries;
         this.fulfillment = fulfillment;
@@ -393,8 +400,15 @@ public class ManageOrderQueries {
                         ? agreement.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant() : utc(order.payExpireAt());
         var warnings = OrderPaymentWarnings.onPage(finance, ledgers, orderKey);
         boolean confirmed = warnings.confirmed().containsKey(order.orderNo());
+        Instant paidAt = null;
+        if ("PAID".equals(paymentStatus) && confirmed) {
+            if (OrderPaymentMatch.matchesCash(order, cash)) paidAt = utc(cash.paidAt());
+            if (order.settlementMode() == OrderSettlementMode.CREDIT && receivable != null) {
+                paidAt = utc(receivable.settledAt());
+            }
+        }
         var payment = payment(actor, order.orderNo(), paymentStatus,
-                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due, requests);
+                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due, paidAt, requests, warnings.refunds().containsKey(order.id()));
 
         var agreements = order.settlementMode() == OrderSettlementMode.CREDIT
                 ? index(contract.agreementsOnPage(orderKey), OrderAgreementFact::orderId)
@@ -437,7 +451,8 @@ public class ManageOrderQueries {
         return new OrderDetail(summary, discount,
                 nodes, party, items, new OrderAmounts(order.goodsAmount(), order.discountAmount(), order.freightAmount(),
                         received, order.payableAmount(), outstanding), logistics, fulfillmentView, payment, invoiceView, requests,
-                List.copyOf(allLogs), List.of(), agreement == null ? null
+                List.copyOf(allLogs), AdminOrderPermissions.allowed(actor, AdminOrderPermissions.AFTER_SALE)
+                        ? giftReviews.read(order, lines) : List.of(), List.of(), agreement == null ? null
                         : files.signedContract(agreement.status(), agreement.signedPdfKey()), receivableView);
     }
 
@@ -544,12 +559,12 @@ public class ManageOrderQueries {
         return item.shippedQty() > 0 ? OrderItemStatus.PENDING_SIGN : OrderItemStatus.PENDING_OUTBOUND;
     }
 
-    private OrderPayment payment(Actor actor, String orderNo, String status, String financialStatus, Instant due,
-                                 List<OrderAfterSale> requests) {
+    private OrderPayment payment(Actor actor, String orderNo, String status, String financialStatus, Instant due, Instant paidAt,
+                                 List<OrderAfterSale> requests, boolean hasRefund) {
         if (!AdminOrderPermissions.allowed(actor, AdminOrderPermissions.AFTER_SALE)) {
             var latest = finance.latestRefund(orderNo);
-            return new OrderPayment(status, financialStatus, due,
-                    latest == null ? "NOT_REQUIRED" : refundStatus(latest.status()),
+            return new OrderPayment(status, financialStatus, due, paidAt,
+                    latest == null ? unresolvedRefund(orderNo, hasRefund) : refundStatus(latest.status()),
                     latest == null ? null : latest.refundNo(), null);
         }
         var related = requests.stream().map(OrderAfterSale::afterSaleNo).collect(Collectors.toSet());
@@ -559,8 +574,17 @@ public class ManageOrderQueries {
                         refundStatus(r.status()), "SUCCEEDED".equals(r.status()) ? utc(r.refundedAt()) : null))
                 .toList();
         var latest = history.isEmpty() ? null : history.getFirst();
-        return new OrderPayment(status, financialStatus, due,
-                latest == null ? "NOT_REQUIRED" : latest.status(), latest == null ? null : latest.refundNo(), history);
+        return new OrderPayment(status, financialStatus, due, paidAt,
+                latest == null ? unresolvedRefund(orderNo, hasRefund) : latest.status(), latest == null ? null : latest.refundNo(), history);
+    }
+
+    // 财务有退款但无法核实原支付归属时，保留异常提示。仅可展示本单已落库的在途进度，
+    // 不返回未核验的退款编号、金额或成功状态，也不将缺失凭据解释为无需退款。
+    private String unresolvedRefund(String orderNo, boolean hasRefund) {
+        if (!hasRefund) return "NOT_REQUIRED";
+        var snapshot = refundProgress.find(orderNo);
+        return snapshot != null && "PENDING".equals(snapshot.status()) && snapshot.refunding() != null
+                && snapshot.refunding().signum() > 0 ? "PROCESSING" : null;
     }
 
     private static String refundStatus(String raw) {

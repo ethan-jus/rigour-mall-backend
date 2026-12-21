@@ -22,9 +22,15 @@ import java.util.List;
  * @param signedAt 合同签署时间。
  * @param sealUrl 当前合同版本电子章的临时地址，只有授权人员可查看。
  * @param contractFile 私桶已签文件及本次请求的短期地址，未签署时为空。
+ * @param partyAName 甲方签约主体快照。
+ * @param partyBName 乙方签约主体快照。
+ * @param signerName 甲方签署人快照。
+ * @param hasSignature 本合同有归属、摘要可核对的甲方手签留档。独立于合同状态。
+ * @param signatureUrl 本次查看的手签临时地址。未留档、归属不符或暂不可读时为空。
  */
 public record OrderContractDetail(
         String orderNo, String contractNo, String templateCode, int versionNo, String title, String content,
         List<String> unresolvedVariables,
         String status, int creditDays, LocalDate dueDate, BigDecimal amount, Instant signedAt,
-        OrderFileReference contractFile, String sealUrl) {}
+        OrderFileReference contractFile, String sealUrl, String partyAName, String partyBName,
+        String signerName, boolean hasSignature, String signatureUrl) {}

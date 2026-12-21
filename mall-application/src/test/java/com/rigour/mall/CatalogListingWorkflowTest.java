@@ -197,8 +197,10 @@ class CatalogListingWorkflowTest {
         assertThat(product.at("/skus/0/alreadyListed").asBoolean()).isTrue();
         assertThat(product.at("/skus/1/alreadyListed").asBoolean()).isFalse();
         assertThat(output.getOut()).contains("operation=在售与促销选品", "paginated=false", "alreadyListedCount=1");
+        jdbc.update("UPDATE supply_supplier SET short_name='联调器材' WHERE supplier_code='QA-SUPPLY-01'");
         JsonNode supplierOptions = response(200, send("GET", LISTINGS + "/supplier-options", null, token, null));
         assertThat(supplierOptions.get("items").get(0).get("supplierCode").asString()).isEqualTo("QA-SUPPLY-01");
+        assertThat(supplierOptions.at("/items/0/supplierShortName").asString()).isEqualTo("联调器材");
         JsonNode matched = response(200, send("GET", LISTINGS + "?supplierCode=QA-SUPPLY-01", null, token, null));
         JsonNode row = matched.get("items").get(0);
         assertThat(matched.get("total").asLong()).isEqualTo(1);
@@ -236,7 +238,13 @@ class CatalogListingWorkflowTest {
         assertThat(response(409, send("PATCH", statusPath, publish, token, "unpublished-category"))
                 .get("code").asString()).isEqualTo("STATE_CONFLICT");
         setCategoryPublished(token, 901, 2, true);
-        jdbc.update("UPDATE catalog_sku SET min_sale_qty=0 WHERE sku_code='QA-SKU-BLUE'");
+        jdbc.update("UPDATE catalog_sku SET min_sale_qty=1000001 WHERE sku_code='QA-SKU-BLUE'");
+        assertThat(response(409, send("PATCH", statusPath, publish, token, "over-limit-quantity"))
+                .get("detail").asString()).contains("起订数量");
+        jdbc.update("UPDATE catalog_sku SET min_sale_qty=2,base_price=9999999999999999.99 WHERE sku_code='QA-SKU-BLUE'");
+        assertThat(response(409, send("PATCH", statusPath, publish, token, "over-limit-price"))
+                .get("detail").asString()).contains("起订数量");
+        jdbc.update("UPDATE catalog_sku SET min_sale_qty=0,base_price=10.25 WHERE sku_code='QA-SKU-BLUE'");
         response(409, send("PATCH", statusPath, publish, token, "invalid-master-minimum"));
         var editInvalid = new HashMap<String, Object>(draft);
         editInvalid.put("version", 1);

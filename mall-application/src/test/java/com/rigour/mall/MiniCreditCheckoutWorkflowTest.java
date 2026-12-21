@@ -56,6 +56,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.Test;
+import com.rigour.mall.usecase.trade.CreditReminderDelivery;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -123,6 +124,8 @@ class MiniCreditCheckoutWorkflowTest {
     @Autowired TransactionTemplate tx;
     @MockitoBean OrderFulfillment warehouse;
     @MockitoBean OrderApprovalSms sms;
+    @MockitoBean CreditReminderDelivery.Channel messages;
+    @Autowired CreditReminderDelivery reminders;
     @MockitoBean FileStorage files;
     @MockitoSpyBean SignedContractArchive archive;
     private final HttpClient http = HttpClient.newHttpClient();
@@ -132,16 +135,20 @@ class MiniCreditCheckoutWorkflowTest {
         seed();
         when(sms.ready()).thenReturn(true);
         org.mockito.Mockito.doReturn(true).when(archive).ready();
+        var archivedFiles = new java.util.concurrent.ConcurrentHashMap<FileStorage.Owner, List<FileStorage.Metadata>>();
+        when(files.list(any())).thenAnswer(call -> archivedFiles.getOrDefault(call.getArgument(0), List.of()));
         when(files.upload(any(), any())).thenAnswer(call -> {
             var upload = call.getArgument(0, FileStorage.Upload.class);
             assertThat(upload.bucket()).isEqualTo(FileStorage.Bucket.PRIVATE);
             assertThat(upload.uploaderId()).isEqualTo(BUYER);
             var bytes = call.getArgument(1, java.io.InputStream.class).readAllBytes();
             assertThat(bytes.length).isEqualTo(upload.size());
-            return new FileStorage.Metadata(10L, upload.bucket(), "private/" + UUID.randomUUID() + "/" + upload.originalName(),
+            var saved = new FileStorage.Metadata(10L, upload.bucket(), "private/" + UUID.randomUUID() + "/" + upload.originalName(),
                     upload.originalName(), upload.mimeType(), bytes.length,
                     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), upload.uploader(),
                     upload.uploaderId(), Instant.EPOCH);
+            archivedFiles.computeIfAbsent(upload.owner(), ignored -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(saved);
+            return saved;
         });
         String token = issueMiniToken(BUYER);
         var checkout = Map.of("addressId", "39713", "settlementMode", "CREDIT", "termCode", "ZQ39751",
@@ -413,6 +420,23 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(signedContract.path("title").asString()).isEqualTo("验收账期合同");
         assertThat(signedContract.path("content").asString()).contains(orderNo, "测试采购主体", "测试销售主体", "测试签约人", "QA-CREDIT-SKU");
         get(404, ORDERS + "/" + orderNo + "/contract", issueMiniToken(39702L));
+        assertThat(signedContract.has("signatureUrl")).isFalse();
+        var staff = post(200, "/api/admin/v1/auth/login", Map.of("username", "qa-credit-checkout", "password", PASSWORD),
+                null, null).path("accessToken").asString();
+        String adminPath = "/api/admin/v1/trade/orders/" + orderNo;
+        var recorded = get(200, adminPath + "/contract", staff);
+        assertThat(recorded.path("hasSignature").asBoolean()).isTrue();
+        assertThat(recorded.path("partyAName").asString()).isEqualTo("测试采购主体");
+        assertThat(recorded.path("partyBName").asString()).isEqualTo("测试销售主体");
+        assertThat(recorded.path("signerName").asString()).isEqualTo("测试签约人");
+        assertThat(recorded.toString()).doesNotContain("signatureFileKey", "signatureDigest", "signature.png");
+        var signedOwner = new FileStorage.Owner("contract_signed", orderId);
+        var stored = archivedFiles.remove(signedOwner);
+        var missing = get(200, adminPath + "/contract", staff);
+        assertThat(missing.path("hasSignature").asBoolean()).isFalse();
+        assertThat(missing.path("signatureUrl").isNull()).isTrue();
+        assertThat(missing.path("status").asString()).isEqualTo("SIGNED");
+        archivedFiles.put(signedOwner, stored);
         var createdAt = jdbc.queryForObject("SELECT created_at FROM trade_order WHERE id=?", LocalDateTime.class, orderId);
         var dueDate = jdbc.queryForObject("SELECT due_date FROM contract_order_agreement WHERE order_no=?", LocalDate.class, orderNo);
         assertThat(dueDate).isEqualTo(createdAt.atOffset(ZoneOffset.UTC)
@@ -420,6 +444,17 @@ class MiniCreditCheckoutWorkflowTest {
         String owner = issueMiniToken(39702L);
         assertThat(get(200, ORDERS, owner).get("total").asLong()).isZero();
         String managed = ORDERS + "?managed=true&clubCode=QA-CREDIT-CLUB";
+        String own = ORDERS + "?clubCode=QA-CREDIT-CLUB";
+        String card = ORDERS + "/credit-summary?clubCode=QA-CREDIT-CLUB";
+        assertThat(get(200, own, token).get("total").asLong()).isOne();
+        assertThat(get(200, own + "&settlementMode=CREDIT&paymentStatus=UNPAID", token).get("total").asLong()).isOne();
+        assertThat(get(200, own, owner).get("total").asLong()).isZero();
+        assertThat(get(200, ORDERS + "?clubCode=QA-OTHER", token).get("total").asLong()).isZero();
+        assertThat(get(200, card, token).get("unpaidCount").asLong()).isOne();
+        assertThat(get(200, card, owner).get("unpaidCount").asLong()).isZero();
+        assertThat(get(200, card + "&managed=true", owner).get("unpaidCount").asLong()).isOne();
+        get(403, card + "&managed=true", token);
+        get(400, ORDERS + "/credit-summary?clubCode=", token);
         var creditSummary = get(200, managed + "&settlementMode=CREDIT&paymentStatus=UNPAID", owner).at("/items/0");
         assertThat(creditSummary.get("orderNo").asString()).isEqualTo(orderNo);
         assertThat(creditSummary.get("termCode").asString()).isEqualTo("ZQ39751");
@@ -427,6 +462,16 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(creditSummary.get("creditReleased").asBoolean()).isTrue();
         assertThat(new BigDecimal(creditSummary.get("outstandingAmount").asString())).isEqualByComparingTo("40.00");
         assertThat(creditSummary.get("settledAt").isNull()).isTrue();
+        assertThat(creditSummary.path("previewItems").size()).isOne();
+        assertThat(creditSummary.at("/previewItems/0/skuCode").asString()).isEqualTo("QA-CREDIT-SKU");
+        assertThat(new BigDecimal(creditSummary.path("receivedAmount").asString())).isZero();
+        assertThat(new BigDecimal(creditSummary.path("adjustedAmount").asString())).isZero();
+        jdbc.update("UPDATE finance_receivable SET adjusted_amount=16 WHERE order_no=?", orderNo);
+        var reduced = get(200, own, token).at("/items/0");
+        assertThat(new BigDecimal(reduced.get("receivedAmount").asString())).isZero();
+        assertThat(new BigDecimal(reduced.get("adjustedAmount").asString())).isEqualByComparingTo("16");
+        assertThat(new BigDecimal(reduced.get("outstandingAmount").asString())).isEqualByComparingTo("24");
+        jdbc.update("UPDATE finance_receivable SET adjusted_amount=0 WHERE order_no=?", orderNo);
         assertThat(creditSummary.get("remindDays").asInt()).isEqualTo(30);
         assertThat(creditSummary.get("remindDate").asString()).isEqualTo(dueDate.minusDays(30).toString());
         assertThat(creditSummary.get("reminderDue").asBoolean()).isTrue();
@@ -465,11 +510,15 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(managedDetail.get("canCancel").asBoolean()).isFalse();
         jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE id=39712");
         get(403, managed, owner);
+        get(403, card + "&managed=true", owner);
         get(404, ORDERS + "/" + orderNo, owner);
 
         jdbc.update("UPDATE customer_club_purchase_role SET status='ACTIVE', revoked_at=NULL WHERE id=39711");
         verifyCreditRelease(orderNo, created.get("contractNo").asString(), token);
         verifyEachTermAndClubCash(token);
+        assertThat(get(200, adminPath, staff).at("/payment/paidAt").isNull()).isTrue();
+        verify(warehouse).getFulfillmentProgress(orderNo);
+        verifyNoMoreInteractions(warehouse);
     }
 
     private OrderSubmissionDraft creditDraft(long id, LocalDateTime createdAt, String quoteHash) {
@@ -608,6 +657,12 @@ class MiniCreditCheckoutWorkflowTest {
         var channel = org.mockito.Mockito.mock(ReminderChannel.class);
         String key = no + "/" + before.get("dueDate").asString();
         when(channel.send(key)).thenReturn(false, true);
+        when(messages.deliver(org.mockito.ArgumentMatchers.argThat(n -> n.key().equals(key)))).thenReturn(null, new CreditReminderDelivery.Delivered(key, "QA-ACK"));
+        reminders.scan();
+        reminders.scan();
+        reminders.scan();
+        verify(messages, times(2)).deliver(org.mockito.ArgumentMatchers.argThat(n -> n.key().equals(key)));
+        assertThat(count("SELECT COUNT(*) FROM trade_order_admin_request WHERE action_code='CREDIT_DUE_NOTICE' AND result_json IS NOT NULL AND request_key='" + key + "'")).isOne();
         assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
         assertThat(receipt).isEmpty();
         assertThat(notifyIfDue(token, no, receipt, channel)).isTrue();

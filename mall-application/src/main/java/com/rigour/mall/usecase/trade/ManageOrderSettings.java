@@ -5,6 +5,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
 import com.rigour.mall.usecase.trade.view.OrderContractDetail;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,7 +17,11 @@ public class ManageOrderSettings {
     private final TemplateManagement contracts;
     private final OrderContractFiles files;
 
-    ManageOrderSettings(TradeOrderReads trade, TemplateManagement contracts, OrderContractFiles files) {
+    private final SignedContractArchive archive;
+
+    ManageOrderSettings(TradeOrderReads trade, TemplateManagement contracts, OrderContractFiles files,
+                        SignedContractArchive archive) {
+        this.archive = archive;
         this.trade = trade;
         this.contracts = contracts;
         this.files = files;
@@ -42,10 +47,14 @@ public class ManageOrderSettings {
         }
         var row = contracts.agreement(order.orderNo());
         var content = AgreementContent.render(trade, order, row);
+        boolean hasSignature = "SIGNED".equals(row.status()) && row.signedAt() != null
+                && archive.hasSignature(order.id(), row.contractNo(), row.signatureFileKey(), row.signatureDigest());
         return new OrderContractDetail(row.orderNo(), row.contractNo(), row.templateCode(), row.versionNo(),
                 row.title(), content.text(), content.missing(), row.status(), row.creditDays(), row.dueDate(), row.amount(), row.signedAt(),
                 files.signedContract(row.status(), row.signedPdfKey()),
                 actor.access().permissions().get("orders.contractTemplates") == Scope.ALL
-                        ? files.sealUrl(row.sealFileKey()) : null);
+                        ? files.sealUrl(row.sealFileKey()) : null,
+                row.partyAName(), row.partyBName(), row.signerName(), hasSignature,
+                hasSignature ? files.signedUrl(row.signatureFileKey()) : null);
     }
 }

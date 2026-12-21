@@ -19,6 +19,8 @@ import java.util.List;
  * @param financeConfirmed 已全额核销。
  * @param invoiceRequestNo 本人的有效发票申请号，门店代查不返回。
  * @param canApplyInvoice 当前满足申请条件，提交时仍以财务复核为准。
+ * @param availableInvoiceAmount 本人当前可开净额，无资格为零，门店代查为空。
+ * @param invoiceBlockReason 不能开票的具体原因，可开票或门店代查时为空。
  * @param canCancel 本人尚未发起支付或已核销可整单停发的现金单可取消。
  * @param canRemind 本人尚未全部出库的已放行订单可催发货。
  * @param refundStatus 原路退款状态，未记录时为空。与原付款及履约状态独立。
@@ -27,7 +29,10 @@ import java.util.List;
  */
 public record MiniOrderDetail(MiniOrderSummary order, BigDecimal goodsAmount, BigDecimal discountAmount,
         BigDecimal freightAmount, OrderAddress address, List<Item> items, List<Shipment> logistics,
-        boolean financeConfirmed, String invoiceRequestNo, boolean canApplyInvoice, boolean canCancel, boolean canRemind,
+        boolean financeConfirmed, String invoiceRequestNo, boolean canApplyInvoice,
+        @Schema(description = "本人当前可开票净额，元，门店代查不返回") BigDecimal availableInvoiceAmount,
+        @Schema(description = "开票拦截原因，仅本人不可开票时返回") String invoiceBlockReason,
+        boolean canCancel, boolean canRemind,
         @Schema(description = "原路退款进度，未发生时为空", allowableValues = {"PENDING", "FAILED", "PARTIAL", "REFUNDED"}) String refundStatus,
         @Schema(description = "在途退款金额，元") BigDecimal refundingAmount,
         @Schema(description = "累计已退金额，元，不含应收冲减") BigDecimal refundedAmount) {

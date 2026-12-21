@@ -45,7 +45,7 @@ final class ReturnQuote {
         require(!result.partialReceipt() && result.available().signum() == 0, "退货实际分摊与应处理金额不符");
     }
 
-    private static ReturnSettlement.Estimate reconcile(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
+    static ReturnSettlement.Estimate reconcile(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
             ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, Map<Long, Integer> selected) {
         var history = new HashMap<String, Entry>();
         var totals = new HashMap<String, BigDecimal>();
