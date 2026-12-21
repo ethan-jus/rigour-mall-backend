@@ -64,6 +64,23 @@ class DatabaseReturnCredits implements ReturnCredits {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
+    public void verifyRelease(String orderNo, String afterSaleNo, BigDecimal amount) {
+        var row = reservation(orderNo, true);
+        if (row == null || amount == null || amount.signum() <= 0 || row.released().compareTo(amount) < 0) {
+            throw mismatch();
+        }
+        verifyMovement(mapper.previous(afterSaleNo), row, afterSaleNo, amount);
+    }
+
+    private static void verifyMovement(Movement previous, Reservation row, String afterSaleNo, BigDecimal amount) {
+        if (previous == null || previous.accountId() != row.accountId() || !row.orderNo().equals(previous.orderNo())
+                || !afterSaleNo.equals(previous.afterSaleNo()) || previous.delta().compareTo(amount.negate()) != 0) {
+            throw mismatch();
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public void release(String orderNo, String afterSaleNo, BigDecimal amount) {
         if (ORDER.parse(orderNo).isEmpty() || AFTER_SALE.parse(afterSaleNo).isEmpty()
                 || amount == null || amount.signum() <= 0 || amount.stripTrailingZeros().scale() > 2) {
@@ -76,10 +93,7 @@ class DatabaseReturnCredits implements ReturnCredits {
         // 同一订单串行处理。核验防重键时允许原单已经还清。
         var previous = mapper.previous(afterSaleNo);
         if (previous != null) {
-            if (previous.accountId() != row.accountId() || !orderNo.equals(previous.orderNo())
-                    || !afterSaleNo.equals(previous.afterSaleNo()) || previous.delta().compareTo(amount.negate()) != 0) {
-                throw mismatch();
-            }
+            verifyMovement(previous, row, afterSaleNo, amount);
             return;
         }
         var movement = new Movement(row.accountId(), orderNo, afterSaleNo, amount.negate());

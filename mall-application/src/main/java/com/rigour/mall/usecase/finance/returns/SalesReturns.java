@@ -170,6 +170,7 @@ public class SalesReturns {
                     "退款与原支付凭据不一致");
         } else {
             require(order.settlementMode() == OrderSettlementMode.CREDIT, "仅账期订单可冲减应收");
+            credit.verifyRelease(orderNo, afterSaleNo, entry.amount());
         }
         return entry;
     }

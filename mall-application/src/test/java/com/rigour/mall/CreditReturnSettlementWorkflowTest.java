@@ -151,6 +151,24 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.refundAmount()).isZero();
             assertThat(row.refundNo()).isNull();
         });
+        // 即使累计释放数对平，本张退货对应的占额释放凭据也必须存在且金额一致。
+        transactions.executeWithoutResult(tx -> {
+            assertThat(jdbc.update("""
+                    UPDATE credit_movement SET deleted=1 WHERE biz_type='RETURN_RELEASE' AND biz_no=?
+                    """, first)).isOne();
+            assertThatThrownBy(() -> commands.close(sales, ORDER, first, "missing-release", new Closure(4, "")))
+                    .isInstanceOf(BizException.class).hasMessageContaining("退货流水");
+            assertThat(queries.detail(sales, ORDER, first).status()).isEqualTo("INSPECTING");
+            tx.setRollbackOnly();
+        });
+        transactions.executeWithoutResult(tx -> {
+            assertThat(jdbc.update("""
+                    UPDATE credit_movement SET delta_amount=-33.32 WHERE biz_type='RETURN_RELEASE' AND biz_no=?
+                    """, first)).isOne();
+            assertThatThrownBy(() -> commands.close(sales, ORDER, first, "bad-release", new Closure(4, "")))
+                    .isInstanceOf(BizException.class).hasMessageContaining("退货流水");
+            tx.setRollbackOnly();
+        });
         for (var no : List.of(first, second)) {
             assertThat(queries.detail(sales, ORDER, no).allowedActions()).contains("CLOSE");
             commands.close(sales, ORDER, no, "close-" + no, new Closure(4, "核实冲减"));
