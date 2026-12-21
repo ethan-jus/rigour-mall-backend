@@ -5,8 +5,10 @@ import com.rigour.mall.foundation.BusinessError;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.usecase.operations.BannerFieldError;
+import com.rigour.mall.usecase.operations.HomeFieldError;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
+import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +22,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.method.ParameterErrors;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
@@ -54,6 +57,7 @@ public class GlobalExceptionHandler {
         recordAuditIfStaff(req, ex.getMessage());
         String name = switch (ex) {
             case BannerFieldError field -> field.field();
+            case HomeFieldError field -> field.field();
             case BizException.InvalidField field -> field.field();
             default -> null;
         };
@@ -81,6 +85,32 @@ public class GlobalExceptionHandler {
                 errors);
     }
 
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ProblemDetail> handleMethodValidation(HandlerMethodValidationException ex) {
+        List<FieldViolation> errors = new ArrayList<>();
+        for (var result : ex.getParameterValidationResults()) {
+            if (result instanceof ParameterErrors parameter && parameter.hasFieldErrors()) {
+                parameter.getFieldErrors().stream().map(this::toViolation).forEach(errors::add);
+                continue;
+            }
+            String name = result.getMethodParameter().getParameterName();
+            String field = name == null ? "request" : name;
+            for (var error : result.getResolvableErrors()) {
+                String message = error.getDefaultMessage() == null ? "字段不合法" : error.getDefaultMessage();
+                errors.add(new FieldViolation(field, ErrorCode.INVALID_PARAMETER.name(),
+                        businessRequest() ? RequestFieldIssue.detail(field, message) : message));
+            }
+        }
+        if (errors.isEmpty()) {
+            return problem(400, ErrorCode.INVALID_PARAMETER.name(), "请求参数格式错误或缺少必填项", null);
+        }
+        boolean fields = errors.stream().allMatch(error -> ErrorCode.VALIDATION_FAILED.name().equals(error.code()));
+        String detail = fields ? validationDetail(errors)
+                : businessRequest() ? errors.getFirst().message() : "请求参数格式错误或缺少必填项";
+        return problem(400, fields ? ErrorCode.VALIDATION_FAILED.name() : ErrorCode.INVALID_PARAMETER.name(),
+                detail, errors);
+    }
+
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ProblemDetail> handleConstraint(ConstraintViolationException ex) {
         List<FieldViolation> errors = ex.getConstraintViolations().stream()
@@ -102,7 +132,6 @@ public class GlobalExceptionHandler {
             MissingRequestHeaderException.class,
             MissingServletRequestPartException.class,
             MultipartException.class,
-            HandlerMethodValidationException.class,
             MethodArgumentTypeMismatchException.class,
             IllegalArgumentException.class
     })
@@ -114,8 +143,6 @@ public class GlobalExceptionHandler {
                 case MissingRequestHeaderException missing -> missing.getHeaderName();
                 case MissingServletRequestParameterException missing -> missing.getParameterName();
                 case MethodArgumentTypeMismatchException invalid -> invalid.getName();
-                case HandlerMethodValidationException invalid when !invalid.getParameterValidationResults().isEmpty()
-                        -> invalid.getParameterValidationResults().getFirst().getMethodParameter().getParameterName();
                 default -> "config";
             };
             if (ex.getCause() instanceof JacksonException json && !json.getPath().isEmpty()) {

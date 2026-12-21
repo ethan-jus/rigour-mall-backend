@@ -1,6 +1,7 @@
 package com.rigour.mall.catalog.internal;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.rigour.mall.catalog.api.ListingCatalog.HotCard;
 import com.rigour.mall.catalog.api.ListingCatalog.PublishedListing;
 import com.rigour.mall.catalog.api.dto.Category;
 import com.rigour.mall.catalog.api.dto.Filters;
@@ -79,6 +80,10 @@ interface CatalogListingMapper extends BaseMapper<ListingInsert> {
     List<Category> publishedCategories();
 
     List<PublishedListing> buyableListings(@Param("numbers") List<String> numbers);
+
+    List<HotCard> buyableCards();
+
+    String productCode(@Param("saleProductNo") String saleProductNo);
 
     List<PublishedListing> buyableOptions(@Param("category") String category, @Param("term") String term,
                                           @Param("offset") long offset, @Param("size") int size);

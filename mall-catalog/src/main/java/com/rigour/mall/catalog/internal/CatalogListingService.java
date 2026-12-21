@@ -3,6 +3,7 @@ package com.rigour.mall.catalog.internal;
 import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.CatalogOrderReferences;
 import com.rigour.mall.catalog.api.ListingCatalog;
+import com.rigour.mall.catalog.api.ListingCatalog.HotCard;
 import com.rigour.mall.catalog.api.dto.Actions;
 import com.rigour.mall.catalog.api.dto.Category;
 import com.rigour.mall.catalog.api.dto.Edit;
@@ -433,6 +434,18 @@ class CatalogListingService implements ListingCatalog {
     @Override
     public List<PublishedListing> buyableListings(List<String> saleProductNos) {
         return saleProductNos.isEmpty() ? List.of() : mapper.buyableListings(saleProductNos);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<HotCard> buyableCards() {
+        return mapper.buyableCards();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public String productCode(String saleProductNo) {
+        return saleProductNo == null ? null : mapper.productCode(saleProductNo);
     }
 
     @Override

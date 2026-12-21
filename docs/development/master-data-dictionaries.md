@@ -39,6 +39,20 @@
 
 相同编码按分组独立显示。后台改名不影响排期、展示资格、按钮文案或小程序路由。旧节点不识别这些权限，按[首页 Banner 发布说明](../architecture/首页Banner.md#上线前检查与回退)分阶段初始化。
 
+## 首页公告与热销推荐
+
+首页设置的公告页签读取公告两组固定字典，热销页签读取热销三组固定字典。规则同 Banner：仅有 `banners` 页面全局权限即可读取，维护还须有 `dictionaries` 页面及 `dictionaries.edit` 动作；只允许改显示名称和选项排序，禁止手工创建、改编码、新增选项或启停。分组和编码见[首页公告与热销](../architecture/首页公告与热销.md)。
+
+| 字典编码 | 用途 | 初始选项 |
+| --- | --- | --- |
+| `operations_notice_status` | 公告管理状态 | `PENDING` 待发布、`PUBLISHED` 已发布、`OFFLINE` 已下线 |
+| `operations_notice_display_phase` | 公告实际展示阶段 | `PENDING` 尚未发布、`SCHEDULED` 未开始、`ACTIVE` 展示中、`ENDED` 已结束、`OFFLINE` 人工停止 |
+| `operations_hot_mode` | 热销推荐模式 | `AUTO` 按成交订单数推荐、`MANUAL` 手动配置热销商品 |
+| `operations_hot_status` | 手动热销管理状态 | `PENDING` 待生效、`ENABLED` 已生效、`DISABLED` 已下线 |
+| `operations_hot_display_phase` | 手动热销实际展示阶段 | `PENDING` 尚未生效、`DISABLED` 人工停止、`SCHEDULED` 未开始、`ACTIVE` 展示中、`ENDED` 已结束、`INVALID` 商品暂不可用 |
+
+后台改名不影响排期、发布或生效资格、商品可买判断和小程序展示顺序。这五组由 [V202612211200](../../mall-application/src/main/resources/db/migration/V202612211200__operations_home_content_dictionaries.sql) 一次性初始化，种子冲突时迁移停止，不接管历史孤立项。
+
 ## 在售、订单、发票与档案中的关联记录
 
 按功能向 `GET /api/admin/v1/system/dicts` 传 `codes`，英文逗号分隔，去重后最多 30 组。混合查询逐组授权，任一组未授权则整批返回 403。历史查询参数 `history=true` 不用于新选择。业务单据保留业务编码。下表的流程字典只允许改名和排序，禁止增减流程状态。

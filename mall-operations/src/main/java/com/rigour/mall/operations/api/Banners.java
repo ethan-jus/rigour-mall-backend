@@ -3,7 +3,6 @@ package com.rigour.mall.operations.api;
 import com.rigour.mall.foundation.BizException;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /** 首页运营配置。时间均为 UTC，跨域目标及图片资格由应用层提供。 */
 public interface Banners {
@@ -13,21 +12,19 @@ public interface Banners {
 
     record Draft(String title, String subtitle, String content, String targetType, String categoryCode,
                  String saleProductNo, LocalDateTime startAt, LocalDateTime endAt) {
-        private static final Pattern UNSAFE = Pattern.compile("(?i)<[/!a-z?][^>]*>|\\[[^\\]]*]\\s*\\(");
-
         /** 新内容必须能安全按行渲染。返回第一个无效字段名，完整时返回 null。 */
         public String invalidField() {
-            if (blank(content) || length(content) > 20000 || UNSAFE.matcher(content).find()) {
+            if (!HomeContent.validContent(content)) {
                 return "content";
             }
             return invalidMetadata();
         }
 
         private String invalidMetadata() {
-            if (blank(title) || length(title) > 100) {
+            if (!HomeContent.validTitle(title)) {
                 return "title";
             }
-            if (subtitle != null && length(subtitle) > 300) {
+            if (subtitle != null && HomeContent.length(subtitle) > 300) {
                 return "subtitle";
             }
             if (startAt == null || startAt.getYear() < 1000 || startAt.getYear() > 9999) {
@@ -41,21 +38,15 @@ public interface Banners {
             if (!listing && !category && !"ALL_CATEGORIES".equals(targetType)) {
                 return "targetType";
             }
-            if (listing || category ? blank(categoryCode) || length(categoryCode) > 64 : categoryCode != null) {
+            if (listing || category ? HomeContent.blank(categoryCode) || HomeContent.length(categoryCode) > 64
+                    : categoryCode != null) {
                 return "categoryCode";
             }
-            if (listing ? blank(saleProductNo) || length(saleProductNo) > 40 : saleProductNo != null) {
+            if (listing ? HomeContent.blank(saleProductNo) || HomeContent.length(saleProductNo) > 40
+                    : saleProductNo != null) {
                 return "saleProductNo";
             }
             return null;
-        }
-
-        private static int length(String value) {
-            return value.codePointCount(0, value.length());
-        }
-
-        private static boolean blank(String value) {
-            return value == null || value.isBlank();
         }
     }
 
