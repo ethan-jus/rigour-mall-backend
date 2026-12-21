@@ -182,6 +182,9 @@ erDiagram
         datetime start_at
         datetime end_at
         tinyint enabled
+        varchar status
+        datetime first_published_at
+        binary create_request_key
         tinyint deleted
         bigint version
     }
@@ -189,10 +192,16 @@ erDiagram
     operations_hot_recommendation {
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(40) sale_product_no "在售商品编号，逻辑关联 catalog_listing.sale_product_no"
-        varchar(24) mode "模式(MANUAL手动推荐/THRESHOLD单品阈值)"
+        varchar(24) mode "记录类型(MANUAL手动推荐/THRESHOLD单品阈值)"
         int sales_threshold "入榜销量阈值"
         int sort_order "展示排位"
+        int row_no "手动热销排号（从1开始）"
+        tinyint position "手动热销每排位置（1左/2右）"
+        datetime(6) start_at "展示开始时间(UTC)"
+        datetime(6) end_at "展示结束时间(UTC)"
         tinyint(1) enabled "生效标记"
+        datetime(6) first_enabled_at "首次确认生效时间(UTC)，历史未知为空"
+        binary create_request_key "员工新增请求防重键（UUID）"
         tinyint(1) deleted "逻辑删除标记(1已删/0未删)"
         bigint version "BIGINT UNSIGNED，乐观锁版本号"
         bigint created_by "BIGINT UNSIGNED，创建人员工ID，可空"
@@ -339,7 +348,7 @@ erDiagram
 
 ## 3. 其他约束说明
 
-- **首页配置**按 Banner、公告和热销分别维护。[Banner 配置](../architecture/首页Banner.md) 采用上海排期、UTC 存储和左闭右开区间。实时查询公开目录及图片归属，不使用首页 Redis 缓存。旧 `target_id` 和 `target_url` 仅保留兼容结构。
+- **首页配置**按 Banner、公告和热销分别维护，共用 `operations_home_setting` 单例。[Banner 配置](../architecture/首页Banner.md)采用上海排期、UTC 存储和左闭右开区间，实时查询公开目录及图片归属，不使用首页 Redis 缓存；旧 `target_id` 和 `target_url` 仅保留兼容结构。[公告与热销](../architecture/首页公告与热销.md)同样实时判断排期，公告发布状态与展示阶段分离，热销按模式使用手动两列排位或成交订单数阈值，不保存统计快照。
 - **公共基础设施三剑客**：
   - `sys_file_object`：统一管理全系统受控附件元数据，下载时强制校验业务单据归属权后签发短时地址；
   - `sys_callback_inbox`：`uk_inbox_channel_event (channel, event_id)`，支付/签约/物流回调先验签落表去重，再推进业务状态；
@@ -354,4 +363,5 @@ erDiagram
 | `catalog_listing` | `sku_code` → `catalog_sku.sku_code`<br>`product_code` → `catalog_spu.code` | 唯一 `uk_listing_channel_sku (channel_code, sku_code, active_flag)`<br>唯一 `uk_listing_legacy_sale_product_no (legacy_sale_product_no)`<br>唯一 `uk_listing_previous_sale_product_no (previous_sale_product_no)`<br>唯一 `uk_listing_sale_product_no (sale_product_no)`<br>`idx_listing_channel_recent (channel_code, deleted, updated_at, id)`<br>`idx_listing_channel_status (channel_code, deleted, status, sort_order, id)`<br>`idx_listing_product_code (product_code, sku_code)` |
 | `catalog_listing_image` | `sale_product_no` → `catalog_listing.sale_product_no` | `idx_listing_img_lid (sale_product_no, sort_order)`<br>`idx_listing_img_listing_no (sale_product_no, deleted, sort_order, id)` |
 | `catalog_promo_gift_rule` | `trigger_sku_code` → `catalog_sku.sku_code`<br>`gift_sku_code` → `catalog_sku.sku_code` | 唯一 `uk_promotion_channel_default (channel_code, default_slot)`<br>唯一 `uk_promotion_legacy_rule_no (legacy_rule_no)`<br>唯一 `uk_promotion_rule_no (rule_no)`<br>`idx_catalog_promo_gift_rule_gift_sku_code (gift_sku_code)`<br>`idx_catalog_promo_gift_rule_trigger_sku_code (trigger_sku_code)`<br>`idx_promo_gift_sku (enabled, trigger_sku_code, valid_from)`<br>`idx_promotion_channel_status (channel_code, rule_type, deleted, rule_status, updated_at, id)`<br>`idx_promotion_channel_updated (channel_code, rule_type, deleted, updated_at, id)` |
-| `operations_hot_recommendation` | `sale_product_no` → `catalog_listing.sale_product_no` | `idx_operations_hot_recommendation_sale_product_no (sale_product_no)`<br>`idx_ops_hot_active (deleted, enabled, mode, sort_order)` |
+| `operations_announcement` | 状态 `PENDING/PUBLISHED/OFFLINE`，`enabled` 与 `PUBLISHED` 同步，任意状态编辑后回到草稿。 | 唯一 `uk_ops_notice_create (created_by, create_request_key)`<br>`idx_ops_notice_admin (deleted, id)` |
+| `operations_hot_recommendation` | `sale_product_no` → `catalog_listing.sale_product_no`。`MANUAL` 存手动排位和排期，`THRESHOLD` 每个货架仅一条有效阈值。 | `idx_operations_hot_recommendation_sale_product_no (sale_product_no)`<br>`idx_ops_hot_active (deleted, enabled, mode, sort_order)`<br>唯一 `uk_ops_hot_create (created_by, create_request_key)`<br>`idx_ops_hot_schedule (deleted, mode, enabled, row_no, position, start_at)`<br>唯一 `uk_ops_hot_threshold ((IF(deleted = 0 AND mode = 'THRESHOLD', sale_product_no, NULL)))` |
