@@ -250,6 +250,18 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn", Long.class)).isOne();
         assertThat(jdbc.queryForObject("SELECT amount FROM finance_return_line", BigDecimal.class)).isEqualByComparingTo("80");
         assertThat(jdbc.queryForObject("SELECT received_amount FROM finance_receivable", BigDecimal.class)).isEqualByComparingTo("240");
+        // 两份历史回执即使时间相同，也不能接受尚未发生的成功。
+        transactions.executeWithoutResult(tx -> {
+            var future = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6) + INTERVAL 1 DAY", java.time.LocalDateTime.class);
+            jdbc.update("UPDATE finance_refund_txn SET refunded_at=? WHERE refund_no=?", future, task.refundNo());
+            jdbc.update("UPDATE finance_order_refund_attempt SET notified_at=? WHERE refund_no=?", future, task.refundNo());
+            var invalid = queries.detail(sales, order, no);
+            assertThat(invalid.settlement().status()).isEqualTo("REVIEW");
+            assertThat(invalid.allowedActions()).doesNotContain("CLOSE");
+            assertThatThrownBy(() -> commands.close(sales, order, no, "future", new Closure(5, "")))
+                    .isInstanceOf(BizException.class);
+            tx.setRollbackOnly();
+        });
         assertThat(queries.detail(sales, order, no).settlement().status()).isEqualTo("REFUNDED");
         commands.close(sales, order, no, "closed", new Closure(5, "原路退款已核实"));
         assertThat(queries.detail(sales, order, no).status()).isEqualTo("COMPLETED");

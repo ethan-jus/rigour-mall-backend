@@ -9,6 +9,8 @@
         LEFT JOIN finance_refund_txn f ON f.refund_no=a.refund_no AND f.order_no=a.order_no
             AND f.aftersale_no &lt;=> a.aftersale_no AND f.deleted=0 AND f.channel='WECHAT' AND f.currency='CNY'
         LEFT JOIN finance_order_refund_attempt t ON t.refund_no=f.refund_no AND t.deleted=0
+            AND (f.refunded_at IS NULL OR f.refunded_at BETWEEN f.created_at AND UTC_TIMESTAMP(6))
+            AND (t.notified_at IS NULL OR t.notified_at BETWEEN t.created_at AND UTC_TIMESTAMP(6))
             AND t.attempt_no=(SELECT MAX(x.attempt_no) FROM finance_order_refund_attempt x WHERE x.refund_no=f.refund_no)
         WHERE a.order_no=#{orderNo} AND a.deleted=0 ORDER BY a.id
     </select>
