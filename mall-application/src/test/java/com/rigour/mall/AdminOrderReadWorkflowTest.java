@@ -200,6 +200,11 @@ class AdminOrderReadWorkflowTest {
         assertThat(get(ORDERS + "/MISSING", token).statusCode()).isEqualTo(404);
         assertThat(get(ORDERS + "?size=101", token).statusCode()).isEqualTo(400);
         var api = body(200, get("/v3/api-docs", null));
+        assertThat(api.at("/components/schemas/AfterSaleView/properties/settlement/$ref").asString())
+                .isEqualTo("#/components/schemas/AfterSaleSettlementResult");
+        assertThat(api.at("/components/schemas/AfterSaleSettlementResult/properties").propertyNames())
+                .containsExactlyInAnyOrder("status", "amount", "refundNo", "message");
+        assertThat(api.at("/components/schemas/Result/properties").propertyNames()).containsExactly("created");
         var ruleRequest = api.at("/components/schemas/CashOrderRuleRequest");
         assertThat(ruleRequest.get("required").valueStream().map(JsonNode::asString))
                 .contains("salesMinRateBps", "salesMaxRateBps").doesNotContain("discountRateBps");

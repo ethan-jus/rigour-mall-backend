@@ -6,6 +6,7 @@ import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.OrderReturns;
 import com.rigour.mall.finance.api.OrderReturns.Entry;
 import com.rigour.mall.foundation.PrefixedId;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
@@ -29,6 +30,7 @@ public class AfterSaleSettlement {
     }
 
     /** 金额为本次清算金额（元）。只展示商户退款单号，不返回原支付、渠道流水或失败代码。 */
+    @Schema(name = "AfterSaleSettlementResult")
     public record Result(String status, BigDecimal amount, String refundNo, String message) {}
 
     public static Result notPosted() {
