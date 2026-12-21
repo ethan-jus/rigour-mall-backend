@@ -117,6 +117,8 @@ record InventoryLedgerExport(
             case "ORDER_DEDUCT" -> "订单出库";
             case "ORDER_RELEASE" -> "释放占用";
             case "AFTERSALE_IN" -> "售后入库";
+            case "EXCHANGE_RESERVE" -> "换货预占";
+            case "EXCHANGE_DEDUCT" -> "换货补发出库";
             default -> e.bizType();
         };
     }

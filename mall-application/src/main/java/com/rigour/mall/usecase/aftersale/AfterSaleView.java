@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.aftersale;
 
+import com.rigour.mall.usecase.finance.returns.AfterSaleSettlement;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
@@ -9,7 +10,8 @@ import tools.jackson.databind.ser.std.ToStringSerializer;
 @Schema(description = "整单进度与当前入口有权查看的明细，版本用于提交，仓库完成不代表结案")
 public record AfterSaleView(String afterSaleNo, String orderNo, String type, String source, String status,
                             String reason, String description, String customer, long version, Instant createdAt,
-                            List<String> allowedActions, List<Line> items, List<Entry> history) {
+                            List<String> allowedActions, List<Line> items, List<Entry> history,
+                            AfterSaleSettlement.Result settlement) {
     @Schema(name = "AfterSaleGoods", description = "实签批次和基础件数。商品信息来自成交快照")
     public record Goods(
             @JsonSerialize(using = ToStringSerializer.class) @Schema(type = "string") long receiptId,
@@ -22,11 +24,11 @@ public record AfterSaleView(String afterSaleNo, String orderNo, String type, Str
     @Schema(name = "AfterSaleOptions")
     public record Options(String orderNo, String customer, List<Goods> items) {}
 
-    @Schema(name = "AfterSaleLine", description = "WAITING 待办，DIFFERENCE 有差异，RESEND 待补发，DONE 本仓办完，UNKNOWN 需核实")
+    @Schema(name = "AfterSaleLine", description = "WAITING 待办，DIFFERENCE 有差异，WAIT_STOCK 待补货，RESEND 已预占，SENT 待签收，DONE 已办，UNKNOWN 需核实")
     public record Line(
             @JsonSerialize(using = ToStringSerializer.class) @Schema(type = "string") long itemId,
             Goods goods, String skuCode, int applied, int approved, int received, String progress,
-            List<String> allowedActions) {}
+            List<String> allowedActions, Boolean stockReceived) {}
 
     @Schema(name = "AfterSaleEntry")
     public record Entry(String stage,

@@ -10,6 +10,7 @@ import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
 import com.rigour.mall.usecase.aftersale.AfterSaleCommands;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Apply;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Check;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Closure;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Quality;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Return;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.ReturnMode;
@@ -139,6 +140,10 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
         var rest = List.of(new Selection(RECEIPT_LINE, 2));
         assertThat(buyer.estimate(BUYER, ORDER, rest).adjustmentAmount()).isEqualByComparingTo("66.67");
         var second = inspect(warehouse, rest, "last");
+        assertBalance("100", "0", "CLOSED", 2);
+        var sales = AfterSaleAccess.admin(new Actor(staff.access("developer"), "127.0.0.1"), null);
+        assertThat(queries.detail(sales, ORDER, second).settlement().status()).isEqualTo("ADJUSTED");
+        assertThat(queries.detail(sales, ORDER, second).settlement().amount()).isEqualByComparingTo("66.67");
         assertThat(settlement.settle(ORDER, second).amount()).isEqualByComparingTo("66.67");
         assertThat(settlement.settle(ORDER, first).amount()).isEqualByComparingTo("33.33");
         assertBalance("100", "0", "CLOSED", 2);
@@ -158,6 +163,30 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.refundAmount()).isZero();
             assertThat(row.refundNo()).isNull();
         });
+        // 即使累计释放数对平，本张退货对应的占额释放凭据也必须存在且金额一致。
+        transactions.executeWithoutResult(tx -> {
+            assertThat(jdbc.update("""
+                    UPDATE credit_movement SET deleted=1 WHERE biz_type='RETURN_RELEASE' AND biz_no=?
+                    """, first)).isOne();
+            assertThatThrownBy(() -> commands.close(sales, ORDER, first, "missing-release", new Closure(4, "")))
+                    .isInstanceOf(BizException.class).hasMessageContaining("退货流水");
+            assertThat(queries.detail(sales, ORDER, first).status()).isEqualTo("INSPECTING");
+            tx.setRollbackOnly();
+        });
+        transactions.executeWithoutResult(tx -> {
+            assertThat(jdbc.update("""
+                    UPDATE credit_movement SET delta_amount=-33.32 WHERE biz_type='RETURN_RELEASE' AND biz_no=?
+                    """, first)).isOne();
+            assertThatThrownBy(() -> commands.close(sales, ORDER, first, "bad-release", new Closure(4, "")))
+                    .isInstanceOf(BizException.class).hasMessageContaining("退货流水");
+            tx.setRollbackOnly();
+        });
+        for (var no : List.of(first, second)) {
+            assertThat(queries.detail(sales, ORDER, no).allowedActions()).contains("CLOSE");
+            commands.close(sales, ORDER, no, "close-" + no, new Closure(4, "核实冲减"));
+            assertThat(queries.detail(sales, ORDER, no).status()).isEqualTo("COMPLETED");
+        }
+        assertBalance("100", "0", "CLOSED", 2);
     }
 
     private void checkCreditReceipt(List<Selection> items) {
@@ -271,8 +300,16 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
         commands.register(AfterSaleAccess.buyer(BUYER), ORDER, no, "return-" + key,
                 new Return(2, ReturnMode.PICKUP, null, null, "已交接", List.of()));
         var item = queries.detail(sales, ORDER, no).items().getFirst();
+        // 首次验收时遇到历史部分付款，自动清算须保留实收并阻止冲减。纠正后再验证重试。
+        if ("first".equals(key)) {
+            jdbc.update("UPDATE finance_receivable SET received_amount=20,status='PARTIAL_PAID' WHERE order_no=?", ORDER);
+        }
         commands.check(AfterSaleAccess.admin(actor, warehouse), ORDER, no, "check-" + key,
                 new Check(3, item.itemId(), items.getFirst().quantity(), Quality.QUALIFIED, null, List.of()));
+        if ("first".equals(key)) {
+            assertThat(queries.detail(sales, ORDER, no).allowedActions()).contains("SETTLE").doesNotContain("CLOSE");
+            jdbc.update("UPDATE finance_receivable SET received_amount=0,status='OPEN' WHERE order_no=?", ORDER);
+        }
         return no;
     }
 

@@ -24,6 +24,29 @@ final class ReturnQuote {
 
     static ReturnSettlement.Estimate calculate(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
             ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, Map<Long, Integer> selected) {
+        require(!selected.isEmpty(), "未匹配原实购行");
+        var result = reconcile(order, lines, balance, hold, entries, parts, selected);
+        require(!result.partialReceipt() && result.available().signum() > 0, "历史部分收款或申请金额为零");
+        return result;
+    }
+
+    /** 结案只对账，已入账件数不能再作为新申请叠加。历史分摊必须覆盖本次实收及原单全部调减。 */
+    static void verifyPosted(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
+            ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, String afterSaleNo,
+            Map<Long, Integer> inspected) {
+        var remaining = new HashMap<>(inspected);
+        for (var part : parts) {
+            if (afterSaleNo.equals(part.afterSaleNo())) {
+                require(remaining.remove(part.itemId(), part.quantity()), "退货分摊与本次实收不一致");
+            }
+        }
+        require(!inspected.isEmpty() && remaining.isEmpty(), "本次验收明细缺少退货分摊");
+        var result = reconcile(order, lines, balance, hold, entries, parts, Map.of());
+        require(!result.partialReceipt() && result.available().signum() == 0, "退货实际分摊与应处理金额不符");
+    }
+
+    private static ReturnSettlement.Estimate reconcile(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
+            ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, Map<Long, Integer> selected) {
         var history = new HashMap<String, Entry>();
         var totals = new HashMap<String, BigDecimal>();
         var quantities = new HashMap<Long, Integer>();
@@ -75,13 +98,12 @@ final class ReturnQuote {
             remaining.remove(line.id());
             quantities.remove(line.id());
         }
-        require(!selected.isEmpty() && remaining.isEmpty() && quantities.isEmpty(), "未匹配原实购行");
+        require(remaining.isEmpty() && quantities.isEmpty(), "未匹配原实购行");
         var result = ReturnSettlement.estimate(source, goods,
                 new ReturnSettlement.Freight(order.freightAmount(), ZERO, Processed.NONE));
         require(result.original().gross().compareTo(ReturnSettlement.money(order.goodsAmount())) == 0
                 && order.goodsAmount().subtract(ReturnSettlement.money(order.discountAmount()))
                     .add(order.freightAmount()).compareTo(order.payableAmount()) == 0, "订单折扣与商品分摊金额不符");
-        require(!result.partialReceipt() && result.available().signum() > 0, "历史部分收款或申请金额为零");
         return result;
     }
 

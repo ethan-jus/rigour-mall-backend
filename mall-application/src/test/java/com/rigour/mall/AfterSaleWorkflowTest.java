@@ -10,11 +10,15 @@ import com.rigour.mall.foundation.FileStorage.Metadata;
 import com.rigour.mall.foundation.FileStorage.Owner;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.supply.api.Inventory;
 import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
 import com.rigour.mall.usecase.aftersale.AfterSaleCommands;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Apply;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Check;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Closure;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.DeliveryMode;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Receipt;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Reserve;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Quality;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Return;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.ReturnMode;
@@ -35,6 +39,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -46,6 +51,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 class AfterSaleWorkflowTest extends AdminHttpTestSupport {
+    @Autowired Inventory inventory;
     @Autowired AfterSaleCommands commands;
     @Autowired CashPaymentSettlement cash;
     @Autowired AfterSaleQueries queries;
@@ -283,8 +289,16 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThatThrownBy(() -> commands.check(sales, order, no, "old", other)).isInstanceOf(BizException.class);
         var updated = queries.detail(sales, order, no);
         assertThat(updated.status()).isEqualTo("INSPECTING");
+        assertThat(updated.allowedActions()).doesNotContain("SETTLE", "CLOSE");
+        assertThat(queries.detail(local, order, no).settlement()).isNull();
+        assertThat(queries.detail(buyer, order, no).settlement()).isNull();
+        assertThat(snapshot().balances()).singleElement().satisfies(b -> assertThat(b.availableQty()).isEqualTo(3));
+        assertThat(snapshot().ledger()).extracting(Inventory.Entry::bizType).containsExactly("AFTERSALE_IN");
         assertThat(updated.items().getLast().received()).isZero();
         assertThat(updated.items().getFirst().progress()).isEqualTo("DONE");
+        assertThat(updated.items().getFirst().stockReceived()).isTrue();
+        assertThat(updated.items().getLast().stockReceived()).isFalse();
+        assertThat(queries.detail(buyer, order, no).items().getFirst().stockReceived()).isNull();
         var rows = admin.read("supply/warehouses/" + warehouseId + "/inventory").get("activities");
         assertThat(rows.toString()).contains("RETURNED", no).doesNotContain("QA-SHIP-" + (45402 + base));
         assertThat(admin.read("trade/orders/" + order).at("/invoice/blockedReason").asString()).contains("售后");
@@ -309,6 +323,9 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThat(detail.items().getFirst().progress()).isEqualTo("DIFFERENCE");
         assertThat(detail.items().getFirst().received()).isEqualTo(2);
         assertThat(detail.history()).hasSize(4);
+        assertThat(snapshot().ledger()).isEmpty();
+        assertThatThrownBy(() -> commands.close(sales, order, no, "early", new Closure(4, "")))
+                .isInstanceOf(BizException.class);
         assertThat(detail.allowedActions()).containsExactly("DETAIL");
         assertThat(queries.options(local, order).items().getFirst().available()).isEqualTo(2);
     }
@@ -330,27 +347,104 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         }
     }
 
+    private Set<Long> units() {
+        return Set.of(jdbc.queryForObject("SELECT iam_unit_id FROM supply_warehouse WHERE id=?", Long.class, warehouseId));
+    }
+
+    private Inventory.Snapshot snapshot() {
+        return inventory.snapshot(units(), warehouseId);
+    }
+
+    private void replenish() {
+        var operator = new Inventory.Operator(local.id(), units(), "exchange-stock-" + number);
+        inventory.receive(operator, warehouseId, List.of(new Inventory.Input(8101, "PIECE", 1, 1)), "预备换货");
+    }
+
+    @Test
+    void shortageCannotResendReturnedGoodsAndNeedsNewReservation() throws Exception {
+        String no = commands.apply(local, order, "lack", apply(Type.EXCHANGE, 1)).afterSaleNo();
+        approveAndReturn(no);
+        long id = queries.detail(local, order, no).items().getFirst().itemId();
+        commands.check(local, order, no, "receive-lack", new Check(3, id, 1, Quality.QUALIFIED, "", List.of()));
+        var waiting = queries.detail(local, order, no);
+        assertThat(waiting.items().getFirst().progress()).isEqualTo("WAIT_STOCK");
+        assertThat(waiting.allowedActions()).containsExactly("DETAIL", "RESERVE");
+        var retry = new Reserve(4, id);
+        assertThatThrownBy(() -> commands.reserve(local, order, no, "empty", retry)).isInstanceOf(BizException.class);
+        assertThat(queries.detail(sales, order, no).version()).isEqualTo(4);
+        replenish();
+        commands.reserve(local, order, no, "ready", retry);
+        commands.reserve(local, order, no, "ready", retry);
+        assertThat(queries.detail(local, order, no).allowedActions()).containsExactly("DETAIL", "EXCHANGE_SHIP");
+        assertThat(snapshot().balances()).singleElement().satisfies(b -> {
+            assertThat(b.availableQty()).isOne();
+            assertThat(b.reservedQty()).isOne();
+        });
+        var rows = admin.read("supply/warehouses/" + warehouseId + "/inventory").get("activities");
+        assertThat(rows.toString()).contains("EXCHANGE_SHIP", "signedQty", no);
+    }
+
     @Test
     void exchangeRequiresOwnPhotoAndSeparateTracking() {
+        replenish();
         String no = commands.apply(local, order, "case", apply(Type.EXCHANGE, 1)).afterSaleNo();
         approveAndReturn(no);
         long id = queries.detail(local, order, no).items().getFirst().itemId();
         commands.check(local, order, no, "check", new Check(3, id, 1, Quality.QUALIFIED, "", List.of()));
         var missing = new Ship(4, id, DeliveryMode.EXPRESS, null, "", "", List.of(65L));
         assertThatThrownBy(() -> commands.ship(local, order, no, "missing", missing)).isInstanceOf(BizException.class);
+        var empty = new Ship(4, id, DeliveryMode.SELF, null, null, "", List.of());
+        assertThatThrownBy(() -> commands.ship(local, order, no, "no-photo", empty)).isInstanceOf(BizException.class);
         var owner = new Owner("aftersale_exchange_ship", id);
         var ship = new Ship(4, id, DeliveryMode.EXPRESS, null, "TEST-NEW", "", List.of(65L));
         when(files.metadata(owner, 65)).thenReturn(photo(999), photo(local.id()));
         when(files.downloadUrl(owner, 65)).thenReturn("https://example.invalid/new");
         assertThatThrownBy(() -> commands.ship(local, order, no, "bad", ship)).isInstanceOf(BizException.class);
         assertThat(queries.detail(sales, order, no).version()).isEqualTo(4);
+        assertThat(snapshot().balances().getFirst().reservedQty()).isOne();
         commands.ship(local, order, no, "ok", ship);
+        commands.ship(local, order, no, "ok", ship);
+        assertThat(snapshot().balances().getFirst().reservedQty()).isZero();
+        assertThat(snapshot().balances().getFirst().availableQty()).isOne();
         var result = queries.detail(local, order, no);
         assertThat(result.history().getLast().photos()).containsExactly("https://example.invalid/new");
         assertThat(result.history().getLast().trackingNo()).isEqualTo("TEST-NEW");
-        assertThat(result.items().getFirst().progress()).isEqualTo("DONE");
+        assertThat(result.items().getFirst().progress()).isEqualTo("SENT");
+        assertThat(result.allowedActions()).containsExactly("DETAIL", "EXCHANGE_RECEIPT");
+        assertThatThrownBy(() -> commands.close(sales, order, no, "early", new Closure(5, "")))
+                .isInstanceOf(BizException.class);
         assertThat(queries.detail(buyer, order, no).history().getLast().photos()).isEmpty();
         assertThatThrownBy(() -> commands.ship(local, order, no, "again", ship)).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> commands.receipt(sales, order, no, "empty", new Receipt(5, id, " ")))
+                .isInstanceOf(BizException.class);
+        var receipt = new Receipt(5, id, "客户已电话确认");
+        assertThatThrownBy(() -> commands.receipt(buyer, order, no, "buyer", receipt)).isInstanceOf(BizException.class);
+        commands.receipt(sales, order, no, "confirm", receipt);
+        commands.receipt(sales, order, no, "confirm", receipt);
+        var signed = queries.detail(sales, order, no);
+        assertThat(signed.items().getFirst().progress()).isEqualTo("DONE");
+        assertThat(signed.allowedActions()).containsExactly("DETAIL", "CLOSE");
+        var close = new Closure(6, "换货已签收");
+        // 即使已有库存流水及客户签收记录，缺失补发运单或核收依据矛盾时也不能结案。
+        jdbc.update("UPDATE aftersale_event SET tracking_no=NULL WHERE aftersale_no=? AND event_type='EXCHANGE_SHIP'", no);
+        assertThatThrownBy(() -> commands.close(sales, order, no, "missing-tracking", close))
+                .isInstanceOf(BizException.class);
+        jdbc.update("UPDATE aftersale_event SET tracking_no='TEST-NEW' WHERE aftersale_no=? AND event_type='EXCHANGE_SHIP'", no);
+        jdbc.update("""
+                INSERT INTO aftersale_event_item (id,event_id,request_item_id,processed_qty,quality_result)
+                SELECT ?,id,?,0,'REJECTED' FROM aftersale_event WHERE aftersale_no=? AND event_type='WAREHOUSE_CHECK'
+                """, 47700 + base, id, no);
+        assertThat(queries.detail(sales, order, no).allowedActions()).doesNotContain("CLOSE");
+        jdbc.update("UPDATE aftersale_event_item SET deleted=1 WHERE id=?", 47700 + base);
+        commands.close(sales, order, no, "finish", close);
+        commands.close(sales, order, no, "finish", close);
+        var closed = queries.detail(sales, order, no);
+        assertThat(closed.status()).isEqualTo("COMPLETED");
+        assertThat(closed.version()).isEqualTo(7);
+        assertThat(closed.allowedActions()).containsExactly("DETAIL");
+        assertThat(closed.settlement()).isNull();
+        assertThat(closed.history().getLast().stage()).isEqualTo("CLOSE");
+        assertThat(queries.options(buyer, order).items().getFirst().available()).isEqualTo(4);
     }
 
     private Metadata photo(long uploader) {

@@ -101,14 +101,26 @@ public class SalesReturns {
     private ReturnSettlement.Estimate quote(OrderHead order, List<OrderReadLine> lines,
                                              Map<Long, Integer> selected, boolean lock) {
         var no = order.orderNo();
+        var history = returns.entries(no);
+        var balance = checkedBalance(order, lines, lock, false, history);
+        return ReturnQuote.calculate(order, lines, balance, credit.find(no, lock), history,
+                returns.parts(no), selected);
+    }
+
+    private LedgerBalance checkedBalance(OrderHead order, List<OrderReadLine> lines, boolean lock,
+                                         boolean allowClosed, List<Entry> history) {
+        var no = order.orderNo();
         var balance = ledgers.receivableByOrder(no, lock);
         require(balance != null && no.equals(balance.orderNo()) && LedgerPolicy.matchesAmount(balance, order)
-                && !returns.unresolved(no)
-                && (balance.status() == LedgerStatus.OPEN && balance.paidAmount().signum() == 0 && balance.confirmedAt() == null
-                || balance.status() == LedgerStatus.PAID && ledgers.confirmed(balance.accountNo())),
+                && !returns.unresolved(no), "原单账款、到账记录或历史退款待核实");
+        // 未收账期全额调减后应收已关闭，只能核对已入账记录，禁止继续申请或冲减。
+        boolean fullyReduced = allowClosed && order.settlementMode() == OrderSettlementMode.CREDIT
+                && balance.status() == LedgerStatus.CLOSED && balance.amount().signum() == 0;
+        boolean unpaid = (balance.status() == LedgerStatus.OPEN && balance.amount().signum() > 0 || fullyReduced)
+                && balance.paidAmount().signum() == 0 && balance.confirmedAt() == null;
+        require(unpaid || balance.status() == LedgerStatus.PAID && ledgers.confirmed(balance.accountNo()),
                 "原单账款、到账记录或历史退款待核实");
         contracts.check(order, balance, lock);
-        var history = returns.entries(no);
         if (order.settlementMode() == OrderSettlementMode.CASH) {
             var payments = ledgers.collectionTransactions(List.of(no), lock);
             require(balance.status() == LedgerStatus.PAID && balance.receiptNo() != null
@@ -126,27 +138,60 @@ public class SalesReturns {
             require(lines.stream().noneMatch(line -> "GIFT".equals(line.itemKind())), "含赠品订单须先复核赠品退回或豁免");
         }
         require(!invoiceEligibility.blocksRefund(order), "须先处理关联发票或开票申请");
-        return ReturnQuote.calculate(order, lines, balance, credit.find(no, lock), history,
-                returns.parts(no), selected);
+        return balance;
+    }
+
+    private AfterSaleCases.Head lockedCase(String orderNo, String afterSaleNo) {
+        require(locks.lockOrder(orderNo) != null, "原订单不存在");
+        var head = cases.heads(orderNo).stream().filter(h -> h.no().equals(afterSaleNo)).findFirst().orElse(null);
+        require(head != null && CASE.matches(head.no(), head.id()) && orderNo.equals(head.orderNo())
+                && "RETURN_REFUND".equals(head.type()), "未找到对应的退货退款单");
+        return head;
+    }
+
+    private OrderHead inspectedOrder(AfterSaleCases.Head head) {
+        require("INSPECTING".equals(head.status()), "退货尚未验收");
+        // 公共售后保存下单人和俱乐部快照。代办员工或现任负责人变化，不能改变原交易归属。
+        var order = releasedOrder(head.orderNo());
+        require(order.userNo() != null && order.userNo().equals(head.userNo())
+                && Objects.equals(order.clubCode(), head.clubCode()), "退货主体与原订单不符");
+        return order;
+    }
+
+    /** 销售结案事务内重验原始凭证，禁止用写入式清算补齐缺失记录。 */
+    Entry verifyPosted(String orderNo, String afterSaleNo) {
+        var head = lockedCase(orderNo, afterSaleNo);
+        var order = inspectedOrder(head);
+        var entries = returns.entries(orderNo);
+        var entry = entries.stream().filter(e -> afterSaleNo.equals(e.afterSaleNo())).findFirst().orElse(null);
+        require(entry != null && "COMPLETED".equals(entry.status()), "退货清算尚未完成");
+        var lines = orders.lines(order.id());
+        var inspected = inspectedQuantities(head, lines);
+        var balance = checkedBalance(order, lines, true, true, entries);
+        ReturnQuote.verifyPosted(order, lines, balance, credit.find(orderNo, true), entries, returns.parts(orderNo),
+                afterSaleNo, inspected);
+        if ("REFUND_CASH".equals(entry.kind())) {
+            var payment = originalPayment(orderNo, balance);
+            require(payment.number().equals(entry.paymentNo()) && order.pricingVersion().equals(payment.priceVersion())
+                    && entry.refundedAt() != null && !entry.refundedAt().isBefore(payment.paidAt()),
+                    "退款与原支付凭据不一致");
+        } else {
+            require(order.settlementMode() == OrderSettlementMode.CREDIT, "仅账期订单可冲减应收");
+            credit.verifyRelease(orderNo, afterSaleNo, entry.amount());
+        }
+        return entry;
     }
 
     /** 本次退货必须逐行验收合格。重复通知只回读首次分摊，绝不再次冲减或建立退款。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Instruction settle(String orderNo, String afterSaleNo) {
-        require(locks.lockOrder(orderNo) != null, "原订单不存在");
-        var head = cases.heads(orderNo).stream().filter(h -> h.no().equals(afterSaleNo)).findFirst().orElse(null);
-        require(head != null && CASE.matches(head.no(), head.id()) && orderNo.equals(head.orderNo())
-                && "RETURN_REFUND".equals(head.type()), "未找到对应的退货退款单");
+        var head = lockedCase(orderNo, afterSaleNo);
         for (var e : returns.entries(orderNo)) {
             if (Objects.equals(e.afterSaleNo(), afterSaleNo)) {
                 return instruction(e);
             }
         }
-        require("INSPECTING".equals(head.status()), "退货尚未验收");
-        // 公共售后保存下单人和俱乐部快照。代办员工或现任负责人变化，不能改变原交易归属。
-        var order = releasedOrder(orderNo);
-        require(order.userNo() != null && order.userNo().equals(head.userNo())
-                && Objects.equals(order.clubCode(), head.clubCode()), "退货主体与原订单不符");
+        var order = inspectedOrder(head);
         var lines = orders.lines(order.id());
         var selected = inspectedQuantities(head, lines);
         var quote = quote(order, lines, selected, true);

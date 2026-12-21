@@ -13,6 +13,8 @@ import com.rigour.mall.usecase.aftersale.AfterSaleData.Origin;
 import com.rigour.mall.usecase.aftersale.AfterSaleView.Activity;
 import com.rigour.mall.usecase.aftersale.AfterSaleView.Goods;
 import com.rigour.mall.usecase.aftersale.AfterSaleView.Stock;
+import com.rigour.mall.usecase.finance.returns.AfterSaleSettlement;
+import com.rigour.mall.usecase.finance.returns.AfterSaleSettlement.Result;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -31,6 +33,7 @@ public class AfterSaleQueries {
     private final CheckoutBuyerReads buyers;
     private final WarehouseDirectory warehouses;
     private final AfterSaleFiles files;
+    private final AfterSaleFulfillment fulfillment;
 
     AfterSaleQueries(
             AfterSaleCases cases,
@@ -38,23 +41,29 @@ public class AfterSaleQueries {
             TradeOrderReads orders,
             CheckoutBuyerReads buyers,
             WarehouseDirectory warehouses,
-            AfterSaleFiles files) {
+            AfterSaleFiles files,
+            AfterSaleFulfillment fulfillment) {
         this.cases = cases;
         this.data = data;
         this.orders = orders;
         this.buyers = buyers;
         this.warehouses = warehouses;
         this.files = files;
+        this.fulfillment = fulfillment;
     }
 
     record Context(AfterSaleAccess access, OrderHead order, Batch batch, Head head, List<Item> items,
-                   List<String> actions, boolean whole) {
+                   Decisions decisions, boolean whole) {
+        List<String> actions() {
+            return decisions.allowed(items);
+        }
+
         Item item(long id) {
             return items.stream().filter(i -> i.id() == id).findFirst().orElseThrow(AfterSaleAccess::missing);
         }
 
         List<String> actions(Item item) {
-            return lineActions(access, item, batch.origin(item));
+            return decisions.byItem().getOrDefault(item.id(), List.of());
         }
     }
 
@@ -115,39 +124,86 @@ public class AfterSaleQueries {
                 d.warehouseName(), r.itemKind(), r.skuCode(), r.productName(), r.spec(), r.signedQty(), origin.available());
     }
 
-    private static List<String> lineActions(AfterSaleAccess access, Item item, Origin origin) {
+    private static List<String> lineActions(AfterSaleAccess access, Item item, Batch batch,
+                                            Set<Long> sent, Set<Long> reserved) {
+        var origin = batch.origin(item);
         if (origin == null || !origin.delivery().active()
                 || !Set.of("RETURNING", "INSPECTING").contains(item.status())) {
             return List.of();
         }
-        if ("WAITING".equals(item.progress()) && item.received() < item.approved()
+        if ("WAITING".equals(item.progress()) && item.received() == 0 && item.approved() > 0
                 && access.warehouse("Check", origin.delivery())) {
             return List.of("WAREHOUSE_CHECK");
         }
-        if ("RESEND".equals(item.progress()) && "EXCHANGE".equals(item.type())
-                && item.received() == item.approved() && access.warehouse("Ship", origin.delivery())) {
-            return List.of("EXCHANGE_SHIP");
+        if (!"EXCHANGE".equals(item.type()) || item.received() != item.approved()) {
+            return List.of();
+        }
+        if (sent.contains(item.id())) {
+            return List.of("EXCHANGE_RECEIPT");
+        }
+        if (access.warehouse("Ship", origin.delivery())) {
+            if ("WAIT_STOCK".equals(item.progress())) {
+                return List.of("RESERVE");
+            }
+            if ("RESEND".equals(item.progress()) && reserved.contains(item.id())) {
+                return List.of("EXCHANGE_SHIP");
+            }
         }
         return List.of();
     }
 
-    private static List<String> actions(AfterSaleAccess access, String status, List<Item> items,
-                                        Batch batch, boolean whole) {
-        var result = new ArrayList<String>();
-        result.add("DETAIL");
-        if (whole && !items.isEmpty() && items.stream().allMatch(i -> batch.origin(i) != null)) {
-            if ("PENDING_REVIEW".equals(status) && access.sales("Review")) {
-                result.add("REVIEW");
-            }
-            if ("APPROVED".equals(status) && (access.mini() || access.sales("Return"))) {
-                result.add("RETURN_SHIP");
-            }
+    /** 整单操作以所有明细为准；仓库列表每行只合并本行可办操作。 */
+    private record Decisions(List<String> head, Map<Long, List<String>> byItem, Result settlement) {
+        List<String> allowed(List<Item> items) {
+            var result = new ArrayList<>(head);
+            items.stream().flatMap(i -> byItem.getOrDefault(i.id(), List.of()).stream())
+                    .distinct().forEach(result::add);
+            return result;
         }
-        items.stream().flatMap(i -> lineActions(access, i, batch.origin(i)).stream()).distinct().forEach(result::add);
-        return result;
     }
 
-    private Context context(AfterSaleAccess access, OrderHead order, Batch batch, Head head) {
+    private Decisions decisions(AfterSaleAccess access, List<Item> items, Batch batch, boolean whole,
+                                Map<String, Map<String, Result>> cache, Set<Long> reserved) {
+        var actions = new ArrayList<String>();
+        actions.add("DETAIL");
+        var byItem = new HashMap<Long, List<String>>();
+        Set<Long> sent = whole && cache != null && access.sales("Close") ? fulfillment.sent(items, batch) : Set.of();
+        for (var item : items) {
+            byItem.put(item.id(), lineActions(access, item, batch, sent, reserved));
+        }
+        if (!whole || items.isEmpty() || items.stream().anyMatch(i -> batch.origin(i) == null)) {
+            return new Decisions(actions, byItem, null);
+        }
+        var first = items.getFirst();
+        if ("PENDING_REVIEW".equals(first.status()) && access.sales("Review")) {
+            actions.add("REVIEW");
+        }
+        if ("APPROVED".equals(first.status()) && (access.mini() || access.sales("Return"))) {
+            actions.add("RETURN_SHIP");
+        }
+        // 仓库全量列表不加载整单清算与签收凭据，这些动作在详情中按权限实时判定。
+        if (cache == null) {
+            return new Decisions(actions, byItem, null);
+        }
+        Result settlement = null;
+        if ("RETURN_REFUND".equals(first.type()) && !access.mini() && access.canReadOrder()
+                && Set.of("INSPECTING", "COMPLETED").contains(first.status())) {
+            settlement = cache.computeIfAbsent(first.orderNo(), fulfillment::statuses)
+                    .getOrDefault(first.no(), AfterSaleSettlement.notPosted());
+        }
+        if (access.sales("Close") && "INSPECTING".equals(first.status()) && fulfillment.fulfilled(items, batch)) {
+            if (settlement != null && "NOT_POSTED".equals(settlement.status())) {
+                actions.add("SETTLE");
+            } else if ("EXCHANGE".equals(first.type())
+                    || settlement != null && Set.of("REFUNDED", "ADJUSTED").contains(settlement.status())) {
+                actions.add("CLOSE");
+            }
+        }
+        return new Decisions(actions, byItem, settlement);
+    }
+
+    private Context context(AfterSaleAccess access, OrderHead order, Batch batch, Head head,
+                            Map<String, Map<String, Result>> cache) {
         var all = batch.items().stream().filter(i -> head.no().equals(i.no())).toList();
         var items = all.stream().filter(i -> {
             var origin = batch.origin(i);
@@ -157,30 +213,34 @@ public class AfterSaleQueries {
             throw AfterSaleAccess.missing();
         }
         boolean whole = all.size() == items.size();
-        return new Context(access, order, batch, head, items, actions(access, head.status(), items, batch, whole), whole);
+        var reserved = fulfillment.readyToShip(access, items, batch);
+        return new Context(access, order, batch, head, items,
+                decisions(access, items, batch, whole, cache, reserved), whole);
     }
 
     Context context(AfterSaleAccess access, String orderNo, String no) {
         var order = order(access, orderNo);
         var head = cases.heads(orderNo).stream().filter(h -> no.equals(h.no()) && orderNo.equals(h.orderNo())
                 && h.userNo().equals(order.userNo())).findFirst().orElseThrow(AfterSaleAccess::missing);
-        return context(access, order, data.load(List.of(orderNo)), head);
+        return context(access, order, data.load(List.of(orderNo)), head, new HashMap<>());
     }
 
     @Transactional(readOnly = true)
     public AfterSaleView detail(AfterSaleAccess access, String orderNo, String no) {
         var context = context(access, orderNo, no);
         var head = context.head();
+        var received = access.mini() ? Set.<Long>of() : fulfillment.receivedItems(context.items(), context.batch());
         var lines = context.items().stream().map(i -> {
             var origin = context.batch().origin(i);
             return new AfterSaleView.Line(i.id(), goods(origin), i.skuCode(), i.applied(), i.approved(),
-                    i.received(), origin == null ? "UNKNOWN" : i.progress(), context.actions(i));
+                    i.received(), origin == null ? "UNKNOWN" : i.progress(), context.actions(i),
+                    origin == null || access.mini() ? null : received.contains(i.id()));
         }).toList();
         return new AfterSaleView(no, orderNo, head.type(), head.source(), head.status(), head.reason(),
                 context.whole() ? head.description() : null,
                 context.actions().contains("REVIEW") ? customer(context.order()) : null,
                 head.version(), head.createdAt(),
-                context.actions(), lines, files.history(context));
+                context.actions(), lines, files.history(context), context.decisions().settlement());
     }
 
     /** 订单读取和买家列表复用动作判定，无新增权限时旧摘要保持空操作。 */
@@ -190,9 +250,10 @@ public class AfterSaleQueries {
         }
         var batch = data.load(List.of(order.orderNo()));
         var result = new HashMap<String, List<String>>();
+        var cache = new HashMap<String, Map<String, Result>>();
         for (var head : cases.heads(order.orderNo())) {
             if (head.userNo().equals(order.userNo()) && head.orderNo().equals(order.orderNo())) {
-                result.put(head.no(), context(access, order, batch, head).actions());
+                result.put(head.no(), context(access, order, batch, head, cache).actions());
             }
         }
         return result;
@@ -211,7 +272,7 @@ public class AfterSaleQueries {
     public record Summary(String afterSaleNo, String type, String status, java.time.Instant createdAt,
                           List<String> allowedActions) {}
 
-    public record WarehouseRows(List<Activity> rows, Map<Long, Integer> available) {}
+    public record WarehouseRows(List<Activity> rows, Map<Long, Integer> available, Map<Long, Integer> signed) {}
 
     /** 仅接收本仓库存快照中的配送单与订单对。旧单保留只读基础信息。 */
     public WarehouseRows warehouse(Actor actor, long warehouse, Map<String, String> shipments) {
@@ -219,14 +280,18 @@ public class AfterSaleQueries {
         var batch = data.load(shipments.values().stream().distinct().toList());
         var byNo = batch.items().stream().collect(Collectors.groupingBy(Item::no));
         var available = new HashMap<Long, Integer>();
-        if (access.sales("Apply")) {
-            for (var origin : batch.origins().values()) {
-                var delivery = origin.delivery();
-                if (delivery.active() && access.visible(delivery) && origin.available() > 0) {
+        var signed = new HashMap<Long, Integer>();
+        for (var origin : batch.origins().values()) {
+            var delivery = origin.delivery();
+            if (access.visible(delivery) && delivery.orderNo().equals(shipments.get(delivery.shipmentNo()))) {
+                signed.put(delivery.shipmentItemId(), origin.receipt().signedQty());
+                if (access.sales("Apply") && delivery.active() && origin.available() > 0) {
                     available.put(delivery.shipmentItemId(), origin.available());
                 }
             }
         }
+        var reserved = fulfillment.readyToShip(access, batch.items(), batch);
+        var decisions = new HashMap<String, Decisions>();
         var rows = new ArrayList<Activity>();
         for (var item : batch.items()) {
             if (!AfterSaleData.occupies(item) || item.shipmentNo() == null
@@ -235,18 +300,21 @@ public class AfterSaleQueries {
             }
             var origin = batch.origin(item);
             Stock detail = null;
-            boolean done = "DONE".equals(item.progress()) || "COMPLETED".equals(item.status());
+            boolean done = "DONE".equals(item.progress()) || "SENT".equals(item.progress())
+                    || "COMPLETED".equals(item.status());
             if (origin != null && access.visible(origin.delivery())) {
-                var all = byNo.get(item.no());
-                boolean whole = all.stream().map(batch::origin)
-                        .allMatch(o -> o != null && access.visible(o.delivery()));
-                var allowed = actions(access, item.status(), List.of(item), batch, whole);
+                var allowed = decisions.computeIfAbsent(item.no(), no -> {
+                    var all = byNo.get(no);
+                    var visible = all.stream().filter(i -> batch.origin(i) != null
+                            && access.visible(batch.origin(i).delivery())).toList();
+                    return decisions(access, visible, batch, visible.size() == all.size(), null, reserved);
+                }).allowed(List.of(item));
                 detail = new Stock(item.type(), item.source(), item.status(), item.progress(), item.reason(),
                         origin.receipt().productName(), origin.receipt().spec(), item.applied(), item.received(), allowed);
             }
             rows.add(new Activity(item.no(), item.id(), item.orderNo(), item.skuCode(), item.kind(), item.createdAt(),
                     item.trackingNo(), done, done ? item.received() : item.applied(), detail));
         }
-        return new WarehouseRows(rows, available);
+        return new WarehouseRows(rows, available, signed);
     }
 }
