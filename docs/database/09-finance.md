@@ -83,7 +83,8 @@ erDiagram
     finance_receivable_part {
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(32) receivable_no "应收单号，逻辑关联 finance_receivable.receivable_no"
-        bigint acceptance_id "BIGINT UNSIGNED，关联客户签收批次ID，可空"
+        bigint acceptance_id "BIGINT UNSIGNED，兼容旧版客户签收批次ID，可空"
+        varchar(64) acceptance_no "同订单签收回执编号，未关联时为空"
         decimal part_amount "DECIMAL(18,2)，本批应收金额"
         decimal paid_amount "DECIMAL(18,2)，本批已付金额"
         date due_date "本批到期日"
@@ -455,3 +456,31 @@ erDiagram
 ### 进项票待登记查询
 
 待登记从有效应付单中排除同一应付编号、同一供应商的有效进项票。AP 是关联和首次登记的业务键，没有销项申请或订单关系。保存后重新核对真实进项票和文件版本。原件版本的上传人按创建审计信息批量查询，仅向获授权的详情提供 uploadedByName，旧版查不到时返回空值。
+
+### 签收明细及应收分期的签收编号
+
+[V202612211830](../../mall-application/src/main/resources/db/migration/V202612211830__acceptance_business_links.sql) 为 `trade_delivery_acceptance_item` 和 `finance_receivable_part` 增加可空的 `acceptance_no`，分别建立 `idx_acceptance_item_no (acceptance_no, deleted)` 和 `idx_receivable_part_acceptance_no (acceptance_no)`。编号取自 `trade_delivery_acceptance.acceptance_no`。同一签收回执可有多行实购或赠品，也可以没有对应的应收分期。分期未关联签收、原回执未采集编号时不推测编号，不新建分期，不变更应收金额、账期和核销结果。
+
+1. 升级前执行迁移首段校验。出现多行错误时，单独执行 `checked_links` 内的查询，排查孤立签收引用或应收与签收不属于同一订单的历史关联。确认真实关系后再升级，禁止按时间或金额猜测。
+2. 一期保留旧列供滚动部署和售后读取，交易新签收在同一事务中写入主单编号及兼容键。重放先核对签收号与批次号，再核对明细。关联始终使用相同的物理主从关系，已记录的编号必须与主单逐字节一致。矛盾行不计入赠品签收，异常批次不能用于开票。暂不启用按签收自动拆分应收。
+3. 升级后执行下列只读校验。两项异常数均应为零。可补编号数应在回填后归零，滚动期间仍运行的旧版可能继续写入仅含旧键的明细。旧实例下线后须再核对并用后续迁移补齐。二期需确认售后及其他依赖全部完成编号改造后才可移除兼容键。
+4. 如需回滚，切回上一版应用，保留两列、索引和所有已写业务记录。旧版继续使用原关联，勿删列或修改 Flyway 历史。
+
+```sql
+SELECT 'trade_delivery_acceptance_item' AS source_table,
+       COUNT(CASE WHEN a.id IS NULL OR (i.acceptance_no IS NOT NULL AND
+             NOT (BINARY i.acceptance_no <=> BINARY a.acceptance_no)) THEN 1 END) AS invalid_count,
+       COUNT(CASE WHEN i.acceptance_no IS NULL AND TRIM(a.acceptance_no) <> '' THEN 1 END) AS missing_count
+FROM trade_delivery_acceptance_item i
+LEFT JOIN trade_delivery_acceptance a ON a.id = i.acceptance_id
+UNION ALL
+SELECT 'finance_receivable_part',
+       COUNT(CASE WHEN a.id IS NULL OR r.id IS NULL OR a.order_no IS NULL OR r.order_no IS NULL
+             OR BINARY a.order_no <> BINARY r.order_no OR (p.acceptance_no IS NOT NULL AND
+             NOT (BINARY p.acceptance_no <=> BINARY a.acceptance_no)) THEN 1 END),
+       COUNT(CASE WHEN p.acceptance_no IS NULL AND TRIM(a.acceptance_no) <> '' THEN 1 END)
+FROM finance_receivable_part p
+LEFT JOIN finance_receivable r ON r.receivable_no = p.receivable_no
+LEFT JOIN trade_delivery_acceptance a ON a.id = p.acceptance_id
+WHERE p.acceptance_id IS NOT NULL OR p.acceptance_no IS NOT NULL;
+```

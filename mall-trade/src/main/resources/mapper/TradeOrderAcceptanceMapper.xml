@@ -6,17 +6,23 @@
             JSON_OBJECT('file_key', #{key}, 'url', '')
         </foreach>)
     </sql>
-    <!-- 已有回执但内容不同或已封存，返回 0，禁止覆盖或重复累计。 -->
-    <select id="existing" resultType="long">
-        SELECT IF(deleted=0 AND order_no=#{r.orderNo} AND CAST(acceptance_no AS BINARY)=CAST(#{r.acceptanceNo} AS BINARY) AND accept_mode=#{r.acceptMode}
+    <!-- 回执号和批次号分别唯一。若各自命中不同主单，两条都不匹配，任取其一即可拒绝。 -->
+    <select id="existing" resultType="java.lang.Boolean">
+        SELECT IF(deleted=0 AND order_no=#{r.orderNo} AND shipment_no=#{r.shipmentNo}
+                 AND CAST(acceptance_no AS BINARY)=CAST(#{r.acceptanceNo} AS BINARY) AND accept_mode=#{r.acceptMode}
                  AND confirmer_id &lt;=&gt; #{r.confirmerId} AND accepted_at=#{utc}
-                 AND proof_keys_json=<include refid="proofs"/>, id, 0)
-        FROM trade_delivery_acceptance WHERE shipment_no=#{r.shipmentNo} FOR UPDATE
+                 AND proof_keys_json=<include refid="proofs"/>, 1, 0)
+        FROM trade_delivery_acceptance
+        WHERE acceptance_no=#{r.acceptanceNo} OR shipment_no=#{r.shipmentNo}
+        LIMIT 1 FOR UPDATE
     </select>
     <select id="details" resultType="com.rigour.mall.trade.api.TradeOrderAcceptances$AcceptedLine">
-        SELECT item_kind, order_item_id AS line_id, accepted_qty, rejected_qty
-        FROM trade_delivery_acceptance_item WHERE acceptance_id=#{id} AND deleted=0
-        ORDER BY item_kind,order_item_id FOR UPDATE
+        <!-- 按回执号锁定唯一主单。旧实例共享同一物理关联，若已写编号与主单冲突则不能幂等通过。 -->
+        SELECT IF(i.acceptance_no IS NULL OR CAST(i.acceptance_no AS BINARY)=CAST(a.acceptance_no AS BINARY),
+                  i.item_kind, NULL) AS item_kind, i.order_item_id AS line_id, i.accepted_qty, i.rejected_qty
+        FROM trade_delivery_acceptance a JOIN trade_delivery_acceptance_item i ON i.acceptance_id=a.id
+        WHERE a.acceptance_no=#{acceptanceNo} AND a.deleted=0 AND i.deleted=0
+        ORDER BY i.item_kind,i.order_item_id FOR UPDATE
     </select>
     <insert id="register">
         INSERT INTO trade_delivery_acceptance
@@ -25,10 +31,10 @@
     </insert>
     <insert id="insertLines">
         INSERT INTO trade_delivery_acceptance_item
-            (id,acceptance_id,item_kind,order_item_id,accepted_qty,rejected_qty,short_qty,created_by,updated_by)
+            (id,acceptance_id,acceptance_no,item_kind,order_item_id,accepted_qty,rejected_qty,short_qty,created_by,updated_by)
         VALUES
         <foreach collection="rows" item="row" separator=",">
-            (#{row.id},#{id},#{row.line.itemKind},#{row.line.lineId},#{row.line.acceptedQty},#{row.line.rejectedQty},#{row.shortQty},#{employeeId},#{employeeId})
+            (#{row.id},#{id},#{acceptanceNo},#{row.line.itemKind},#{row.line.lineId},#{row.line.acceptedQty},#{row.line.rejectedQty},#{row.shortQty},#{employeeId},#{employeeId})
         </foreach>
     </insert>
     <update id="increment">

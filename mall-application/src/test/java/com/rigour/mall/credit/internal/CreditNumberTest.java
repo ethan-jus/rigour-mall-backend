@@ -38,7 +38,7 @@ class CreditNumberTest {
     void validatesBeforeReservingAndReusesOrderNumberForMovement() {
         var mapper = mock(CheckoutCreditMapper.class);
         var credit = new DatabaseCheckoutCredit(mapper, new IdGenerator(1));
-        var term = new CreditConditions(8, "NET15", "15天账期", 15, 1, "CT-15", BigDecimal.TEN, BigDecimal.TEN);
+        var term = new CreditConditions(8, "CLUB", "NET15", "15天账期", 15, 1, "CT-15", BigDecimal.TEN, BigDecimal.TEN);
         for (var no : new String[] {null, "", "DD", "DD0", "QA-1", "DD-1", "DD+1", "DD01", "dd1", "DD１",
                 "DD1 ", "DD9223372036854775808"}) {
             assertThatThrownBy(() -> credit.reserve(term, no, BigDecimal.ONE)).isInstanceOf(BizException.class);
@@ -46,11 +46,11 @@ class CreditNumberTest {
         assertThatThrownBy(() -> credit.reserve(null, "DD1", BigDecimal.ONE)).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> credit.reserve(term, "DD1", null)).isInstanceOf(BizException.class);
         verifyNoInteractions(mapper);
-        when(mapper.reserve(8, BigDecimal.ONE)).thenReturn(1);
+        when(mapper.reserve("CLUB", 8, BigDecimal.ONE)).thenReturn(1);
         when(mapper.insert(any(CheckoutCreditReservation.class))).thenReturn(1);
-        when(mapper.insertMovement(anyLong(), eq(8L), eq("DD1"), eq(BigDecimal.ONE))).thenReturn(1);
+        when(mapper.insertMovement(anyLong(), eq(8L), eq("CLUB"), eq("DD1"), eq(BigDecimal.ONE))).thenReturn(1);
         credit.reserve(term, "DD1", BigDecimal.ONE);
-        verify(mapper).insertMovement(anyLong(), eq(8L), eq("DD1"), eq(BigDecimal.ONE));
+        verify(mapper).insertMovement(anyLong(), eq(8L), eq("CLUB"), eq("DD1"), eq(BigDecimal.ONE));
     }
 
     @Test
@@ -65,6 +65,18 @@ class CreditNumberTest {
         verifyNoInteractions(mapper);
         assertThat(service.release(List.of(first), 1)).isZero();
         verify(mapper).reservations(List.of("OLD-1"));
+    }
+
+    @Test
+    void rejectsSameAccountIdWithConflictingClubCodeBeforeReleasing() {
+        var mapper = mock(CreditRepaymentMapper.class);
+        when(mapper.reservations(List.of("DD1"))).thenReturn(List.of(
+                new CreditRepaymentMapper.Reservation("DD1", 8, "OTHER", BigDecimal.ONE, BigDecimal.ZERO, "RESERVED")));
+        when(mapper.accounts(List.of("CLUB"))).thenReturn(List.of(
+                new CreditRepaymentMapper.Account(8, "CLUB", BigDecimal.ONE)));
+        var service = new DatabaseCreditRepayments(mapper, new IdGenerator(1));
+        assertThatThrownBy(() -> service.release(List.of(payment("DD1", "AR1")), 1)).isInstanceOf(BizException.class);
+        verify(mapper, org.mockito.Mockito.never()).releaseAccounts(any(), anyLong());
     }
 
     private static Payment payment(String order, String receivable) {

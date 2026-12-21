@@ -162,6 +162,7 @@
                COALESCE((SELECT SUM(i.accepted_qty)
                          FROM trade_delivery_acceptance_item i JOIN trade_delivery_acceptance a ON a.id=i.acceptance_id
                          WHERE i.item_kind='GIFT' AND i.order_item_id=d.id AND a.order_no=d.order_no
+                           AND (i.acceptance_no IS NULL OR CAST(i.acceptance_no AS BINARY)=CAST(a.acceptance_no AS BINARY))
                            AND i.deleted=0 AND a.deleted=0),0), 0, 0, 'GIFT',
                d.product_code, d.sku_code, NULL, NULL, d.default_warehouse_code, NULL, d.sale_unit, d.sale_quantity,
                CASE WHEN d.sale_unit IS NOT NULL THEN 0 END,
@@ -201,12 +202,18 @@
           AND NOT EXISTS (SELECT 1 FROM trade_delivery_acceptance a WHERE a.shipment_no=r.request_key)
         ORDER BY r.request_key,l.item_kind,l.line_id
     </select>
+    <!-- 兼容期保留固定原关联。主从回执号冲突的行不作为有效签收，也不能放行开票。 -->
+    <sql id="receiptDiscrepancy">
+        (i.rejected_qty&gt;0 OR i.short_qty&gt;0 OR (i.acceptance_no IS NOT NULL
+            AND NOT (CAST(i.acceptance_no AS BINARY) &lt;=&gt; CAST(d.acceptance_no AS BINARY))))
+    </sql>
     <select id="deliveryReceipts" resultType="com.rigour.mall.trade.api.TradeOrderReads$DeliveryReceipt">
         SELECT d.order_no, d.shipment_no, d.acceptance_no, d.accepted_at,
                EXISTS (SELECT 1 FROM trade_delivery_acceptance_item i
-                       WHERE i.acceptance_id=d.id AND i.deleted=0 AND (i.rejected_qty>0 OR i.short_qty>0)) AS discrepancy,
+                       WHERE i.acceptance_id=d.id AND i.deleted=0 AND <include refid="receiptDiscrepancy"/>) AS discrepancy,
                EXISTS (SELECT 1 FROM trade_delivery_acceptance_item i
-                       WHERE i.acceptance_id=d.id AND i.deleted=0 AND i.accepted_qty>0) AS has_details
+                       WHERE i.acceptance_id=d.id AND i.deleted=0 AND i.accepted_qty>0
+                         AND (i.acceptance_no IS NULL OR CAST(i.acceptance_no AS BINARY)=CAST(d.acceptance_no AS BINARY))) AS has_details
         FROM trade_delivery_acceptance d <include refid="orderLink"/>
         WHERE o.deleted=0 AND d.deleted=0 AND o.order_no IN
         <foreach collection="orderNos" item="no" open="(" close=")" separator=",">#{no}</foreach>
@@ -215,7 +222,7 @@
     <select id="acceptances" resultType="com.rigour.mall.trade.api.OrderAcceptance">
         SELECT d.shipment_no, d.acceptance_no, d.accepted_at FROM trade_delivery_acceptance d <include refid="oneOrder"/>
         AND NOT EXISTS (SELECT 1 FROM trade_delivery_acceptance_item i WHERE i.acceptance_id=d.id
-                        AND i.deleted=0 AND (i.rejected_qty&gt;0 OR i.short_qty&gt;0))
+                        AND i.deleted=0 AND <include refid="receiptDiscrepancy"/>)
         ORDER BY d.accepted_at, d.id
     </select>
     <select id="buyerOrderCount" resultType="long">

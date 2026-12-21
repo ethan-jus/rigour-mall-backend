@@ -78,9 +78,9 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
         var utc = LocalDateTime.ofInstant(r.acceptedAt(), ZoneOffset.UTC);
         var shipped = shipments.recordedAt(r.orderNo(), r.shipmentNo());
         if (shipped == null || utc.isBefore(shipped)) throw TradeError.ACCEPTANCE_BEFORE_SHIPMENT.exception();
-        Long prior = db.existing(r, utc);
+        Boolean prior = db.existing(r, utc);
         if (prior != null) {
-            if (prior == 0 || !r.lines().equals(db.details(prior))) throw duplicate();
+            if (!prior || !r.lines().equals(db.details(r.acceptanceNo()))) throw duplicate();
             LOG.log(System.Logger.Level.INFO, "签收已登记，忽略重复批次={0}", r.shipmentNo());
             return false;
         }
@@ -97,7 +97,7 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
             throw duplicate();
         }
         var sold = r.lines().stream().filter(l -> "SALE".equals(l.itemKind()) && l.acceptedQty() > 0).toList();
-        if (db.insertLines(id, employeeId, rows) != rows.size()
+        if (db.insertLines(id, r.acceptanceNo(), employeeId, rows) != rows.size()
                 || (!sold.isEmpty() && db.increment(r.orderNo(), employeeId, sold) != sold.size())) {
             throw TradeError.ACCEPTED_QUANTITY_MISMATCH.exception();
         }

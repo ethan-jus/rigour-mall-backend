@@ -75,7 +75,8 @@ erDiagram
 
     credit_reservation {
         bigint id PK "BIGINT UNSIGNED，主键ID"
-        bigint account_id "BIGINT UNSIGNED，账期账户ID"
+        bigint account_id "BIGINT UNSIGNED，兼容旧版账户键"
+        varchar(64) club_code "授信账户俱乐部编码"
         varchar(32) order_no UK "销售订单号，逻辑关联 trade_order.order_no"
         decimal reserved_amount "DECIMAL(18,2)，当前占用金额"
         decimal released_amount "DECIMAL(18,2)，已释放金额"
@@ -90,7 +91,8 @@ erDiagram
 
     credit_movement {
         bigint id PK "BIGINT UNSIGNED，主键ID"
-        bigint account_id "BIGINT UNSIGNED，账期账户ID"
+        bigint account_id "BIGINT UNSIGNED，兼容旧版账户键"
+        varchar(64) club_code "授信账户俱乐部编码"
         varchar(32) order_no "销售订单号，逻辑关联 trade_order.order_no，可空"
         varchar(32) biz_type "业务类型(RESERVE/RELEASE/REPAY/LIMIT_ADJUST/RETURN_RELEASE)"
         varchar(64) biz_no "防重业务单号"
@@ -192,7 +194,15 @@ erDiagram
 | 表名 | 业务编号关联 | 主键以外的索引 |
 |---|---|---|
 | `credit_account` | `club_code` → `customer_club.club_code` | 唯一 `uk_credit_account_club_code (club_code)`<br>`idx_credit_acc_status (status)` |
-| `credit_reservation` | `order_no` → `trade_order.order_no` | 唯一 `uk_credit_reservation_order_no (order_no)`<br>`idx_credit_res_acc (account_id, status)` |
-| `credit_movement` | `order_no` → `trade_order.order_no` | 唯一 `uk_credit_move_idem (biz_type, biz_no)`<br>`idx_credit_move_acc (account_id, occurred_at, id)`<br>`idx_credit_movement_order_no (order_no)` |
+| `credit_reservation` | `club_code` → `credit_account.club_code`（`idx_credit_reservation_club_code`）<br>`order_no` → `trade_order.order_no` | 唯一 `uk_credit_reservation_order_no (order_no)`<br>`idx_credit_res_acc (account_id, status)` |
+| `credit_movement` | `club_code` → `credit_account.club_code`（`idx_credit_movement_club_code`）<br>`order_no` → `trade_order.order_no` | 唯一 `uk_credit_move_idem (biz_type, biz_no)`<br>`idx_credit_move_acc (account_id, occurred_at, id)`<br>`idx_credit_movement_order_no (order_no)` |
 | `credit_repayment_reminder` | `club_code` → `customer_club.club_code`<br>`order_no` → `trade_order.order_no` | 唯一 `uk_credit_remind_dedup (order_no, remind_node)`<br>`idx_credit_remind_club (club_code, due_date)`<br>`idx_credit_repayment_reminder_club_code (club_code)`<br>`idx_credit_repayment_reminder_order_no (order_no)` |
 | `contract_order_agreement` | `order_no` → `trade_order.order_no`<br>`club_code` → `customer_club.club_code`<br>`(template_code, template_version_no)` → `contract_template_version.(template_code, version_no)`<br>`signer_user_no` → `identity_user.user_no` | 唯一 `uk_contract_order_agreement_contract_no (contract_no)`<br>唯一 `uk_contract_order_agreement_order_no (order_no)`<br>`idx_contract_club (club_code, status, id)`<br>`idx_contract_order_agreement_club_code (club_code)`<br>`idx_contract_order_agreement_signer_user_no (signer_user_no)`<br>`idx_contract_order_agreement_template_code (template_code, template_version_no)` |
+
+## 授信关联兼容升级
+
+V202612211831 对预占、额度流水补入原授信账户唯一的 club_code。迁移前拒绝无来源账户、空俱乐部编码和与原订单归属冲突的记录。迁移保留历史版本、更新时间、金额和业务流水号。
+
+- 结算报价从加锁账户读取俱乐部编码，下单预占和流水同事务写入。合同放行时核对原订单、俱乐部及占额。
+- 还款按账款归属的俱乐部编码批量加锁，同一俱乐部按订单逐笔计算剩余占额，整批校验通过才更新。退货释放与重复事件核对原账户、俱乐部、订单、售后单和金额。归属冲突不得释放。
+- 滚动升级保留原 account_id 给旧版和锁定行身份校验，既有旧写入不切换查询键。回滚应用无需反向改表。待旧实例退出，按原账户核对两表未补号与冲突数，补齐后才能另行收紧约束、退役兼容列。任何未识别归属都不得自动改挂到其他账户。

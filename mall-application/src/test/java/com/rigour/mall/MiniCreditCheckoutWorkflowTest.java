@@ -384,8 +384,8 @@ class MiniCreditCheckoutWorkflowTest {
                     AND f.receivable_amount=o.payable_amount AND f.due_date=a.due_date
                     AND f.received_amount=0 AND f.status='OPEN' AND f.deleted=0
                 JOIN contract_template_version t ON t.template_code=a.template_code AND t.version_no=a.template_version_no
-                JOIN credit_reservation r ON r.order_no=o.order_no
-                JOIN credit_movement m ON m.order_no=o.order_no
+                JOIN credit_reservation r ON r.order_no=o.order_no AND r.club_code=o.club_code
+                JOIN credit_movement m ON m.order_no=o.order_no AND m.club_code=o.club_code
                 WHERE a.signer_user_no=o.user_no AND t.id=39753 AND a.status='SIGNED' AND a.signed_at<=o.created_at
                   AND a.signature_image->>'$.file_key' LIKE '%.png' AND a.signed_pdf->>'$.file_key' LIKE '%.pdf'
                   AND LENGTH(a.signed_snapshot->>'$.document_sha256')=64 AND a.signed_snapshot->>'$.approval_hash'=v.approval_token_hash

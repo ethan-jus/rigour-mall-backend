@@ -18,10 +18,11 @@ interface ReturnCreditMapper {
                        String status, BigDecimal used) {}
 
     /** @param accountId 原授信账户主键
+     * @param clubCode 原预占所属俱乐部编码。
      * @param orderNo 原销售单号
      * @param afterSaleNo 售后单号
      * @param delta 占额变动，退货为负值 */
-    record Movement(long accountId, String orderNo, String afterSaleNo, BigDecimal delta) {}
+    record Movement(long accountId, String clubCode, String orderNo, String afterSaleNo, BigDecimal delta) {}
 
     Reservation find(@Param("no") String no, @Param("lock") boolean lock);
     Movement previous(@Param("no") String afterSaleNo);

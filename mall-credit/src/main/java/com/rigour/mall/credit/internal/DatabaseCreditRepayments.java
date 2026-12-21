@@ -53,15 +53,22 @@ class DatabaseCreditRepayments implements CreditRepayments {
         if (!missing.isEmpty() && mapper.hasReservationHistory(missing)) throw mismatch();
         if (rows.isEmpty()) return 0;
 
-        var accountIds = rows.stream().map(Reservation::accountId).distinct().sorted().toList();
-        var accounts = mapper.accounts(accountIds).stream()
-                .collect(Collectors.toMap(CreditRepaymentMapper.Account::id, Function.identity()));
-        var balances = new TreeMap<Long, BigDecimal>();
+        // 以核销单的俱乐部编码批量锁定账户，原预占的账户主键仅用于防止历史串账。
+        var clubs = rows.stream().map(row -> {
+            var payment = orders.get(row.orderNo());
+            if (payment == null) throw mismatch();
+            return payment.clubCode();
+        }).toList();
+        if (clubs.stream().anyMatch(code -> code == null || code.isBlank())) throw mismatch();
+        var accounts = mapper.accounts(clubs.stream().distinct().sorted().toList()).stream()
+                .collect(Collectors.toMap(CreditRepaymentMapper.Account::clubCode, Function.identity()));
+        var balances = new TreeMap<String, BigDecimal>();
         var changes = new ArrayList<Movement>();
         for (var row : rows) {
             var payment = orders.get(row.orderNo());
-            var account = accounts.get(row.accountId());
-            if (account == null || payment == null || !account.clubCode().equals(payment.clubCode())
+            var account = accounts.get(payment.clubCode());
+            if (account == null || row.accountId() != account.id()
+                    || row.clubCode() != null && !row.clubCode().equals(account.clubCode())
                     || row.reserved().compareTo(payment.payable()) != 0 || row.released().signum() < 0) throw mismatch();
             var remainder = row.reserved().subtract(row.released());
             if ("RELEASED".equals(row.status()) && remainder.signum() == 0) continue;
@@ -69,14 +76,14 @@ class DatabaseCreditRepayments implements CreditRepayments {
             if (!expectedStatus.equals(row.status()) || payment.received().signum() <= 0
                     || payment.received().compareTo(remainder) > 0) throw mismatch();
             // 若之前有内部调减，仅归还剩余占额。按订单号顺序计算同账户每笔还款后的余额。
-            var after = balances.getOrDefault(account.id(), account.used()).subtract(remainder);
+            var after = balances.getOrDefault(account.clubCode(), account.used()).subtract(remainder);
             if (after.signum() < 0) throw mismatch();
-            balances.put(account.id(), after);
+            balances.put(account.clubCode(), after);
             // 只有实际新增 REPAY 流水时检查来源号，不改写历史 AR，也不将其与订单主键比较。
             if (ORDER.parse(row.orderNo()).isEmpty() || RECEIVABLE.parse(payment.receivableNo()).isEmpty()) {
                 throw mismatch();
             }
-            changes.add(new Movement(ids.nextId(), account.id(), row.orderNo(), payment.receivableNo(), remainder.negate(), after));
+            changes.add(new Movement(ids.nextId(), account.id(), account.clubCode(), row.orderNo(), payment.receivableNo(), remainder.negate(), after));
         }
         var accountsToUpdate = balances.entrySet().stream()
                 .map(e -> new CreditRepaymentMapper.Balance(e.getKey(), e.getValue())).toList();
