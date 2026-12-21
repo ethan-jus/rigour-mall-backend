@@ -1,6 +1,5 @@
 package com.rigour.mall.usecase.trade;
 
-import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.OrderCashPaymentRead;
 import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.trade.api.OrderHead;
@@ -16,7 +15,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -67,21 +65,11 @@ record OrderPaymentMatch(OrderPaymentCandidate order, OrderPaymentStatus status,
     }
 
     private static boolean matchesCash(OrderPaymentCandidate o, OrderCashPaymentRead cash) {
-        return cash != null && o.orderNo().equals(cash.orderNo()) && cash.payments() == 1
-                && FinanceNumber.validExternalSerial(cash.channelTransactionNo())
-                && cash.paidAmount().signum() > 0 && cash.paidAmount().compareTo(o.payableAmount()) == 0
-                && Objects.equals(o.pricingVersion(), cash.pricingVersion())
-                && cash.paidAt() != null && o.createdAt() != null && !cash.paidAt().isBefore(o.createdAt())
-                && !cash.paidAt().isAfter(cash.checkedAt())
-                && (o.payExpireAt() == null || !cash.paidAt().isAfter(o.payExpireAt()))
-                && (o.paymentStage() != null || o.closedAt() != null && cash.paidAt().isBefore(o.closedAt()));
+        return OrderPaymentFacts.matchesCash(o, cash);
     }
 
-    /** 全部退货关闭原应收独立于真实收款。金额不平、只有关账标记均不能推断已经冲减。 */
     static boolean fullyReduced(OrderReceivableFact bill, BigDecimal original) {
-        return bill != null && "CLOSED".equals(bill.status()) && original != null && original.signum() > 0
-                && original.compareTo(bill.receivableAmount()) == 0 && bill.receivedAmount().signum() == 0
-                && bill.adjustedAmount().compareTo(original) == 0;
+        return OrderPaymentFacts.fullyReduced(bill, original);
     }
 
     /** 列表、导出和详情共用。收款事实优先，签约放行时间不能证明账期结清。 */

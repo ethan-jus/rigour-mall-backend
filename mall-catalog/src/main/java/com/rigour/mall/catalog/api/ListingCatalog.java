@@ -21,6 +21,7 @@ import com.rigour.mall.catalog.api.enums.ListingImportMode;
 import com.rigour.mall.catalog.api.enums.ListingImportRowAction;
 import com.rigour.mall.catalog.api.enums.ListingStatus;
 import com.rigour.mall.foundation.PageResponse;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.Map;
@@ -91,6 +92,13 @@ public interface ListingCatalog {
 
     /** 批量核对货架。空集合返回空列表，失效编号不返回，调用方仍须逐个核对品类归属。 */
     List<PublishedListing> buyableListings(List<String> saleProductNos);
+
+    /** 首页热销卡片：公开可买货架的品类、商品、封面对象键与售卖单位标价。 */
+    record HotCard(String saleProductNo, String productCode, String categoryCode, String categoryName,
+                   String productName, String coverFileKey, BigDecimal priceFrom) {}
+
+    /** 全部公开可买货架，按品类与货架顺序；供首页热销阈值配置与公开推荐读取。 */
+    List<HotCard> buyableCards();
 
     /** 在指定公开品类内按名称或在售编号选品，页码或大小非法时返回参数错误。 */
     PageResponse<PublishedListing> buyableOptions(String categoryCode, String keyword, int page, int size);

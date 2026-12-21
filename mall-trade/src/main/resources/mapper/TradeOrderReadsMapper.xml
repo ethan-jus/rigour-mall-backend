@@ -103,6 +103,13 @@
         <include refid="priceAndAddress"/>
         WHERE o.order_no = #{orderNo} AND o.deleted = 0
     </select>
+    <select id="saleLines" resultType="com.rigour.mall.trade.api.TradeOrderReads$OrderSaleLine">
+        SELECT DISTINCT o.id AS order_id, d.sale_product_no
+        FROM trade_order_item d <include refid="orderLink"/>
+        WHERE d.deleted = 0 AND o.deleted = 0 AND d.sale_product_no IS NOT NULL AND d.sale_product_no &lt;&gt; ''
+          AND o.id IN
+        <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">#{orderId}</foreach>
+    </select>
     <select id="goods" resultType="com.rigour.mall.trade.api.OrderGoodsSummary">
         WITH amounts AS (
             SELECT o.id AS order_id, d.spu_name_snapshot, d.sku_code, d.base_unit_snapshot, d.category_name_snapshot,
