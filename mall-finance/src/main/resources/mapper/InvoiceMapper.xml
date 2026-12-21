@@ -4,7 +4,7 @@
     <!-- 红冲与订单查询保持一致。申请单和进项票分别按申请号、应付单号关联。 -->
     <sql id="notFullyReversed">
         <!-- 历史红票兼有正负记账。只有同一申请、同一蓝票的唯一有效全额红票才解除占用。
-             部分、超额或重复回执仍保留原票，不能推断合开各单的可释放金额。 -->
+             部分、超额或重复回执仍保留原票，不能推断可释放的开票金额。 -->
         NOT EXISTS (
             SELECT 1 FROM finance_invoice_document red
             WHERE red.red_for_invoice_no = d.invoice_no AND red.request_no = d.request_no
@@ -49,7 +49,7 @@
     </sql>
     <sql id="filter">
         <if test="q != null">
-            <!-- 对订单号只扫描一次并按申请号去重，避免关联多单时放大列表与统计。 -->
+            <!-- 对订单号只扫描一次并按申请号去重，避免历史异常关联放大列表与统计。 -->
             <if test="q.keyword != null">
                 LEFT JOIN (
                     SELECT DISTINCT o.request_no AS matched_no FROM finance_invoice_order o

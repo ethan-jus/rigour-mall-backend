@@ -58,7 +58,7 @@
         ) ranked WHERE fact_rank = 1
     </select>
     <select id="memberInvoices" resultType="com.rigour.mall.finance.api.MemberInvoiceRead">
-        <!-- 先按档案范围分页，再展开本页申请的关联订单，避免一份合并开票申请占用多条分页名额。 -->
+        <!-- 先按档案范围分页，再展开本页申请的关联订单，避免历史异常明细影响分页数量。 -->
         WITH requests AS (
             SELECT id, request_no, title, total_amount, invoice_type, status, created_at
             FROM finance_invoice_request

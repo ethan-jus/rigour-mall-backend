@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 
-/** 开票详情记录原申请、各订单开票分摊及办理进度，换件后仅返回当前附件信息。 */
+/** 开票详情记录原申请、关联订单开票金额及办理进度，换件后仅返回当前附件信息。 */
 public record MiniInvoiceDetail(
         @Schema(description = "申请及当前有效蓝票。") MiniInvoiceSummary invoice,
         @Schema(description = "纳税人识别号，可为空。") String taxNo,
