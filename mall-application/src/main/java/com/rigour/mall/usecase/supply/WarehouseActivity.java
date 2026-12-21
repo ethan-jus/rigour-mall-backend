@@ -30,15 +30,16 @@ public class WarehouseActivity {
 
     public record Row(String status, String no, String skuId, Integer qty, String trackingNo, Instant occurredAt,
                       String orderNo, String lineId, String itemKind, TaskLine taskLine, String carrierName,
-                      Instant shippedAt, AfterSaleView.Stock afterSale, Integer applicableQty) {
-        Row(Inventory.Fulfillment line, Integer available) {
+                      Instant shippedAt, AfterSaleView.Stock afterSale, Integer applicableQty, Integer signedQty) {
+        Row(Inventory.Fulfillment line, Integer available, Integer signed) {
             this(line.status(), line.no(), line.skuId(), line.qty(), line.trackingNo(), line.occurredAt(),
                     line.orderNo(), line.lineId(), line.itemKind(),
-                    line.quantity() == null ? null : new TaskLine(line), line.carrierName(), line.shippedAt(), null, available);
+                    line.quantity() == null ? null : new TaskLine(line), line.carrierName(), line.shippedAt(),
+                    null, available, signed);
         }
 
         Row(String status, String no, String skuId, Integer qty, String trackingNo, Instant occurredAt) {
-            this(status, no, skuId, qty, trackingNo, occurredAt, null, null, null, null, null, null, null, null);
+            this(status, no, skuId, qty, trackingNo, occurredAt, null, null, null, null, null, null, null, null, null);
         }
     }
 
@@ -69,9 +70,10 @@ public class WarehouseActivity {
         }
         var sales = shipments.isEmpty() ? null : returns.warehouse(actor, warehouse, shipments);
         for (var line : lines) {
-            var available = sales == null || line.shipmentNo() == null || line.lineId() == null
-                    ? null : sales.available().get(Long.valueOf(line.lineId()));
-            result.add(new Row(line, available));
+            Long id = sales == null || line.shipmentNo() == null || line.lineId() == null
+                    ? null : Long.valueOf(line.lineId());
+            result.add(new Row(line, id == null ? null : sales.available().get(id),
+                    id == null ? null : sales.signed().get(id)));
         }
         if (!orders.isEmpty()) {
             for (var request : invoices.pending(orders)) {
@@ -86,7 +88,7 @@ public class WarehouseActivity {
             for (var item : items) {
                 result.add(new Row(item.done() ? "RETURNED" : "AFTERSALE", item.no(), skuIds.get(item.skuCode()),
                         item.quantity(), item.trackingNo(), item.createdAt(), item.orderNo(),
-                        Long.toString(item.itemId()), item.kind(), null, null, null, item.detail(), null));
+                        Long.toString(item.itemId()), item.kind(), null, null, null, item.detail(), null, null));
             }
         }
         return result;

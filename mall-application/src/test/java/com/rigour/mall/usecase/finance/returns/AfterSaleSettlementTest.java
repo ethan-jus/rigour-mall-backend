@@ -1,0 +1,171 @@
+package com.rigour.mall.usecase.finance.returns;
+
+import static java.math.BigDecimal.ZERO;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.rigour.mall.aftersale.api.AfterSaleCases;
+import com.rigour.mall.credit.api.ReturnCredits;
+import com.rigour.mall.finance.api.OrderFinanceReads;
+import com.rigour.mall.finance.api.OrderReturns;
+import com.rigour.mall.finance.api.OrderReturns.Entry;
+import com.rigour.mall.finance.api.ledger.FinanceLedgers;
+import com.rigour.mall.finance.api.ledger.LedgerBalance;
+import com.rigour.mall.finance.api.ledger.LedgerStatus;
+import com.rigour.mall.finance.api.ledger.LedgerTransaction;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.trade.api.OrderFulfillmentStatus;
+import com.rigour.mall.trade.api.OrderHead;
+import com.rigour.mall.trade.api.OrderPaymentStage;
+import com.rigour.mall.trade.api.OrderReadLine;
+import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.OrderWorkflowStatus;
+import com.rigour.mall.trade.api.TradeOrderAdministration;
+import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.trade.api.TradeOrderRefunds;
+import com.rigour.mall.usecase.finance.InvoiceEligibility;
+import com.rigour.mall.usecase.finance.ledger.CreditEvidence;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class AfterSaleSettlementTest {
+    private static final String ORDER = "DD1";
+    private static final String CASE = "SH2";
+    private static final BigDecimal VALUE = new BigDecimal("90.00");
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 21, 9, 0);
+    private final TradeOrderAdministration locks = mock(TradeOrderAdministration.class);
+    private final TradeOrderReads orders = mock(TradeOrderReads.class);
+    private final AfterSaleCases cases = mock(AfterSaleCases.class);
+    private final ReturnCredits credits = mock(ReturnCredits.class);
+    private final CreditEvidence contracts = mock(CreditEvidence.class);
+    private final FinanceLedgers ledgers = mock(FinanceLedgers.class);
+    private final InvoiceEligibility invoices = mock(InvoiceEligibility.class);
+    private final OrderReturns returns = mock(OrderReturns.class);
+    private final SalesReturns sales = new SalesReturns(orders, locks, cases, ledgers, mock(OrderFinanceReads.class),
+            returns, credits, mock(IdGenerator.class), contracts, mock(TradeOrderRefunds.class), invoices);
+    private final AfterSaleSettlement settlement = new AfterSaleSettlement(sales, returns);
+
+    @Test
+    void requiresReceiptFromCurrentAttemptAndOriginalPaymentToClose() {
+        inspected(OrderSettlementMode.CASH);
+        var bill = bill(LedgerStatus.PAID, VALUE, VALUE);
+        when(ledgers.receivableByOrder(ORDER, true)).thenReturn(bill);
+        when(ledgers.confirmed("AR3")).thenReturn(true);
+        when(ledgers.collectionTransactions(List.of(ORDER), true)).thenReturn(List.of(
+                new LedgerTransaction(ORDER, "WX-1", "WECHAT", VALUE, 1, NOW.minusHours(1), NOW,
+                        false, "ZF4", true)));
+        when(returns.payments(ORDER)).thenReturn(List.of(
+                new OrderReturns.Payment(4, "ZF4", "WX-1", 1, VALUE, NOW.minusHours(1))));
+        when(returns.entries(ORDER)).thenReturn(List.of(refund("SUCCEEDED", NOW, "WX-RET")));
+        assertThat(settlement.status(ORDER, CASE).status()).isEqualTo("REFUNDED");
+        assertThatCode(() -> settlement.verifyClose(ORDER, CASE)).doesNotThrowAnyException();
+
+        for (var incomplete : List.of(refund("PROCESSING", NOW, "WX-RET"),
+                refund("SUCCEEDED", NOW.minusSeconds(1), "WX-RET"), refund("SUCCEEDED", NOW, null))) {
+            when(returns.entries(ORDER)).thenReturn(List.of(incomplete));
+            assertThat(settlement.status(ORDER, CASE).status()).isEqualTo("REVIEW");
+            assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).isInstanceOf(BizException.class);
+        }
+        when(returns.entries(ORDER)).thenReturn(List.of(refund("SUCCEEDED", NOW, "WX-RET")));
+        when(returns.payments(ORDER)).thenReturn(List.of(
+                new OrderReturns.Payment(9, "ZF9", "WX-1", 1, VALUE, NOW.minusHours(1))));
+        assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).hasMessageContaining("原支付");
+    }
+
+    @Test
+    void neverClosesOnPendingOrFailedRefundAndKeepsOriginalTicketOnReplay() {
+        inspected(OrderSettlementMode.CASH);
+        assertThat(settlement.status(ORDER, CASE)).isEqualTo(AfterSaleSettlement.notPosted());
+        assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).hasMessageContaining("尚未完成");
+        for (String status : List.of("PENDING", "PROCESSING", "FAILED")) {
+            var entry = new Entry(10, ORDER, CASE, "AR3", "REFUND_CASH", VALUE, "PENDING", "TK5", "ZF4",
+                    null, status, VALUE, null, 1, status, "PENDING".equals(status) ? null : NOW,
+                    "FAILED".equals(status) ? "DECLINED" : null);
+            when(returns.entries(ORDER)).thenReturn(List.of(entry));
+            var result = settlement.settle(ORDER, CASE);
+            assertThat(result.status()).isEqualTo("FAILED".equals(status) ? "FAILED" : "PENDING");
+            assertThat(result.refundNo()).isEqualTo("TK5");
+            assertThat(result.amount()).isEqualByComparingTo(VALUE);
+            assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).hasMessageContaining("尚未完成");
+        }
+    }
+
+    @Test
+    void fullyAdjustedCreditNeedsMatchingHoldInspectionAndNoInvoice() {
+        var order = inspected(OrderSettlementMode.CREDIT);
+        var bill = bill(LedgerStatus.CLOSED, ZERO, ZERO);
+        when(ledgers.receivableByOrder(ORDER, true)).thenReturn(bill);
+        when(credits.find(ORDER, true)).thenReturn(new ReturnCredits.Hold("CLUB", VALUE, VALUE));
+        when(returns.entries(ORDER)).thenReturn(List.of(adjustment()));
+        assertThat(settlement.status(ORDER, CASE).status()).isEqualTo("ADJUSTED");
+        assertThatCode(() -> settlement.verifyClose(ORDER, CASE)).doesNotThrowAnyException();
+        verify(contracts).check(order, bill, true);
+        assertThatThrownBy(() -> sales.quote(ORDER, java.util.Map.of(6L, 1), true)).hasMessageContaining("原单账款");
+
+        when(invoices.blocksRefund(order)).thenReturn(true);
+        assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).hasMessageContaining("发票");
+        when(invoices.blocksRefund(order)).thenReturn(false);
+        when(credits.find(ORDER, true)).thenReturn(new ReturnCredits.Hold("CLUB", VALUE, ZERO));
+        assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).hasMessageContaining("占额");
+        when(credits.find(ORDER, true)).thenReturn(new ReturnCredits.Hold("CLUB", VALUE, VALUE));
+        when(returns.parts(ORDER)).thenReturn(List.of(new OrderReturns.Part(7, ORDER, CASE, 6, 1, 1, VALUE)));
+        assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).hasMessageContaining("实收");
+        when(returns.parts(ORDER)).thenReturn(List.of());
+        assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).hasMessageContaining("缺少退货分摊");
+    }
+
+    @Test
+    void ambiguousCaseAndCancellationCannotBePresentedAsPostedReturns() {
+        var cancellation = new Entry(12, ORDER, null, "AR3", "CANCEL_REFUND", VALUE, "PENDING",
+                "TK8", "ZF4", null, "PENDING", VALUE);
+        when(returns.entries(ORDER)).thenReturn(List.of(cancellation, adjustment(), adjustment()));
+        var statuses = settlement.statuses(ORDER);
+        assertThat(statuses).containsOnlyKeys(CASE);
+        assertThat(statuses.get(CASE).status()).isEqualTo("REVIEW");
+        assertThat(statuses.get(CASE).amount()).isNull();
+        verify(returns).entries(ORDER);
+    }
+
+    private OrderHead inspected(OrderSettlementMode mode) {
+        var order = new OrderHead(1, ORDER, "BUYER", "CLUB", "CLUB", mode, OrderWorkflowStatus.COMPLETED,
+                OrderFulfillmentStatus.COMPLETED, OrderPaymentStage.RELEASED, VALUE, ZERO, VALUE, null, null, 1,
+                NOW.minusDays(1), NOW.minusHours(1), NOW, null, null, null, null, null, ZERO, null, 15, null, null, 1);
+        var line = new OrderReadLine(1, 6, "商品", "规格", 2, 2, 2, new BigDecimal("45"), VALUE, "SALE",
+                "P1", "SKU", null, ZERO, null, "ZS6", "CASE", 1, VALUE, 2, "件", null, null);
+        when(locks.lockOrder(ORDER)).thenReturn(1L);
+        when(orders.find(ORDER)).thenReturn(order);
+        when(orders.lines(1)).thenReturn(List.of(line));
+        when(cases.heads(ORDER)).thenReturn(List.of(new AfterSaleCases.Head(2, CASE, ORDER, "BUYER", "RETURN_REFUND",
+                "BUYER", "INSPECTING", "退货", null, 4, null, null, "CLUB")));
+        when(cases.items(List.of(ORDER))).thenReturn(List.of(new AfterSaleCases.Item(8, CASE, ORDER, "SHIP1", "SALE",
+                6, "SKU", 1L, 2, 2, 2, "DONE", "INSPECTING", "RETURN_REFUND", "BUYER", null, null, null)));
+        when(cases.events(CASE)).thenReturn(List.of(new AfterSaleCases.Event(9, CASE, "WAREHOUSE_CHECK", 1L,
+                null, null, null, null, 8L, 2, "QUALIFIED", null)));
+        when(returns.parts(ORDER)).thenReturn(List.of(new OrderReturns.Part(7, ORDER, CASE, 6, 1, 2, VALUE)));
+        return order;
+    }
+
+    private static LedgerBalance bill(LedgerStatus status, BigDecimal net, BigDecimal paid) {
+        boolean collected = status == LedgerStatus.PAID;
+        return new LedgerBalance(3, "AR3", ORDER, "CLUB", null, null, VALUE, net, paid, null, status, 2,
+                collected ? NOW : null, collected ? "WX-1" : null, collected ? "SK1" : null,
+                null, null, null, null, true);
+    }
+
+    private static Entry adjustment() {
+        return new Entry(10, ORDER, CASE, "AR3", "REDUCE_RECEIVABLE", VALUE, "COMPLETED",
+                null, null, null, null, null);
+    }
+
+    private static Entry refund(String attempt, LocalDateTime notified, String channel) {
+        return new Entry(10, ORDER, CASE, "AR3", "REFUND_CASH", VALUE, "COMPLETED", "TK5", "ZF4",
+                channel, "SUCCEEDED", VALUE, NOW, 2, attempt, notified, null);
+    }
+}

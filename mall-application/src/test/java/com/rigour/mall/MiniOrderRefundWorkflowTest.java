@@ -10,6 +10,8 @@ import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
 import com.rigour.mall.usecase.aftersale.AfterSaleCommands;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Apply;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Check;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Closure;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Posting;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Quality;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Return;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.ReturnMode;
@@ -165,13 +167,16 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         commands.register(AfterSaleAccess.buyer(45101), order, no, "return",
                 new Return(2, ReturnMode.PICKUP, null, null, "已交接", List.of()));
         var item = queries.detail(sales, order, no).items().getFirst();
-        commands.check(local, order, no, "received", new Check(3, item.itemId(), 1, Quality.QUALIFIED, null, List.of()));
-        // 验收后才发现同一订单已关联有效开票申请时，整笔暂停结算。
+        // 合格入库时发现有效开票申请，保留实收但暂停自动清算。
         jdbc.update("""
                 INSERT INTO finance_invoice_request (id,request_no,user_no,invoice_type,title,total_amount,status)
                 VALUES (45601,'KP45601','BUYER45101','VAT_NORMAL','测试开票',240,'PENDING')
                 """);
         jdbc.update("INSERT INTO finance_invoice_order(id,request_no,order_no,applied_amount) VALUES (45602,'KP45601','DD45201',240)");
+        commands.check(local, order, no, "received", new Check(3, item.itemId(), 1, Quality.QUALIFIED, null, List.of()));
+        assertThat(queries.detail(sales, order, no).allowedActions()).contains("SETTLE").doesNotContain("CLOSE");
+        assertThatThrownBy(() -> commands.settle(sales, order, no, "block", new Posting(4)))
+                .isInstanceOf(BizException.class).hasMessageContaining("开票");
         assertThatThrownBy(() -> refunds.settle(order, no)).isInstanceOf(BizException.class).hasMessageContaining("开票");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_return_line", Long.class)).isZero();
         verifyIssuedInvoiceBlocksSettlement(no);
@@ -180,6 +185,13 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
                 SELECT COUNT(*) FROM trade_order WHERE order_no=? AND refund_status IS NULL
                     AND refunding_amount IS NULL AND refunded_amount IS NULL
                 """, Long.class, order)).isOne();
+        commands.settle(sales, order, no, "retry", new Posting(4));
+        commands.settle(sales, order, no, "retry", new Posting(4));
+        var posted = queries.detail(sales, order, no);
+        assertThat(posted.allowedActions()).doesNotContain("SETTLE", "CLOSE");
+        assertThat(posted.settlement().status()).isEqualTo("PENDING");
+        assertThatThrownBy(() -> commands.close(sales, order, no, "early", new Closure(5, "")))
+                .isInstanceOf(BizException.class);
         var task = refunds.settle(order, no);
         assertThat(task.refundNo()).matches("TK[1-9][0-9]+");
         assertThat(task.amount()).isEqualByComparingTo("80");
@@ -238,6 +250,9 @@ class MiniOrderRefundWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn", Long.class)).isOne();
         assertThat(jdbc.queryForObject("SELECT amount FROM finance_return_line", BigDecimal.class)).isEqualByComparingTo("80");
         assertThat(jdbc.queryForObject("SELECT received_amount FROM finance_receivable", BigDecimal.class)).isEqualByComparingTo("240");
+        assertThat(queries.detail(sales, order, no).settlement().status()).isEqualTo("REFUNDED");
+        commands.close(sales, order, no, "closed", new Closure(5, "原路退款已核实"));
+        assertThat(queries.detail(sales, order, no).status()).isEqualTo("COMPLETED");
         // A 已退，不能再次申请。B 只能按原成交 160 元处理，仓库拒收时不产生第二笔退款。
         assertThat(mini(45101, preview, Map.of("items", items), "returned").statusCode()).isEqualTo(409);
         var onlyB = List.of(second);

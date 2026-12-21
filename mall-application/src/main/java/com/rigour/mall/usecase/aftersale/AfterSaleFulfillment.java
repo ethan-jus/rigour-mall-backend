@@ -1,0 +1,131 @@
+package com.rigour.mall.usecase.aftersale;
+
+import com.rigour.mall.aftersale.api.AfterSaleCases;
+import com.rigour.mall.aftersale.api.AfterSaleCases.Event;
+import com.rigour.mall.aftersale.api.AfterSaleCases.Item;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.supply.api.AfterSaleInventory;
+import com.rigour.mall.supply.api.AfterSaleInventory.Line;
+import com.rigour.mall.trade.api.TradeOrderAdministration;
+import com.rigour.mall.usecase.aftersale.AfterSaleData.Batch;
+import com.rigour.mall.usecase.finance.returns.AfterSaleSettlement;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 进度仅作展示，授权销售结案前须重新核实实物与财务记录。 */
+@Service
+class AfterSaleFulfillment {
+    private final AfterSaleCases cases;
+    private final AfterSaleData data;
+    private final TradeOrderAdministration orders;
+    private final AfterSaleInventory inventory;
+    private final AfterSaleSettlement settlement;
+
+    AfterSaleFulfillment(AfterSaleCases cases, AfterSaleData data, TradeOrderAdministration orders,
+                         AfterSaleInventory inventory, AfterSaleSettlement settlement) {
+        this.cases = cases;
+        this.data = data;
+        this.orders = orders;
+        this.inventory = inventory;
+        this.settlement = settlement;
+    }
+
+    private static boolean valid(Item item, Batch batch) {
+        var origin = batch.origin(item);
+        return origin != null && item.approved() > 0 && item.approved() == item.applied()
+                && item.approved() <= origin.receipt().signedQty();
+    }
+
+    static Line line(Item item, Batch batch) {
+        if (!valid(item, batch)) {
+            throw BizException.stateConflict("售后明细与原签收数量不符");
+        }
+        return new Line(item.no(), item.id(), batch.origin(item).delivery(), item.approved());
+    }
+
+    Set<Long> receivedItems(List<Item> items, Batch batch) {
+        var lines = items.stream().filter(i -> valid(i, batch) && i.received() == i.approved())
+                .map(i -> line(i, batch)).toList();
+        return inventory.receivedItems(lines);
+    }
+
+    Set<Long> readyToShip(AfterSaleAccess access, List<Item> items, Batch batch) {
+        var candidates = items.stream().filter(i -> "RESEND".equals(i.progress()) && "EXCHANGE".equals(i.type())
+                && "INSPECTING".equals(i.status()) && valid(i, batch) && i.received() == i.approved()
+                && access.visible(batch.origin(i).delivery()) && access.warehouse("Ship", batch.origin(i).delivery()))
+                .map(i -> line(i, batch)).toList();
+        return inventory.reservedItems(candidates);
+    }
+
+    boolean sent(Item item, Batch batch) {
+        return inventory.completed(line(item, batch), true) && evidence(cases.events(item.no()), item, "EXCHANGE_SHIP");
+    }
+
+    private static boolean evidence(List<Event> events, Item item, String stage) {
+        return events.stream().anyMatch(e -> stage.equals(e.stage()) && Long.valueOf(item.id()).equals(e.itemId())
+                && Integer.valueOf(item.approved()).equals(e.quantity()) && e.operator() != null
+                && (!"WAREHOUSE_CHECK".equals(stage) || "QUALIFIED".equals(e.quality()))
+                && (!"EXCHANGE_RECEIPT".equals(stage) || e.remark() != null && !e.remark().isBlank()));
+    }
+
+    boolean fulfilled(List<Item> items, Batch batch) {
+        if (items.isEmpty() || items.stream().anyMatch(i -> !"DONE".equals(i.progress())
+                || !"INSPECTING".equals(i.status()) || i.received() != i.approved() || !valid(i, batch))) {
+            return false;
+        }
+        var first = items.getFirst();
+        boolean exchange = "EXCHANGE".equals(first.type());
+        var events = cases.events(first.no());
+        if (!exchange && receivedItems(items, batch).size() != items.size()) {
+            return false;
+        }
+        if (exchange) {
+            var photos = cases.files(first.no()).stream().filter(f -> "EXCHANGE_SHIP".equals(f.stage()))
+                    .map(AfterSaleCases.Evidence::eventId).toList();
+            if (events.stream().anyMatch(e -> "EXCHANGE_SHIP".equals(e.stage()) && !photos.contains(e.id()))) {
+                return false;
+            }
+        }
+        for (var item : items) {
+            if (!evidence(events, item, "WAREHOUSE_CHECK")
+                    || exchange && (!inventory.completed(line(item, batch), true)
+                            || !evidence(events, item, "EXCHANGE_SHIP")
+                            || !evidence(events, item, "EXCHANGE_RECEIPT"))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    Map<String, AfterSaleSettlement.Result> statuses(String orderNo) {
+        return settlement.statuses(orderNo);
+    }
+
+    record Received(String orderNo, String no) {}
+
+    /** 核收事务释放订单锁后另起事务。多仓的最后一行提交后才允许清算。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, propagation = Propagation.REQUIRES_NEW)
+    public void post(Received event) {
+        if (orders.lockOrder(event.orderNo()) == null) {
+            throw AfterSaleAccess.missing();
+        }
+        var batch = data.load(List.of(event.orderNo()));
+        var items = batch.items().stream().filter(i -> event.no().equals(i.no())).toList();
+        if (fulfilled(items, batch) && "RETURN_REFUND".equals(items.getFirst().type())) {
+            settlement.settle(event.orderNo(), event.no());
+        }
+    }
+
+    void settle(String orderNo, String no) {
+        settlement.settle(orderNo, no);
+    }
+
+    void verifyClose(String orderNo, String no) {
+        settlement.verifyClose(orderNo, no);
+    }
+}

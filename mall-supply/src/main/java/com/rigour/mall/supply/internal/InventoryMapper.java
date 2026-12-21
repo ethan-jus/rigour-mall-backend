@@ -1,5 +1,6 @@
 package com.rigour.mall.supply.internal;
 
+import com.rigour.mall.supply.api.AfterSaleInventory;
 import com.rigour.mall.supply.api.Inventory;
 import com.rigour.mall.supply.api.Inventory.Balance;
 import com.rigour.mall.supply.api.Inventory.Entry;
@@ -25,7 +26,17 @@ interface InventoryMapper {
     }
     record ReceiptRow(long orderId, long id, String no, Instant receivedAt, String photosJson) {}
     record TransferRow(long id, long warehouse, long version) {}
+    record AfterSaleReceipt(String no, long item, long warehouse, long sku, int quantity, boolean valid) {
+        boolean matches(AfterSaleInventory.Line line) {
+            return valid && no.equals(line.afterSaleNo()) && item == line.itemId() && quantity == line.quantity()
+                    && warehouse == line.delivery().warehouseId() && sku == line.delivery().skuId();
+        }
+    }
+    record ExchangeEntry(String no, long id, long item, long warehouse, long sku, Long lot, String returnNo,
+                         int reserved, boolean deduct, boolean valid) {}
 
+    List<AfterSaleReceipt> afterSaleReceipts(List<AfterSaleInventory.Line> lines);
+    List<ExchangeEntry> exchangeEntries(List<String> numbers);
     Inventory.Source source(long warehouse, long lot);
     List<Inventory.Fulfillment> fulfillment(long warehouse);
     List<Balance> balances(long warehouse);

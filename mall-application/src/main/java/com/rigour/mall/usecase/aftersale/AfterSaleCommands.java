@@ -7,10 +7,15 @@ import com.rigour.mall.aftersale.api.AfterSaleCases.Item;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.identity.api.StaffPlatform;
+import com.rigour.mall.supply.api.AfterSaleInventory;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Apply;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Check;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Closure;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Posting;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Quality;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Receipt;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Reserve;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Result;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Return;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Review;
@@ -22,6 +27,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +42,9 @@ public class AfterSaleCommands {
     private final AfterSaleFiles files;
     private final IdGenerator ids;
     private final StaffPlatform staff;
+    private final AfterSaleInventory inventory;
+    private final AfterSaleFulfillment fulfillment;
+    private final ApplicationEventPublisher events;
 
     AfterSaleCommands(
             AfterSaleQueries queries,
@@ -44,7 +53,10 @@ public class AfterSaleCommands {
             AdminOrderIdempotency retries,
             AfterSaleFiles files,
             IdGenerator ids,
-            StaffPlatform staff) {
+            StaffPlatform staff,
+            AfterSaleInventory inventory,
+            AfterSaleFulfillment fulfillment,
+            ApplicationEventPublisher events) {
         this.queries = queries;
         this.cases = cases;
         this.orders = orders;
@@ -52,6 +64,9 @@ public class AfterSaleCommands {
         this.files = files;
         this.ids = ids;
         this.staff = staff;
+        this.inventory = inventory;
+        this.fulfillment = fulfillment;
+        this.events = events;
     }
 
     public long upload(AfterSaleAccess access, String orderNo, String no, Stage stage, Long itemId, MultipartFile file) {
@@ -159,11 +174,22 @@ public class AfterSaleCommands {
         return process(access, orderNo, no, key, "WAREHOUSE_CHECK", form.version(), form, form.itemId(), context -> {
             var item = context.item(form.itemId());
             int remaining = item.approved() - item.received();
-            String progress = checkProgress(form, remaining, "EXCHANGE".equals(item.type()));
+            boolean exchange = "EXCHANGE".equals(item.type());
+            String progress = checkProgress(form, remaining, exchange);
+            if (!"DIFFERENCE".equals(progress)) {
+                var line = AfterSaleFulfillment.line(item, context.batch());
+                if (!inventory.receive(line, exchange, access.id())) {
+                    progress = "WAIT_STOCK";
+                }
+            }
             changed(cases.progress(item, item.approved(), item.received() + form.quantity(), progress, access.id()));
             var event = new Event(ids.nextId(), no, "WAREHOUSE_CHECK", access.id(), form.remark(),
                     null, null, null, item.id(), form.quantity(), form.quality().name(), null);
-            return record(context, event, "INSPECTING", form.fileIds());
+            var result = record(context, event, "INSPECTING", form.fileIds());
+            if ("DONE".equals(progress)) {
+                events.publishEvent(new AfterSaleFulfillment.Received(orderNo, no));
+            }
+            return result;
         });
     }
 
@@ -182,13 +208,17 @@ public class AfterSaleCommands {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Result ship(AfterSaleAccess access, String orderNo, String no, String key, Ship form) {
+        if (form.fileIds() == null || form.fileIds().isEmpty() || form.fileIds().size() > 10) {
+            throw BizException.badRequest("fileIds", "请上传 1 至 10 张补发商品照片");
+        }
         boolean express = form.mode() == AfterSaleForms.DeliveryMode.EXPRESS;
         if (express && blank(form.trackingNo())) {
             throw BizException.badRequest("trackingNo", "快递补发请填写运单号");
         }
         return process(access, orderNo, no, key, "EXCHANGE_SHIP", form.version(), form, form.itemId(), context -> {
             var item = context.item(form.itemId());
-            changed(cases.progress(item, item.approved(), item.received(), "DONE", access.id()));
+            inventory.ship(AfterSaleFulfillment.line(item, context.batch()), access.id());
+            changed(cases.progress(item, item.approved(), item.received(), "SENT", access.id()));
             var event = new Event(ids.nextId(), no, "EXCHANGE_SHIP", access.id(), form.remark(), form.mode().name(),
                     express ? form.carrier() : null, express ? form.trackingNo() : null,
                     item.id(), item.received(), null, null);
@@ -196,16 +226,69 @@ public class AfterSaleCommands {
         });
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result reserve(AfterSaleAccess access, String orderNo, String no, String key, Reserve form) {
+        return process(access, orderNo, no, key, "RESERVE", form.version(), form, form.itemId(), context -> {
+            var item = context.item(form.itemId());
+            if (!inventory.reserve(AfterSaleFulfillment.line(item, context.batch()), access.id())) {
+                throw BizException.stateConflict("本仓可用库存仍不足，请完成备货或调拨后重试");
+            }
+            changed(cases.progress(item, item.approved(), item.received(), "RESEND", access.id()));
+            var event = new Event(ids.nextId(), no, "RESERVE", access.id(), null, null, null, null,
+                    item.id(), item.received(), null, null);
+            return record(context, event, "INSPECTING", List.of());
+        });
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result receipt(AfterSaleAccess access, String orderNo, String no, String key, Receipt form) {
+        AfterSaleAccess.require(access.sales("Close"));
+        if (blank(form.remark())) {
+            throw BizException.badRequest("remark", "请填写客户实际签收依据");
+        }
+        return process(access, orderNo, no, key, "EXCHANGE_RECEIPT", form.version(), form, form.itemId(), context -> {
+            var item = context.item(form.itemId());
+            changed(cases.progress(item, item.approved(), item.received(), "DONE", access.id()));
+            var event = new Event(ids.nextId(), no, "EXCHANGE_RECEIPT", access.id(), form.remark(),
+                    null, null, null, item.id(), item.received(), null, null);
+            return record(context, event, "INSPECTING", List.of());
+        });
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result settle(AfterSaleAccess access, String orderNo, String no, String key, Posting form) {
+        AfterSaleAccess.require(access.sales("Close"));
+        return process(access, orderNo, no, key, "SETTLE", form.version(), form, null, context -> {
+            fulfillment.settle(orderNo, no);
+            var event = new Event(ids.nextId(), no, "SETTLE", access.id(), null, null, null, null,
+                    null, null, null, null);
+            return record(context, event, "INSPECTING", List.of());
+        });
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result close(AfterSaleAccess access, String orderNo, String no, String key, Closure form) {
+        AfterSaleAccess.require(access.sales("Close"));
+        return process(access, orderNo, no, key, "CLOSE", form.version(), form, null, context -> {
+            if ("RETURN_REFUND".equals(context.head().type())) {
+                fulfillment.verifyClose(orderNo, no);
+            }
+            var event = new Event(ids.nextId(), no, "CLOSE", access.id(), form.remark(), null, null, null,
+                    null, null, null, null);
+            return record(context, event, "COMPLETED", List.of());
+        });
+    }
+
     private Result process(AfterSaleAccess access, String orderNo, String no, String key, String action,
                            long version, Object request, Long itemId, Function<Context, Result> write) {
         String permission = switch (action) {
             case "WAREHOUSE_CHECK" -> "Check";
-            case "EXCHANGE_SHIP" -> "Ship";
+            case "EXCHANGE_SHIP", "RESERVE" -> "Ship";
             default -> "";
         };
         lock(access, orderNo, permission);
         var context = queries.context(access, orderNo, no);
-        if (itemId != null) {
+        if (!permission.isEmpty()) {
             var origin = context.batch().origin(context.item(itemId));
             AfterSaleAccess.require(origin != null && access.warehouse(permission, origin.delivery()));
         } else if (!context.whole()) {

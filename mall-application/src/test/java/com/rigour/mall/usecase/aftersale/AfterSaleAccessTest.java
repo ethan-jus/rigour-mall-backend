@@ -26,8 +26,8 @@ class AfterSaleAccessTest {
                 Map.of("warehouseDetail", Scope.UNIT, "warehouseDetail.afterSale", Scope.UNIT));
         var actor = new Actor(reader, "127.0.0.1");
         var orders = mock(TradeOrderAdministration.class);
-        var queries = new AfterSaleQueries(null, null, null, null, null, null);
-        var commands = new AfterSaleCommands(queries, null, orders, null, null, null, null);
+        var queries = new AfterSaleQueries(null, null, null, null, null, null, null);
+        var commands = new AfterSaleCommands(queries, null, orders, null, null, null, null, null, null, null);
         var check = new Check(1, 1, 1, Quality.QUALIFIED, null, List.of());
         var ship = new Ship(1, 1, DeliveryMode.SELF, null, null, null, List.of(1L));
         for (var access : List.of(AfterSaleAccess.admin(actor, null), AfterSaleAccess.admin(actor, 3L))) {

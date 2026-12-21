@@ -3,7 +3,7 @@
 <mapper namespace="com.rigour.mall.supply.internal.DispatchedGoodsMapper">
     <select id="lines" resultType="com.rigour.mall.supply.api.DispatchedGoods$Line">
         SELECT s.order_no, s.shipment_no, i.id AS shipment_item_id, l.item_kind, l.source_line_id, l.sku_code, i.shipped_qty,
-               w.id AS warehouse_id, w.iam_unit_id, w.name, w.status = 'ENABLED' AS active
+               w.id AS warehouse_id, w.iam_unit_id, w.name, w.status = 'ENABLED' AS active, i.sku_id
         FROM supply_shipment s
         JOIN supply_warehouse w ON w.id = s.warehouse_id AND w.deleted = 0 AND w.iam_unit_id IS NOT NULL
         JOIN supply_fulfillment_task t ON t.id = s.task_id AND t.warehouse_id = w.id

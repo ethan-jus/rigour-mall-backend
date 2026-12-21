@@ -53,6 +53,19 @@ public final class AfterSaleForms {
                        @ArraySchema(schema = @Schema(implementation = String.class))
                        @NotNull @Size(min = 1, max = 10) List<@NotNull @Positive Long> fileIds) {}
 
+    @Schema(name = "AfterSaleReserve", description = "补货后重新尝试预占本仓同规格商品")
+    public record Reserve(@Positive long version, @Schema(type = "string") @Positive long itemId) {}
+
+    @Schema(name = "AfterSaleReceipt", description = "由销售根据客户实际签收依据登记补发签收")
+    public record Receipt(@Positive long version, @Schema(type = "string") @Positive long itemId,
+                          @NotBlank @Size(max = 500) String remark) {}
+
+    @Schema(name = "AfterSaleClosure", description = "销售确认整张售后单已办完")
+    public record Closure(@Positive long version, @Size(max = 500) String remark) {}
+
+    @Schema(name = "AfterSalePosting", description = "重试未入账的退货清算，不重发退款")
+    public record Posting(@Positive long version) {}
+
     @Schema(name = "AfterSaleResult")
     public record Result(String afterSaleNo) {}
 }

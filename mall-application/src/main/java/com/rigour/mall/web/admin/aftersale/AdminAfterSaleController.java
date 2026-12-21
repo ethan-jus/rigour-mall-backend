@@ -5,6 +5,10 @@ import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
 import com.rigour.mall.usecase.aftersale.AfterSaleCommands;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Apply;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Check;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Reserve;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Receipt;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Posting;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms.Closure;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Result;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Return;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Review;
@@ -134,7 +138,7 @@ public class AdminAfterSaleController {
         return commands.review(AfterSaleAccess.admin(actor, warehouseId), orderNo, no, key, body);
     }
 
-    @Operation(summary = "登记本仓实收及质量差异，不结案")
+    @Operation(summary = "本仓足量合格时自动入库，差异只登记")
     @ApiResponse(responseCode = "200", description = "成功", useReturnTypeSchema = true)
     @PostMapping("/{no}/checks")
     Result check(
@@ -158,5 +162,57 @@ public class AdminAfterSaleController {
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody Ship body) {
         return commands.ship(AfterSaleAccess.admin(actor, warehouseId), orderNo, no, key, body);
+    }
+
+    @Operation(summary = "补货后预占本仓同规格商品")
+    @ApiResponse(responseCode = "200", description = "成功", useReturnTypeSchema = true)
+    @PostMapping("/{no}/reservations")
+    Result reserve(
+            @RequestAttribute Actor actor,
+            @PathVariable String orderNo,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
+            @PathVariable String no,
+            @RequestHeader("Idempotency-Key") String key,
+            @Valid @RequestBody Reserve body) {
+        return commands.reserve(AfterSaleAccess.admin(actor, warehouseId), orderNo, no, key, body);
+    }
+
+    @Operation(summary = "销售登记换货补发实际签收")
+    @ApiResponse(responseCode = "200", description = "成功", useReturnTypeSchema = true)
+    @PostMapping("/{no}/receipts")
+    Result receipt(
+            @RequestAttribute Actor actor,
+            @PathVariable String orderNo,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
+            @PathVariable String no,
+            @RequestHeader("Idempotency-Key") String key,
+            @Valid @RequestBody Receipt body) {
+        return commands.receipt(AfterSaleAccess.admin(actor, warehouseId), orderNo, no, key, body);
+    }
+
+    @Operation(summary = "重试尚未入账的退货清算")
+    @ApiResponse(responseCode = "200", description = "成功", useReturnTypeSchema = true)
+    @PostMapping("/{no}/settlements")
+    Result settle(
+            @RequestAttribute Actor actor,
+            @PathVariable String orderNo,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
+            @PathVariable String no,
+            @RequestHeader("Idempotency-Key") String key,
+            @Valid @RequestBody Posting body) {
+        return commands.settle(AfterSaleAccess.admin(actor, warehouseId), orderNo, no, key, body);
+    }
+
+    @Operation(summary = "销售核实整单后结案")
+    @ApiResponse(responseCode = "200", description = "成功", useReturnTypeSchema = true)
+    @PostMapping("/{no}/closures")
+    Result close(
+            @RequestAttribute Actor actor,
+            @PathVariable String orderNo,
+            @Parameter(schema = @Schema(type = "string")) @RequestParam(required = false) Long warehouseId,
+            @PathVariable String no,
+            @RequestHeader("Idempotency-Key") String key,
+            @Valid @RequestBody Closure body) {
+        return commands.close(AfterSaleAccess.admin(actor, warehouseId), orderNo, no, key, body);
     }
 }

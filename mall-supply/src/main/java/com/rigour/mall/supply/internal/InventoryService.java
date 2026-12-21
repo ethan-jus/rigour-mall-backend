@@ -115,7 +115,7 @@ class InventoryService implements Inventory {
     }
 
     // 唯一仓库/SKU 行串行更新。在库不能挪用预占，在途不得为负，流水唯一键冲突回滚整笔。
-    private void post(Movement m) {
+    void post(Movement m) {
         db.ensureBalance(ids.nextId(), m);
         if (db.changeBalance(m) != 1) {
             throw BizException.stateConflict("可用或在途库存不足，或变更超过库存上限");
@@ -125,7 +125,7 @@ class InventoryService implements Inventory {
         }
     }
 
-    private void inbound(Movement m, String unit, int input, int pack, Long planId) {
+    void inbound(Movement m, String unit, int input, int pack, Long planId) {
         if (m.available() > 0) {
             db.createLot(m, unit, input, pack);
         }
@@ -135,7 +135,15 @@ class InventoryService implements Inventory {
         }
     }
 
-    // 仓行锁与调拨共用。预占时即从可选批次中扣走，出库只冲减占用，避免在库和实发重复扣减。
+    // 预占时即从可选批次中扣走，出库只冲减占用，避免在库和实发重复扣减。
+    void reserveLot(Lot lot, Movement m) {
+        if (db.changeLot(m.actor(), m.warehouse(), m.lot(), lot.version(), m.available()) != 1) {
+            throw BizException.stateConflict("库存批次已变化");
+        }
+        post(m);
+    }
+
+    // 仓行锁与调拨共用。
     int reserve(long warehouse, long sku, long line, String taskNo, int demand, Long actor) {
         Integer available = db.available(warehouse, sku);
         if (available == null || available == 0) {
@@ -146,10 +154,7 @@ class InventoryService implements Inventory {
         for (Lot lot : db.availableLots(warehouse, sku)) {
             int qty = Math.min(left, lot.remainingQty());
             long lotId = Long.parseLong(lot.id());
-            if (db.changeLot(actor, warehouse, lotId, lot.version(), -qty) != 1) {
-                throw BizException.stateConflict("库存批次已变化");
-            }
-            post(new Movement(actor, warehouse, sku, "ORDER_RESERVE", taskNo, ids.nextId(),
+            reserveLot(lot, new Movement(actor, warehouse, sku, "ORDER_RESERVE", taskNo, ids.nextId(),
                     -qty, 0, lotId, null, qty, line));
             left -= qty;
             if (left == 0) {
