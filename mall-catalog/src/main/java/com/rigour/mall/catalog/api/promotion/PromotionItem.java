@@ -12,6 +12,7 @@ import com.rigour.mall.catalog.api.enums.SaleUnitMode;
  * @param baseUnit 商品基础计量单位。
  * @param packQty 每个规则单位所含的基础件数。
  * @param available 当前规格、品类和换算数量能否参与买赠。
+ * @param conditionListed 条件商品是否有对客可见的货架，仅供提示。赠品无此要求，返回空。
  */
 public record PromotionItem(
         String skuCode,
@@ -20,4 +21,5 @@ public record PromotionItem(
         SaleUnitMode unitMode,
         String baseUnit,
         int packQty,
-        boolean available) {}
+        boolean available,
+        Boolean conditionListed) {}

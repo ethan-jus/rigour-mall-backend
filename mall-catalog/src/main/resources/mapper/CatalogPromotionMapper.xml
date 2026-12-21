@@ -54,7 +54,12 @@
         SELECT i.rule_no, i.item_role, i.sku_code, COALESCE(p.name, i.sku_code) AS product_name,
                i.quantity, i.unit_mode, COALESCE(p.unit_name, '') AS base_unit,
                <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionLinePack"/> AS pack_qty,
-               IF(<include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionAvailability"/>, 1, 0) AS available
+               IF(<include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.promotionAvailability"/>, 1, 0) AS available,
+               CASE WHEN i.item_role = 'CONDITION' THEN EXISTS (
+                   SELECT 1 FROM catalog_listing l
+                   WHERE l.sku_code = s.sku_code AND l.product_code = p.code
+                     AND <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.publicListing"/>
+               ) END AS condition_listed
         FROM catalog_promo_gift_rule_item i
         LEFT JOIN catalog_sku s ON s.sku_code = i.sku_code
         LEFT JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>

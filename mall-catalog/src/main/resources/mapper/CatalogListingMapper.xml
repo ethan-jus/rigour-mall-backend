@@ -260,38 +260,41 @@
                     product_reference VARCHAR(160) PATH '$'
                 )
             ) j
-        ), eligible_skus AS (
-            SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 1 AS exact_sku_code
+        ), matched_skus AS (
+            <!-- 旧文件的名称可能等于另一个规格编码。必须先找出所有身份，再判断哪一个能写，
+                 否则原商品停用时会把文件静默应用到仍启用的另一商品。 -->
+            SELECT i.input_ordinal, s.sku_code, 1 AS exact_sku_code
             FROM input_refs i
             JOIN catalog_sku s ON s.sku_code = i.product_reference
-            JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
-            JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-            WHERE <include refid="validCatalogSku"/>
             UNION ALL
-            SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 0 AS exact_sku_code
+            SELECT i.input_ordinal, s.sku_code, 0 AS exact_sku_code
             FROM input_refs i
             JOIN catalog_spu p ON p.name = i.product_reference
-            JOIN catalog_sku s ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
-            JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-            WHERE <include refid="validCatalogSku"/> AND s.sku_code &lt;&gt; i.product_reference
+            JOIN catalog_sku s ON <include refid="skuProductLink"/>
             UNION ALL
-            <!-- 类型标记只作为额外候选。若与真实名称或原始编码重名也要拒绝，避免旧文件误选。 -->
-            SELECT i.input_ordinal, s.sku_code, s.id AS sku_id, 1 AS exact_sku_code
+            SELECT i.input_ordinal, s.sku_code, 1 AS exact_sku_code
             FROM input_refs i
             JOIN catalog_sku s ON s.sku_code = SUBSTRING(i.product_reference, 5)
-            JOIN catalog_spu p ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.skuProductLink"/>
-            JOIN catalog_category c ON <include refid="com.rigour.mall.catalog.internal.CatalogListingMapper.productCategoryLink"/>
-            WHERE LEFT(i.product_reference, 4) = 'SKU:' AND <include refid="validCatalogSku"/>
+            WHERE LEFT(i.product_reference, 4) = 'SKU:'
+        ), candidates AS (
+            SELECT input_ordinal, sku_code, MAX(exact_sku_code) AS exact_sku_code
+            FROM matched_skus
+            GROUP BY input_ordinal, sku_code
         ), ranked AS (
-            SELECT input_ordinal, sku_code, exact_sku_code,
-                   COUNT(*) OVER (PARTITION BY input_ordinal) AS candidate_count,
-                   ROW_NUMBER() OVER (PARTITION BY input_ordinal ORDER BY exact_sku_code DESC, sku_id) AS match_rank
-            FROM eligible_skus
+            SELECT i.input_ordinal, i.sku_code, i.exact_sku_code,
+                   COUNT(*) OVER (PARTITION BY i.input_ordinal) AS candidate_count,
+                   IF(<include refid="validCatalogSku"/>, 1, 0) AS eligible,
+                   ROW_NUMBER() OVER (PARTITION BY i.input_ordinal ORDER BY
+                       IF(<include refid="validCatalogSku"/>, 1, 0) DESC, i.exact_sku_code DESC, s.id) AS match_rank
+            FROM candidates i
+            JOIN catalog_sku s ON s.sku_code = i.sku_code
+            LEFT JOIN catalog_spu p ON <include refid="skuProductLink"/>
+            LEFT JOIN catalog_category c ON <include refid="productCategoryLink"/>
         )
         SELECT r.input_ordinal, r.sku_code, r.exact_sku_code, r.candidate_count, l.sale_product_no, l.version
         FROM ranked r
         LEFT JOIN catalog_listing l ON l.sku_code = r.sku_code AND <include refid="liveChannel"/>
-        WHERE r.match_rank = 1
+        WHERE r.match_rank = 1 AND r.eligible = 1
     </select>
 
     <select id="lockAvailableSku" resultType="com.rigour.mall.catalog.internal.model.SkuRow">

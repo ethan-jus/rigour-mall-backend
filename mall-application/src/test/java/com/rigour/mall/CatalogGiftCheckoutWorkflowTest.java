@@ -57,6 +57,7 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
             var unavailable = call(admin, "GET", RULES + "/" + number, null, null, 200);
             assertThat(unavailable.at("/gift/available").asBoolean()).isFalse();
             assertThat(unavailable.at("/condition/available").asBoolean()).isTrue();
+            assertThat(unavailable.at("/condition/conditionListed").asBoolean()).isTrue();
             var stats = call(admin, "GET", CATALOG + "/listings", null, null, 200).get("stats");
             assertThat(stats.get("onSaleCount").asLong()).isEqualTo(2);
             assertThat(stats.get("visibleCount").asLong()).isEqualTo(1);
@@ -163,6 +164,24 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
         assertThat(gift.get("packQty").asInt()).isEqualTo(6);
         assertThat(gift.get("quantity").asInt()).isEqualTo(6);
         assertThat(gift.has("supplierName")).isFalse();
+
+        // 纯赠品不要求货架。条件停售时配置仍生效，单独提示条件暂时不可达，不阻止停用和编辑。
+        call(admin, "PATCH", CATALOG + "/listings/ZS39815/status",
+                Map.of("status", "OFF_SHELF", "version", 1), "withdraw-condition", 200);
+        var withdrawn = call(admin, "GET", RULES + "/" + number, null, null, 200);
+        assertThat(withdrawn.get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(withdrawn.at("/condition/available").asBoolean()).isTrue();
+        assertThat(withdrawn.at("/condition/conditionListed").isBoolean()).isTrue();
+        assertThat(withdrawn.at("/condition/conditionListed").asBoolean()).isFalse();
+        assertThat(withdrawn.at("/gift/available").asBoolean()).isTrue();
+        assertThat(withdrawn.at("/gift/conditionListed").isBoolean()).isFalse();
+        var stopped = call(admin, "PATCH", path, Map.of("active", false, "version", 2), "pause", 200);
+        assertThat(stopped.get("status").asString()).isEqualTo("DRAFT");
+        var edited = new LinkedHashMap<String, Object>(rule);
+        edited.put("name", "停售期间可编辑");
+        edited.put("version", 3);
+        assertThat(call(admin, "PUT", RULES + "/" + number, edited, "edit-stopped", 200)
+                .at("/condition/conditionListed").asBoolean()).isFalse();
         var detail = call(admin, "GET", "/api/admin/v1/trade/orders/" + no, null, null, 200);
         assertThat(find(detail, "CHECK-A").get("skuSpec").asString()).isEqualTo("标准装");
         assertThat(find(detail, "GIFT-B").get("skuSpec").asString()).isEqualTo("蓝色");

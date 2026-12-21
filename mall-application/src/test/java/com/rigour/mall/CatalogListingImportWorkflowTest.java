@@ -312,6 +312,20 @@ class CatalogListingImportWorkflowTest {
                 Long.class)).isOne();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM catalog_listing WHERE sku_code = 'PROTOTYPE-SKU-C'",
                 Integer.class)).isZero();
+        // 已导出 C 的旧表中只有其名称，停用 C 后也不能静默改写同名的在售 B。
+        String status = CATALOG + "/products/814/status";
+        response(200, send("PUT", status, Map.of("enabled", false, "version", 1), token, null));
+        var stale = importCsv(token, csv("prototype-sku-b,,,,整箱,,,,待发布,FALSE"),
+                "CREATE_OR_UPDATE", "OVERWRITE", "disabled-name-code");
+        assertThat(stale.get("updatedCount").asInt()).isZero();
+        assertThat(stale.get("failedCount").asInt()).isOne();
+        assertThat(stale.at("/errors/0/message").asString()).contains("SKU:");
+        assertThat(jdbc.queryForObject("SELECT version FROM catalog_listing WHERE sku_code='PROTOTYPE-SKU-B'",
+                Long.class)).isOne();
+        var explicit = catalog.resolveImportSkus(List.of("SKU:PROTOTYPE-SKU-B", "PROTOTYPE-SKU-C"));
+        assertThat(explicit.get("SKU:PROTOTYPE-SKU-B").skuCode()).isEqualTo("PROTOTYPE-SKU-B");
+        assertThat(explicit).doesNotContainKey("PROTOTYPE-SKU-C");
+        response(200, send("PUT", status, Map.of("enabled", true, "version", 2), token, null));
         assertThat(response(200, upload(token, ready, "CREATE_OR_UPDATE", "OVERWRITE", "prototype-ten", "test.xls", XLS)))
                 .isEqualTo(response);
 

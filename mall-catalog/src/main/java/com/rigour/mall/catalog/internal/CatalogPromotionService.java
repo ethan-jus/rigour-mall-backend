@@ -350,7 +350,7 @@ class CatalogPromotionService implements PromotionCatalog {
     private static PromotionItem item(List<PromotionLineRow> lines, String role) {
         return lines.stream().filter(line -> role.equals(line.itemRole()))
                 .map(line -> new PromotionItem(line.skuCode(), line.productName(), line.quantity(), line.unitMode(),
-                        line.baseUnit(), line.packQty(), line.available()))
+                        line.baseUnit(), line.packQty(), line.available(), line.conditionListed()))
                 .findFirst().orElse(null);
     }
 

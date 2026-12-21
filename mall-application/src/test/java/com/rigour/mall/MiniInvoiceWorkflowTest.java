@@ -95,7 +95,31 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(tail.at("/items/0/orderNo").asString()).isEqualTo("DD3922");
         assertThat(tail.at("/items/0/availableAmount").asInt()).isEqualTo(180);
         assertThat(tail.at("/items/0/products/0/baseUnit").asString()).isEqualTo("套");
+        assertThat(tail.at("/items/0/products/0/saleProductNo").asString()).isEqualTo("SAL39220");
         assertThat(tail.at("/items/0/products/1/itemKind").asString()).isEqualTo("GIFT");
+        assertThat(tail.at("/items/0/products/1/saleProductNo").isNull()).isTrue();
+        assertThat(tail.at("/items/0/acceptedAt").isNull()).isTrue();
+        jdbc.update("""
+                INSERT INTO trade_delivery_acceptance(id,order_no,shipment_no,acceptance_no,accept_mode,confirmer_id,accepted_at)
+                VALUES (39221,'DD3922','SHIP39221','YS39221','BUYER_CONFIRM',3920,UTC_TIMESTAMP()-INTERVAL 30 SECOND),
+                       (39222,'DD3922','SHIP39222','YS39222','BUYER_CONFIRM',3920,UTC_TIMESTAMP()-INTERVAL 10 SECOND)
+                """);
+        jdbc.update("""
+                INSERT INTO trade_delivery_acceptance_item(id,acceptance_id,order_item_id,item_kind,accepted_qty)
+                VALUES (39221,39221,39220,'SALE',2),(39222,39222,39220,'SALE',1)
+                """);
+        assertThat(get(member, "/candidates?size=2&page=2", 200).at("/items/0/acceptedAt").isNull()).isTrue();
+        jdbc.update("""
+                INSERT INTO trade_delivery_acceptance_item(id,acceptance_id,order_item_id,item_kind,accepted_qty)
+                VALUES (39223,39222,39220,'GIFT',2)
+                """);
+        var signed = jdbc.queryForObject("SELECT accepted_at FROM trade_delivery_acceptance WHERE id=39222",
+                java.time.LocalDateTime.class).toInstant(java.time.ZoneOffset.UTC);
+        assertThat(java.time.Instant.parse(get(member, "/candidates?size=2&page=2", 200)
+                .at("/items/0/acceptedAt").asString())).isEqualTo(signed);
+        jdbc.update("UPDATE trade_delivery_acceptance_item SET short_qty=1 WHERE id=39223");
+        assertThat(get(member, "/candidates?size=2&page=2", 200).at("/items/0/acceptedAt").isNull()).isTrue();
+        jdbc.update("UPDATE trade_delivery_acceptance_item SET short_qty=0 WHERE id=39223");
         assertThat(get(other, "/candidates?userNo=MINI-INV-A", 200).at("/items/0/orderNo").asString()).isEqualTo("DD3925");
 
         // 合开不允许一笔错归属的收款混入其他已收订单，且不能留下部分占用。

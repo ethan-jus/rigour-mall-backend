@@ -40,7 +40,8 @@ public record MiniInvoiceDetail(
             @Schema(description = "基础单位快照。") String baseUnit,
             @Schema(description = "成交数量，旧单未记录时为空。") Integer saleQuantity,
             @Schema(description = "成交单位，旧单未记录时为空。") String saleUnit,
-            @Schema(description = "每销售单位含基础件数，旧单未记录时为空。") Integer packQty) {}
+            @Schema(description = "每销售单位含基础件数，旧单未记录时为空。") Integer packQty,
+            @Schema(description = "成交时的在售商品编号，供商品详情跳转。赠品或历史缺失时为空。") String saleProductNo) {}
 
     /** 与原件下载共享类型判断，未知历史格式只提供二进制下载。 */
     public static String contentTypeOf(String fileName) {

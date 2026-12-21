@@ -108,7 +108,7 @@ public final class ListingImports {
                 var match = resolved.get(row.productReference());
                 if (match == null || match.ambiguous()) {
                     String reason = match == null ? "未匹配到启用的商品，请在商品名称列填写准确名称或 SKU 编码"
-                            : "商品名称对应多个启用规格或与其他 SKU 编码冲突，请在编码前加 SKU: 后重试";
+                            : "匹配到多个启用规格、停用同名项或其他 SKU，请在编码前加 SKU: 后重试";
                     errors.add(new ListingImportRowError(row.rowNumber(), reason));
                     continue;
                 }
