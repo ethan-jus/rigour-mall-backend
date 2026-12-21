@@ -16,7 +16,8 @@ class ReturnPosting {
         this.fulfillment = fulfillment;
     }
 
-    @TransactionalEventListener
+    // 普通 HTTP 请求在核收事务结束后同步办理。若内部调用方仍持有外层事务，须等其提交。
+    @TransactionalEventListener(fallbackExecution = true)
     public void received(AfterSaleFulfillment.Received event) {
         try {
             fulfillment.post(event);

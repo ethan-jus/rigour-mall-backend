@@ -23,14 +23,19 @@ import com.rigour.mall.usecase.aftersale.AfterSaleForms.Ship;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Stage;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries.Context;
 import com.rigour.mall.usecase.trade.AdminOrderIdempotency;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -45,6 +50,7 @@ public class AfterSaleCommands {
     private final AfterSaleInventory inventory;
     private final AfterSaleFulfillment fulfillment;
     private final ApplicationEventPublisher events;
+    private final TransactionTemplate inspection;
 
     AfterSaleCommands(
             AfterSaleQueries queries,
@@ -56,7 +62,8 @@ public class AfterSaleCommands {
             StaffPlatform staff,
             AfterSaleInventory inventory,
             AfterSaleFulfillment fulfillment,
-            ApplicationEventPublisher events) {
+            ApplicationEventPublisher events,
+            PlatformTransactionManager transactions) {
         this.queries = queries;
         this.cases = cases;
         this.orders = orders;
@@ -67,6 +74,8 @@ public class AfterSaleCommands {
         this.inventory = inventory;
         this.fulfillment = fulfillment;
         this.events = events;
+        this.inspection = new TransactionTemplate(transactions);
+        this.inspection.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     public long upload(AfterSaleAccess access, String orderNo, String no, Stage stage, Long itemId, MultipartFile file) {
@@ -169,8 +178,16 @@ public class AfterSaleCommands {
         });
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    /** 先完成核收并归还数据库连接，再触发清算。回放旧请求不会再次产生通知。 */
     public Result check(AfterSaleAccess access, String orderNo, String no, String key, Check form) {
+        var received = new ArrayList<AfterSaleFulfillment.Received>(1);
+        var result = inspection.execute(tx -> inspect(access, orderNo, no, key, form, received::add));
+        received.forEach(events::publishEvent);
+        return result;
+    }
+
+    private Result inspect(AfterSaleAccess access, String orderNo, String no, String key, Check form,
+                           Consumer<AfterSaleFulfillment.Received> received) {
         return process(access, orderNo, no, key, "WAREHOUSE_CHECK", form.version(), form, form.itemId(), context -> {
             var item = context.item(form.itemId());
             int remaining = item.approved() - item.received();
@@ -187,7 +204,7 @@ public class AfterSaleCommands {
                     null, null, null, item.id(), form.quantity(), form.quality().name(), null);
             var result = record(context, event, "INSPECTING", form.fileIds());
             if ("DONE".equals(progress)) {
-                events.publishEvent(new AfterSaleFulfillment.Received(orderNo, no));
+                received.accept(new AfterSaleFulfillment.Received(orderNo, no));
             }
             return result;
         });
