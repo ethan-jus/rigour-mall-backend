@@ -396,8 +396,15 @@ public class ManageOrderQueries {
                         ? agreement.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant() : utc(order.payExpireAt());
         var warnings = OrderPaymentWarnings.onPage(finance, ledgers, orderKey);
         boolean confirmed = warnings.confirmed().containsKey(order.orderNo());
+        Instant paidAt = null;
+        if ("PAID".equals(paymentStatus) && confirmed) {
+            if (OrderPaymentMatch.matchesCash(order, cash)) paidAt = utc(cash.paidAt());
+            if (order.settlementMode() == OrderSettlementMode.CREDIT && receivable != null) {
+                paidAt = utc(receivable.settledAt());
+            }
+        }
         var payment = payment(actor, order.orderNo(), paymentStatus,
-                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due, requests, warnings.refunds().containsKey(order.id()));
+                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due, paidAt, requests, warnings.refunds().containsKey(order.id()));
 
         var agreements = order.settlementMode() == OrderSettlementMode.CREDIT
                 ? index(contract.agreementsOnPage(orderKey), OrderAgreementFact::orderId)
@@ -547,11 +554,11 @@ public class ManageOrderQueries {
         return item.shippedQty() > 0 ? OrderItemStatus.PENDING_SIGN : OrderItemStatus.PENDING_OUTBOUND;
     }
 
-    private OrderPayment payment(Actor actor, String orderNo, String status, String financialStatus, Instant due,
+    private OrderPayment payment(Actor actor, String orderNo, String status, String financialStatus, Instant due, Instant paidAt,
                                  List<OrderAfterSale> requests, boolean hasRefund) {
         if (!AdminOrderPermissions.allowed(actor, AdminOrderPermissions.AFTER_SALE)) {
             var latest = finance.latestRefund(orderNo);
-            return new OrderPayment(status, financialStatus, due,
+            return new OrderPayment(status, financialStatus, due, paidAt,
                     latest == null ? unresolvedRefund(orderNo, hasRefund) : refundStatus(latest.status()),
                     latest == null ? null : latest.refundNo(), null);
         }
@@ -562,7 +569,7 @@ public class ManageOrderQueries {
                         refundStatus(r.status()), "SUCCEEDED".equals(r.status()) ? utc(r.refundedAt()) : null))
                 .toList();
         var latest = history.isEmpty() ? null : history.getFirst();
-        return new OrderPayment(status, financialStatus, due,
+        return new OrderPayment(status, financialStatus, due, paidAt,
                 latest == null ? unresolvedRefund(orderNo, hasRefund) : latest.status(), latest == null ? null : latest.refundNo(), history);
     }
 

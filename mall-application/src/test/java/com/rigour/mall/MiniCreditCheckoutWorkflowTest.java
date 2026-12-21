@@ -135,16 +135,20 @@ class MiniCreditCheckoutWorkflowTest {
         seed();
         when(sms.ready()).thenReturn(true);
         org.mockito.Mockito.doReturn(true).when(archive).ready();
+        var archivedFiles = new java.util.concurrent.ConcurrentHashMap<FileStorage.Owner, List<FileStorage.Metadata>>();
+        when(files.list(any())).thenAnswer(call -> archivedFiles.getOrDefault(call.getArgument(0), List.of()));
         when(files.upload(any(), any())).thenAnswer(call -> {
             var upload = call.getArgument(0, FileStorage.Upload.class);
             assertThat(upload.bucket()).isEqualTo(FileStorage.Bucket.PRIVATE);
             assertThat(upload.uploaderId()).isEqualTo(BUYER);
             var bytes = call.getArgument(1, java.io.InputStream.class).readAllBytes();
             assertThat(bytes.length).isEqualTo(upload.size());
-            return new FileStorage.Metadata(10L, upload.bucket(), "private/" + UUID.randomUUID() + "/" + upload.originalName(),
+            var saved = new FileStorage.Metadata(10L, upload.bucket(), "private/" + UUID.randomUUID() + "/" + upload.originalName(),
                     upload.originalName(), upload.mimeType(), bytes.length,
                     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), upload.uploader(),
                     upload.uploaderId(), Instant.EPOCH);
+            archivedFiles.computeIfAbsent(upload.owner(), ignored -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(saved);
+            return saved;
         });
         String token = issueMiniToken(BUYER);
         var checkout = Map.of("addressId", "39713", "settlementMode", "CREDIT", "termCode", "ZQ39751",
@@ -416,6 +420,23 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(signedContract.path("title").asString()).isEqualTo("验收账期合同");
         assertThat(signedContract.path("content").asString()).contains(orderNo, "测试采购主体", "测试销售主体", "测试签约人", "QA-CREDIT-SKU");
         get(404, ORDERS + "/" + orderNo + "/contract", issueMiniToken(39702L));
+        assertThat(signedContract.has("signatureUrl")).isFalse();
+        var staff = post(200, "/api/admin/v1/auth/login", Map.of("username", "qa-credit-checkout", "password", PASSWORD),
+                null, null).path("accessToken").asString();
+        String adminPath = "/api/admin/v1/trade/orders/" + orderNo;
+        var recorded = get(200, adminPath + "/contract", staff);
+        assertThat(recorded.path("hasSignature").asBoolean()).isTrue();
+        assertThat(recorded.path("partyAName").asString()).isEqualTo("测试采购主体");
+        assertThat(recorded.path("partyBName").asString()).isEqualTo("测试销售主体");
+        assertThat(recorded.path("signerName").asString()).isEqualTo("测试签约人");
+        assertThat(recorded.toString()).doesNotContain("signatureFileKey", "signatureDigest", "signature.png");
+        var signedOwner = new FileStorage.Owner("contract_signed", orderId);
+        var stored = archivedFiles.remove(signedOwner);
+        var missing = get(200, adminPath + "/contract", staff);
+        assertThat(missing.path("hasSignature").asBoolean()).isFalse();
+        assertThat(missing.path("signatureUrl").isNull()).isTrue();
+        assertThat(missing.path("status").asString()).isEqualTo("SIGNED");
+        archivedFiles.put(signedOwner, stored);
         var createdAt = jdbc.queryForObject("SELECT created_at FROM trade_order WHERE id=?", LocalDateTime.class, orderId);
         var dueDate = jdbc.queryForObject("SELECT due_date FROM contract_order_agreement WHERE order_no=?", LocalDate.class, orderNo);
         assertThat(dueDate).isEqualTo(createdAt.atOffset(ZoneOffset.UTC)
@@ -495,6 +516,9 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE customer_club_purchase_role SET status='ACTIVE', revoked_at=NULL WHERE id=39711");
         verifyCreditRelease(orderNo, created.get("contractNo").asString(), token);
         verifyEachTermAndClubCash(token);
+        assertThat(get(200, adminPath, staff).at("/payment/paidAt").isNull()).isTrue();
+        verify(warehouse).getFulfillmentProgress(orderNo);
+        verifyNoMoreInteractions(warehouse);
     }
 
     private OrderSubmissionDraft creditDraft(long id, LocalDateTime createdAt, String quoteHash) {

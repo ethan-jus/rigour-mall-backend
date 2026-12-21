@@ -19,6 +19,7 @@ public record OrderPayment(
         @Schema(description = "订单支付或结清状态。") String paymentStatus,
         @Schema(description = "CONFIRMED 有核验到账，NOT_CONFIRMED 暂无。") String financialStatus,
         @Schema(description = "现金支付截止时间或账期到期日换算的时间。") Instant dueAt,
+        @Schema(description = "核验通过的现金支付时间或账期足额实收时间。仅签署或冲减时为空。") Instant paidAt,
         @Schema(description = "当前有记录的退款状态。") String refundStatus,
         @Schema(description = "最新退款业务编号。") String refundNo,
         @Schema(description = "销售订单退款记录，最新在前，无售后查看权限时不提供明细。") List<Refund> refunds) {

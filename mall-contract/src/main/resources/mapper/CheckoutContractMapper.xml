@@ -114,7 +114,9 @@
               AND CAST(a.signer_user_no AS BINARY) = CAST(#{userNo} AS BINARY)))
     </sql>
     <select id="forBuyer" resultType="com.rigour.mall.contract.api.OrderContractView">
-        SELECT <include refid="agreementFields"/>, NULL AS seal_file_key, a.signed_snapshot IS NOT NULL AS signed_snapshot
+        SELECT <include refid="agreementFields"/>, NULL AS seal_file_key, a.signed_snapshot IS NOT NULL AS signed_snapshot,
+               NULL AS party_a_name, NULL AS party_b_name, NULL AS signer_name,
+               NULL AS signature_file_key, NULL AS signature_digest
         FROM contract_order_agreement a
         <include refid="historicalTemplate"/> AND v.status IN ('ACTIVE','RETIRED') AND v.deleted = 0
         WHERE a.order_no = #{orderNo} AND CAST(a.order_no AS BINARY) = CAST(#{orderNo} AS BINARY)
