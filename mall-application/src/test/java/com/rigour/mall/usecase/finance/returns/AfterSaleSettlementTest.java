@@ -4,6 +4,11 @@ import static java.math.BigDecimal.ZERO;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -34,6 +39,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class AfterSaleSettlementTest {
     private static final String ORDER = "DD1";
@@ -48,8 +54,10 @@ class AfterSaleSettlementTest {
     private final FinanceLedgers ledgers = mock(FinanceLedgers.class);
     private final InvoiceEligibility invoices = mock(InvoiceEligibility.class);
     private final OrderReturns returns = mock(OrderReturns.class);
+    private final IdGenerator ids = mock(IdGenerator.class);
+    private final TradeOrderRefunds refunds = mock(TradeOrderRefunds.class);
     private final SalesReturns sales = new SalesReturns(orders, locks, cases, ledgers, mock(OrderFinanceReads.class),
-            returns, credits, mock(IdGenerator.class), contracts, mock(TradeOrderRefunds.class), invoices);
+            returns, credits, ids, contracts, refunds, invoices);
     private final AfterSaleSettlement settlement = new AfterSaleSettlement(sales, returns);
 
     @Test
@@ -157,12 +165,58 @@ class AfterSaleSettlementTest {
         verify(returns).entries(ORDER);
     }
 
+    @Test
+    void giftOrderSettlesQualifiedReturnAndCreatesRefund() {
+        inspected(OrderSettlementMode.CASH);
+        when(orders.lines(1)).thenReturn(List.of(saleLine(), giftLine()));
+        when(returns.entries(ORDER)).thenReturn(List.of());
+        when(returns.parts(ORDER)).thenReturn(List.of());
+        when(ledgers.receivableByOrder(ORDER, true)).thenReturn(bill(LedgerStatus.PAID, VALUE, VALUE));
+        when(ledgers.confirmed("AR3")).thenReturn(true);
+        when(ledgers.collectionTransactions(List.of(ORDER), true)).thenReturn(List.of(
+                new LedgerTransaction(ORDER, "WX-1", "WECHAT", VALUE, 1, NOW.minusHours(1), NOW,
+                        false, "ZF4", true)));
+        when(returns.payments(ORDER)).thenReturn(List.of(
+                new OrderReturns.Payment(4, "ZF4", "WX-1", 1, VALUE, NOW.minusHours(1))));
+        when(ids.nextId()).thenReturn(100L);
+        when(returns.reserve(anyLong(), any())).thenReturn(1);
+        when(returns.startAttempt(anyLong(), anyString(), anyInt())).thenReturn(1);
+        when(returns.addPart(any())).thenReturn(1);
+        when(returns.addEntry(any())).thenReturn(1);
+        when(refunds.save(any())).thenReturn(1);
+
+        var result = sales.settle(ORDER, CASE);
+
+        assertThat(result.status()).isEqualTo("PENDING");
+        assertThat(result.refundNo()).isEqualTo("TK100");
+        assertThat(result.paymentNo()).isEqualTo("ZF4");
+        assertThat(result.amount()).isEqualByComparingTo(VALUE);
+        var entry = ArgumentCaptor.forClass(Entry.class);
+        verify(returns).reserve(eq(100L), entry.capture());
+        assertThat(entry.getValue().kind()).isEqualTo("REFUND_CASH");
+        assertThat(entry.getValue().refundNo()).isEqualTo("TK100");
+        assertThat(entry.getValue().amount()).isEqualByComparingTo(VALUE);
+        verify(returns).addPart(new OrderReturns.Part(100L, ORDER, CASE, 6, 1, 2, VALUE));
+    }
+
+    @Test
+    void giftOrderClosesAfterPostedAdjustment() {
+        inspected(OrderSettlementMode.CREDIT);
+        when(orders.lines(1)).thenReturn(List.of(saleLine(), giftLine()));
+        when(ledgers.receivableByOrder(ORDER, true)).thenReturn(bill(LedgerStatus.CLOSED, ZERO, ZERO));
+        when(credits.find(ORDER, true)).thenReturn(new ReturnCredits.Hold("CLUB", VALUE, VALUE));
+        when(returns.entries(ORDER)).thenReturn(List.of(adjustment()));
+        when(returns.parts(ORDER)).thenReturn(List.of(new OrderReturns.Part(7, ORDER, CASE, 6, 1, 2, VALUE)));
+
+        assertThat(settlement.status(ORDER, CASE).status()).isEqualTo("ADJUSTED");
+        assertThatCode(() -> settlement.verifyClose(ORDER, CASE)).doesNotThrowAnyException();
+    }
+
     private OrderHead inspected(OrderSettlementMode mode) {
         var order = new OrderHead(1, ORDER, "BUYER", "CLUB", "CLUB", mode, OrderWorkflowStatus.COMPLETED,
                 OrderFulfillmentStatus.COMPLETED, OrderPaymentStage.RELEASED, VALUE, ZERO, VALUE, null, null, 1,
                 NOW.minusDays(1), NOW.minusHours(1), NOW, null, null, null, null, null, ZERO, null, 15, null, null, 1);
-        var line = new OrderReadLine(1, 6, "商品", "规格", 2, 2, 2, new BigDecimal("45"), VALUE, "SALE",
-                "P1", "SKU", null, ZERO, null, "ZS6", "CASE", 1, VALUE, 2, "件", null, null);
+        var line = saleLine();
         when(locks.lockOrder(ORDER)).thenReturn(1L);
         when(orders.find(ORDER)).thenReturn(order);
         when(orders.lines(1)).thenReturn(List.of(line));
@@ -174,6 +228,16 @@ class AfterSaleSettlementTest {
                 null, null, null, null, 8L, 2, "QUALIFIED", null)));
         when(returns.parts(ORDER)).thenReturn(List.of(new OrderReturns.Part(7, ORDER, CASE, 6, 1, 2, VALUE)));
         return order;
+    }
+
+    private static OrderReadLine saleLine() {
+        return new OrderReadLine(1, 6, "商品", "规格", 2, 2, 2, new BigDecimal("45"), VALUE, "SALE",
+                "P1", "SKU", null, ZERO, null, "ZS6", "CASE", 1, VALUE, 2, "件", null, null);
+    }
+
+    private static OrderReadLine giftLine() {
+        return new OrderReadLine(1, 7, "赠品", "赠品规格", 1, 1, 1, ZERO, ZERO, "GIFT",
+                null, "GIFT-SKU", null, ZERO, null, null, "SINGLE", 1, ZERO, 1, "件", null, null);
     }
 
     private static LedgerBalance bill(LedgerStatus status, BigDecimal net, BigDecimal paid) {

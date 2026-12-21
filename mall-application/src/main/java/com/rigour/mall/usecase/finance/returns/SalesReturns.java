@@ -134,9 +134,6 @@ public class SalesReturns {
             require(LedgerPolicy.creditPaymentMatches(order, balance, ledgers.collectionTransactions(List.of(no), lock),
                     refundStarted), "账期收款流水与原单核销不一致，请联系财务核对");
         }
-        if (lock) {
-            require(lines.stream().noneMatch(line -> "GIFT".equals(line.itemKind())), "含赠品订单须先复核赠品退回或豁免");
-        }
         require(!invoiceEligibility.blocksRefund(order), "须先处理关联发票或开票申请");
         return balance;
     }
