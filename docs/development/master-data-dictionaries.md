@@ -51,7 +51,7 @@
 | `operations_hot_status` | 手动热销管理状态 | `PENDING` 待生效、`ENABLED` 已生效、`DISABLED` 已下线 |
 | `operations_hot_display_phase` | 手动热销实际展示阶段 | `PENDING` 尚未生效、`DISABLED` 人工停止、`SCHEDULED` 未开始、`ACTIVE` 展示中、`ENDED` 已结束、`INVALID` 商品暂不可用 |
 
-后台改名不影响排期、发布或生效资格、商品可买判断和小程序展示顺序。这五组由 [V202612211200](../../mall-application/src/main/resources/db/migration/V202612211200__operations_home_content_dictionaries.sql) 一次性初始化，种子冲突时迁移停止，不接管历史孤立项。
+后台改名不影响排期、发布或生效资格、商品可买判断和小程序展示顺序。这五组由 [V202612211852](../../mall-application/src/main/resources/db/migration/V202612211852__operations_home_content_dictionaries.sql) 一次性初始化，种子冲突时迁移停止，不接管历史孤立项。
 
 ## 在售、订单、发票与档案中的关联记录
 
