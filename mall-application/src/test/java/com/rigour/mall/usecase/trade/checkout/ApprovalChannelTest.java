@@ -31,6 +31,15 @@ class ApprovalChannelTest {
     }
 
     @Test
+    void smsMinutesAreFlooredAtTheInstantOfSending() {
+        var channel = new ApprovalChannel(sms, "6", "CODE_MINUTES");
+        Instant expiry = now.plusSeconds(500);
+        assertThat(channel.validity(now, expiry).minutes()).isEqualTo(8);
+        assertThat(channel.validity(now.plusSeconds(20), expiry).minutes()).isEqualTo(8);
+        assertThat(channel.validity(now.plusSeconds(20).plusMillis(1), expiry).minutes()).isEqualTo(7);
+    }
+
+    @Test
     void readsComposeVariablesForLegacyModeAndLength() {
         when(sms.ready()).thenReturn(true);
         new ApplicationContextRunner().withBean(OrderApprovalSms.class, () -> sms)

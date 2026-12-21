@@ -43,10 +43,12 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
     @Autowired MiniOrderApprovals service;
     @Autowired TradeOrderApprovals approvals;
     @Autowired StringRedisTemplate tokens;
-    private final Instant expiry = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(500);
+    private Instant expiry;
     private final Map<String, String> messages = new HashMap<>();
 
     private void stub(String buyer, String phone) {
+        // 报价应从业务场景开始时生效。容器启动时间不计入报价剩余时长，否则冷启动超过 20 秒会少报一分钟。
+        expiry = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(500);
         when(checkout.checkApprovalQuote(eq(CASH), any())).thenReturn(new ApprovalQuote(buyer, "QA-CLUB", phone, expiry));
         when(sms.ready()).thenReturn(true);
         doAnswer(call -> {
