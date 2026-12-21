@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -178,7 +179,7 @@ class AfterSaleSettlementTest {
                         false, "ZF4", true)));
         when(returns.payments(ORDER)).thenReturn(List.of(
                 new OrderReturns.Payment(4, "ZF4", "WX-1", 1, VALUE, NOW.minusHours(1))));
-        when(ids.nextId()).thenReturn(100L);
+        when(ids.nextId()).thenReturn(100L, 101L, 102L, 103L);
         when(returns.reserve(anyLong(), any())).thenReturn(1);
         when(returns.startAttempt(anyLong(), anyString(), anyInt())).thenReturn(1);
         when(returns.addPart(any())).thenReturn(1);
@@ -192,11 +193,30 @@ class AfterSaleSettlementTest {
         assertThat(result.paymentNo()).isEqualTo("ZF4");
         assertThat(result.amount()).isEqualByComparingTo(VALUE);
         var entry = ArgumentCaptor.forClass(Entry.class);
-        verify(returns).reserve(eq(100L), entry.capture());
+        var saved = ArgumentCaptor.forClass(Entry.class);
+        verify(returns, times(1)).reserve(eq(100L), entry.capture());
+        verify(returns, times(1)).addEntry(saved.capture());
+        assertThat(saved.getValue()).isEqualTo(entry.getValue());
+        assertThat(entry.getValue().id()).isEqualTo(101L);
         assertThat(entry.getValue().kind()).isEqualTo("REFUND_CASH");
+        assertThat(entry.getValue().status()).isEqualTo("PENDING");
         assertThat(entry.getValue().refundNo()).isEqualTo("TK100");
+        assertThat(entry.getValue().paymentNo()).isEqualTo("ZF4");
         assertThat(entry.getValue().amount()).isEqualByComparingTo(VALUE);
-        verify(returns).addPart(new OrderReturns.Part(100L, ORDER, CASE, 6, 1, 2, VALUE));
+        verify(returns, times(1)).startAttempt(eq(103L), eq("TK100"), eq(1));
+        verify(returns, times(1)).addPart(any());
+        verify(returns).addPart(new OrderReturns.Part(102L, ORDER, CASE, 6, 1, 2, VALUE));
+    }
+
+    @Test
+    void giftCaseIsRejectedAtSettlement() {
+        inspected(OrderSettlementMode.CASH);
+        when(orders.lines(1)).thenReturn(List.of(saleLine(), giftLine()));
+        when(returns.entries(ORDER)).thenReturn(List.of());
+        when(cases.items(List.of(ORDER))).thenReturn(List.of(new AfterSaleCases.Item(8, CASE, ORDER, "SHIP1", "GIFT",
+                7, "GIFT-SKU", 1L, 2, 2, 2, "DONE", "INSPECTING", "RETURN_REFUND", "BUYER", null, null, null)));
+
+        assertThatThrownBy(() -> sales.settle(ORDER, CASE)).hasMessageContaining("退货商品与原订单规格不符");
     }
 
     @Test
