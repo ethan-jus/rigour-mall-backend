@@ -62,8 +62,17 @@ class AfterSaleFulfillment {
         return inventory.reservedItems(candidates);
     }
 
-    boolean sent(Item item, Batch batch) {
-        return inventory.completed(line(item, batch), true) && evidence(cases.events(item.no()), item, "EXCHANGE_SHIP");
+    /** 同一售后单的补发证据一次读取，避免在持有交易锁时逐行查流水。 */
+    Set<Long> sent(List<Item> items, Batch batch) {
+        var candidates = items.stream().filter(i -> "EXCHANGE".equals(i.type()) && "SENT".equals(i.progress())
+                && "INSPECTING".equals(i.status()) && valid(i, batch) && i.received() == i.approved()).toList();
+        if (candidates.isEmpty()) {
+            return Set.of();
+        }
+        var events = cases.events(candidates.getFirst().no());
+        var lines = candidates.stream().filter(i -> evidence(events, i, "EXCHANGE_SHIP"))
+                .map(i -> line(i, batch)).toList();
+        return inventory.shippedItems(lines);
     }
 
     private static boolean evidence(List<Event> events, Item item, String stage) {
@@ -97,6 +106,10 @@ class AfterSaleFulfillment {
             return false;
         }
         if (exchange) {
+            var shipped = inventory.shippedItems(items.stream().map(i -> line(i, batch)).toList());
+            if (shipped.size() != items.size()) {
+                return false;
+            }
             var photos = cases.files(first.no()).stream().filter(f -> "EXCHANGE_SHIP".equals(f.stage()))
                     .map(AfterSaleCases.Evidence::eventId).toList();
             if (events.stream().anyMatch(e -> "EXCHANGE_SHIP".equals(e.stage()) && !photos.contains(e.id()))) {
@@ -105,8 +118,7 @@ class AfterSaleFulfillment {
         }
         for (var item : items) {
             if (!evidence(events, item, "WAREHOUSE_CHECK")
-                    || exchange && (!inventory.completed(line(item, batch), true)
-                            || !evidence(events, item, "EXCHANGE_SHIP")
+                    || exchange && (!evidence(events, item, "EXCHANGE_SHIP")
                             || !evidence(events, item, "EXCHANGE_RECEIPT"))) {
                 return false;
             }

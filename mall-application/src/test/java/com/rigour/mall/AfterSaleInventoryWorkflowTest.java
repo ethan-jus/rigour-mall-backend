@@ -96,6 +96,7 @@ class AfterSaleInventoryWorkflowTest extends AdminHttpTestSupport {
         assertThat(returns.reserved(sale)).isTrue();
         assertThat(returns.reserved(gift)).isTrue();
         assertThat(returns.reservedItems(candidates)).containsExactlyInAnyOrder(sale.itemId(), gift.itemId());
+        assertThat(returns.shippedItems(candidates)).isEmpty();
         assertThat(returns.reservedItems(List.of(new Line("SH99002", 99102, other, 3)))).isEmpty();
         assertBalance(here, 4, 4);
         ship(sale);
@@ -106,8 +107,10 @@ class AfterSaleInventoryWorkflowTest extends AdminHttpTestSupport {
         assertThat(returns.completed(gift, true)).isFalse();
         assertThat(returns.reserved(gift)).isTrue();
         assertThat(returns.reservedItems(candidates)).containsExactly(gift.itemId());
+        assertThat(returns.shippedItems(candidates)).containsExactly(sale.itemId());
         assertThatThrownBy(() -> reserve(sale)).isInstanceOf(BizException.class);
         ship(gift);
+        assertThat(returns.shippedItems(candidates)).containsExactlyInAnyOrder(sale.itemId(), gift.itemId());
         assertBalance(here, 4, 0);
         var result = snapshot(here);
         assertThat(result.lots()).filteredOn(lot -> "AFTERSALE_IN".equals(lot.sourceType()))
@@ -123,6 +126,7 @@ class AfterSaleInventoryWorkflowTest extends AdminHttpTestSupport {
         assertThat(returns.reserved(sale)).isFalse();
         assertThatThrownBy(() -> ship(sale)).isInstanceOf(BizException.class);
         assertThat(returns.completed(gift, true)).isTrue();
+        assertThat(returns.shippedItems(candidates)).containsExactly(gift.itemId());
     }
 
     @Test

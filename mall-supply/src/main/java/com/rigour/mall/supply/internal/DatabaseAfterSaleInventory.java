@@ -152,7 +152,17 @@ class DatabaseAfterSaleInventory implements AfterSaleInventory {
     @Override
     @Transactional(readOnly = true)
     public Set<Long> reservedItems(List<Line> lines) {
-        var ready = new HashSet<Long>();
+        return exchangeItems(lines, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<Long> shippedItems(List<Line> lines) {
+        return exchangeItems(lines, true);
+    }
+
+    private Set<Long> exchangeItems(List<Line> lines, boolean shipped) {
+        var result = new HashSet<Long>();
         // 仓库列表可跨许多订单。仅批量查候选售后行及其换货流水，避免逐行查询和过长的 IN。
         for (int from = 0; from < lines.size(); from += 500) {
             var batch = lines.subList(from, Math.min(from + 500, lines.size()));
@@ -165,25 +175,18 @@ class DatabaseAfterSaleInventory implements AfterSaleInventory {
             var entries = db.exchangeEntries(numbers).stream().collect(Collectors.groupingBy(ExchangeEntry::no));
             for (var line : candidates) {
                 var held = allocation(line, entries.getOrDefault(exchangeNo(line), List.of()));
-                if (held != null && !held.shipped() && held.quantity() == line.quantity()) {
-                    ready.add(line.itemId());
+                if (held != null && held.shipped() == shipped && held.quantity() == line.quantity()) {
+                    result.add(line.itemId());
                 }
             }
         }
-        return ready;
+        return result;
     }
 
     @Override
     @Transactional(readOnly = true)
     public boolean completed(Line line, boolean exchange) {
-        if (!received(line)) {
-            return false;
-        }
-        if (!exchange) {
-            return true;
-        }
-        var held = allocation(line, db.exchangeEntries(List.of(exchangeNo(line))));
-        return held != null && held.shipped() && held.quantity() == line.quantity();
+        return exchange ? shippedItems(List.of(line)).contains(line.itemId()) : received(line);
     }
 
     private boolean received(Line line) {

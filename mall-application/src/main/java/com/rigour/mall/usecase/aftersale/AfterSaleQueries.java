@@ -124,8 +124,8 @@ public class AfterSaleQueries {
                 d.warehouseName(), r.itemKind(), r.skuCode(), r.productName(), r.spec(), r.signedQty(), origin.available());
     }
 
-    private List<String> lineActions(AfterSaleAccess access, Item item, Batch batch, boolean salesReceipt,
-                                     Set<Long> reserved) {
+    private static List<String> lineActions(AfterSaleAccess access, Item item, Batch batch,
+                                            Set<Long> sent, Set<Long> reserved) {
         var origin = batch.origin(item);
         if (origin == null || !origin.delivery().active()
                 || !Set.of("RETURNING", "INSPECTING").contains(item.status())) {
@@ -138,7 +138,7 @@ public class AfterSaleQueries {
         if (!"EXCHANGE".equals(item.type()) || item.received() != item.approved()) {
             return List.of();
         }
-        if ("SENT".equals(item.progress()) && salesReceipt && access.sales("Close") && fulfillment.sent(item, batch)) {
+        if (sent.contains(item.id())) {
             return List.of("EXCHANGE_RECEIPT");
         }
         if (access.warehouse("Ship", origin.delivery())) {
@@ -167,8 +167,9 @@ public class AfterSaleQueries {
         var actions = new ArrayList<String>();
         actions.add("DETAIL");
         var byItem = new HashMap<Long, List<String>>();
+        Set<Long> sent = whole && cache != null && access.sales("Close") ? fulfillment.sent(items, batch) : Set.of();
         for (var item : items) {
-            byItem.put(item.id(), lineActions(access, item, batch, whole && cache != null, reserved));
+            byItem.put(item.id(), lineActions(access, item, batch, sent, reserved));
         }
         if (!whole || items.isEmpty() || items.stream().anyMatch(i -> batch.origin(i) == null)) {
             return new Decisions(actions, byItem, null);

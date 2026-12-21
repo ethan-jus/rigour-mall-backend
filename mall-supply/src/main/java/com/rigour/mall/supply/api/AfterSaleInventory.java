@@ -26,6 +26,9 @@ public interface AfterSaleInventory {
     /** 批量核实本仓有权办理的候选行，返回可补发的售后行 ID。缺失或异常的凭据不放行。 */
     Set<Long> reservedItems(List<Line> lines);
 
+    /** 批量核实授权范围内已补发的候选行，只有入库、足额预占及逐批扣减凭据齐全时才返回明细 ID。 */
+    Set<Long> shippedItems(List<Line> lines);
+
     /** 以实际入库批次和库存流水核验办理结果，换货还须逐批核对扣减。 */
     boolean completed(Line line, boolean exchange);
 }
