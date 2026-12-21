@@ -272,8 +272,8 @@ public class LedgerQueries {
                 if (row.receiptNo() == null) {
                     warning = "无法唯一匹配全额收款单，请核对收款记录";
                 } else if ("CREDIT".equals(mode) && "WECHAT".equals(row.receiptChannel())
-                        && (matches.size() != 1 || !Objects.equals(row.receiptTransactionNo(), matches.getFirst().transactionNo())
-                            || !(matches.getFirst().verified() || matches.getFirst().originalReceipt()))) {
+                        && !LedgerPolicy.creditPaymentMatches(order, row, matches,
+                                matches.size() == 1 && matches.getFirst().originalReceipt())) {
                     warning = "账期微信到账与核销不一致，请核对原支付记录";
                 } else if ("CASH".equals(mode) && !Objects.equals(row.receiptTransactionNo(), transactionNo)) {
                     warning = "缺少匹配的微信支付记录，请核对收款凭据";
@@ -292,7 +292,8 @@ public class LedgerQueries {
                     user == null ? null : user.displayName(), mode, days, transactionNo,
                     row.receiptNo(), payment == null ? null : payment.paymentTxnNo(), warning,
                     transactionAmount, row.amount(), row.paidAmount(), LedgerPolicy.unpaid(row),
-                    row.dueDate(), row.status(), utc(row.confirmedAt()), row.version(), canReceive && reason == null,
+                    row.dueDate(), row.status(), row.status() == LedgerStatus.OPEN ? null : utc(row.confirmedAt()),
+                    row.version(), canReceive && reason == null,
                     canReceive ? reason : "无订单账款收款权限");
         }).toList();
     }

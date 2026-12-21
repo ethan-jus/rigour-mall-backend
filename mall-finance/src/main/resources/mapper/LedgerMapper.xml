@@ -33,7 +33,10 @@
                (SELECT MAX(a.allocated_at) FROM finance_receipt_allocation a
                 FORCE INDEX (idx_finance_receipt_allocation_receivable_no)
                 JOIN finance_receipt c ON c.receipt_no = a.receipt_no
-                WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>) AS confirmed_at,
+                WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>
+                  <!-- 未收账款保留所有未冲回的分摊痕迹，用于阻止重复收款或错误冲减，不作为对外确认时间。 -->
+                  AND (r.status = 'OPEN' OR (c.club_code &lt;=> r.club_code
+                       AND a.allocated_amount > 0 AND a.allocated_amount &lt;= c.amount - c.unallocated_amount))) AS confirmed_at,
                settled.bank_serial_no AS receipt_transaction_no, settled.receipt_no, settled.pay_channel AS receipt_channel,
                NULL AS last_payment_no, NULL AS invoice_no, NULL AS printed_no, NULL AS invoice_issued_at, TRUE AS payment_consistent
         FROM finance_receivable r

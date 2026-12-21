@@ -17,6 +17,7 @@ import com.rigour.mall.usecase.aftersale.AfterSaleForms.Review;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Selection;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Type;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
+import com.rigour.mall.usecase.finance.ledger.LedgerQueries;
 import com.rigour.mall.usecase.finance.returns.BuyerReturns;
 import com.rigour.mall.usecase.finance.returns.SalesReturns;
 import com.rigour.mall.usecase.trade.ManageOrderQueries;
@@ -42,6 +43,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
     @Autowired BuyerReturns buyer;
     @Autowired MiniMemberOrders memberOrders;
     @Autowired ManageOrderQueries adminOrders;
+    @Autowired LedgerQueries accounts;
     @Autowired SqlSession sql;
     @Autowired SalesReturns settlement;
     @Autowired StaffPlatform staff;
@@ -86,6 +88,15 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
                     INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
                     VALUES (68504,'SK68503','AR68501',20,'ALLOCATE')
                     """);
+            assertThatThrownBy(() -> settlement.settle(ORDER, first)).isInstanceOf(BizException.class);
+            // 归属异常也不能放开重复收款和退货冲减。
+            jdbc.update("UPDATE finance_receipt SET club_code='OTHER' WHERE id=68503");
+            sql.clearCache();
+            var actor = new Actor(staff.access("developer"), "127.0.0.1");
+            var open = accounts.receivable(actor, "AR68501").account();
+            assertThat(open.confirmedAt()).isNull();
+            assertThat(open.canConfirm()).isFalse();
+            assertThat(open.confirmBlockReason()).contains("已有收款记录");
             assertThatThrownBy(() -> settlement.settle(ORDER, first)).isInstanceOf(BizException.class);
             assertBalance("0", "100", "OPEN", 0);
             tx.setRollbackOnly();
@@ -150,6 +161,8 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void checkCreditReceipt(List<Selection> items) {
+        var actor = new Actor(staff.access("developer"), "127.0.0.1");
+        var filter = new OrderListCriteria(ORDER, null, null, null, null, null, null, false, 1, 10);
         transactions.executeWithoutResult(tx -> {
             jdbc.update("UPDATE finance_receivable SET received_amount=100,status='PAID' WHERE order_no=?", ORDER);
             jdbc.update("UPDATE credit_reservation SET released_amount=100,status='RELEASED' WHERE order_no=?", ORDER);
@@ -165,9 +178,15 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
                     """);
             assertThatThrownBy(() -> buyer.estimate(BUYER, ORDER, items))
                     .isInstanceOf(BizException.class).hasMessageContaining("账期收款流水");
+            var warning = adminOrders.detail(actor, ORDER, null).order().paymentWarning();
+            assertThat(warning).contains("缺少可核验的微信支付流水");
+            assertThat(adminOrders.list(actor, filter).items().getFirst().paymentWarning()).isEqualTo(warning);
+            assertThat(accounts.receivable(actor, "AR68501").account().receiptWarning()).contains("账期微信到账");
             // 线下收款没有微信流水，仍能试算并交财务处理。
             jdbc.update("UPDATE finance_receipt SET pay_channel='BANK_TRANSFER' WHERE id=68503");
             sql.clearCache();
+            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).isNull();
+            assertThat(accounts.receivable(actor, "AR68501").account().receiptWarning()).isNull();
             assertThat(buyer.estimate(BUYER, ORDER, items).refundAmount()).isEqualByComparingTo("33.33");
             jdbc.update("UPDATE finance_receipt SET pay_channel='WECHAT' WHERE id=68503");
             jdbc.update("""
@@ -177,9 +196,26 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             sql.clearCache();
             assertThatThrownBy(() -> buyer.estimate(BUYER, ORDER, items))
                     .isInstanceOf(BizException.class).hasMessageContaining("账期收款流水");
+            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).contains("支付渠道流水异常");
+            assertThat(accounts.receivable(actor, "AR68501").account().receiptWarning()).contains("账期微信到账");
             jdbc.update("UPDATE finance_payment_txn SET price_version_no=1 WHERE id=68502");
             sql.clearCache();
+            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).isNull();
+            var settled = memberOrders.detail(BUYER, ORDER).order().settledAt();
+            assertThat(settled).isNotNull().isEqualTo(accounts.receivable(actor, "AR68501").account().confirmedAt());
             assertThat(buyer.estimate(BUYER, ORDER, items).refundAmount()).isEqualByComparingTo("33.33");
+            // 相同订单号和金额不能替代收款主体核验。支付状态仍保留账面值，核销时间不能串用。
+            jdbc.update("UPDATE finance_receipt SET club_code='OTHER' WHERE id=68503");
+            sql.clearCache();
+            var detail = memberOrders.detail(BUYER, ORDER);
+            assertThat(detail.order().settledAt()).isNull();
+            assertThat(detail.financeConfirmed()).isFalse();
+            assertThat(detail.canApplyInvoice()).isFalse();
+            var page = memberOrders.page(BUYER, false, null, ORDER,
+                    OrderSettlementMode.CREDIT, OrderPaymentStatus.PAID, null, 1, 10);
+            assertThat(page.items().getFirst().settledAt()).isNull();
+            assertThat(accounts.receivable(actor, "AR68501").account().confirmedAt()).isNull();
+            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).contains("缺少有效收款记录");
             tx.setRollbackOnly();
         });
     }

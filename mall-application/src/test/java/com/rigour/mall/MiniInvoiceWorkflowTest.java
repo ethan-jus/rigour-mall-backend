@@ -186,12 +186,12 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
     /** 已注销的应收不应阻止迟到款进入核对，也不能触发放行、核销或派仓。 */
     private void verifyClosedCashRecovery() {
         transactions.executeWithoutResult(status -> {
-            for (int id : List.of(3961, 3962, 3963, 3964)) seedOrder(id, "MINI-INV-A");
+            for (int id : List.of(3961, 3962, 3963, 3964, 3965)) seedOrder(id, "MINI-INV-A");
             jdbc.update("""
                     UPDATE trade_order SET status=IF(id=3961, 'CANCELLED', 'CLOSED'), paid_at=NULL,
-                        pay_mode=IF(id=3963, 'CREDIT', 'CASH') WHERE id BETWEEN 3961 AND 3964
+                        deleted=IF(id=3965, 1, 0), pay_mode=IF(id=3963, 'CREDIT', 'CASH') WHERE id BETWEEN 3961 AND 3965
                     """);
-            jdbc.update("UPDATE finance_receivable SET deleted=1,status='CLOSED' WHERE id BETWEEN 3961 AND 3964");
+            jdbc.update("UPDATE finance_receivable SET deleted=1,status='CLOSED' WHERE id BETWEEN 3961 AND 3965");
             jdbc.update("UPDATE finance_payment_txn SET status='PENDING' WHERE id=3964");
         });
         recovery.reviewClosed();
@@ -199,14 +199,14 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForList("""
                 SELECT request_key FROM trade_order_admin_request WHERE action_code='REVIEW_CLOSED_PAYMENT'
                   AND result_json IS NOT NULL AND deleted=0 ORDER BY request_key
-                """, String.class)).containsExactly("ZF3961", "ZF3962");
+                """, String.class)).containsExactly("ZF3961", "ZF3962", "ZF3965");
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM trade_order o JOIN finance_receivable r ON r.order_no=o.order_no
-                WHERE o.id BETWEEN 3961 AND 3964 AND o.paid_at IS NULL AND o.status IN ('CLOSED','CANCELLED')
+                WHERE o.id BETWEEN 3961 AND 3965 AND o.paid_at IS NULL AND o.status IN ('CLOSED','CANCELLED')
                   AND r.deleted=1 AND r.status='CLOSED' AND r.received_amount=0
-                """, Integer.class)).isEqualTo(4);
+                """, Integer.class)).isEqualTo(5);
         assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM trade_order_admin_request WHERE request_key IN ('DD3961','DD3962')
+                SELECT COUNT(*) FROM trade_order_admin_request WHERE request_key IN ('DD3961','DD3962','DD3965')
                   AND action_code IN ('RELEASE_ORDER','CREATE_FULFILLMENT')
                 """, Integer.class)).isZero();
     }
