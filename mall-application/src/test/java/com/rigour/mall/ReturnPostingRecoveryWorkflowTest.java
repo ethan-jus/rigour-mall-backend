@@ -61,6 +61,19 @@ class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
         jdbc.update("UPDATE supply_fulfillment_line SET item_kind='GIFT' WHERE id=45403");
         jdbc.update("UPDATE supply_shipment_item SET order_item_id=NULL,order_gift_id=45303,is_gift=1 WHERE id=45403");
         jdbc.update("UPDATE trade_delivery_acceptance_item SET item_kind='GIFT' WHERE id=45403");
+        // 同规格另一个赠品未回收，实购清算和售后结案仍需正常完成。
+        jdbc.update("""
+                INSERT INTO trade_order_gift (id,order_no,rule_no,sku_code,gift_name_snapshot,planned_qty,delivered_qty,
+                    sale_unit,sale_quantity,pieces_per_box,promotion_snapshot)
+                VALUES(45304,'DD45201','MZ45304','CHECK-A','未回赠品',1,1,'SINGLE',1,1,
+                    '{"ruleNo":"MZ45304","ruleType":"DEFAULT_GIFT","minOrderAmount":300,"version":2,
+                      "ruleId":45304,"gift":{"skuCode":"CHECK-A","quantity":1,"packQty":1,"unitMode":"SINGLE",
+                      "baseUnit":"件","skuId":8101,"skuVersion":1,"productId":8110}}')
+                """);
+        seed(45404, warehouse, 45304, 8101, "CHECK-A");
+        jdbc.update("UPDATE supply_fulfillment_line SET item_kind='GIFT' WHERE id=45404");
+        jdbc.update("UPDATE supply_shipment_item SET order_item_id=NULL,order_gift_id=45304,is_gift=1 WHERE id=45404");
+        jdbc.update("UPDATE trade_delivery_acceptance_item SET item_kind='GIFT' WHERE id=45404");
         var gift = new Selection(45403, 1);
         var lines = List.of(new Selection(45401, 1), gift);
         assertThatThrownBy(() -> commands.apply(sales, order, "gift",
@@ -94,6 +107,12 @@ class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
         assertThat(jdbc.queryForObject("SELECT item_id FROM finance_return_line", Long.class)).isEqualTo(45301L);
         assertThat(jdbc.queryForObject("SELECT refunding_amount FROM trade_order WHERE order_no=?", BigDecimal.class, order))
                 .isEqualByComparingTo("80");
+        var detail = admin.read("trade/orders/" + order);
+        assertThat(detail.at("/payment/paidAt").isString()).isTrue();
+        var reviews = detail.get("giftReviews");
+        assertThat(reviews.size()).isEqualTo(2);
+        assertThat(reviews.valueStream().map(g -> g.get("toRecover").asInt() + "/" + g.get("recovered").asInt()))
+                .containsExactlyInAnyOrder("0/1", "1/0");
         var attempt = salesReturns.settle(order, no).attempt();
         var now = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", java.time.LocalDateTime.class)
                 .toInstant(java.time.ZoneOffset.UTC);

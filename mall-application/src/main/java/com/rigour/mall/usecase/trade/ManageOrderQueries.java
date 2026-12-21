@@ -47,6 +47,7 @@ import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.finance.returns.ReturnGiftReviews;
 import com.rigour.mall.trade.api.TradeOrderRefunds;
 import com.rigour.mall.usecase.trade.view.OrderAfterSale;
 import com.rigour.mall.usecase.trade.view.OrderAmounts;
@@ -101,6 +102,7 @@ public class ManageOrderQueries {
     private static final Set<String> AFTER_SALE_PENDING = Set.of("PENDING_REVIEW", "APPROVED", "RETURNING", "INSPECTING");
 
     private final SystemDictionaries dictionaries;
+    private final ReturnGiftReviews giftReviews;
     private final TradeOrderReads trade;
     private final OrderIdentityReads identity;
     private final OrderClubReads customer;
@@ -125,7 +127,9 @@ public class ManageOrderQueries {
                        OrderAfterSaleReads afterSale, OrderContractReads contract, CosObjectStorage storage,
                        OrderOperatingPolicy operations, TradeOrderAdministration administration, OrderContractFiles files,
                        SystemDictionaries dictionaries, OrderFulfillmentQuery fulfillment, InvoiceEligibility invoiceEligibility,
-                       AfterSaleQueries saleQueries, AfterSaleCases cases, TradeOrderRefunds refundProgress) {
+                       AfterSaleQueries saleQueries, AfterSaleCases cases, TradeOrderRefunds refundProgress,
+                       ReturnGiftReviews giftReviews) {
+        this.giftReviews = giftReviews;
         this.refundProgress = refundProgress;
         this.cases = cases;
         this.saleQueries = saleQueries;
@@ -447,7 +451,8 @@ public class ManageOrderQueries {
         return new OrderDetail(summary, discount,
                 nodes, party, items, new OrderAmounts(order.goodsAmount(), order.discountAmount(), order.freightAmount(),
                         received, order.payableAmount(), outstanding), logistics, fulfillmentView, payment, invoiceView, requests,
-                List.copyOf(allLogs), List.of(), agreement == null ? null
+                List.copyOf(allLogs), AdminOrderPermissions.allowed(actor, AdminOrderPermissions.AFTER_SALE)
+                        ? giftReviews.read(order, lines) : List.of(), List.of(), agreement == null ? null
                         : files.signedContract(agreement.status(), agreement.signedPdfKey()), receivableView);
     }
 

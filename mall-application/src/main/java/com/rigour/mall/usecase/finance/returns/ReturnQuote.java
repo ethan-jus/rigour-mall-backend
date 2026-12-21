@@ -31,7 +31,7 @@ final class ReturnQuote {
     }
 
     /** 结案只对账，已入账件数不能再作为新申请叠加。历史分摊必须覆盖本次实收及原单全部调减。 */
-    static ReturnSettlement.Estimate verifyPosted(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
+    static void verifyPosted(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
             ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, String afterSaleNo,
             Map<Long, Integer> inspected) {
         var remaining = new HashMap<>(inspected);
@@ -43,10 +43,9 @@ final class ReturnQuote {
         require(!inspected.isEmpty() && remaining.isEmpty(), "本次验收明细缺少退货分摊");
         var result = reconcile(order, lines, balance, hold, entries, parts, Map.of());
         require(!result.partialReceipt() && result.available().signum() == 0, "退货实际分摊与应处理金额不符");
-        return result;
     }
 
-    private static ReturnSettlement.Estimate reconcile(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
+    static ReturnSettlement.Estimate reconcile(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
             ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, Map<Long, Integer> selected) {
         var history = new HashMap<String, Entry>();
         var totals = new HashMap<String, BigDecimal>();

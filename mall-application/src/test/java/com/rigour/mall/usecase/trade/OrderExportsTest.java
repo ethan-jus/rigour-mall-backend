@@ -137,7 +137,7 @@ class OrderExportsTest {
                 null, BigDecimal.ZERO, List.of(), List.of("丙仓"), "GIFT", null, "1", null, null, null);
         var amounts = new OrderAmounts(null, null, null, null, new BigDecimal("303"), null);
         when(queries.detail(STAFF, NUMBER, null)).thenReturn(new OrderDetail(order, null, null, null, List.of(item, gift),
-                amounts, null, null, null, null, List.of(), List.of(), List.of(), null, null));
+                amounts, null, null, null, null, List.of(), List.of(), List.of(), List.of(), null, null));
         when(dictionaries.orderLabels()).thenReturn(LABELS);
         try (var file = service.prepare(STAFF, null, NUMBER); var workbook = read(file)) {
             assertThat(file.rowCount()).isEqualTo(2);

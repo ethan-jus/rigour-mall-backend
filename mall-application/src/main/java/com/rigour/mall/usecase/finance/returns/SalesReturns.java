@@ -102,13 +102,12 @@ public class SalesReturns {
                                              Map<Long, Integer> selected, boolean lock) {
         var no = order.orderNo();
         var history = returns.entries(no);
-        var balance = checkedBalance(order, lines, lock, false, history);
+        var balance = checkedBalance(order, lock, false, history);
         return ReturnQuote.calculate(order, lines, balance, credit.find(no, lock), history,
                 returns.parts(no), selected);
     }
 
-    private LedgerBalance checkedBalance(OrderHead order, List<OrderReadLine> lines, boolean lock,
-                                         boolean allowClosed, List<Entry> history) {
+    private LedgerBalance checkedBalance(OrderHead order, boolean lock, boolean allowClosed, List<Entry> history) {
         var no = order.orderNo();
         var balance = ledgers.receivableByOrder(no, lock);
         require(balance != null && no.equals(balance.orderNo()) && LedgerPolicy.matchesAmount(balance, order)
@@ -164,10 +163,9 @@ public class SalesReturns {
         require(entry != null && "COMPLETED".equals(entry.status()), "退货清算尚未完成");
         var lines = orders.lines(order.id());
         var inspected = inspectedQuantities(head, lines);
-        var balance = checkedBalance(order, lines, true, true, entries);
-        var verified = ReturnQuote.verifyPosted(order, lines, balance, credit.find(orderNo, true), entries, returns.parts(orderNo),
+        var balance = checkedBalance(order, true, true, entries);
+        ReturnQuote.verifyPosted(order, lines, balance, credit.find(orderNo, true), entries, returns.parts(orderNo),
                 afterSaleNo, inspected);
-        verifyGifts(head, lines, verified, entries);
         if ("REFUND_CASH".equals(entry.kind())) {
             var payment = originalPayment(orderNo, balance);
             require(payment.number().equals(entry.paymentNo()) && order.pricingVersion().equals(payment.priceVersion())
@@ -193,7 +191,6 @@ public class SalesReturns {
         var lines = orders.lines(order.id());
         var selected = inspectedQuantities(head, lines);
         var quote = quote(order, lines, selected, true);
-        verifyGifts(head, lines, quote, returns.entries(orderNo));
         var balance = ledgers.receivableByOrder(orderNo, true);
         boolean refund = quote.refund().signum() > 0;
         long id = ids.nextId();
@@ -257,50 +254,9 @@ public class SalesReturns {
             require(quantity <= Integer.MAX_VALUE, "退货累计件数超限");
             selected.put(item.sourceId(), (int) quantity);
         }
+        require(!selected.isEmpty(), "退货商品与原订单规格不符，赠品不能单独计退款");
         require(checks.isEmpty(), "存在未匹配退货行的验收记录");
         return selected;
-    }
-
-    /** 赠品只按回库件数核对。既往已入账的退货可累计，其他未清算申请、换货不作退回证明。 */
-    private void verifyGifts(AfterSaleCases.Head head, List<OrderReadLine> lines, ReturnSettlement.Estimate quote,
-                             List<Entry> entries) {
-        var gifts = lines.stream().filter(l -> "GIFT".equals(l.itemKind())).toList();
-        if (gifts.isEmpty()) return;
-        var terms = new HashMap<Long, TradeOrderReads.GiftTerms>();
-        for (var term : orders.giftTerms(head.orderNo())) {
-            require(terms.put(term.id(), term) == null, "原赠品快照重复");
-        }
-        require(terms.size() == gifts.size(), "原赠品行与成交快照不符");
-        var included = new HashSet<String>();
-        included.add(head.no());
-        for (var entry : entries) included.add(entry.afterSaleNo());
-        var received = new HashMap<Long, Long>();
-        for (var item : cases.items(List.of(head.orderNo()))) {
-            if (!included.contains(item.no()) || !"GIFT".equals(item.kind())) continue;
-            require("RETURN_REFUND".equals(item.type()) && head.orderNo().equals(item.orderNo())
-                    && "DONE".equals(item.progress()) && item.received() == item.approved() && item.received() > 0
-                    && gifts.stream().anyMatch(l -> l.id() == item.sourceId() && l.skuCode().equals(item.skuCode())),
-                    "赠品退回凭据与原单不符");
-            received.merge(item.sourceId(), (long) item.received(), Math::addExact);
-        }
-        for (var gift : gifts) {
-            var term = terms.get(gift.id());
-            long count = received.getOrDefault(gift.id(), 0L);
-            require(term != null && gift.quantity() > 0 && gift.acceptedQty() == gift.quantity()
-                    && gift.shippedQty() == gift.quantity() && count <= gift.quantity(), "赠品签收或退回件数待核实");
-            if (term.snapshot() == null) {
-                require(count == gift.quantity(), "历史活动缺少成交快照，须核实赠品全部退回");
-                continue;
-            }
-            var rule = com.rigour.mall.usecase.trade.checkout.FrozenGiftRules.read(term.snapshot());
-            require(rule != null && rule.gift() != null && rule.gift().unitMode() != null
-                    && rule.gift().unitMode().name().equals(gift.saleUnit())
-                    && Objects.equals(gift.packQty(), rule.gift().packQty())
-                    && Objects.equals(gift.saleQuantity(), rule.gift().quantity()), "赠品成交单位与快照不符");
-            var original = new ReturnGifts.Gift(head.orderNo(), term.ruleNo(), rule.version(), gift.skuCode(),
-                    gift.quantity(), gift.acceptedQty(), (int) count, 0);
-            require(ReturnGifts.estimate(quote, original, rule).toRecover() == 0, "未达原赠送门槛，须核实赠品退回");
-        }
     }
 
     private static Instruction instruction(Entry e) {
