@@ -10,6 +10,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.trade.api.OrderReadEvent;
 import com.rigour.mall.trade.api.OrderReadLine;
+import com.rigour.mall.trade.api.SignedGoods;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.Acceptance;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.AcceptedLine;
@@ -41,6 +42,7 @@ class TradeAcceptanceWorkflowTest extends AdminHttpTestSupport {
     @Autowired TradeOrderShipments shipments;
     @Autowired TradeOrderAcceptances receipts;
     @Autowired TradeOrderReads reads;
+    @Autowired SignedGoods signedGoods;
     @Autowired TransactionTemplate tx;
 
     @Test
@@ -73,6 +75,8 @@ class TradeAcceptanceWorkflowTest extends AdminHttpTestSupport {
                 .containsExactly(tuple("PARTIAL_SHIPPED", "STAFF"), tuple("PARTIAL_SHIPPED", "CUSTOMER"),
                         tuple("SHIPPED", "STAFF"), tuple("COMPLETED", "SYSTEM"));
         assertThat(reads.acceptances(id)).hasSize(2);
+        assertThat(signedGoods.lines(List.of(order))).extracting(SignedGoods.Line::itemKind, SignedGoods.Line::signedQty)
+                .containsExactlyInAnyOrder(tuple("SALE", 3), tuple("GIFT", 2));
     }
 
     @Test
@@ -127,6 +131,10 @@ class TradeAcceptanceWorkflowTest extends AdminHttpTestSupport {
         assertThat(accept(receipt)).isFalse();
         check(id, order, "SHIPPED", 1, 0, 1, null);
         assertThat(reads.acceptances(id)).isEmpty();
+        // 整单仍有异常，但已验真的物流回执只有实签的一件可售后，短少、拒收和同 ID 的赠品均不计入。
+        assertThat(signedGoods.lines(List.of(order))).extracting(SignedGoods.Line::itemKind,
+                        SignedGoods.Line::signedQty, SignedGoods.Line::dispatched)
+                .containsExactly(tuple("SALE", 1, 3));
         assertThat(reads.events(id).getLast().remark()).contains("实签 1 件", "拒收 2 件", "短收 2 件", "待异常处理");
         var log = output.getAll().lines().filter(line -> line.contains("recordAcceptance 订单签收回写")
                 && line.contains(order) && line.contains("SHIP-ISSUE") && line.contains("RC-ISSUE")).toList();

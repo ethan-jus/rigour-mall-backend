@@ -18,6 +18,7 @@ import com.rigour.mall.usecase.aftersale.AfterSaleForms.Review;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Selection;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Type;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
+import com.rigour.mall.usecase.finance.ledger.LedgerQueries;
 import com.rigour.mall.usecase.finance.returns.BuyerReturns;
 import com.rigour.mall.usecase.finance.returns.SalesReturns;
 import com.rigour.mall.usecase.trade.ManageOrderQueries;
@@ -43,6 +44,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
     @Autowired BuyerReturns buyer;
     @Autowired MiniMemberOrders memberOrders;
     @Autowired ManageOrderQueries adminOrders;
+    @Autowired LedgerQueries accounts;
     @Autowired SqlSession sql;
     @Autowired SalesReturns settlement;
     @Autowired StaffPlatform staff;
@@ -62,6 +64,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
         assertThat(quote.adjustmentAmount()).isEqualByComparingTo("33.33");
         assertThat(buyer.estimate(BUYER, ORDER, List.of(new Selection(RECEIPT_LINE, 3))).adjustmentAmount())
                 .isEqualByComparingTo("100");
+        checkCreditReceipt(firstItem);
         var first = inspect(warehouse, firstItem, "first");
         assertBalance("0", "100", "OPEN", 0);
 
@@ -80,12 +83,21 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("""
                     INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,
                         unallocated_amount,status,received_at)
-                    VALUES (68503,'SK68503','CLUB68601','BANK_TRANSFER','00068503',20,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                    VALUES (68503,'SK68503','CLUB68601','BANK_TRANSFER','00068503',20,0,'CONFIRMED',UTC_TIMESTAMP(6)-INTERVAL 20 SECOND)
                     """);
             jdbc.update("""
                     INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
                     VALUES (68504,'SK68503','AR68501',20,'ALLOCATE')
                     """);
+            assertThatThrownBy(() -> settlement.settle(ORDER, first)).isInstanceOf(BizException.class);
+            // 归属异常也不能放开重复收款和退货冲减。
+            jdbc.update("UPDATE finance_receipt SET club_code='OTHER' WHERE id=68503");
+            sql.clearCache();
+            var actor = new Actor(staff.access("developer"), "127.0.0.1");
+            var open = accounts.receivable(actor, "AR68501").account();
+            assertThat(open.confirmedAt()).isNull();
+            assertThat(open.canConfirm()).isFalse();
+            assertThat(open.confirmBlockReason()).contains("已有收款记录");
             assertThatThrownBy(() -> settlement.settle(ORDER, first)).isInstanceOf(BizException.class);
             assertBalance("0", "100", "OPEN", 0);
             tx.setRollbackOnly();
@@ -97,7 +109,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
                 jdbc.update("""
                         INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
                         VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',100,?,
-                            IF(?='SUCCEEDED',UTC_TIMESTAMP(6),NULL),1)
+                            IF(?='SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 30 SECOND,NULL),1)
                         """, status, status);
                 assertThatThrownBy(() -> settlement.settle(ORDER, first)).as(status).isInstanceOf(BizException.class);
                 assertBalance("0", "100", "OPEN", 0);
@@ -177,6 +189,68 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
         assertBalance("100", "0", "CLOSED", 2);
     }
 
+    private void checkCreditReceipt(List<Selection> items) {
+        var actor = new Actor(staff.access("developer"), "127.0.0.1");
+        var filter = new OrderListCriteria(ORDER, null, null, null, null, null, null, false, 1, 10);
+        transactions.executeWithoutResult(tx -> {
+            jdbc.update("UPDATE finance_receivable SET received_amount=100,status='PAID' WHERE order_no=?", ORDER);
+            jdbc.update("UPDATE credit_reservation SET released_amount=100,status='RELEASED' WHERE order_no=?", ORDER);
+            jdbc.update("UPDATE credit_account SET used_amount=0 WHERE id=68601");
+            jdbc.update("""
+                    INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,
+                        unallocated_amount,status,received_at)
+                    VALUES (68503,'SK68503','CLUB68601','WECHAT','WX68502',100,0,'CONFIRMED',UTC_TIMESTAMP(6)-INTERVAL 20 SECOND)
+                    """);
+            jdbc.update("""
+                    INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
+                    VALUES (68504,'SK68503','AR68501',100,'ALLOCATE')
+                    """);
+            assertThatThrownBy(() -> buyer.estimate(BUYER, ORDER, items))
+                    .isInstanceOf(BizException.class).hasMessageContaining("账期收款流水");
+            var warning = adminOrders.detail(actor, ORDER, null).order().paymentWarning();
+            assertThat(warning).contains("缺少可核验的微信支付流水");
+            assertThat(adminOrders.list(actor, filter).items().getFirst().paymentWarning()).isEqualTo(warning);
+            assertThat(accounts.receivable(actor, "AR68501").account().receiptWarning()).contains("账期微信到账");
+            // 线下收款没有微信流水，仍能试算并交财务处理。
+            jdbc.update("UPDATE finance_receipt SET pay_channel='BANK_TRANSFER' WHERE id=68503");
+            sql.clearCache();
+            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).isNull();
+            assertThat(accounts.receivable(actor, "AR68501").account().receiptWarning()).isNull();
+            assertThat(buyer.estimate(BUYER, ORDER, items).refundAmount()).isEqualByComparingTo("33.33");
+            jdbc.update("UPDATE finance_receipt SET pay_channel='WECHAT' WHERE id=68503");
+            jdbc.update("""
+                    INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                    VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',100,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 30 SECOND,2)
+                    """);
+            sql.clearCache();
+            assertThatThrownBy(() -> buyer.estimate(BUYER, ORDER, items))
+                    .isInstanceOf(BizException.class).hasMessageContaining("账期收款流水");
+            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).contains("支付渠道流水异常");
+            assertThat(accounts.receivable(actor, "AR68501").account().receiptWarning()).contains("账期微信到账");
+            jdbc.update("UPDATE finance_payment_txn SET price_version_no=1 WHERE id=68502");
+            sql.clearCache();
+            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).isNull();
+            var settled = memberOrders.detail(BUYER, ORDER).order().settledAt();
+            assertThat(settled).isNotNull().isEqualTo(accounts.receivable(actor, "AR68501").account().confirmedAt());
+            assertThat(accounts.receivable(actor, "AR68501").history()).hasSize(1);
+            assertThat(buyer.estimate(BUYER, ORDER, items).refundAmount()).isEqualByComparingTo("33.33");
+            // 相同订单号和金额不能替代收款主体核验。支付状态仍保留账面值，核销时间不能串用。
+            jdbc.update("UPDATE finance_receipt SET club_code='OTHER' WHERE id=68503");
+            sql.clearCache();
+            var detail = memberOrders.detail(BUYER, ORDER);
+            assertThat(detail.order().settledAt()).isNull();
+            assertThat(detail.financeConfirmed()).isFalse();
+            assertThat(detail.canApplyInvoice()).isFalse();
+            var page = memberOrders.page(BUYER, false, null, ORDER,
+                    OrderSettlementMode.CREDIT, OrderPaymentStatus.PAID, null, 1, 10);
+            assertThat(page.items().getFirst().settledAt()).isNull();
+            assertThat(accounts.receivable(actor, "AR68501").account().confirmedAt()).isNull();
+            assertThat(accounts.receivable(actor, "AR68501").history()).isEmpty();
+            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).contains("缺少有效收款记录");
+            tx.setRollbackOnly();
+        });
+    }
+
     /** 原应收 100，先退一件冲减 33.33，收余款 66.67 后的退款进度只能以实际核销为准。 */
     private void assertNetRefundAfterReduction() {
         var actor = new Actor(staff.access("developer"), "127.0.0.1");
@@ -185,12 +259,12 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("UPDATE finance_receivable SET received_amount=66.67,status='PAID' WHERE order_no=?", ORDER);
             jdbc.update("""
                     INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                    VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',66.67,'SUCCEEDED',UTC_TIMESTAMP(6),1)
+                    VALUES (68502,'ZF68502','DD68201','WECHAT','WX68502',66.67,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 30 SECOND,1)
                     """);
             jdbc.update("""
                     INSERT INTO finance_receipt(id,receipt_no,club_code,pay_channel,bank_serial_no,amount,
                         unallocated_amount,status,received_at)
-                    VALUES (68503,'SK68503','CLUB68601','WECHAT','WX68502',66.67,0,'CONFIRMED',UTC_TIMESTAMP(6))
+                    VALUES (68503,'SK68503','CLUB68601','WECHAT','WX68502',66.67,0,'CONFIRMED',UTC_TIMESTAMP(6)-INTERVAL 20 SECOND)
                     """);
             jdbc.update("""
                     INSERT INTO finance_receipt_allocation(id,receipt_no,receivable_no,allocated_amount,alloc_type)
@@ -199,7 +273,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("""
                     INSERT INTO finance_refund_txn(id,refund_no,payment_txn_no,order_no,channel,refund_amount,
                         status,refunded_at,channel_refund_no)
-                    VALUES (68505,'TK68505','ZF68502','DD68201','WECHAT',20,'SUCCEEDED',UTC_TIMESTAMP(6),'WX-R68505')
+                    VALUES (68505,'TK68505','ZF68502','DD68201','WECHAT',20,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 10 SECOND,'WX-R68505')
                     """);
             assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).contains("已部分退款");
             jdbc.update("UPDATE finance_refund_txn SET refund_amount=66.67 WHERE id=68505");

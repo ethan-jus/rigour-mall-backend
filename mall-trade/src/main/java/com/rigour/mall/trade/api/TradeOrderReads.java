@@ -32,6 +32,30 @@ public interface TradeOrderReads {
     /** 读取订单流转日志。 */
     List<OrderReadEvent> events(long orderId);
 
+    /** 只读已授权订单的最终回执，包含异常批次。按订单号和配送批次号共同匹配，不能据此推算整单完成。 */
+    List<DeliveryReceipt> deliveryReceipts(List<String> orderNos);
+
+    /**
+     * @param orderNo 来源订单编号
+     * @param shipmentNo 客户配送批次号
+     * @param acceptanceNo 最终回执编号
+     * @param acceptedAt 登记的实际签收时间，UTC
+     * @param discrepancy 实购或赠品至少一行拒收或短收
+     * @param hasDetails 是否存在有效实签明细
+     */
+    record DeliveryReceipt(String orderNo, String shipmentNo, String acceptanceNo, LocalDateTime acceptedAt,
+                           boolean discrepancy, boolean hasDetails) {
+        /** 旧回执缺明细时，仅保留仓库已确认的签收状态。 */
+        public boolean needsCheck(String warehouseStatus) {
+            return discrepancy || !hasDetails && !"ACCEPTED".equals(warehouseStatus);
+        }
+
+        /** 完整实签与异常确认使用不同的配送字典值。 */
+        public String shipmentStatus(String warehouseStatus) {
+            return needsCheck(warehouseStatus) ? "EXCEPTION" : "ACCEPTED";
+        }
+    }
+
     /** 读取订单有效签收记录。 */
     List<OrderAcceptance> acceptances(long orderId);
 

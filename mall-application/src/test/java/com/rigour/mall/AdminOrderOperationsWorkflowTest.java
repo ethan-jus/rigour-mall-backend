@@ -2,6 +2,7 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -60,6 +61,7 @@ class AdminOrderOperationsWorkflowTest {
 
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
+    @Autowired OrderFulfillmentRelease releases;
     @Autowired ObjectMapper json;
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -206,6 +208,26 @@ class AdminOrderOperationsWorkflowTest {
                 WHERE o.id=39511 AND p.version_no=3 AND p.sales_rule_code IS NULL
                 """, Integer.class, Long.parseLong(ruleId))).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT deleted FROM trade_order WHERE id=39511", Integer.class)).isEqualTo(1);
+        // 后台删单后收到扣款，通知、补偿与重放共用同一笔人工核对，原单不可见且不产生核销或派仓。
+        jdbc.update("""
+                INSERT INTO finance_payment_txn
+                    (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                VALUES (39598,'ZF39598','DD39511','WECHAT','WX-DELETED-39511',123,'SUCCEEDED',UTC_TIMESTAMP(6),3)
+                """);
+        assertThat(releases.releaseCash("DD39511", "WX-DELETED-39511")).isFalse();
+        releases.reviewClosedCash("DD39511", "WX-DELETED-39511");
+        assertThat(releases.releaseCash("DD39511", "WX-DELETED-39511")).isFalse();
+        assertThat(send("GET", SINGLE, token, null, null).statusCode()).isEqualTo(404);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_admin_request WHERE action_code='REVIEW_CLOSED_PAYMENT'
+                AND request_key='ZF39598' AND JSON_UNQUOTE(result_json)='DD39511'
+                """, Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order_admin_request WHERE request_key='DD39511'
+                AND action_code IN ('RELEASE_ORDER','CREATE_FULFILLMENT')
+                """, Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no='WX-DELETED-39511'",
+                Integer.class)).isZero();
 
         assertThat(send("DELETE", RULES + "/" + ruleId + "?version=" + stopped.get("version").asInt(),
                 token, "cash-delete", null).statusCode()).isEqualTo(204);

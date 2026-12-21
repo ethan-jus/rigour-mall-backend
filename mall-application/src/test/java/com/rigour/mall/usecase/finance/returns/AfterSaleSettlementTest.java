@@ -80,6 +80,30 @@ class AfterSaleSettlementTest {
     }
 
     @Test
+    void collectedCreditRequiresOriginalReceiptAndMatchingChannelAfterRefund() {
+        inspected(OrderSettlementMode.CREDIT);
+        when(ledgers.receivableByOrder(ORDER, true)).thenReturn(bill(LedgerStatus.PAID, VALUE, VALUE));
+        when(ledgers.confirmed("AR3")).thenReturn(true);
+        when(credits.find(ORDER, true)).thenReturn(new ReturnCredits.Hold("CLUB", VALUE, VALUE));
+        when(returns.payments(ORDER)).thenReturn(List.of(
+                new OrderReturns.Payment(4, "ZF4", "WX-1", 1, VALUE, NOW.minusHours(1))));
+        when(returns.entries(ORDER)).thenReturn(List.of(refund("SUCCEEDED", NOW, "WX-RET")));
+        when(ledgers.collectionTransactions(List.of(ORDER), true)).thenReturn(List.of(
+                new LedgerTransaction(ORDER, "WX-1", "WECHAT", VALUE, 1, NOW.minusHours(1), NOW,
+                        false, "ZF4", true)));
+        assertThatCode(() -> settlement.verifyClose(ORDER, CASE)).doesNotThrowAnyException();
+
+        for (var invalid : List.of(
+                new LedgerTransaction(ORDER, "WX-1", "BANK_TRANSFER", VALUE, 1, NOW.minusHours(1), NOW,
+                        false, "ZF4", true),
+                new LedgerTransaction(ORDER, "WX-1", "WECHAT", VALUE, 1, NOW.minusHours(1), NOW,
+                        false, "ZF4", false))) {
+            when(ledgers.collectionTransactions(List.of(ORDER), true)).thenReturn(List.of(invalid));
+            assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).hasMessageContaining("账期收款流水");
+        }
+    }
+
+    @Test
     void neverClosesOnPendingOrFailedRefundAndKeepsOriginalTicketOnReplay() {
         inspected(OrderSettlementMode.CASH);
         assertThat(settlement.status(ORDER, CASE)).isEqualTo(AfterSaleSettlement.notPosted());
@@ -156,7 +180,7 @@ class AfterSaleSettlementTest {
         boolean collected = status == LedgerStatus.PAID;
         return new LedgerBalance(3, "AR3", ORDER, "CLUB", null, null, VALUE, net, paid, null, status, 2,
                 collected ? NOW : null, collected ? "WX-1" : null, collected ? "SK1" : null,
-                null, null, null, null, true);
+                collected ? "WECHAT" : null, null, null, null, null, true);
     }
 
     private static Entry adjustment() {

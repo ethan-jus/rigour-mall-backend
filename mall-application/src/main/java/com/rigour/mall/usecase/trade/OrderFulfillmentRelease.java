@@ -11,6 +11,7 @@ import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.finance.ledger.CashPaymentSettlement;
+import com.rigour.mall.usecase.finance.ledger.ClosedCashPaymentMapper;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -33,10 +34,11 @@ public class OrderFulfillmentRelease {
     private final CheckoutContracts contracts;
     private final CheckoutCredit credit;
     private final AdminOrderIdempotency retries;
+    private final ClosedCashPaymentMapper closedPayments;
 
     OrderFulfillmentRelease(TradeOrderAdministration writes, TradeOrderReads orders, FinanceLedgers finance,
                             CashPaymentSettlement settlement, CheckoutContracts contracts, CheckoutCredit credit,
-                            AdminOrderIdempotency retries) {
+                            AdminOrderIdempotency retries, ClosedCashPaymentMapper closedPayments) {
         this.writes = writes;
         this.orders = orders;
         this.finance = finance;
@@ -44,6 +46,7 @@ public class OrderFulfillmentRelease {
         this.contracts = contracts;
         this.credit = credit;
         this.retries = retries;
+        this.closedPayments = closedPayments;
     }
 
     /** 微信到账后调用。仅首次放行返回 true。金额、报价、时效和全额核销复用财务校验。 */
@@ -67,15 +70,18 @@ public class OrderFulfillmentRelease {
         DeliveryTransactionLog.observe("releaseOrder", no, "release-" + no, start);
         LOG.info("核验订单放行，订单号={}，方式={}", no, mode);
         try {
-            if (writes.lockOrder(no) == null) throw BizException.notFound("订单不存在或已删除");
+            if (writes.lockOrder(no) == null) {
+                if (mode == OrderSettlementMode.CASH && no.equals(closedPayments.lockClosed(no))) {
+                    return recordClosedPayment(no, evidence);
+                }
+                throw BizException.notFound("订单不存在或已删除");
+            }
             var order = orders.find(no);
             if (order == null || !no.equals(order.orderNo()) || order.settlementMode() != mode) {
                 throw BizException.stateConflict("订单编号或支付方式不符");
             }
-            if (mode == OrderSettlementMode.CASH && order.paidAt() == null
-                    && (order.workflowStatus() == OrderWorkflowStatus.CANCELLED
-                        || order.workflowStatus() == OrderWorkflowStatus.CLOSED)) {
-                return recordClosedPayment(order, evidence);
+            if (closedCash(order)) {
+                return recordClosedPayment(no, evidence);
             }
             boolean pending = order.workflowStatus() == expected;
             // 同一单放行后即使已经出库、签收，原通知重试也不再次核销、占库存或触发备货。
@@ -95,19 +101,34 @@ public class OrderFulfillmentRelease {
         }
     }
 
+    /** 仅对已关闭且未放行的现金订单核对到账。候选读出后若状态已变，禁止转入核销或放行。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void reviewClosedCash(String no, String evidence) {
+        if (no != null && no.equals(closedPayments.lockClosed(no))) {
+            recordClosedPayment(no, evidence);
+        }
+    }
+
+    private static boolean closedCash(OrderHead order) {
+        return order.settlementMode() == OrderSettlementMode.CASH && order.paidAt() == null
+                && (order.workflowStatus() == OrderWorkflowStatus.CANCELLED
+                    || order.workflowStatus() == OrderWorkflowStatus.CLOSED);
+    }
+
     // 未放行即关单后，支付方可能才通知扣款。按商户流水单独留痕，不复用放行键，不复活应收或生成仓储任务。
-    private boolean recordClosedPayment(OrderHead order, String evidence) {
-        var receipts = finance.collectionTransactions(List.of(order.orderNo()), true).stream()
-                .filter(p -> evidence.equals(p.transactionNo()) && p.verified() && "WECHAT".equals(p.channel())
+    private boolean recordClosedPayment(String orderNo, String evidence) {
+        var receipts = finance.collectionTransactions(List.of(orderNo), true).stream()
+                .filter(p -> orderNo.equals(p.orderNo()) && evidence != null && evidence.equals(p.transactionNo())
+                        && p.verified() && "WECHAT".equals(p.channel())
                         && p.paymentTxnNo() != null && !p.paymentTxnNo().isBlank() && p.amount().signum() > 0
                         && p.paidAt() != null && !p.paidAt().isAfter(p.checkedAt()))
                 .toList();
         if (receipts.size() != 1) throw BizException.stateConflict("找不到唯一的已到账流水");
         var txn = receipts.getFirst();
         retries.run(0L, "REVIEW_CLOSED_PAYMENT", txn.paymentTxnNo(),
-                List.of(order.orderNo(), evidence, txn.amount(), txn.paidAt()), String.class, () -> {
-                    LOG.warn("已关闭订单收到扣款通知，保留原单状态并转财务核对，订单号={}", order.orderNo());
-                    return order.orderNo();
+                List.of(orderNo, evidence, txn.amount(), txn.paidAt()), String.class, () -> {
+                    LOG.warn("已关闭订单收到扣款通知，保留原单状态并转财务核对，订单号={}", orderNo);
+                    return orderNo;
                 });
         return false;
     }

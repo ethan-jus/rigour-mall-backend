@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.usecase.trade.MiniPaymentPageMapper">
+    <!-- 与 OrderPaymentMatch 一致，存在两条成功流水时不能先筛掉错误一条再判定收款。 -->
+    <sql id="cashPaid">
+        o.paid_at IS NOT NULL OR <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.released"/>
+        OR (SELECT COUNT(*)=1 AND CAST(MAX(f.order_no) AS BINARY)=CAST(o.order_no AS BINARY)
+                   AND MAX(f.amount)=o.payable_amount AND MAX(f.amount)>0
+                   AND MAX(f.price_version_no) &lt;=> p.version_no
+                   AND CHAR_LENGTH(MAX(f.channel_txn_no)) BETWEEN 1 AND 128
+                   AND NOT REGEXP_LIKE(MAX(f.channel_txn_no), '[[:cntrl:][:space:]]')
+                   AND MAX(f.paid_at) BETWEEN o.created_at AND UTC_TIMESTAMP(6)
+                   AND (o.pay_expire_at IS NULL OR MAX(f.paid_at) &lt;= o.pay_expire_at)
+                   AND (o.status NOT IN ('CANCELLED','CLOSED') OR MAX(f.paid_at) &lt; o.cancelled_at)
+            FROM finance_payment_txn f
+            WHERE <include refid="com.rigour.mall.finance.internal.OrderFinanceReadsMapper.matchOrder"/>
+              AND <include refid="com.rigour.mall.finance.internal.OrderFinanceReadsMapper.cashCriteria"/>)
+    </sql>
+
+    <!-- 只读投影复用交易可见范围与财务流水口径。应收按订单号唯一，计数不关联多行商品或分摊。 -->
+    <sql id="paymentFilter">
+        LEFT JOIN finance_receivable r ON o.pay_mode='CREDIT' AND r.order_no=o.order_no AND r.deleted=0
+        <include refid="com.rigour.mall.trade.internal.MemberOrderMapper.scope"/>
+        AND CASE
+            WHEN o.pay_mode='CREDIT' AND r.status='CLOSED' AND r.received_amount=0
+                 AND r.receivable_amount=o.payable_amount AND r.adjusted_amount=o.payable_amount
+                 AND o.payable_amount>0 THEN 'CANCELED'
+            WHEN o.pay_mode='CREDIT' AND r.status='PAID' AND r.received_amount>0 AND r.adjusted_amount>=0
+                 AND r.receivable_amount=o.payable_amount
+                 AND r.received_amount=o.payable_amount-r.adjusted_amount THEN 'PAID'
+            WHEN o.pay_mode='CASH' AND (<include refid="cashPaid"/>) THEN 'PAID'
+            WHEN <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.closed"/> THEN 'CANCELED'
+            ELSE 'UNPAID'
+        END = #{filters.paymentStatus}
+    </sql>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM trade_order o
+        LEFT JOIN trade_order_price_version p ON p.order_no=o.order_no AND p.version_no=o.current_price_version_no AND p.deleted=0
+        <include refid="paymentFilter"/>
+    </select>
+
+    <select id="rows" resultType="com.rigour.mall.trade.api.OrderPaymentCandidate">
+        <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.paymentCandidateQuery"/>
+        <include refid="paymentFilter"/>
+        ORDER BY
+        <if test="filters.settlementMode != null and filters.settlementMode.name() == 'CREDIT' and filters.paymentStatus.name() == 'UNPAID'">
+            CASE WHEN <include refid="com.rigour.mall.trade.internal.TradeOrderReadsMapper.released"/>
+                      AND r.status IN ('OPEN','PARTIAL_PAID') AND r.due_date &lt; #{today}
+                      AND r.received_amount &lt; r.receivable_amount-r.adjusted_amount
+                 THEN r.due_date ELSE DATE '9999-12-31' END,
+        </if>
+        o.created_at DESC, o.id DESC LIMIT #{size} OFFSET #{offset}
+    </select>
+</mapper>

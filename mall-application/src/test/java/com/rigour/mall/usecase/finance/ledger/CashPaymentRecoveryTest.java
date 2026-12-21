@@ -27,11 +27,12 @@ class CashPaymentRecoveryTest {
     private final FinanceLedgers finance = mock(FinanceLedgers.class);
     private final TradeOrderReads orders = mock(TradeOrderReads.class);
     private final OrderFulfillmentRelease release = mock(OrderFulfillmentRelease.class);
+    private final ClosedCashPaymentMapper closed = mock(ClosedCashPaymentMapper.class);
     private final CashPaymentSettlement settlement = mock(CashPaymentSettlement.class);
 
     @Test
     void requiresExplicitCutoffWithOffset() {
-        assertThatThrownBy(() -> new CashPaymentRecovery(finance, orders, settlement, release, "2026-12-16"))
+        assertThatThrownBy(() -> new CashPaymentRecovery(finance, orders, settlement, release, closed, "2026-12-16"))
                 .isInstanceOf(DateTimeParseException.class);
     }
 
@@ -56,7 +57,7 @@ class CashPaymentRecoveryTest {
         when(orders.heads(List.of("DD51"))).thenReturn(List.of(last));
         when(settlement.settle("DD3", "WX3")).thenThrow(BizException.stateConflict("报价版本失效"));
         when(settlement.settle("DD4", "WX4")).thenThrow(new IllegalStateException("临时故障"));
-        var task = new CashPaymentRecovery(finance, orders, settlement, release, "2026-12-16T07:30:00Z");
+        var task = new CashPaymentRecovery(finance, orders, settlement, release, closed, "2026-12-16T07:30:00Z");
         task.retry();
         task.retry();
         task.retry();
@@ -69,6 +70,22 @@ class CashPaymentRecoveryTest {
         verify(settlement).settle("DD51", "WX51");
         verify(release).releaseCash("DD6", "WX6");
         verifyNoMoreInteractions(settlement, release);
+    }
+
+    @Test
+    void reviewsClosedOrdersIndependentlyAndDoesNotReleaseOrSettle() {
+        var rows = IntStream.rangeClosed(1, 50)
+                .mapToObj(n -> new CashPaymentCandidate(n, SINCE, "DD" + n, "WX" + n)).toList();
+        when(closed.pending(SINCE, null, 50)).thenReturn(rows).thenReturn(List.of());
+        when(closed.pending(SINCE, rows.getLast(), 50)).thenReturn(List.of());
+        org.mockito.Mockito.doThrow(BizException.stateConflict("原支付异常")).when(release).reviewClosedCash("DD1", "WX1");
+        var task = new CashPaymentRecovery(finance, orders, settlement, release, closed, "2026-12-16T07:30:00Z");
+        task.reviewClosed();
+        task.reviewClosed();
+        task.reviewClosed();
+        verify(closed, times(2)).pending(SINCE, null, 50);
+        for (var row : rows) verify(release).reviewClosedCash(row.orderNo(), row.transactionNo());
+        verifyNoMoreInteractions(settlement, release, finance);
     }
 
     private OrderHead released(String number, OrderSettlementMode mode, LocalDateTime createdAt) {

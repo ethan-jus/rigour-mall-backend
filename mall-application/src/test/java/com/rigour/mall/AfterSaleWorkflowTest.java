@@ -28,6 +28,7 @@ import com.rigour.mall.usecase.aftersale.AfterSaleForms.Ship;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms.Type;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
 import com.rigour.mall.usecase.dashboard.Overview;
+import com.rigour.mall.usecase.finance.ledger.CashPaymentSettlement;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -52,6 +53,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 class AfterSaleWorkflowTest extends AdminHttpTestSupport {
     @Autowired Inventory inventory;
     @Autowired AfterSaleCommands commands;
+    @Autowired CashPaymentSettlement cash;
     @Autowired AfterSaleQueries queries;
     @Autowired StaffPlatform staff;
     @Autowired SqlSession sql;
@@ -157,12 +159,51 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
                 .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.httpStatus()).isEqualTo(403));
     }
 
+    /** 退货需先有可信的原支付、成交版本和全额核销，换货不校验资金。 */
+    private void confirmPayment() {
+        jdbc.update("""
+                UPDATE trade_order SET created_at=paid_at - INTERVAL 1 MINUTE,current_price_version_no=1,
+                    freight_amount=0 WHERE order_no=?
+                """, order);
+        jdbc.update("""
+                UPDATE trade_order_item SET sale_quantity=5,line_discount_amount=0 WHERE order_no=?
+                """, order);
+        jdbc.update("""
+                INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
+                VALUES (?,?,1,'SYSTEM_QUOTE',50,1,50)
+                """, orderId, order);
+        jdbc.update("INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount) VALUES (?,?,?,50)",
+                orderId, "AR" + orderId, order);
+        jdbc.update("""
+                INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
+                SELECT id,?,order_no,'WECHAT',?,50,'SUCCEEDED',paid_at,current_price_version_no FROM trade_order WHERE order_no=?
+                """, "ZF" + orderId, "WX" + orderId, order);
+        assertThat(cash.settle(order, "WX" + orderId)).isTrue();
+    }
+
+    @Test
+    void refundRequiresPurchasedItemsButGiftExchangeStillWorks() throws Exception {
+        jdbc.update("UPDATE trade_order_gift SET sku_spec_snapshot='赠品小规格' WHERE order_no=?", order);
+        assertThat(queries.options(buyer, order).items()).filteredOn(g -> "GIFT".equals(g.itemKind()))
+                .singleElement().satisfies(g -> assertThat(g.spec()).isEqualTo("赠品小规格"));
+        var gift = List.of(new Selection(45402 + base, 1));
+        var body = new Apply(Type.RETURN_REFUND, "退赠品", null, gift, List.of());
+        var denied = mini(45101 + base, pathPrefix, body, "gift-refund");
+        assertThat(denied.statusCode()).as(denied.body()).isEqualTo(400);
+        assertThat(denied.body()).contains("实购商品");
+        assertThat(mini(45101 + base, pathPrefix, apply(Type.RETURN_REFUND, 1), "no-payment").statusCode()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM aftersale_request WHERE order_no=?", Integer.class, order)).isZero();
+        var exchange = new Apply(Type.EXCHANGE, "赠品破损", null, gift, List.of());
+        assertThat(mini(45101 + base, pathPrefix, exchange, "gift-exchange").statusCode()).isEqualTo(201);
+    }
+
     @Test
     void buyerHttpReplayRejectionAndActualSignatures() throws Exception {
         var options = admin.read(pathPrefix + "/options?warehouseId=" + warehouseId);
         assertThat(options.at("/items/0/shipmentItemId").isString()).isTrue();
         assertThat(options.at("/items/0/receiptId").asString()).isEqualTo(String.valueOf(45401 + base));
         assertThat(mini(45102 + base, pathPrefix + "/options", null, "").statusCode()).isEqualTo(404);
+        confirmPayment();
         var body = apply(Type.RETURN_REFUND, 3);
         var first = mini(45101 + base, pathPrefix, body, "same");
         assertThat(first.statusCode()).as(first.body()).isEqualTo(201);

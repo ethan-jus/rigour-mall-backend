@@ -30,13 +30,17 @@ public class CashPaymentRecovery {
     private final TradeOrderReads orders;
     private final CashPaymentSettlement settlement;
     private final OrderFulfillmentRelease release;
+    private final ClosedCashPaymentMapper closed;
     private final LocalDateTime since;
+    private CashPaymentCandidate closedAfter;
     private CashPaymentCandidate after;
 
     CashPaymentRecovery(FinanceLedgers finance, TradeOrderReads orders, CashPaymentSettlement settlement,
-                        OrderFulfillmentRelease release, @Value("${mall.finance.cash.recovery.since}") String since) {
+                        OrderFulfillmentRelease release, ClosedCashPaymentMapper closed,
+                        @Value("${mall.finance.cash.recovery.since}") String since) {
         this.finance = finance;
         this.orders = orders;
+        this.closed = closed;
         this.release = release;
         this.settlement = settlement;
         this.since = LocalDateTime.ofInstant(Instant.parse(since), ZoneOffset.UTC);
@@ -71,5 +75,21 @@ public class CashPaymentRecovery {
             }
         }
         after = payments.size() < BATCH ? null : payments.getLast();
+    }
+
+    /** 独立游标避免待核销队列堵塞关单核对。已成功留痕的流水由查询直接排除。 */
+    @Scheduled(fixedDelay = 10000)
+    public void reviewClosed() {
+        var payments = closed.pending(since, closedAfter, BATCH);
+        for (var payment : payments) {
+            try {
+                release.reviewClosedCash(payment.orderNo(), payment.transactionNo());
+            } catch (BizException ex) {
+                LOG.warn("关单后到账待核对，订单号={}，原因={}", payment.orderNo(), ex.getMessage());
+            } catch (RuntimeException ex) {
+                LOG.error("关单后到账核对失败，下轮重试，订单号={}，异常类型={}", payment.orderNo(), ex.getClass().getSimpleName());
+            }
+        }
+        closedAfter = payments.size() < BATCH ? null : payments.getLast();
     }
 }

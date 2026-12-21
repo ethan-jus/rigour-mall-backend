@@ -103,6 +103,25 @@ public final class LedgerPolicy {
                 && net != null && net.signum() >= 0 && net.compareTo(original) <= 0;
     }
 
+    /** 复核已结清账期的收款归属和渠道。仅线下核销可缺少支付流水，原路退款时必须保留原交易。 */
+    public static boolean creditPaymentMatches(OrderHead order, LedgerBalance bill, List<LedgerTransaction> entries,
+                                               boolean refunded) {
+        if (order.settlementMode() != OrderSettlementMode.CREDIT || !Objects.equals(order.orderNo(), bill.orderNo())
+                || !Objects.equals(order.clubCode(), bill.clubCode()) || bill.receiptNo() == null
+                || bill.status() != LedgerStatus.PAID || bill.amount().signum() <= 0
+                || bill.paidAmount().compareTo(bill.amount()) != 0 || entries.size() > 1) return false;
+        if (entries.isEmpty()) {
+            return !refunded && ("BANK_TRANSFER".equals(bill.receiptChannel()) || "CASH".equals(bill.receiptChannel()));
+        }
+        var entry = entries.getFirst();
+        return (refunded ? entry.originalReceipt() : entry.verified())
+                && Objects.equals(bill.receiptChannel(), entry.channel()) && FinanceNumber.validExternalSerial(entry.transactionNo())
+                && entry.transactionNo().equals(bill.receiptTransactionNo()) && order.orderNo().equals(entry.orderNo())
+                && entry.amount().compareTo(bill.amount()) == 0 && entry.pricingVersion() != null
+                && entry.pricingVersion().equals(order.pricingVersion()) && entry.paidAt() != null && entry.checkedAt() != null
+                && order.createdAt() != null && !entry.paidAt().isBefore(order.createdAt()) && !entry.paidAt().isAfter(entry.checkedAt());
+    }
+
     /** 现金单只认整单实付，锁定支付流水时已排除未成功、非人民币、处理中及已退款的支付。 */
     public static boolean cashMatched(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
         return payments.size() == 1 && payments.getFirst().verified() && cashEvidence(balance, order, payments);

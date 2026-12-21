@@ -19,7 +19,10 @@ import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.trade.api.TradeOrderShipments;
 import com.rigour.mall.trade.api.TradeOrderShipments.Shipment;
 import com.rigour.mall.trade.api.TradeOrderShipments.ShippedLine;
-import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -48,28 +51,61 @@ public class CustomerShipments {
         this.files = files;
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResponse<FulfillmentTask> tasks(Actor actor, long id, TaskFilter filter, int page, int size) {
         var access = new Access(SupplyAccess.units(actor, "warehouseDetail"),
                 SupplyAccess.optionalUnits(actor, "warehouseDetail", "warehouseDetail.ship"),
                 SupplyAccess.optionalUnits(actor, "warehouseDetail", "warehouseDetail.accept"),
                 trade.isPresent(), acceptances.isPresent());
-        var result = warehouse.tasks(access, id, filter, page, size);
-        var candidates = result.items().stream().filter(FulfillmentTask::canAccept)
-                .map(FulfillmentTask::orderNo).distinct().toList();
-        if (candidates.isEmpty()) {
-            return result;
+        if (!"PENDING_ACCEPTANCE".equals(filter.stage())) {
+            var result = warehouse.tasks(access, id, filter, page, size);
+            var done = recorded(result.items());
+            if (done.isEmpty()) return result;
+            return PageResponse.of(result.items().stream()
+                    .map(task -> withReceipt(task, done.get(task.shipmentNo())))
+                    .toList(), result.total(), page, size);
         }
-        // 小程序签收不产生仓管登记快照。只核对本页允许登记的任务，不用整单状态推测批次。
-        var signed = new HashSet<String>();
-        for (var order : reads.heads(candidates)) {
-            for (var acceptance : reads.acceptances(order.id())) {
-                signed.add(acceptance.shipmentNo());
+        // 仓库仅知道员工登记，交易还接收买家和物流回执。先扣除已登记的批次，再计算本页和总数。
+        PageResponse.validate(page, size);
+        long offset = (long) (page - 1) * size;
+        var items = new ArrayList<FulfillmentTask>(size);
+        long total = 0;
+        for (int batch = 1; ; batch++) {
+            var result = warehouse.tasks(access, id, filter, batch, 100);
+            var done = recorded(result.items());
+            for (var task : result.items()) {
+                if (done.containsKey(task.shipmentNo())) continue;
+                if (total >= offset && items.size() < size) items.add(task);
+                total++;
+            }
+            if (result.items().isEmpty() || batch * 100L >= result.total()) break;
+        }
+        return PageResponse.of(items, total, page, size);
+    }
+
+    /** 同批次异常已登记但未全签，不能显示“已签收”，也不能覆盖既有仓管凭证。 */
+    private static FulfillmentTask withReceipt(FulfillmentTask task, TradeOrderReads.DeliveryReceipt receipt) {
+        if (receipt == null || !task.canAccept() || !task.orderNo().equals(receipt.orderNo())) return task;
+        if (!receipt.needsCheck(null)) return task.acceptedByTrade();
+        return new FulfillmentTask(task.taskNo(), task.orderNo(), task.version(), task.stage(), task.canShip(),
+                task.blockedReason(), task.lines(), task.shipmentNo(), task.carrierName(), task.trackingNo(),
+                task.shippedAt(), false, "交易侧已登记，请核对拒收、短收或缺失的签收明细，无需重复登记",
+                null, null, List.of());
+    }
+
+    private Map<String, TradeOrderReads.DeliveryReceipt> recorded(List<FulfillmentTask> tasks) {
+        var candidates = new HashMap<String, String>();
+        tasks.stream().filter(t -> t.shipmentNo() != null && t.acceptanceNo() == null)
+                .forEach(t -> candidates.put(t.shipmentNo(), t.orderNo()));
+        var recorded = new HashMap<String, TradeOrderReads.DeliveryReceipt>();
+        if (!candidates.isEmpty()) {
+            for (var receipt : reads.deliveryReceipts(candidates.values().stream().distinct().toList())) {
+                if (receipt.orderNo().equals(candidates.get(receipt.shipmentNo()))) {
+                    recorded.put(receipt.shipmentNo(), receipt);
+                }
             }
         }
-        var items = result.items().stream()
-                .map(task -> task.canAccept() && signed.contains(task.shipmentNo()) ? task.acceptedByTrade() : task)
-                .toList();
-        return PageResponse.of(items, result.total(), page, size);
+        return recorded;
     }
 
     /** 权限核对后先锁交易单。仓储实发、交易累计和审计一起提交，交易尚未接入时禁止出库。 */
