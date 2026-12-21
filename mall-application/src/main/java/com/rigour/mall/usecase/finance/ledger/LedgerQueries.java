@@ -320,7 +320,7 @@ public class LedgerQueries {
                     .map(item -> item.productName() + " × " + item.quantity()).collect(Collectors.joining("、"));
             return new PayableRow(row.accountNo(), row.purchaseNo(), row.supplierCode(), supplier == null ? null : supplier.name(),
                     supplier == null ? null : supplier.shortName(), names, mode, tax, type,
-                    row.invoiceNo() == null ? InvoiceStatus.PENDING : InvoiceStatus.ISSUED, row.accountNo(),
+                    row.invoiceStatus(), row.invoiceStatus() == InvoiceStatus.NOT_APPLIED ? null : row.accountNo(),
                     row.printedNo(), utc(row.invoiceIssuedAt()),
                     LedgerPolicy.granted(actor, "payables.supplement") && LedgerPolicy.supplementable(row),
                     row.amount(), row.paidAmount(), LedgerPolicy.unpaid(row), row.dueDate(), row.status(), utc(row.confirmedAt()),

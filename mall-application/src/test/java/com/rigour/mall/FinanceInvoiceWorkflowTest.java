@@ -48,6 +48,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private static final String SUPPLIER_NUMBER = "26001234567890123456";
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired InvoiceCommands commands;
+    @Autowired com.rigour.mall.finance.api.ledger.FinanceLedgers ledgers;
     @Autowired org.springframework.context.ApplicationEventPublisher events;
     @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
     @Autowired InvoiceQueries queries;
@@ -140,9 +141,10 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
                 Integer.class)).isOne();
         jdbc.update("INSERT INTO supply_supplier(id,supplier_code,name,tax_rate,invoice_type) VALUES (3791,'SUP-INV','专业台球器材','13%','LOCAL')");
         jdbc.update("INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount) VALUES (3792,'AP3792','SUP-INV',180)");
-        var unmapped = admin.read(BASE + "/AP3792");
-        assertThat(unmapped.path("invoiceType").isNull()).isTrue();
-        assertThat(unmapped.path("actions").isEmpty()).isTrue();
+        // 账款尚无发票记录，不得在待开票或已开票台账中出现，也不能用应付号绕过入口校验。
+        assertThat(admin.get(BASE + "/AP3792").statusCode()).isEqualTo(404);
+        assertThat(admin.read("finance/payables/AP3792").at("/account/invoiceStatus").asString()).isEqualTo("NOT_APPLIED");
+        upload(token, BASE + "/AP3792/issue", 1, null, null, 409);
         upload(token, BASE + "/supplier/AP3792", 1, null, null, 409);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_supplier_invoice WHERE payable_no='AP3792'",
                 Integer.class)).isZero();
@@ -202,8 +204,8 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         }
         assertThatThrownBy(() -> queries.detail(without("invoicePending"), "AP37951")).isInstanceOf(BizException.class);
         assertThat(admin.read(BASE + "/AP37952").path("actions").isEmpty()).isTrue();
-        upload(token, BASE + "/AP37952/issue", 1, null, null, 409);
-        upload(token, BASE + "/AP37951/file", 1, null, null, 409);
+        upload(token, BASE + "/AP37952/issue", 2, null, null, 409);
+        upload(token, BASE + "/AP37951/file", 2, null, null, 409);
         assertThat(admin.read(BASE + filter.replace("VAT_NORMAL", "VAT_SPECIAL")).path("total").asInt()).isZero();
         String title = java.net.URLEncoder.encode("台球", java.nio.charset.StandardCharsets.UTF_8);
         assertThat(admin.read(BASE + filter.replace("ap3795", title)).path("total").asInt()).isEqualTo(2);
@@ -225,15 +227,17 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         String key = UUID.randomUUID().toString();
         String data = "%PDF-1.7\n" + " ".repeat(4096) + "%%EOF\r\n";
         pdf(token, BASE + "/supplier/AP37951", 1, data, 400);
-        var first = pdf(token, path + "/issue", 1, data, 200, key);
-        assertThat(pdf(token, path + "/issue", 1, data, 200, key)).isEqualTo(first);
-        pdf(token, path + "/issue", 1, data, 409);
+        var first = pdf(token, path + "/issue", 2, data, 200, key);
+        assertThat(pdf(token, path + "/issue", 2, data, 200, key)).isEqualTo(first);
         pdf(token, path + "/issue", 2, data, 409);
+        pdf(token, path + "/issue", 3, data, 409);
         var issued = admin.read(path);
         assertThat(issued.path("status").asString()).isEqualTo("ISSUED");
         assertThat(issued.path("totalAmount").asInt()).isEqualTo(115);
         assertThat(issued.path("files").size()).isOne();
-        assertThat(issued.path("version").asInt()).isEqualTo(2);
+        assertThat(issued.path("version").asInt()).isEqualTo(3);
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx -> ledgers.markInvoicePending(
+                "AP37951", "SUP-INV", 3, staff.access("developer").id()))).isInstanceOf(BizException.class);
         assertThat(admin.read(BASE + "?status=PENDING&keyword=AP37951").path("total").asInt()).isZero();
         assertThat(admin.read("finance/payables/AP37951").at("/account/invoiceStatus").asString()).isEqualTo("ISSUED");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_supplier_invoice WHERE payable_no='AP37951'",
@@ -277,9 +281,15 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.getCell(6).getStringCellValue()).isEqualTo("月结 30 天");
             assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(0.13);
         }
-        var before = admin.read(BASE + "/AP37953");
-        assertThat(before.path("invoiceType").asString()).isEqualTo("VAT_NORMAL");
-        assertThat(before.path("taxRate").asString()).isEqualTo("13%");
+        assertThat(bill.path("invoiceStatus").asString()).isEqualTo("NOT_APPLIED");
+        assertThat(bill.path("invoiceRequestNo").isNull() || bill.path("invoiceRequestNo").isMissingNode()).isTrue();
+        assertThat(admin.get(BASE + "/AP37953").statusCode()).isEqualTo(404);
+        for (String state : List.of("PENDING", "ISSUED")) {
+            var none = admin.read(BASE + "?keyword=AP37953&status=" + state);
+            assertThat(none.path("total").asLong()).isZero();
+            assertThat(none.at("/stats/supplierCount").asLong()).isZero();
+        }
+        upload(token, BASE + "/AP37953/issue", 2, null, null, 409);
         upload(token, BASE + "/supplier/AP37953", 2);
         var ticket = admin.read(BASE + "/AP37953");
         assertThat(ticket.get("invoiceType").asString()).isEqualTo("VAT_NORMAL");
@@ -351,13 +361,29 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         }
     }
 
-    /** 未收进项票按应付单筛选，不能据此生成商户开票申请。 */
+    /** 明确待开票按应付单筛选，不能据此生成商户开票申请。 */
     private void verifyPayableInvoiceFilter(Browser admin) throws Exception {
         String list = "finance/payables";
         jdbc.update("""
                 INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount,status)
-                VALUES (37951,'AP37951','SUP-INV',115,'OPEN'),(37952,'AP37952','SUP-INV',155,'CLOSED')
+                VALUES (37951,'AP37951','SUP-INV',115,'OPEN'),(37952,'AP37952','SUP-INV',155,'OPEN')
                 """);
+        var actor = staff.access("developer").id();
+        assertThat(admin.read(list).at("/summary/pendingInvoiceCount").asLong()).isZero();
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx ->
+                ledgers.markInvoicePending("AP37951", "SUP-OTHER", 1, actor))).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx ->
+                ledgers.markInvoicePending("AP37951", "SUP-INV", 2, actor))).isInstanceOf(BizException.class);
+        transactions.executeWithoutResult(tx -> {
+            ledgers.markInvoicePending("AP37951", "SUP-INV", 1, actor);
+            tx.setRollbackOnly();
+        });
+        assertThat(admin.read(list).at("/summary/pendingInvoiceCount").asLong()).isZero();
+        for (String no : List.of("AP37951", "AP37952", "AP37951")) {
+            transactions.executeWithoutResult(tx -> ledgers.markInvoicePending(no, "SUP-INV", 1, actor));
+        }
+        assertThat(admin.read(list + "/AP37951").at("/account/version").asLong()).isEqualTo(2);
+        jdbc.update("UPDATE finance_supplier_payable SET status='CLOSED' WHERE payable_no='AP37952'");
         assertThat(admin.read(list).at("/summary/pendingInvoiceCount").asLong()).isEqualTo(2);
         var pending = admin.read(list + "?invoiceStatus=PENDING&size=1&page=2");
         assertThat(pending.path("total").asLong()).isEqualTo(2);
@@ -598,20 +624,20 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(reversed.path("items").isEmpty()).isTrue();
         assertThat(reversed.at("/stats/orderCount").asInt()).isZero();
         var pending = admin.read(BASE + "?status=PENDING");
-        assertThat(pending.path("total").asInt()).isEqualTo(4);
+        assertThat(pending.path("total").asInt()).isEqualTo(3);
         assertThat(pending.at("/stats/orderCount").asInt()).isOne();
-        assertThat(pending.at("/stats/supplierCount").asInt()).isEqualTo(3);
-        assertThat(pending.at("/stats/totalAmount").asInt()).isEqualTo(180 + 155 + 115 + 180);
+        assertThat(pending.at("/stats/supplierCount").asInt()).isEqualTo(2);
+        assertThat(pending.at("/stats/totalAmount").asInt()).isEqualTo(180 + 155 + 115);
         assertThat(pending.at("/items/0/requestNo").asString()).isEqualTo("KP37980");
         var first = admin.read(BASE + "?status=PENDING&size=2");
         var second = admin.read(BASE + "?status=PENDING&size=2&page=2");
         assertThat(first.at("/items/1/requestNo").asString()).isEqualTo("AP37952");
         assertThat(second.at("/items/0/requestNo").asString()).isEqualTo("AP37951");
-        assertThat(second.at("/items/1/requestNo").asString()).isEqualTo("AP3792");
+        assertThat(second.path("items").size()).isOne();
         var orders = admin.read(BASE + "?status=PENDING&businessType=MERCHANT_ORDER");
         assertThat(orders.path("total").asInt()).isOne();
         assertThat(orders.at("/stats/totalAmount").asInt()).isEqualTo(180);
-        assertThat(orders.at("/stats/supplierCount").asInt()).isEqualTo(3);
+        assertThat(orders.at("/stats/supplierCount").asInt()).isEqualTo(2);
     }
 
     /** 首次登记不填票号仍算已开。换件省略参数沿用，显式空值清空。历史原件保留当时票面。 */
@@ -726,18 +752,15 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         verifyClosedSupplierInvoice(admin, token, invoices);
         jdbc.update("UPDATE finance_supplier_invoice SET supplier_code='SUP-OTHER' WHERE payable_no='AP3792'");
         assertThat(admin.read(invoices).path("total").asInt()).isZero();
-        var unmatchedInvoice = admin.read(BASE + "/AP3792");
-        assertThat(unmatchedInvoice.path("status").asString()).isEqualTo("PENDING");
-        assertBlankFace(unmatchedInvoice);
-        assertThat(unmatchedInvoice.path("files").isEmpty()).isTrue();
-        assertThat(unmatchedInvoice.path("hasFile").asBoolean()).isFalse();
+        // 错归属的原件不允许显示，也不得凭空转成待开票。
+        assertThat(admin.get(BASE + "/AP3792").statusCode()).isEqualTo(404);
         assertThat(admin.get(BASE + "/AP3792/files/1").statusCode()).isEqualTo(404);
-        assertThat(admin.read(payables).at("/items/0/invoiceStatus").asString()).isEqualTo("PENDING");
+        assertThat(admin.read(payables).at("/items/0/invoiceStatus").asString()).isEqualTo("NOT_APPLIED");
         assertThat(admin.read("finance/payables?invoiceStatus=ISSUED").path("total").asLong()).isZero();
         var unmatched = admin.read("finance/payables?invoiceStatus=PENDING&status=OPEN");
-        assertThat(unmatched.path("total").asLong()).isEqualTo(2);
-        assertThat(unmatched.at("/items/1/payableNo").asString()).isEqualTo("AP3792");
-        assertThat(unmatched.at("/summary/pendingInvoiceCount").asLong()).isEqualTo(2);
+        assertThat(unmatched.path("total").asLong()).isOne();
+        assertThat(unmatched.at("/items/0/payableNo").asString()).isEqualTo("AP37951");
+        assertThat(unmatched.at("/summary/pendingInvoiceCount").asLong()).isOne();
         assertThat(unmatched.at("/summary/closedCount").asLong()).isOne();
         assertThat(admin.read("finance/payables/AP3792").at("/account/invoiceNo").isNull()).isTrue();
     }

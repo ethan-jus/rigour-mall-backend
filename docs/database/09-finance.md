@@ -181,6 +181,7 @@ erDiagram
     finance_supplier_payable {
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(32) payable_no UK "应付单号"
+        boolean invoice_pending "进项票待开标记，默认未标记，有效票据优先"
         varchar(64) supplier_code "供应商编码，逻辑关联 supply_supplier.supplier_code"
         varchar(32) purchase_receipt_no "采购验收单号，逻辑关联 supply_purchase_receipt.receipt_no，可空"
         decimal payable_amount "DECIMAL(18,2)，应付总额"
@@ -444,7 +445,7 @@ erDiagram
 ## 发票唯一性、应付历史与退货复核
 
 - V202612211226 对 finance_invoice_document 的有效已开蓝票按 request_no 设条件唯一索引。冲突需核实凭证后处理，不自动去重。finance_invoice_file_version.file_size 存原件实际字节数，旧版未知留空。
-- V202612211227 在 finance_supplier_payable 保存 settlement_mode_snapshot、tax_rate_snapshot、invoice_type_snapshot 和 terms_recorded_at。收到真实确认凭据时记录，不回填未知历史。“待开票”按有效进项票判断，按应付单去重，不创建虚构的销项申请。
+- V202612211227 在 finance_supplier_payable 保存 settlement_mode_snapshot、tax_rate_snapshot、invoice_type_snapshot 和 terms_recorded_at。收到真实确认凭据时记录，不回填未知历史。“待开票”按显式待开标记并排除有效进项票判断，按应付单去重，不创建虚构的销项申请。
 - V202612211320 新增 finance_return_posting。以 aftersale_no 唯一对应核收清算待办，order_no 追溯原单，按 status、deleted、next_at、id 找到期记录，version 防覆盖。WAITING 等待，POSTED 已入账，REVIEW 需核对。已入账不代表已退款。重放仍复核原支付、退货收货和库存依据。
 - 发布顺序先后端再管理端。回退应用时保留增量表、列、索引与已产生业务记录，先核对在途待办和退款，禁止删除待办或重放出款。
 
@@ -455,7 +456,9 @@ erDiagram
 
 ### 进项票待登记查询
 
-待登记从有效应付单中排除同一应付编号、同一供应商的有效进项票。AP 是关联和首次登记的业务键，没有销项申请或订单关系。保存后重新核对真实进项票和文件版本。原件版本的上传人按创建审计信息批量查询，仅向获授权的详情提供 uploadedByName，旧版查不到时返回空值。
+V202612211840 为应付增加 invoice_pending，默认 0，约束仅接受 0 或 1，索引 idx_payable_invoice_pending 覆盖标记、删除标志和主键。迁移不推断历史待开记录。上游有明确待开依据时，在原有事务内调用 FinanceLedgers.markInvoicePending，传应付编号、供应商编码、当前版本和经办人。只允许同一供应商且未关闭、未收票的应付，重复标记不重复升版。登记时清除标记并同事务保存进项及文件，失败回滚。未接到明确待开通知的应付可从供应商账款直接登记。
+
+待开票仅取已标记的有效应付，排除同一应付编号、同一供应商已有有效进项票的账款。AP 是关联和首次登记的业务键，没有销项申请或订单关系。保存后重新核对真实进项票和文件版本。原件版本的上传人按创建审计信息批量查询，仅向获授权的详情提供 uploadedByName，旧版查不到时返回空值。
 
 ### 签收明细及应收分期的签收编号
 

@@ -66,7 +66,7 @@ class PayableController {
     LedgerPage<PayableRow> list(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) LedgerStatus status,
-            @Parameter(description = "进项票状态，未收 PENDING 或已收 ISSUED。",
+            @Parameter(description = "进项票状态，明确待开 PENDING 或已开 ISSUED。尚未上传且没有待开记录的账款仅在不限进项状态时返回。",
                     schema = @Schema(allowableValues = {"PENDING", "ISSUED"}))
             @RequestParam(required = false) String invoiceStatus,
             @RequestParam(required = false) String settlementMode,
@@ -90,7 +90,7 @@ class PayableController {
     void export(@Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) LedgerStatus status,
-            @Parameter(description = "进项票状态，未收 PENDING 或已收 ISSUED。",
+            @Parameter(description = "进项票状态，明确待开 PENDING 或已开 ISSUED。尚未上传且没有待开记录的账款仅在不限进项状态时返回。",
                     schema = @Schema(allowableValues = {"PENDING", "ISSUED"}))
             @RequestParam(required = false) String invoiceStatus,
             @RequestParam(required = false) String settlementMode) throws IOException {

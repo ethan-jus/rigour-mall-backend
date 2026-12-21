@@ -68,7 +68,9 @@ public class AdminInvoiceController {
     @GetMapping
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeInvoices", summary = "进销项发票列表")
-    public InvoicePage list(@Parameter(hidden = true) @RequestAttribute Actor actor, @RequestParam InvoiceStatus status,
+    public InvoicePage list(@Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "待开票或已开票。", schema = @Schema(implementation = String.class, allowableValues = {"PENDING", "ISSUED"}))
+            @RequestParam InvoiceStatus status,
                             @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
                             @RequestParam(required = false) String invoiceType, @RequestParam(defaultValue = "1") int page,
                             @RequestParam(defaultValue = "20") int size) {
@@ -103,7 +105,9 @@ public class AdminInvoiceController {
     @ApiResponse(responseCode = "200", description = "下载成功",
             content = @Content(mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", schema = @Schema(type = "string", format = "binary")))
     @Operation(operationId = "financeInvoiceExport", summary = "进销项发票台账导出")
-    public void export(@Parameter(hidden = true) @RequestAttribute Actor actor, @RequestParam InvoiceStatus status,
+    public void export(@Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "待开票或已开票。", schema = @Schema(implementation = String.class, allowableValues = {"PENDING", "ISSUED"}))
+            @RequestParam InvoiceStatus status,
                        @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
                        @RequestParam(required = false) String invoiceType, HttpServletResponse response) throws IOException {
         var query = queries.exportQuery(actor, status, keyword, businessType, invoiceType);

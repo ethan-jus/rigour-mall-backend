@@ -225,7 +225,9 @@ public class InvoiceCommands {
         }
         var existing = invoices.find(no);
         // 待开票入口只做首次登记。旧页面、并发上传和其他入口抢先登记均不能变成换件。
-        if (firstReceipt && existing != null) throw FinanceError.INVOICE_UPDATED.exception();
+        if (firstReceipt && (existing != null || bill.invoiceStatus() != InvoiceStatus.PENDING)) {
+            throw FinanceError.INVOICE_UPDATED.exception();
+        }
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
             if (existing.version() != input.version()) throw FinanceError.INVOICE_UPDATED.exception();
             if (existing.payableNo() == null) {

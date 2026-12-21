@@ -9,8 +9,8 @@ import java.util.List;
 /**
  * 开票列表及详情响应。
  *
- * @param requestNo 申请单号，进项按应付单号关联。
- * @param createdAt 申请时间（UTC）。
+ * @param requestNo 商户取申请编号，供应商账款按应付编号关联。
+ * @param createdAt 商户申请时间或进项登记时间（UTC），待开进项为空。
  * @param businessType 商户订单或供应商账款。
  * @param applicant 申请人或供应商。
  * @param payableNo 应付单号。
@@ -30,8 +30,8 @@ import java.util.List;
  * @param files 有查看权限时返回的原件历史。
  */
 public record InvoiceView(
-        @Schema(description = "申请单号，进项按应付单号关联。") String requestNo,
-        @Schema(description = "申请时间（UTC）。") Instant createdAt,
+        @Schema(description = "商户取申请编号，供应商账款按应付编号关联。") String requestNo,
+        @Schema(description = "商户申请时间或进项登记时间（UTC），待开进项为空。") Instant createdAt,
         @Schema(description = "商户订单或供应商账款。") String businessType,
         @Schema(description = "申请人或供应商。") String applicant,
         @Schema(description = "应付单号。") String payableNo,
@@ -41,7 +41,7 @@ public record InvoiceView(
         @Schema(description = "本次开票金额（元）。") BigDecimal totalAmount,
         @Schema(description = "票种字典编码。") String invoiceType,
         @Schema(description = "税率字典编码。") String taxRate,
-        @Schema(description = "有效开票状态。") InvoiceStatus status,
+        @Schema(description = "有效开票状态。", implementation = String.class, allowableValues = {"PENDING", "ISSUED"}) InvoiceStatus status,
         @Schema(description = "线下票面号码，未登记为空。") String invoiceNo,
         @Schema(description = "票据开具时间（UTC）。") Instant issuedAt,
         @Schema(description = "操作版本。") long version,

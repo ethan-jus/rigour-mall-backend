@@ -135,7 +135,7 @@ public class InvoiceQueries {
         var row = invoices.find(requestNo);
         var result = row == null ? pending.detail(actor, requestNo)
                 : views(actor, List.of(visible(actor, row)), true).getFirst();
-        LOG.info("开票详情 员工={} 申请={} 状态={} 关联订单数={} 原件版本数={}", actor.access().id(),
+        LOG.info("开票详情 员工={} 业务编号={} 状态={} 关联订单数={} 原件版本数={}", actor.access().id(),
                 requestNo, result.status(), result.orderNos().size(), result.files().size());
         return result;
     }

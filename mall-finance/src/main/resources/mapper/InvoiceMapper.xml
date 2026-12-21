@@ -25,9 +25,7 @@
     <!-- 和供应商账款共用进项票有效性定义。独立于真实发票查询，避免待收应付参与换件。 -->
     <sql id="pendingSupplierScope">
         FROM finance_supplier_payable p
-        WHERE p.deleted = 0 AND NOT EXISTS (
-            SELECT 1 FROM finance_supplier_invoice i
-            WHERE <include refid="com.rigour.mall.finance.internal.ledger.LedgerMapper.validSupplierInvoice"/>)
+        WHERE p.deleted = 0 AND <include refid="com.rigour.mall.finance.internal.ledger.LedgerMapper.pendingSupplierInvoice"/>
     </sql>
     <select id="pendingSupplierGroups" resultType="com.rigour.mall.finance.api.invoice.PendingSupplierGroup">
         SELECT IF(p.terms_recorded_at IS NULL, p.supplier_code, NULL) AS legacy_supplier,
@@ -203,7 +201,9 @@
             <otherwise>AND status = 'ISSUED'</otherwise></choose>
     </update>
     <update id="touchPayable">
-        UPDATE finance_supplier_payable SET version = version + 1, updated_by = #{actor}, updated_at = UTC_TIMESTAMP(6)
+        <!-- 同一事务内完成登记或换件后，清除待开标记。原件写入失败随原版本一起回滚。 -->
+        UPDATE finance_supplier_payable SET invoice_pending = 0, version = version + 1,
+            updated_by = #{actor}, updated_at = UTC_TIMESTAMP(6)
         WHERE payable_no = #{no} AND version = #{version} AND deleted = 0 AND status != 'CLOSED'
     </update>
     <insert id="supplier">
