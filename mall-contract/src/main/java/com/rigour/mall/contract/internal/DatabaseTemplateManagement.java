@@ -159,6 +159,7 @@ class DatabaseTemplateManagement implements TemplateManagement {
 
     private static TemplateEdition edition(TemplateRow row) {
         return new TemplateEdition(row.id().toString(), row.versionNo(), row.status(), row.contentHtml(),
-                row.sealImageKey(), row.activatedAt() == null ? null : row.activatedAt().toInstant(ZoneOffset.UTC), null);
+                row.sealImageKey(), row.activatedAt() == null ? null : row.activatedAt().toInstant(ZoneOffset.UTC), null,
+                row.confirmedAt() == null ? null : row.confirmedAt().toInstant(ZoneOffset.UTC));
     }
 }
