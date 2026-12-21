@@ -46,7 +46,7 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 [运营接口、客户端接入与发布验收](docs/architecture/首页Banner.md) 覆盖小程序首页轮播和独立图文详情。管理端通过全局 `banners` 页面和六项操作权限维护，使用独立的 `banner` 公桶素材域。上线前核对首页设置、IAM 权限及[三组固定字典](docs/development/master-data-dictionaries.md#首页-banner)，按[分阶段发布说明](docs/architecture/首页Banner.md#上线前检查与回退)先执行 V202612161101，后端全部升级后再执行 V202612161102。本次混合版本发布不能直接套用默认全量迁移流程。接口定义见运行时 `/v3/api-docs`。
 
-[首页公告与热销推荐](docs/architecture/首页公告与热销.md) 复用同一页面、权限和首页设置，页面内提供公告与热销两个页签。发布前按顺序执行 V202612211000、V202612211100、V202612211200，并核对权限 2257 至 2266 及[五组固定字典](docs/development/master-data-dictionaries.md#首页公告与热销推荐)。
+[首页公告与热销推荐](docs/architecture/首页公告与热销.md) 复用同一页面、权限和首页设置，页面内提供公告与热销两个页签。发布前按顺序执行 V202612211850、V202612211851、V202612211852，并核对权限 2257 至 2266 及[五组固定字典](docs/development/master-data-dictionaries.md#首页公告与热销推荐)。
 
 ## 商城文件联调
 
