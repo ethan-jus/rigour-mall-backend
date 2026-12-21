@@ -80,8 +80,18 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
     }
 
     @Override
-    public List<ExpiringCash> expiredCash(ExpiringCash after, int limit) {
-        return mapper.expiredCash(after, limit);
+    public ExpiringCash expiredCashOrder(String orderNo) {
+        return mapper.expiredCashOrder(orderNo);
+    }
+
+    @Override
+    public LocalDateTime cashExpiryCutoff() {
+        return mapper.cashExpiryCutoff();
+    }
+
+    @Override
+    public List<ExpiringCash> expiredCash(ExpiringCash after, LocalDateTime before, int limit) {
+        return mapper.expiredCash(after, before, limit);
     }
 
     @Override

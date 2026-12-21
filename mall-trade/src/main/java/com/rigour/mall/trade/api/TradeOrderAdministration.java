@@ -1,5 +1,6 @@
 package com.rigour.mall.trade.api;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /** 交易域对后台订单操作开放的持久化接口。 */
@@ -22,8 +23,14 @@ public interface TradeOrderAdministration {
     /** 保存销售调整或恢复操作及新报价，返回新增记录ID。 */
     long adjustPrice(OrderSalesAdjustment adjustment);
 
-    /** 按截止时刻和主键读取已超时、尚未放行的正额现金订单。 */
-    List<ExpiringCash> expiredCash(ExpiringCash after, int limit);
+    /** 每轮只从数据库取一次 UTC 上界，避免持续新增的到期单挤占失败单的复查机会。 */
+    LocalDateTime cashExpiryCutoff();
+
+    /** 按截止时刻和主键读取已超时、尚未放行的正额现金订单。上界不包含等于该时刻的订单。 */
+    List<ExpiringCash> expiredCash(ExpiringCash after, LocalDateTime before, int limit);
+
+    /** 逐单到期任务按业务编号重查，找不到仍符合超时条件的订单时返回空。 */
+    ExpiringCash expiredCashOrder(String orderNo);
 
     /** 已核实无付款风险，在应收关闭的同一事务中保留订单，记录本地无支付尝试或渠道查单凭据。 */
     void closeExpiredCash(ExpiringCash candidate, String channelReference);

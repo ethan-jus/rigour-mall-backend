@@ -7,6 +7,7 @@ import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import java.time.LocalDateTime;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +31,7 @@ public class CashOrderExpiry {
     private final OrderOperatingPolicy policy;
     private final TransactionTemplate tx;
     private ExpiringCash cursor;
+    private LocalDateTime cutoff;
 
     /** 由支付方按订单和价格版本幂等核实所有支付尝试。未关、已扣或结果不明均不得签发确认。 */
     @FunctionalInterface
@@ -55,23 +57,33 @@ public class CashOrderExpiry {
 
     /** 每轮限制查单量，游标到尾再从最早未处理的截止时刻重试。渠道访问在行锁事务外完成。 */
     @Scheduled(cron = "${mall.trade.cash.expiry.cron:0 * * * * *}")
-    public void scan() {
+    public synchronized void scan() {
         Channel gateway = channel.getIfAvailable();
-        var batch = commands.expiredCash(cursor, BATCH);
-        for (var item : batch) {
-            try {
-                var ack = gateway == null ? null : gateway.confirmClosedUnpaid(item);
-                if (gateway != null && (ack == null || !item.equals(ack.order()) || ack.reference() == null
-                        || !ack.reference().matches("[a-zA-Z0-9._:-]{1,128}"))) {
-                    LOG.warn("超时订单缺少渠道未扣款确认，保留原状态，订单号={}", item.orderNo());
-                    continue;
-                }
-                tx.executeWithoutResult(status -> closeIfUnchanged(item, ack == null ? null : ack.reference()));
-            } catch (RuntimeException e) {
-                LOG.warn("超时关单待重试，订单号={}，异常类型={}", item.orderNo(), e.getClass().getSimpleName());
-            }
-        }
+        // 本轮只追到首批开始时已到期的订单。下一轮从头重试，单次失败不影响同批其他单。
+        if (cursor == null) cutoff = commands.cashExpiryCutoff();
+        var batch = commands.expiredCash(cursor, cutoff, BATCH);
+        for (var item : batch) checkAndClose(gateway, item);
         cursor = batch.size() < BATCH ? null : batch.getLast();
+    }
+
+    /** 到期通知只提供定位信息，实时价格版本、金额、待支付状态和原截止时间全部重新查证。 */
+    void onDeadline(String orderNo) {
+        var item = commands.expiredCashOrder(orderNo);
+        if (item != null) checkAndClose(channel.getIfAvailable(), item);
+    }
+
+    private void checkAndClose(Channel gateway, ExpiringCash item) {
+        try {
+            var ack = gateway == null ? null : gateway.confirmClosedUnpaid(item);
+            if (gateway != null && (ack == null || !item.equals(ack.order()) || ack.reference() == null
+                    || !ack.reference().matches("[a-zA-Z0-9._:-]{1,128}"))) {
+                LOG.warn("超时订单缺少渠道未扣款确认，保留原状态，订单号={}", item.orderNo());
+                return;
+            }
+            tx.executeWithoutResult(status -> closeIfUnchanged(item, ack == null ? null : ack.reference()));
+        } catch (RuntimeException e) {
+            LOG.warn("超时关单待重试，订单号={}，异常类型={}", item.orderNo(), e.getClass().getSimpleName());
+        }
     }
 
     private void closeIfUnchanged(ExpiringCash candidate, String reference) {

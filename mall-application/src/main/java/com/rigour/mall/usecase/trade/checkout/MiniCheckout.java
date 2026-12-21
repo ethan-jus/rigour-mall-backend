@@ -41,6 +41,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.context.ApplicationEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -71,13 +72,16 @@ public class MiniCheckout {
     private final TransactionTemplate transaction;
     private final ContractReceipts receipts;
     private final ApprovalChannel channel;
+    private final ApplicationEventPublisher events;
 
     MiniCheckout(CheckoutBuyerReads buyers, CheckoutCustomerReads customers, TradeCheckoutOrders orders,
             CheckoutCredit credit, CheckoutContracts contracts, CheckoutCalculator calculator, QuoteTickets tickets,
             CosObjectStorage images, MiniCheckoutSubjects subjects, TradeOrderReads orderReads,
             SystemDictionaries dictionaries, OrderReceivables receivables, IdGenerator ids,
             TradeOrderApprovals approvals, SignedContractArchive archive, OrderFulfillmentRelease release,
-            PlatformTransactionManager manager, ContractReceipts receipts, ApprovalChannel channel) {
+            PlatformTransactionManager manager, ContractReceipts receipts, ApprovalChannel channel,
+            ApplicationEventPublisher events) {
+        this.events = events;
         this.channel = channel;
         this.receipts = receipts;
         this.ids = ids;
@@ -313,6 +317,8 @@ public class MiniCheckout {
                 throw BizException.stateConflict("本次账期订单未能放行，请核对签署状态");
             }
         }
+        // 仅新建现金单通知到期处理。重放分支已提前返回，回滚不会投递。
+        if (receipt.settlementMode() == OrderSettlementMode.CASH) events.publishEvent(receipt);
         return new Step(result(receipt, false, signed != null), null);
     }
 

@@ -108,11 +108,16 @@ class TradeProductDisableGuardTest {
         String code = "SP-EXPIRED";
         var receipt = create(code, false, 60);
         assertThat(guard.hasPendingCashOrder(code)).isTrue();
-        var candidate = operations.expiredCash(null, 10).stream()
+        var candidate = operations.expiredCash(null, operations.cashExpiryCutoff(), 10).stream()
                 .filter(order -> order.orderNo().equals(receipt.orderNo())).findFirst().orElseThrow();
+        assertThat(operations.expiredCashOrder(receipt.orderNo())).isEqualTo(candidate);
+        assertThat(operations.expiredCash(null, candidate.deadline(), 10)).doesNotContain(candidate);
+        assertThat(operations.expiredCash(null, candidate.deadline().plus(1, ChronoUnit.MICROS), 10)).contains(candidate);
+        assertThat(operations.expiredCash(candidate, operations.cashExpiryCutoff(), 10)).doesNotContain(candidate);
         // 该隔离样本未发起支付，仅使用交易模块的关单接口推进状态。
         transaction().executeWithoutResult(s -> operations.closeExpiredCash(candidate, null));
         assertThat(reads.find(receipt.orderNo()).workflowStatus()).isEqualTo(OrderWorkflowStatus.CLOSED);
+        assertThat(operations.expiredCashOrder(receipt.orderNo())).isNull();
         transaction().executeWithoutResult(s -> guard.requireNoPendingCashOrder(code));
     }
 
