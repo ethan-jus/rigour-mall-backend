@@ -424,7 +424,8 @@ class HomeHotWorkflowTest extends AdminHttpTestSupport {
         guest.write("GET", query + ",trade_order_status", null, 403);
 
         admin.write("POST", "system/roles", Map.of("code", "HOT_DICT_ONLY", "name", "字典维护",
-                "enabled", true, "grants", List.of(grant("dictionaries", "ALL"), grant("dictionaries.edit", "ALL"))), 201);
+                "enabled", true, "grants", List.of(grant("dictionaries", "ALL"), grant("dictionaries.create", "ALL"),
+                        grant("dictionaries.edit", "ALL"))), 201);
         admin.write("POST", "system/accounts", account("hot-dict", 1, "HOT_DICT_ONLY"), 201);
         var editor = new Browser();
         editor.login("hot-dict", EMPLOYEE_PASSWORD, 200);
@@ -512,7 +513,7 @@ class HomeHotWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_receivable (id,receivable_no,order_no,club_code,receivable_amount,
                     adjusted_amount,received_amount,due_date,status)
-                VALUES (88101,'AR88106','DD88106','QA-CLUB',100,100,0,'2026-12-31','CLOSED')
+                VALUES (88101,'AR88101','DD88106','QA-CLUB',100,100,0,'2026-12-31','CLOSED')
                 """);
     }
 

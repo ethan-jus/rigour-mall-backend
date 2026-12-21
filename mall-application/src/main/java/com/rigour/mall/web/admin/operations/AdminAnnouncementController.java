@@ -91,7 +91,8 @@ public class AdminAnnouncementController {
     void edit(@Parameter(hidden = true) @RequestAttribute Actor actor,
               @Parameter(schema = @Schema(type = "string")) @PathVariable long id,
               @Valid @RequestBody Config body) {
-        manage.edit(actor, id, body.version(), body.draft(true));
+        var draft = body.draft(true);
+        manage.edit(actor, id, body.version(), draft);
     }
 
     @PutMapping("/announcements/{id}/visibility")

@@ -165,7 +165,9 @@ class AnnouncementWorkflowTest extends AdminHttpTestSupport {
         admin.write("POST", "system/accounts", account("view-notice", 1, "NOTICE_VIEW"), 201);
         guest.login("view-notice", EMPLOYEE_PASSWORD, 200);
         guest.read(ADMIN);
-        guest.write("POST", ADMIN, draft(), 403);
+        var viewerToken = guest.write("POST", "auth/login",
+                Map.of("username", "view-notice", "password", EMPLOYEE_PASSWORD), 200).get("accessToken").asString();
+        send(viewerToken, "POST", ADMIN, draft(), UUID.randomUUID().toString(), 403);
         guest.write("PUT", ADMIN + "/1/visibility", Map.of("version", 1, "enabled", true), 403);
         guest.write("DELETE", ADMIN + "/1?version=1", null, 403);
 
@@ -196,7 +198,8 @@ class AnnouncementWorkflowTest extends AdminHttpTestSupport {
         guest.write("GET", query + ",trade_order_status", null, 403);
 
         admin.write("POST", "system/roles", Map.of("code", "NOTICE_DICT_ONLY", "name", "字典维护",
-                "enabled", true, "grants", List.of(grant("dictionaries", "ALL"), grant("dictionaries.edit", "ALL"))), 201);
+                "enabled", true, "grants", List.of(grant("dictionaries", "ALL"), grant("dictionaries.create", "ALL"),
+                        grant("dictionaries.edit", "ALL"))), 201);
         admin.write("POST", "system/accounts", account("dict-notice", 1, "NOTICE_DICT_ONLY"), 201);
         var editor = new Browser();
         editor.login("dict-notice", EMPLOYEE_PASSWORD, 200);
@@ -242,6 +245,22 @@ class AnnouncementWorkflowTest extends AdminHttpTestSupport {
                 HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as(path + response.body()).isEqualTo(expected);
         return json.readTree(response.body());
+    }
+
+    private JsonNode send(String bearer, String method, String path, Object body, String key, int expected)
+            throws Exception {
+        var builder = HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json");
+        if (bearer != null) {
+            builder.header("Authorization", "Bearer " + bearer);
+        }
+        if (key != null) {
+            builder.header("Idempotency-Key", key);
+        }
+        builder.method(method, HttpRequest.BodyPublishers.ofString(
+                body == null ? "" : json.writeValueAsString(body)));
+        var response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as(method + " " + path + " " + response.body()).isEqualTo(expected);
+        return response.body().isBlank() ? null : json.readTree(response.body());
     }
 
     private JsonNode post(Map<String, Object> draft, int expected) throws Exception {

@@ -23,7 +23,7 @@ public class AnnouncementReads {
 
     @Schema(name = "AnnouncementAdminRow", description = "管理端公告。正文仅在详情返回")
     public record AdminRow(String id, String title, String content, Instant startAt, Instant endAt,
-                           Status status, Phase displayPhase, boolean visible,
+                           Status status, Phase displayPhase, boolean visible, Instant firstPublishedAt,
                            long version, Instant updatedAt, String updatedBy) {}
 
     @Schema(name = "AnnouncementPage")
@@ -64,7 +64,7 @@ public class AnnouncementReads {
     private static AdminRow admin(Notice row, boolean detail) {
         return new AdminRow(Long.toString(row.id()), row.title(), detail ? row.content() : null,
                 instant(row.startAt()), instant(row.endAt()), row.status(), row.phase(now()),
-                row.active(now()), row.version(), instant(row.updatedAt()),
+                row.active(now()), instant(row.firstPublishedAt()), row.version(), instant(row.updatedAt()),
                 row.updatedBy() == null ? null : row.updatedBy().toString());
     }
 

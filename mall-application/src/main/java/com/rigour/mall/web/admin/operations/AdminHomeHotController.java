@@ -132,7 +132,8 @@ public class AdminHomeHotController {
     void edit(@Parameter(hidden = true) @RequestAttribute Actor actor,
               @Parameter(schema = @Schema(type = "string")) @PathVariable long id,
               @Valid @RequestBody ManualConfig body) {
-        manage.edit(actor, id, body.version(), body.draft(true));
+        var draft = body.draft(true);
+        manage.edit(actor, id, body.version(), draft);
     }
 
     @PutMapping("/home/hot-manuals/{id}/visibility")
