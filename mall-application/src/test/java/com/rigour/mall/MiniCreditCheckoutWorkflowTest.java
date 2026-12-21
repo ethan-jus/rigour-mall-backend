@@ -638,6 +638,39 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(count("SELECT COUNT(*) FROM finance_receivable WHERE status='OPEN' AND received_amount=0")).isEqualTo(4);
         assertThat(cartQuantity()).isEqualTo(1);
         verifyChannelRepayment(token);
+        verifyClubCashCancellation(token, resultFor(token, "submit-CASH", 200).get("orderNo").asString());
+    }
+
+    /** 短信验证只授权创建订单，不能阻塞下单人撤销未付款现金单，也不能让负责人代为撤单。 */
+    private void verifyClubCashCancellation(String buyer, String no) throws Exception {
+        String path = ORDERS + "/" + no;
+        String owner = issueMiniToken(39702L);
+        var before = get(200, path, buyer);
+        assertThat(before.get("canCancel").asBoolean()).isTrue();
+        assertThat(get(200, path, owner).get("canCancel").asBoolean()).isFalse();
+        var cancel = path + "/cancel?version=" + before.at("/order/version").asLong();
+        post(404, cancel, Map.of(), owner, "other-cancel");
+        var balance = usedCredit();
+        for (int i = 0; i < 2; i++) {
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + cancel))
+                    .timeout(Duration.ofSeconds(20)).header("Authorization", "Bearer " + buyer)
+                    .header("Idempotency-Key", "buyer-cancel").POST(HttpRequest.BodyPublishers.noBody()).build();
+            assertThat(http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+        }
+        for (String token : List.of(buyer, owner)) {
+            var after = get(200, path, token);
+            assertThat(after.at("/order/paymentStatus").asString()).isEqualTo("CANCELED");
+            assertThat(after.get("canCancel").asBoolean()).isFalse();
+        }
+        assertThat(usedCredit()).isEqualByComparingTo(balance);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finance_receivable WHERE order_no=? AND deleted=1
+                 AND status='CLOSED' AND received_amount=0
+                """, Long.class, no)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_club_order_verification WHERE order_no=?",
+                Long.class, no)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=? AND to_status='CANCELLED'",
+                Long.class, no)).isOne();
     }
 
     /** 复用本人签约的 15 天订单。模拟消息服务和微信流水，财务仍由有权用户确认到账。 */

@@ -57,12 +57,12 @@ class OrderOperatingPolicy {
         return activityOrders(orders);
     }
 
-    /** 手动改价、删除和会员取消都要排除已关联的付款、履约、签约及售后数据。 */
+    /** 后台改价或删除时，已核验的下单授权也须保留原交易条件。 */
     Set<Long> activityOrders(Map<Long, String> orders) {
         return activityOrders(orders, true);
     }
 
-    /** 新发起付款及超时关闭均保留客户原始授权。下单前的短信授权不等同于支付、签约或发货。 */
+    /** 发起付款、下单人撤销未付现金单、超时关闭均保留客户原始授权。下单前的短信授权不等同于支付、签约或发货。 */
     boolean hasSettlementActivity(OrderHead head) {
         return !activityOrders(Map.of(head.id(), head.orderNo()), false).isEmpty();
     }
