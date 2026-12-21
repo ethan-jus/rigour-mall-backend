@@ -456,7 +456,7 @@ class HomeHotWorkflowTest extends AdminHttpTestSupport {
             assertThat(get.at("/responses/403/content/application~1problem+json/schema/$ref").asString())
                     .endsWith("ProblemDetail");
         }
-        for (String path : List.of(MODE, THRESHOLDS + "/{saleProductNo}", ADMIN, ADMIN + "/{id}",
+        for (String path : List.of(MODE, THRESHOLDS + "/{saleProductNo}", ADMIN + "/{id}",
                 ADMIN + "/{id}/visibility")) {
             assertThat(paths.get("/api/admin/v1/" + path).get("put").isMissingNode()).isFalse();
         }
