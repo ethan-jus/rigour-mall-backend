@@ -210,9 +210,10 @@ class AnnouncementWorkflowTest extends AdminHttpTestSupport {
         editor.write("POST", "system/dicts/manage", Map.of("code", "operations_notice_status",
                 "name", "自定义公告状态", "enabled", true), 409);
         var rename = Map.of("code", "PENDING", "label", "草稿", "enabled", true, "sortOrder", 10, "version", 1);
-        editor.write("PUT", "system/dicts/manage/313/items/31301", rename, 200);
+        editor.write("PUT", "system/dicts/manage/313/items/31301", rename, 404);
+        admin.write("PUT", "system/dicts/manage/313/items/31301", rename, 200);
         assertThat(guest.read(query).at("/operations_notice_status/0/label").asString()).isEqualTo("草稿");
-        editor.write("PUT", "system/dicts/manage/313", Map.of("code", "operations_notice_status",
+        admin.write("PUT", "system/dicts/manage/313", Map.of("code", "operations_notice_status",
                 "name", "管理状态", "enabled", false, "version", 1), 409);
 
         var docs = publicGet("/v3/api-docs", 200);

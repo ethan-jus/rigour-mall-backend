@@ -436,13 +436,16 @@ class HomeHotWorkflowTest extends AdminHttpTestSupport {
         editor.write("POST", "system/dicts/manage", Map.of("code", "operations_hot_mode",
                 "name", "自定义热销模式", "enabled", true), 409);
         editor.write("PUT", "system/dicts/manage/315", Map.of("code", "operations_hot_mode",
+                "name", "热销模式", "enabled", false, "version", 1), 404);
+        admin.write("PUT", "system/dicts/manage/315", Map.of("code", "operations_hot_mode",
                 "name", "热销模式", "enabled", false, "version", 1), 409);
         var rename = Map.of("code", "AUTO", "label", "自动推荐", "enabled", true, "sortOrder", 10, "version", 1);
-        editor.write("PUT", "system/dicts/manage/315/items/31501", rename, 200);
+        editor.write("PUT", "system/dicts/manage/315/items/31501", rename, 404);
+        admin.write("PUT", "system/dicts/manage/315/items/31501", rename, 200);
         assertThat(guest.read(query).at("/operations_hot_mode/0/label").asString()).isEqualTo("自动推荐");
-        editor.write("PUT", "system/dicts/manage/316/items/31602", Map.of("code", "ENABLED",
+        admin.write("PUT", "system/dicts/manage/316/items/31602", Map.of("code", "ENABLED",
                 "label", "已生效", "enabled", false, "sortOrder", 20, "version", 1), 409);
-        editor.write("POST", "system/dicts/manage/315/items", Map.of("code", "HYBRID",
+        admin.write("POST", "system/dicts/manage/315/items", Map.of("code", "HYBRID",
                 "label", "混合", "enabled", true, "sortOrder", 30), 409);
 
         var docs = publicGet("/v3/api-docs", 200);

@@ -50,7 +50,8 @@ public class HomeHotReads {
     @Schema(name = "HomeHotManualRow")
     public record ManualRow(String id, String saleProductNo, String categoryCode, String categoryName,
                             String productName, String imageUrl, BigDecimal priceFrom, int rowNo, int position,
-                            Instant startAt, Instant endAt, Status status, Phase displayPhase, boolean visible,
+                            Instant startAt, Instant endAt, Instant firstEnabledAt,
+                            Status status, Phase displayPhase, boolean visible,
                             String invalidReason, long version, Instant updatedAt, String updatedBy) {}
 
     @Schema(name = "HomeHotManualPage")
@@ -223,7 +224,7 @@ public class HomeHotReads {
                 card == null ? null : card.productName(), card == null ? null : imageUrl(card),
                 card == null ? null : card.priceFrom(), row.rowNo() == null ? 0 : row.rowNo(),
                 row.position() == null ? 0 : row.position(), instant(row.startAt()),
-                instant(row.endAt()), row.status(), phase, phase == Phase.ACTIVE,
+                instant(row.endAt()), instant(row.firstEnabledAt()), row.status(), phase, phase == Phase.ACTIVE,
                 invalidReason, row.version(), instant(row.updatedAt()),
                 row.updatedBy() == null ? null : row.updatedBy().toString());
     }
