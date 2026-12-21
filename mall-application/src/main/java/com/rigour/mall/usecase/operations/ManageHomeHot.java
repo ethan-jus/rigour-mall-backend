@@ -7,6 +7,7 @@ import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.operations.api.HomeHot;
 import com.rigour.mall.operations.api.HomeHot.Draft;
 import com.rigour.mall.operations.api.HomeHot.Mode;
+import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -78,14 +79,16 @@ public class ManageHomeHot {
             }
             hot.lockSettings();
             for (var other : hot.overlappingManual(id, row.startAt(), row.endAt())) {
-                if (other.rowNo() == row.rowNo() && other.position() == row.position()) {
+                if (Objects.equals(other.rowNo(), row.rowNo()) && Objects.equals(other.position(), row.position())) {
                     throw BizException.stateConflict("该排号和位置已有重叠生效排期");
                 }
                 if (other.saleProductNo().equals(row.saleProductNo())) {
                     throw BizException.stateConflict("相同商品已有重叠生效排期");
                 }
                 var otherCard = cards.get(other.saleProductNo());
-                if (otherCard != null && card.productCode().equals(otherCard.productCode())) {
+                String otherCode = otherCard == null ? reads.productCode(other.saleProductNo())
+                        : otherCard.productCode();
+                if (card.productCode().equals(otherCode)) {
                     throw BizException.stateConflict("相同商品已有重叠生效排期");
                 }
             }

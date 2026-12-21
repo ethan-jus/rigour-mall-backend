@@ -39,6 +39,12 @@ ALTER TABLE operations_hot_recommendation
     ADD KEY idx_ops_hot_schedule (deleted, mode, enabled, row_no, position, start_at),
     MODIFY COLUMN mode VARCHAR(24) NOT NULL DEFAULT 'MANUAL' COMMENT '记录类型(MANUAL手动推荐/THRESHOLD单品阈值)';
 
+-- 旧手动推荐没有排期和排位，不能直接沿用生效标记；先停用，由业务核对后编辑补齐再生效，不补造时间。
+UPDATE operations_hot_recommendation
+SET enabled = 0
+WHERE deleted = 0 AND mode = 'MANUAL' AND enabled = 1
+  AND (row_no IS NULL OR position IS NULL OR start_at IS NULL OR end_at IS NULL);
+
 -- 每个在售货架仅保留一条有效阈值配置；逻辑删除后允许重新配置。
 CREATE UNIQUE INDEX uk_ops_hot_threshold
     ON operations_hot_recommendation ((IF(deleted = 0 AND mode = 'THRESHOLD', sale_product_no, NULL)));

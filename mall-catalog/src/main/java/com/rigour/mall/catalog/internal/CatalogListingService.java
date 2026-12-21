@@ -444,6 +444,12 @@ class CatalogListingService implements ListingCatalog {
 
     @Override
     @Transactional(readOnly = true)
+    public String productCode(String saleProductNo) {
+        return saleProductNo == null ? null : mapper.productCode(saleProductNo);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public PageResponse<PublishedListing> buyableOptions(String categoryCode, String keyword, int page, int size) {
         long start = offset(page, size);
         String term = clean(keyword);

@@ -86,6 +86,18 @@ class HomeHotRulesTest {
     }
 
     @Test
+    void legacyManualWithoutScheduleIsInvalidInsteadOfFailing() {
+        var enabled = new Manual(2, "SP001", null, null, null, null, true, null, 1, START, 7L);
+        assertThat(enabled.phase(START, true)).isEqualTo(Phase.INVALID);
+        assertThat(enabled.phase(START, false)).isEqualTo(Phase.INVALID);
+        var disabled = new Manual(3, "SP001", null, null, null, null, false, null, 1, START, 7L);
+        assertThat(disabled.status()).isEqualTo(Status.PENDING);
+        assertThat(disabled.phase(START, true)).isEqualTo(Phase.PENDING);
+        var partial = new Manual(4, "SP001", 1, null, START, END, true, null, 1, START, 7L);
+        assertThat(partial.phase(START, true)).isEqualTo(Phase.INVALID);
+    }
+
+    @Test
     void enabledManualMustBeOfflinedBeforeEditingAndVersionsMustMatch() {
         var enabled = manual(true, START);
         assertThatThrownBy(() -> enabled.requireEditable(1))

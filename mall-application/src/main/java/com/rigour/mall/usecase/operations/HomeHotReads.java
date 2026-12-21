@@ -145,7 +145,8 @@ public class HomeHotReads {
             var items = new ArrayList<Card>();
             for (var row : candidates) {
                 var card = cards.get(row.saleProductNo());
-                if (card == null || row.phase(now, true) != Phase.ACTIVE) {
+                if (card == null || row.rowNo() == null || row.position() == null
+                        || row.phase(now, true) != Phase.ACTIVE) {
                     continue;
                 }
                 if (!slots.add(row.rowNo() + ":" + row.position()) || !products.add(card.productCode())) {
@@ -204,16 +205,26 @@ public class HomeHotReads {
                 .findFirst().orElse(null);
     }
 
+    /** 货架对应商品编码，不要求当前可买；用于同 SPU 排期冲突核对。 */
+    String productCode(String saleProductNo) {
+        return catalog.productCode(saleProductNo);
+    }
+
     private ManualRow manual(Manual row, Map<String, HotCard> cards, LocalDateTime now) {
         var card = cards.get(row.saleProductNo());
+        boolean complete = row.rowNo() != null && row.position() != null
+                && row.startAt() != null && row.endAt() != null;
         boolean valid = card != null;
-        var phase = row.phase(now, valid);
+        var phase = row.phase(now, valid && complete);
+        String invalidReason = !valid ? "商品已失效或已下架，请重新选择"
+                : !complete ? "历史配置缺少排期或排位，请编辑补齐" : null;
         return new ManualRow(Long.toString(row.id()), row.saleProductNo(),
                 card == null ? null : card.categoryCode(), card == null ? null : card.categoryName(),
                 card == null ? null : card.productName(), card == null ? null : imageUrl(card),
-                card == null ? null : card.priceFrom(), row.rowNo(), row.position(), instant(row.startAt()),
+                card == null ? null : card.priceFrom(), row.rowNo() == null ? 0 : row.rowNo(),
+                row.position() == null ? 0 : row.position(), instant(row.startAt()),
                 instant(row.endAt()), row.status(), phase, phase == Phase.ACTIVE,
-                valid ? null : "商品已失效或已下架，请重新选择", row.version(), instant(row.updatedAt()),
+                invalidReason, row.version(), instant(row.updatedAt()),
                 row.updatedBy() == null ? null : row.updatedBy().toString());
     }
 

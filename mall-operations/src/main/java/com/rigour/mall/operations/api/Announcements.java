@@ -31,13 +31,16 @@ public interface Announcements {
     record Notice(long id, String title, String content, LocalDateTime startAt, LocalDateTime endAt,
                   boolean enabled, Status status, LocalDateTime firstPublishedAt, long version,
                   LocalDateTime updatedAt, Long updatedBy) {
-        /** 排期只影响可见性，不改写人工发布标志。 */
+        /** 排期只影响可见性，不改写人工发布标志。历史行缺少截止时间时视为已结束，不展示也不猜测时间。 */
         public Phase phase(LocalDateTime now) {
             if (status == Status.PENDING) {
                 return Phase.PENDING;
             }
             if (status == Status.OFFLINE) {
                 return Phase.OFFLINE;
+            }
+            if (startAt == null || endAt == null) {
+                return Phase.ENDED;
             }
             if (now.isBefore(startAt)) {
                 return Phase.SCHEDULED;

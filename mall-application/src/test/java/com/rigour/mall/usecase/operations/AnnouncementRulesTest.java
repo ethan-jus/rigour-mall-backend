@@ -54,6 +54,15 @@ class AnnouncementRulesTest {
     }
 
     @Test
+    void legacyPublishedNoticeWithoutEndTimeIsEndedInsteadOfFailing() {
+        var legacy = new Notice(2, "旧公告", "正文", START, null, true, Status.PUBLISHED, START, 1, START, 7L);
+        assertThat(legacy.phase(START)).isEqualTo(Phase.ENDED);
+        assertThat(legacy.active(START)).isFalse();
+        var missingStart = new Notice(3, "旧公告", "正文", null, END, true, Status.PUBLISHED, null, 1, START, 7L);
+        assertThat(missingStart.phase(START)).isEqualTo(Phase.ENDED);
+    }
+
+    @Test
     void publishedNoticeCannotBeDeletedAndVersionsMustMatch() {
         var published = notice(Status.PUBLISHED);
         assertThatThrownBy(() -> published.requireDeletable(1))

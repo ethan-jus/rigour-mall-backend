@@ -32,19 +32,19 @@ public interface HomeHot {
         }
     }
 
-    record Manual(long id, String saleProductNo, int rowNo, int position, LocalDateTime startAt, LocalDateTime endAt,
-                  boolean enabled, LocalDateTime firstEnabledAt, long version, LocalDateTime updatedAt,
-                  Long updatedBy) {
+    record Manual(long id, String saleProductNo, Integer rowNo, Integer position, LocalDateTime startAt,
+                  LocalDateTime endAt, boolean enabled, LocalDateTime firstEnabledAt, long version,
+                  LocalDateTime updatedAt, Long updatedBy) {
         public Status status() {
             return enabled ? Status.ENABLED : firstEnabledAt == null ? Status.PENDING : Status.DISABLED;
         }
 
-        /** 排期只影响可见性，不改写人工生效标志；商品不可用时阶段为 INVALID。 */
+        /** 排期只影响可见性，不改写人工生效标志；商品不可用或历史行缺少排期时阶段为 INVALID。 */
         public Phase phase(LocalDateTime now, boolean valid) {
             if (!enabled) {
                 return firstEnabledAt == null ? Phase.PENDING : Phase.DISABLED;
             }
-            if (!valid) {
+            if (!valid || rowNo == null || position == null || startAt == null || endAt == null) {
                 return Phase.INVALID;
             }
             if (now.isBefore(startAt)) {

@@ -83,6 +83,8 @@ interface CatalogListingMapper extends BaseMapper<ListingInsert> {
 
     List<HotCard> buyableCards();
 
+    String productCode(@Param("saleProductNo") String saleProductNo);
+
     List<PublishedListing> buyableOptions(@Param("category") String category, @Param("term") String term,
                                           @Param("offset") long offset, @Param("size") int size);
 

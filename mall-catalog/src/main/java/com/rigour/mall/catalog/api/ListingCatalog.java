@@ -100,6 +100,9 @@ public interface ListingCatalog {
     /** 全部公开可买货架，按品类与货架顺序；供首页热销阈值配置与公开推荐读取。 */
     List<HotCard> buyableCards();
 
+    /** 货架对应的商品编码，不要求当前可买或已发布；货架不存在时返回 null。 */
+    String productCode(String saleProductNo);
+
     /** 在指定公开品类内按名称或在售编号选品，页码或大小非法时返回参数错误。 */
     PageResponse<PublishedListing> buyableOptions(String categoryCode, String keyword, int page, int size);
 
