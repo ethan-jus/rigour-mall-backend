@@ -15,5 +15,7 @@ interface OrderApprovalMapper {
     int approve(@Param("scope") Scope scope, @Param("challenge") String challenge, @Param("code") String code,
                 @Param("approval") String approval);
 
-    boolean verified(@Param("scope") Scope scope, @Param("approval") String approval);
+    LocalDateTime activeUntil(@Param("scope") Scope scope, @Param("challenge") String challenge);
+
+    LocalDateTime verifiedUntil(@Param("scope") Scope scope, @Param("approval") String approval);
 }
