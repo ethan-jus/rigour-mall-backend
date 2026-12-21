@@ -20,6 +20,7 @@ interface InvoiceMapper extends BaseMapper<InvoiceRequestRow> {
                           @Param("offset") long offset, @Param("size") int size);
     List<InvoiceGroup> groups(@Param("q") InvoiceQuery q);
     List<InvoiceAllocation> allocations(@Param("requests") List<String> requests);
+    List<InvoiceAllocation> documentOrders(@Param("invoiceNo") String invoiceNo);
     List<InvoiceAttachment> files(@Param("no") String no);
     List<InvoiceReservation> reserved(@Param("orderNos") List<String> orderNos, @Param("excluding") String excluding);
     Long lock(@Param("no") String no);

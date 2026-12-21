@@ -30,7 +30,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
-/** 申请和出票共用同一资格检查，按单号固定顺序加锁，跨主体合并一律拒绝。 */
+/** 申请和出票共用同一资格检查，一份申请锁定一个订单，列表仍批量查询。 */
 @Service
 public class InvoiceEligibility {
     private final TradeOrderReads orders;
@@ -52,27 +52,28 @@ public class InvoiceEligibility {
         this.invoices = invoices;
     }
 
-    List<OrderHead> lock(List<String> numbers, String owner) {
-        if (numbers == null || numbers.isEmpty() || numbers.size() > 50
-                || numbers.stream().anyMatch(s -> s == null || !s.matches("[A-Za-z0-9_-]{1,32}"))
-                || numbers.stream().distinct().count() != numbers.size()) {
-            throw FinanceError.INVOICE_ORDERS_INVALID.field("orderNos");
+    /** 请求仍兼容 orderNos 数组。幂等查询前先校验基数，重复传同一编号也不能算一笔。 */
+    static String singleOrder(List<String> numbers) {
+        if (numbers == null || numbers.isEmpty()) throw FinanceError.INVOICE_ORDER_REQUIRED.field("orderNos");
+        if (numbers.size() != 1) throw FinanceError.INVOICE_SINGLE_ORDER_REQUIRED.field("orderNos");
+        var no = numbers.getFirst();
+        if (!validOrderNo(no)) throw FinanceError.INVOICE_ORDERS_INVALID.field("orderNos");
+        return no;
+    }
+
+    static boolean validOrderNo(String no) {
+        return no != null && no.matches("[A-Za-z0-9_-]{1,32}");
+    }
+
+    OrderHead lock(String no, String owner) {
+        if (writes.lockOrder(no) == null) throw FinanceError.INVOICE_ORDER_UNAVAILABLE.exception();
+        var heads = orders.heads(List.of(no));
+        if (heads.size() != 1 || !no.equals(heads.getFirst().orderNo())) {
+            throw FinanceError.INVOICE_ORDER_UNAVAILABLE.exception();
         }
-        var sorted = numbers.stream().sorted().toList();
-        for (String no : sorted) {
-            if (writes.lockOrder(no) == null) throw FinanceError.INVOICE_ORDER_UNAVAILABLE.exception();
-        }
-        var byNo = orders.heads(sorted).stream().collect(Collectors.toMap(OrderHead::orderNo, Function.identity()));
-        if (!byNo.keySet().containsAll(sorted)) throw FinanceError.INVOICE_ORDER_UNAVAILABLE.exception();
-        var heads = sorted.stream().map(byNo::get).toList();
-        var first = heads.getFirst();
-        for (var head : heads) {
-            if (owner != null && !owner.equals(head.userNo())) throw FinanceError.INVOICE_ORDER_UNAVAILABLE.exception();
-            if (!Objects.equals(first.clubCode(), head.clubCode()) || !first.userNo().equals(head.userNo())) {
-                throw FinanceError.INVOICE_MIXED_OWNERS.exception();
-            }
-        }
-        return heads;
+        var head = heads.getFirst();
+        if (owner != null && !owner.equals(head.userNo())) throw FinanceError.INVOICE_ORDER_UNAVAILABLE.exception();
+        return head;
     }
 
     Map<String, BigDecimal> available(List<OrderHead> heads, String excluding) {
@@ -203,24 +204,30 @@ public class InvoiceEligibility {
     }
 
     List<InvoiceAllocation> recheck(InvoiceRow request) {
-        var items = invoices.allocations(List.of(request.requestNo()));
-        var heads = lock(items.stream().map(InvoiceAllocation::orderNo).toList(), null);
-        // lock 已核对全部订单属于同一会员和主体，这里再与原申请比对，财务经办人无需是下单人。
-        var first = heads.getFirst();
-        if (!first.userNo().equals(request.userNo()) || !Objects.equals(first.clubCode(), request.clubCode())) {
+        var item = requireSingleLink(request, invoices.allocations(List.of(request.requestNo())));
+        var head = lock(item.orderNo(), null);
+        if (!head.userNo().equals(request.userNo()) || !Objects.equals(head.clubCode(), request.clubCode())) {
             throw FinanceError.INVOICE_OWNER_MISMATCH.exception();
         }
-        var available = available(heads, request.requestNo());
-        Map<String, BigDecimal> amounts = items.stream().collect(Collectors.toMap(InvoiceAllocation::orderNo, InvoiceAllocation::amount));
-        for (var head : heads) {
-            var amount = amounts.get(head.orderNo());
-            if (amount.signum() <= 0 || amount.compareTo(available.get(head.orderNo())) > 0) {
-                throw FinanceError.INVOICE_BALANCE_CHANGED.exception();
-            }
+        var balance = available(List.of(head), request.requestNo()).get(item.orderNo());
+        if (item.amount().signum() <= 0 || item.amount().compareTo(balance) > 0) {
+            throw FinanceError.INVOICE_BALANCE_CHANGED.exception();
         }
-        if (amounts.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(request.totalAmount()) != 0) {
+        return List.of(item);
+    }
+
+    /** 不截取历史多关联首行。历史申请仍可按权限撤销，不得以编辑或换件掩盖关联异常。 */
+    static InvoiceAllocation requireSingleLink(InvoiceRow row, List<InvoiceAllocation> items) {
+        if (items == null || items.size() != 1 || items.getFirst() == null) {
+            throw FinanceError.INVOICE_ORDER_LINK_INVALID.exception();
+        }
+        var item = items.getFirst();
+        if (!row.requestNo().equals(item.requestNo()) || !validOrderNo(item.orderNo())) {
+            throw FinanceError.INVOICE_ORDER_LINK_INVALID.exception();
+        }
+        if (item.amount() == null || item.amount().compareTo(row.totalAmount()) != 0) {
             throw FinanceError.INVOICE_ALLOCATION_MISMATCH.exception();
         }
-        return items;
+        return item;
     }
 }

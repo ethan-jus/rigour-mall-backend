@@ -163,9 +163,12 @@ public class InvoiceQueries {
         }
         var result = new ArrayList<InvoiceView>();
         for (var r : rows) {
+            var numbers = byRequest.getOrDefault(r.requestNo(), List.of());
+            boolean single = r.payableNo() != null || numbers.size() == 1 && InvoiceEligibility.validOrderNo(numbers.getFirst());
             var actions = (r.status() == InvoiceStatus.PENDING
                     ? List.of("invoicePending.edit", "invoicePending.delete", "invoicePending.issue")
                     : List.of("invoiceDone.preview", "invoiceDone.replace")).stream()
+                    .filter(code -> single || "invoicePending.delete".equals(code) || "invoiceDone.preview".equals(code))
                     .filter(code -> !r.payableClosed() || !"invoiceDone.replace".equals(code))
                     .filter(code -> InvoicePolicy.allowed(actor, code)).toList();
             var history = detail && actions.contains("invoiceDone.preview") ? invoices.files(r.invoiceNo()).stream()
@@ -177,7 +180,7 @@ public class InvoiceQueries {
                             : suppliers.getOrDefault(r.applicant(), r.title() == null ? r.applicant() : r.title()),
                     r.payableNo(), r.title(), r.taxNo(), r.receiveEmail(), r.totalAmount(), r.invoiceType(), r.taxRate(),
                     r.status(), r.printedNo(), r.issuedAt() == null ? null : r.issuedAt().toInstant(ZoneOffset.UTC),
-                    r.version(), r.hasFile(), byRequest.getOrDefault(r.requestNo(), List.of()), actions, history));
+                    r.version(), r.hasFile(), numbers, actions, history));
         }
         return result;
     }

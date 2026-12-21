@@ -15,6 +15,8 @@ public interface FinanceInvoices {
     void revise(InvoiceRow row, InvoiceProfile profile, long actor);
     void cancel(InvoiceRow row, long actor);
     void issue(InvoiceRow row, List<InvoiceAllocation> items, InvoiceSource source, long actor);
+    /** 已锁定的销项票换件前校验原申请、蓝票和订单仍一一对应，金额须一致。 */
+    void verifyDocumentOrder(InvoiceRow row, String orderNo);
     void replace(InvoiceRow row, InvoiceSource source, long actor);
     void supplier(String payableNo, long version, InvoiceProfile profile, InvoiceSource source, long actor);
 }

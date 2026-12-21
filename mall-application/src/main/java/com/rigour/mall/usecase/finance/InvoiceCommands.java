@@ -82,19 +82,18 @@ public class InvoiceCommands {
 
     public InvoiceMutation apply(long buyerId, String key, List<String> orders, InvoiceProfile input) {
         var profile = InvoicePolicy.validate(input);
-        if (orders == null) throw FinanceError.INVOICE_ORDER_REQUIRED.field("orderNos");
-        return tx.execute(status -> retries.run(buyerId, "MINI_INVOICE", key, List.of(orders, profile),
+        String orderNo = InvoiceEligibility.singleOrder(orders);
+        return tx.execute(status -> retries.run(buyerId, "MINI_INVOICE", key, List.of(List.of(orderNo), profile),
                 InvoiceMutation.class, () -> {
                     InvoicePolicy.checkLengths(profile, null);
                     var buyer = buyers.findActiveBuyer(buyerId);
                     if (buyer == null) throw FinanceError.INVOICE_MEMBER_DISABLED.exception();
-                    var heads = eligibility.lock(orders, buyer.userNo());
+                    var head = eligibility.lock(orderNo, buyer.userNo());
                     String no = FinanceNumber.INVOICE_REQUEST.generate(ids.nextId());
-                    var available = eligibility.available(heads, null);
-                    var rows = heads.stream().map(h -> new InvoiceAllocation(no, h.orderNo(),
-                            available.get(h.orderNo()))).toList();
-                    invoices.apply(no, buyer.userNo(), heads.getFirst().clubCode(), profile, rows, buyerId);
-                    LOG.info("提交开票申请 用户={} 订单={} 票种={} 申请号={} 单数={}", buyerId, orders, profile.invoiceType(), no, rows.size());
+                    var amount = eligibility.available(List.of(head), null).get(orderNo);
+                    var allocation = new InvoiceAllocation(no, orderNo, amount);
+                    invoices.apply(no, buyer.userNo(), head.clubCode(), profile, List.of(allocation), buyerId);
+                    LOG.info("提交开票申请 用户={} 订单={} 票种={} 申请号={}", buyerId, orderNo, profile.invoiceType(), no);
                     return new InvoiceMutation(no);
                 }));
     }
@@ -106,6 +105,7 @@ public class InvoiceCommands {
                 .noneMatch(v -> profile.taxRate().equals(v.code()))) throw FinanceError.INVOICE_TAX_RATE_INVALID.field("taxRate");
         return write(actor, no, "INV_EDIT", key, List.of(no, version, profile), () -> {
             var row = pending(no, version);
+            InvoiceEligibility.requireSingleLink(row, invoices.allocations(List.of(no)));
             InvoicePolicy.checkLengths(profile, row);
             invoices.revise(row, profile, actor.access().id());
             return "编辑待开票资料";
@@ -220,6 +220,10 @@ public class InvoiceCommands {
         var existing = invoices.find(no);
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
             if (existing.version() != input.version()) throw FinanceError.INVOICE_UPDATED.exception();
+            if (existing.payableNo() == null) {
+                var original = InvoiceEligibility.requireSingleLink(existing, invoices.allocations(List.of(no)));
+                invoices.verifyDocumentOrder(existing, original.orderNo());
+            }
             return ref -> {
                 invoices.replace(existing, source(input, ref, fileSize, existing), user);
                 return "替换发票原件";

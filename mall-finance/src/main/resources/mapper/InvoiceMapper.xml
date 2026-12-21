@@ -87,6 +87,13 @@
         <foreach collection="requests" item="no" open="(" separator="," close=")">#{no}</foreach>
         ORDER BY order_no
     </select>
+    <select id="documentOrders" resultType="com.rigour.mall.finance.api.invoice.InvoiceAllocation">
+        SELECT d.request_no, a.order_no, a.allocated_amount AS amount
+        FROM finance_invoice_document d
+        JOIN finance_invoice_document_order a ON a.invoice_no = d.invoice_no AND a.deleted = 0
+        WHERE d.invoice_no = #{invoiceNo} AND d.deleted = 0
+        LIMIT 2
+    </select>
     <select id="files" resultType="com.rigour.mall.finance.api.invoice.InvoiceAttachment">
         SELECT version_no, file_name, printed_no, issued_at, file_ref, uploaded_at, is_current AS `current`
         FROM finance_invoice_file_version WHERE deleted = 0 AND invoice_no = #{no} ORDER BY version_no DESC

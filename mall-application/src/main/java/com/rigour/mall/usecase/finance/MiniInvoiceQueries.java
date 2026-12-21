@@ -241,7 +241,7 @@ public class MiniInvoiceQueries {
                 .toList();
     }
 
-    /** 大量合开订单分批核验，限制每次向交易模块提交的编号数。 */
+    /** 列表及历史关联订单分批核验，限制每次向交易模块提交的编号数。 */
     private Map<String, OrderHead> heads(List<InvoiceAllocation> items) {
         var numbers = items.stream().map(InvoiceAllocation::orderNo).distinct().toList();
         Map<String, OrderHead> heads = new HashMap<>();
@@ -252,7 +252,7 @@ public class MiniInvoiceQueries {
         return heads;
     }
 
-    /** 合开申请逐张核对申请人、主体、唯一关联和分摊总额，单张异常不影响同页其他申请。 */
+    /** 历史申请逐张核对申请人、主体、唯一关联和分摊总额，单张异常不影响同页其他申请。 */
     private static boolean authorized(String userNo, MiniInvoiceRecord row, List<InvoiceAllocation> items,
                                       Map<String, OrderHead> heads) {
         if (items.isEmpty() || items.size() > 50

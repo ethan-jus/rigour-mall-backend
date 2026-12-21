@@ -46,6 +46,6 @@ public record InvoiceView(
         @Schema(description = "票据开具时间（UTC）。") Instant issuedAt,
         @Schema(description = "操作版本。") long version,
         @Schema(description = "是否有可用原件。") boolean hasFile,
-        @Schema(description = "关联订单编号。") List<String> orderNos,
+        @Schema(description = "商户新申请仅关联一个订单，历史按实际记录返回。供应商使用应付编号。") List<String> orderNos,
         @Schema(description = "当前账号允许的操作。") List<String> actions,
         @Schema(description = "有查看权限时返回的原件历史。") List<InvoiceFileView> files) {}

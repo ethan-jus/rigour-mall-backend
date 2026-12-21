@@ -8,6 +8,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 import com.rigour.mall.finance.api.InvoiceStatus;
+import com.rigour.mall.finance.api.invoice.FinanceInvoices;
+import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
 import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.foundation.BizException;
@@ -16,6 +18,7 @@ import com.rigour.mall.finance.api.ledger.PayableTerms;
 import com.rigour.mall.usecase.finance.InvoiceCommands;
 import com.rigour.mall.usecase.finance.InvoiceQueries;
 import java.io.ByteArrayInputStream;
+import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -32,6 +35,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 
@@ -49,6 +53,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     @Autowired InvoiceQueries queries;
     @Autowired StaffPlatform staff;
     @MockitoBean FinanceObjectStorage storage;
+    @MockitoSpyBean FinanceInvoices invoices;
 
     @Test
     void fullCollectionAllowsOneRequestAndOneValidDocument() throws Exception {
@@ -111,6 +116,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(admin.read(path).at("/files/0/url").asString()).isNotEqualTo(admin.read(path).at("/files/0/url").asString());
         String salesKey = jdbc.queryForObject("SELECT invoice_no FROM finance_invoice_document WHERE request_no=?", String.class, no);
         assertThat(salesKey).startsWith("FP");
+        verifyInvalidIssuedLinks(admin, token, no);
         LocalDate date = LocalDate.now(BEIJING).minusDays(1);
         upload(token, path + "/file", 3, SALES_NUMBER + "0", date, 400);
         upload(token, path + "/file", 3, SALES_NUMBER, date.plusDays(2), 400);
@@ -141,7 +147,10 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         verifyTabCounts(admin);
         verifySupplierInvoiceViews(admin, token, date);
         verifyRedExclusion(admin, no, salesKey);
+        verifyInvalidPendingLinks(admin, token, 0);
         verifyOrderKeyword(admin);
+        verifyInvalidPendingLinks(admin, token, 2);
+        verifyLegacyCancellation(admin, token);
         verifyNetIssueAndReplay(admin, token);
         verifyExportSnapshot(admin);
         verifySupplierTerms(admin, token);
@@ -314,7 +323,84 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(invalid.at("/errors/0/field").asString()).isEqualTo("invoiceStatus");
     }
 
-    /** 同一申请命中多笔订单，列表、金额、各业务页签和导出均只算一次。 */
+    /** 只替换历史关联读取结果，沿用已开票原件。换件被拒时不得上传或改变票据版本。 */
+    private void verifyInvalidIssuedLinks(Browser admin, String token, String no) throws Exception {
+        var path = BASE + "/" + no;
+        var version = admin.read(path).path("version").asInt();
+        var legacy = List.of(new InvoiceAllocation(no, "DD3793", new BigDecimal("80.00")),
+                new InvoiceAllocation(no, "DD3794", new BigDecimal("100.00")));
+        org.mockito.Mockito.clearInvocations(storage);
+        for (var links : List.of(List.<InvoiceAllocation>of(), legacy)) {
+            org.mockito.Mockito.doReturn(links).when(invoices).allocations(List.of(no));
+            try {
+                var detail = admin.read(path);
+                assertThat(detail.path("orderNos").size()).isEqualTo(links.size());
+                assertThat(detail.path("actions").size()).isOne();
+                assertThat(detail.at("/actions/0").asString()).isEqualTo("invoiceDone.preview");
+                assertThat(detail.path("files").size()).isOne();
+                assertInvalidLink(upload(token, path + "/file", version, null, null, 409));
+                var unchanged = admin.read(path);
+                assertThat(unchanged.path("version").asInt()).isEqualTo(version);
+                assertThat(unchanged.path("files").size()).isOne();
+                assertThat(unchanged.path("status").asString()).isEqualTo("ISSUED");
+            } finally {
+                org.mockito.Mockito.reset(invoices);
+            }
+        }
+        org.mockito.Mockito.verify(storage, org.mockito.Mockito.never())
+                .upload(anyString(), anyString(), anyString(), anyLong(), any());
+    }
+
+    /** 复用已有待补充历史样本，分别检查无关联、两笔关联，先拦截再上传。 */
+    private void verifyInvalidPendingLinks(Browser admin, String token, int links) throws Exception {
+        String path = BASE + "/KP37980";
+        var prior = admin.read(path);
+        var version = prior.path("version").asInt();
+        assertThat(prior.path("orderNos").size()).isEqualTo(links);
+        assertThat(prior.path("actions").size()).isOne();
+        assertThat(prior.at("/actions/0").asString()).isEqualTo("invoicePending.delete");
+        var edit = Map.of("version", version, "title", "不得改写的抬头", "invoiceType", "VAT_NORMAL");
+        org.mockito.Mockito.clearInvocations(storage);
+        assertInvalidLink(send(token, path, "PUT", edit, 409));
+        assertInvalidLink(upload(token, path + "/issue", version, null, null, 409));
+        org.mockito.Mockito.verify(storage, org.mockito.Mockito.never())
+                .upload(anyString(), anyString(), anyString(), anyLong(), any());
+        var after = admin.read(path);
+        assertThat(after.path("title")).isEqualTo(prior.path("title"));
+        assertThat(after.path("version").asInt()).isEqualTo(version);
+        assertThat(after.path("orderNos")).isEqualTo(prior.path("orderNos"));
+        assertThat(after.path("status").asString()).isEqualTo("PENDING");
+        assertThat(after.path("hasFile").asBoolean()).isFalse();
+    }
+
+    private void assertInvalidLink(String response) {
+        var problem = json.readTree(response);
+        assertThat(problem.path("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(problem.path("reason").asString()).isEqualTo("INVOICE_ORDER_LINK_INVALID");
+        assertThat(problem.path("reasonCode").isString()).isTrue();
+        assertThat(problem.path("reasonCode").asString()).isEqualTo("72000260");
+        assertThat(problem.path("detail").asString()).isEqualTo("发票未关联唯一订单，请核对原申请");
+    }
+
+    private void verifyLegacyCancellation(Browser admin, String token) throws Exception {
+        var path = BASE + "/KP37980";
+        var orders = List.of("DD37981", "DD37982");
+        var links = invoices.allocations(List.of("KP37980"));
+        assertThat(links).extracting(InvoiceAllocation::orderNo).containsExactlyInAnyOrderElementsOf(orders);
+        var held = invoices.reserved(orders, null);
+        assertThat(held).extracting(row -> row.orderNo()).containsExactlyInAnyOrderElementsOf(orders);
+        assertThat(held).allSatisfy(row -> assertThat(row.amount())
+                .isEqualByComparingTo("DD37981".equals(row.orderNo()) ? "80.00" : "100.00"));
+        var request = path + "?version=" + admin.read(path).path("version").asInt();
+        var key = UUID.randomUUID().toString();
+        String canceled = send(token, request, "DELETE", null, 200, key);
+        assertThat(send(token, request, "DELETE", null, 200, key)).isEqualTo(canceled);
+        assertThat(invoices.reserved(orders, null)).isEmpty();
+        assertThat(invoices.allocations(List.of("KP37980"))).containsExactlyInAnyOrderElementsOf(links);
+        assertThat(admin.read(BASE + "?status=PENDING&keyword=KP37980").path("total").asInt()).isZero();
+    }
+
+    /** 历史同一申请命中多笔订单，列表、金额、各业务页签和导出均只算一次。 */
     private void verifyOrderKeyword(Browser admin) throws Exception {
         jdbc.update("""
                 INSERT INTO finance_invoice_order(id,request_no,order_no,applied_amount,deleted)
@@ -575,13 +661,18 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         return commands.apply(3790, key, List.of("DD3793"), PROFILE).requestNo();
     }
 
-    private void send(String token, String path, String method, Object body, int status) throws Exception {
+    private String send(String token, String path, String method, Object body, int status) throws Exception {
+        return send(token, path, method, body, status, UUID.randomUUID().toString());
+    }
+
+    private String send(String token, String path, String method, Object body, int status, String key) throws Exception {
         var req = HttpRequest.newBuilder(uri(path)).header("Authorization", "Bearer " + token)
-                .header("Idempotency-Key", UUID.randomUUID().toString()).header("Content-Type", "application/json")
+                .header("Idempotency-Key", key).header("Content-Type", "application/json")
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
         var result = http.send(req, HttpResponse.BodyHandlers.ofString());
         assertThat(result.statusCode()).as(result.body()).isEqualTo(status);
+        return result.body();
     }
 
     /** 原件上传接口允许 PDF，供应商账款入口只允许图片。 */

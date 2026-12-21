@@ -17,7 +17,7 @@
 - `finance_payment_txn` 通过 `biz_type` 区分销售订单和鹰眼续约。销售订单存在报价版本时，用 `order_no` 与 `price_version_no` 共同定位该次报价。渠道流水号唯一防重，旧价扣款、关单后扣款或重复扣款需留痕供财务核对并原路退回。
 - **客户应收与核销**：`finance_receivable` 与 `finance_receivable_part` 记录应收及到期明细，账期单按冲减后的全部剩余应收一次付清；`finance_receipt` + `finance_receipt_allocation` 记录线下/线上收款及逐单核销，支持全额冲回留痕。
 - **补齐供应商应付闭环（1207 原型 16 供应商账款）**：`finance_supplier_payable`（应付主单）+ `finance_supplier_payment`（分批/全额付款）+ `finance_supplier_payment_voucher`（付款凭证）+ `finance_supplier_invoice`（进项发票原件）。
-- **销项发票管理（1207 原型 17/18 待开票/已开票）**：支持同一俱乐部多单合开，逐单锁定可开余额（订单已完成 + 无在办售后 + 财务确认全额收款 + 可开余额充足）。
+- **销项发票管理（1207 原型 17/18 待开票/已开票）**：每张商户销项票只关联一个订单，锁定该订单的可开余额（订单已完成 + 无在办售后 + 财务确认全额收款 + 可开余额充足）。
 
 ## 2. 分域 ER 图（20 张表）
 
@@ -446,3 +446,8 @@ erDiagram
 - V202612211227 在 finance_supplier_payable 保存 settlement_mode_snapshot、tax_rate_snapshot、invoice_type_snapshot 和 terms_recorded_at。收到真实确认凭据时记录，不回填未知历史。“待开票”按有效进项票判断，按应付单去重，不创建虚构的销项申请。
 - V202612211320 新增 finance_return_posting。以 aftersale_no 唯一对应核收清算待办，order_no 追溯原单，按 status、deleted、next_at、id 找到期记录，version 防覆盖。WAITING 等待，POSTED 已入账，REVIEW 需核对。已入账不代表已退款。重放仍复核原支付、退货收货和库存依据。
 - 发布顺序先后端再管理端。回退应用时保留增量表、列、索引与已产生业务记录，先核对在途待办和退款，禁止删除待办或重放出款。
+
+
+### 销项票单订单约束
+
+新写入的每个申请号在 `finance_invoice_order` 对应一行，每个销项发票内部编号在 `finance_invoice_document_order` 对应同一个订单的一行。申请和开票都核对唯一关联，金额须等于原申请金额。更正原件不更改订单或冲销账款。历史多关联保留审计和占额，待开申请可按权限撤销后分开重提。不得截断旧记录、按当前主档重算或给订单号新增全局唯一限制。已有历史多关联数据，保留组合索引，通过写入时校验和申请锁控制。供应商进项票仍关联应付账款。
