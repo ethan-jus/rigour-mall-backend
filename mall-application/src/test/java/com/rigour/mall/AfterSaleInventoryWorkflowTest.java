@@ -126,6 +126,57 @@ class AfterSaleInventoryWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void exchangeRejectsReturnedStockAfterRoundTripTransfer() throws Exception {
+        var here = delivery("换货调拨原仓");
+        var other = delivery("换货调拨中转仓");
+        var line = new Line("SH99004", 99105, here, 1);
+        receive(line, true, false);
+        transfer(here, other, "out");
+        var returned = transfer(other, here, "back");
+        assertThat(returned.sourceType()).isEqualTo("TRANSFER_IN");
+        assertBalance(here, 1, 0);
+        assertThat(reserve(line)).as("调拨两次回到本仓的原退件不能用于同单补发").isFalse();
+        assertBalance(here, 1, 0);
+
+        supply(other, 1, "fresh");
+        var fresh = transfer(other, here, "replenish");
+        assertThat(reserve(line)).isTrue();
+        assertThat(snapshot(here).ledger()).filteredOn(e -> "EXCHANGE_RESERVE".equals(e.bizType()))
+                .extracting(Inventory.Entry::lotId).containsExactly(fresh.id());
+        // 模拟旧版已错误预占回流批次，列表、补发和结案需要独立复核。
+        changeExchangeLot(returned);
+        assertThat(returns.reservedItems(List.of(line))).isEmpty();
+        assertThatThrownBy(() -> ship(line)).isInstanceOf(BizException.class);
+        assertBalance(here, 1, 1);
+        changeExchangeLot(fresh);
+        ship(line);
+        assertThat(returns.completed(line, true)).isTrue();
+        changeExchangeLot(returned);
+        assertThat(returns.completed(line, true)).isFalse();
+    }
+
+    private void changeExchangeLot(Inventory.Lot lot) {
+        jdbc.update("""
+                UPDATE supply_inventory_ledger SET lot_id = ?
+                WHERE biz_no = 'SH99004-99105' AND biz_type IN ('EXCHANGE_RESERVE', 'EXCHANGE_DEDUCT')
+                """, lot.id());
+    }
+
+    private Inventory.Lot transfer(DispatchedGoods.Line from, DispatchedGoods.Line to, String key) {
+        var units = Set.of(from.unitId(), to.unitId());
+        var lot = snapshot(from).lots().stream().filter(item -> item.remainingQty() == 1).findFirst().orElseThrow();
+        var dispatch = new Inventory.Dispatch(Long.parseLong(lot.id()), lot.version(), 1);
+        var shipment = new Inventory.Shipment(to.warehouseId(), "测试物流", key, List.of(), List.of(dispatch));
+        var no = inventory.dispatch(new Inventory.Operator(actor, units, "send-" + key), from.warehouseId(), shipment);
+        var order = snapshot(to).transfers().stream().filter(t -> no.equals(t.header().transferNo()))
+                .findFirst().orElseThrow();
+        var inspection = new Inventory.Inspection(null, order.items().getFirst().id(), 1, 0, 0, 0, null);
+        var receipt = inventory.inspect(new Inventory.Operator(actor, units, "accept-" + key),
+                Long.parseLong(order.header().id()), order.header().version(), List.of(inspection), List.of());
+        return snapshot(to).lots().stream().filter(item -> receipt.equals(item.sourceNo())).findFirst().orElseThrow();
+    }
+
+    @Test
     void receiptReplenishesPendingOrdersAndCannotSubstituteForMissingExchangeEvidence() throws Exception {
         var here = delivery("待补订单仓");
         var line = new Line("SH99003", 99104, here, 3);

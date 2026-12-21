@@ -90,14 +90,16 @@ class DatabaseAfterSaleInventory implements AfterSaleInventory {
         if (available == null || lots.stream().mapToLong(lot -> lot.remainingQty()).sum() != available) {
             throw BizException.stateConflict("库存余额与批次余量不符，请先核对库存");
         }
+        // 先按全部锁定批次核对余额，换货再排除同单退回件及其经调拨形成的后续批次。
+        var eligible = db.exchangeableLots(warehouse, sku, line.afterSaleNo());
         for (var lot : lots) {
-            // 同单的实购、赠品可能同规格，不可将其中任一退回批次发回给客户。
-            if ("AFTERSALE_IN".equals(lot.sourceType()) && line.afterSaleNo().equals(lot.sourceNo())) {
+            long lotId = Long.parseLong(lot.id());
+            if (!eligible.contains(lotId)) {
                 continue;
             }
             int qty = Math.min(missing, lot.remainingQty());
             inventory.reserveLot(lot, new Movement(actor, warehouse, sku, "EXCHANGE_RESERVE", exchangeNo(line),
-                    ids.nextId(), -qty, 0, Long.parseLong(lot.id()), null, qty, null));
+                    ids.nextId(), -qty, 0, lotId, null, qty, null));
             missing -= qty;
             if (missing == 0) {
                 return true;

@@ -12,6 +12,7 @@ import com.rigour.mall.supply.api.Inventory.TransferHeader;
 import com.rigour.mall.supply.api.WarehouseDirectory.Option;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -36,6 +37,7 @@ interface InventoryMapper {
                          int reserved, boolean deduct, boolean valid) {}
 
     List<AfterSaleReceipt> afterSaleReceipts(List<AfterSaleInventory.Line> lines);
+    Set<Long> exchangeableLots(long warehouse, long sku, String afterSaleNo);
     List<ExchangeEntry> exchangeEntries(List<String> numbers);
     Inventory.Source source(long warehouse, long lot);
     List<Inventory.Fulfillment> fulfillment(long warehouse);

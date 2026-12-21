@@ -89,19 +89,60 @@
             (#{line.afterSaleNo}, #{line.itemId})
         </foreach>
     </select>
+    <!-- 调拨会生成新批次。沿签收明细和转出行追到原批次，不要求中间批次仍有余量。
+         同一候选批次路径上用 UNION DISTINCT 截断循环，断链、错仓、错规格都无法得到有效来源。 -->
+    <sql id="exchangeOrigins">
+        ancestry AS (
+            SELECT l.id AS candidate_id, l.id, l.warehouse_id, l.sku_id, l.source_type, l.source_no,
+                   l.source_item_id, l.original_qty
+            FROM candidates c JOIN supply_inventory_lot l ON l.id = c.lot_id AND l.deleted = 0
+            UNION DISTINCT
+            SELECT a.candidate_id, p.id, p.warehouse_id, p.sku_id, p.source_type, p.source_no,
+                   p.source_item_id, p.original_qty
+            FROM ancestry a
+            JOIN supply_transfer_receipt_item ri ON ri.id = a.source_item_id AND ri.sku_id = a.sku_id
+                AND ri.received_qty = a.original_qty AND ri.deleted = 0
+            JOIN supply_transfer_receipt r ON r.id = ri.transfer_receipt_id AND r.receipt_no = a.source_no
+                AND r.to_warehouse_id = a.warehouse_id AND r.status = 'CONFIRMED' AND r.deleted = 0
+            JOIN supply_transfer_order_item i ON i.id = ri.transfer_item_id
+                AND i.transfer_order_id = r.transfer_order_id AND i.sku_id = a.sku_id AND i.deleted = 0
+            JOIN supply_transfer_order t ON t.id = i.transfer_order_id AND t.to_warehouse_id = a.warehouse_id
+                AND t.deleted = 0
+            JOIN supply_inventory_lot p ON p.id = i.source_lot_id AND p.warehouse_id = t.from_warehouse_id
+                AND p.sku_id = a.sku_id AND p.deleted = 0
+            WHERE a.source_type = 'TRANSFER_IN'
+        ), origins AS (
+            SELECT candidate_id, CASE WHEN source_type = 'AFTERSALE_IN' THEN source_no END AS return_no
+            FROM ancestry WHERE source_type IN ('AFTERSALE_IN', 'MANUAL_IN', 'PURCHASE_IN')
+        )
+    </sql>
+    <select id="exchangeableLots" resultType="long">
+        WITH RECURSIVE candidates AS (
+            SELECT id AS lot_id FROM supply_inventory_lot
+            WHERE warehouse_id = #{warehouse} AND sku_id = #{sku} AND remaining_qty > 0 AND deleted = 0
+        ), <include refid="exchangeOrigins"/>
+        SELECT candidate_id FROM origins WHERE return_no IS NULL OR return_no != #{afterSaleNo}
+    </select>
     <!-- 先读预占再逐笔核对出库。保留异常行，不能因过滤掉异仓、同单退回或孤立的扣减而放行。 -->
     <select id="exchangeEntries" resultType="com.rigour.mall.supply.internal.InventoryMapper$ExchangeEntry">
-        SELECT e.biz_no, e.id, e.biz_item_id, e.warehouse_id, e.sku_id, e.lot_id,
-               CASE WHEN l.source_type = 'AFTERSALE_IN' THEN l.source_no END AS return_no,
+        WITH RECURSIVE movements AS (
+            SELECT id, biz_type, biz_no, biz_item_id, warehouse_id, sku_id, lot_id, deleted,
+                   delta_reserved, delta_available, delta_in_transit
+            FROM supply_inventory_ledger
+            WHERE biz_type IN ('EXCHANGE_RESERVE', 'EXCHANGE_DEDUCT') AND biz_no IN
+            <foreach collection="list" item="no" open="(" separator="," close=")">#{no}</foreach>
+        ), candidates AS (
+            SELECT DISTINCT lot_id FROM movements
+        ), <include refid="exchangeOrigins"/>
+        SELECT e.biz_no, e.id, e.biz_item_id, e.warehouse_id, e.sku_id, e.lot_id, o.return_no,
                e.delta_reserved, e.biz_type = 'EXCHANGE_DEDUCT' AS deduct,
-               e.deleted = 0 AND e.delta_in_transit = 0 AND l.id IS NOT NULL
+               e.deleted = 0 AND e.delta_in_transit = 0 AND l.id IS NOT NULL AND o.candidate_id IS NOT NULL
                AND ((e.biz_type = 'EXCHANGE_RESERVE' AND e.delta_reserved > 0 AND e.delta_available = -e.delta_reserved)
                  OR (e.biz_type = 'EXCHANGE_DEDUCT' AND e.delta_reserved &lt; 0 AND e.delta_available = 0)) AS valid
-        FROM supply_inventory_ledger e
+        FROM movements e
         LEFT JOIN supply_inventory_lot l ON l.id = e.lot_id AND l.deleted = 0
             AND l.warehouse_id = e.warehouse_id AND l.sku_id = e.sku_id
-        WHERE e.biz_type IN ('EXCHANGE_RESERVE', 'EXCHANGE_DEDUCT') AND e.biz_no IN
-        <foreach collection="list" item="no" open="(" separator="," close=")">#{no}</foreach>
+        LEFT JOIN origins o ON o.candidate_id = e.lot_id
         ORDER BY e.biz_no, deduct, e.id
     </select>
     <sql id="ledgerColumns">
