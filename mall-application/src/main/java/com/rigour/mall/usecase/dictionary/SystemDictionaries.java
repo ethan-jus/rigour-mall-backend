@@ -20,6 +20,12 @@ public class SystemDictionaries {
     /** 首页 Banner 的管理状态、展示阶段和跳转类型只用于后台展示。 */
     public static final List<String> BANNER_CODES = List.of(
             "operations_banner_status", "operations_banner_display_phase", "operations_banner_target_type");
+    /** 首页公告的状态和展示阶段，与 Banner 同构。 */
+    public static final List<String> NOTICE_CODES = List.of(
+            "operations_notice_status", "operations_notice_display_phase");
+    /** 首页热销的推荐模式、管理状态和展示阶段。 */
+    public static final List<String> HOT_CODES = List.of(
+            "operations_hot_mode", "operations_hot_status", "operations_hot_display_phase");
     /** 在售页面包含买赠活动，不复用主档启停状态。 */
     public static final List<String> LISTING_CODES = List.of(
             "catalog_listing_status", "catalog_listing_publishing_status", "catalog_listing_unit_mode",
@@ -56,16 +62,21 @@ public class SystemDictionaries {
 
     /** 流程编码由业务代码解释。在字典管理中只允许改名、修改说明和排序。 */
     static boolean fixed(String code) {
-        return ACCOUNT_STATUS.equals(code) || BANNER_CODES.contains(code) || orderDictionary(code)
-                || LISTING_CODES.contains(code)
+        return ACCOUNT_STATUS.equals(code) || BANNER_CODES.contains(code) || NOTICE_CODES.contains(code)
+                || HOT_CODES.contains(code) || orderDictionary(code) || LISTING_CODES.contains(code)
                 || INVOICE_CODES.contains(code) || LEDGER_CODES.contains(code) || MEMBER_CODES.contains(code);
+    }
+
+    /** 首页流程字典由迁移初始化，字典管理不得新建同名分组。 */
+    public static boolean reserved(String code) {
+        return BANNER_CODES.contains(code) || NOTICE_CODES.contains(code) || HOT_CODES.contains(code);
     }
 
     /** 管理需要对应菜单全局范围，会员记录额外只读票种和发票状态，不开放票据操作权限。 */
     static boolean visible(Actor actor, String code) {
         var access = actor.access().permissions();
         if (ACCOUNT_STATUS.equals(code)) return access.get("accounts") == Scope.ALL;
-        if (BANNER_CODES.contains(code)) {
+        if (BANNER_CODES.contains(code) || NOTICE_CODES.contains(code) || HOT_CODES.contains(code)) {
             return access.get("banners") == Scope.ALL;
         }
         if ("finance_receivable_status".equals(code)) return access.get("receivables") == Scope.ALL;

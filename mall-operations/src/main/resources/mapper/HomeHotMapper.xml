@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.operations.internal.HomeHotMapper">
+    <sql id="manualColumns">
+        id, sale_product_no, row_no, position, start_at, end_at, enabled, first_enabled_at,
+        version, updated_at, updated_by
+    </sql>
+    <sql id="manualWhere">FROM operations_hot_recommendation WHERE deleted = 0 AND mode = 'MANUAL'</sql>
+    <sql id="audit">
+        updated_by = #{staffId}, updated_at = CURRENT_TIMESTAMP(6), version = version + 1
+    </sql>
+
+    <select id="setting" resultType="com.rigour.mall.operations.api.HomeHot$Setting">
+        SELECT hot_recommend_mode AS mode, default_sales_threshold AS default_threshold, version
+        FROM operations_home_setting WHERE deleted = 0
+        <if test="lock">FOR UPDATE</if>
+    </select>
+    <select id="lockSetting" resultType="long">
+        SELECT id FROM operations_home_setting WHERE deleted = 0 FOR UPDATE
+    </select>
+    <update id="mode">
+        UPDATE operations_home_setting
+        SET hot_recommend_mode = #{mode}, <include refid="audit"/>
+        WHERE deleted = 0 AND version = #{version}
+    </update>
+
+    <select id="thresholds" resultType="com.rigour.mall.operations.api.HomeHot$Threshold">
+        SELECT id, sale_product_no, sales_threshold AS threshold, version, updated_at
+        FROM operations_hot_recommendation WHERE deleted = 0 AND mode = 'THRESHOLD'
+    </select>
+    <select id="threshold" resultType="com.rigour.mall.operations.api.HomeHot$Threshold">
+        SELECT id, sale_product_no, sales_threshold AS threshold, version, updated_at
+        FROM operations_hot_recommendation WHERE deleted = 0 AND mode = 'THRESHOLD' AND sale_product_no = #{saleProductNo}
+    </select>
+    <insert id="insertThreshold">
+        INSERT INTO operations_hot_recommendation
+            (id, sale_product_no, mode, sales_threshold, sort_order, enabled, created_by, updated_by)
+        VALUES
+            (#{id}, #{saleProductNo}, 'THRESHOLD', #{threshold}, 0, 1, #{staffId}, #{staffId})
+    </insert>
+    <update id="updateThreshold">
+        UPDATE operations_hot_recommendation
+        SET sales_threshold = #{threshold}, <include refid="audit"/>
+        WHERE id = #{id} AND deleted = 0 AND mode = 'THRESHOLD' AND version = #{version}
+    </update>
+
+    <select id="getManual" resultType="com.rigour.mall.operations.api.HomeHot$Manual">
+        SELECT <include refid="manualColumns"/> <include refid="manualWhere"/> AND id = #{id}
+    </select>
+    <select id="manuals" resultType="com.rigour.mall.operations.api.HomeHot$Manual">
+        SELECT <include refid="manualColumns"/> <include refid="manualWhere"/>
+        ORDER BY row_no, position, id
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="manualCounts" resultType="com.rigour.mall.operations.api.HomeHot$Counts">
+        SELECT COUNT(*) AS total, COUNT(IF(enabled = 1, 1, NULL)) AS enabled,
+               COUNT(IF(enabled = 0 AND first_enabled_at IS NULL, 1, NULL)) AS pending,
+               COUNT(IF(enabled = 0 AND first_enabled_at IS NOT NULL, 1, NULL)) AS disabled
+        <include refid="manualWhere"/>
+    </select>
+    <select id="manualCandidates" resultType="com.rigour.mall.operations.api.HomeHot$Manual">
+        SELECT <include refid="manualColumns"/> <include refid="manualWhere"/>
+          AND enabled = 1 AND end_at &gt; #{now}
+        ORDER BY row_no, position, id
+    </select>
+    <select id="overlappingManual" resultType="com.rigour.mall.operations.api.HomeHot$Manual">
+        SELECT <include refid="manualColumns"/> <include refid="manualWhere"/>
+          AND enabled = 1 AND id != #{excludeId}
+          AND start_at &lt; #{endAt} AND end_at &gt; #{startAt}
+        ORDER BY row_no, position, id
+        FOR UPDATE
+    </select>
+    <select id="created" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM operations_hot_recommendation
+                      WHERE created_by = #{staffId} AND create_request_key = UUID_TO_BIN(#{key}))
+    </select>
+    <insert id="insertManual">
+        INSERT INTO operations_hot_recommendation
+            (id, sale_product_no, mode, sales_threshold, sort_order, row_no, position, start_at, end_at,
+             enabled, created_by, updated_by, create_request_key)
+        VALUES
+            (#{id}, #{draft.saleProductNo}, 'MANUAL', 0, 0, #{draft.rowNo}, #{draft.position},
+             #{draft.startAt}, #{draft.endAt}, 0, #{staffId}, #{staffId}, UUID_TO_BIN(#{key}))
+    </insert>
+    <update id="editManual">
+        UPDATE operations_hot_recommendation
+        SET sale_product_no = #{draft.saleProductNo}, row_no = #{draft.rowNo}, position = #{draft.position},
+            start_at = #{draft.startAt}, end_at = #{draft.endAt}, <include refid="audit"/>
+        WHERE id = #{id} AND deleted = 0 AND mode = 'MANUAL' AND enabled = 0 AND version = #{version}
+    </update>
+    <update id="enableManual">
+        UPDATE operations_hot_recommendation
+        SET enabled = 1, first_enabled_at = COALESCE(first_enabled_at, CURRENT_TIMESTAMP(6)),
+            <include refid="audit"/>
+        WHERE id = #{manual.id} AND deleted = 0 AND mode = 'MANUAL' AND version = #{manual.version} AND enabled = 0
+    </update>
+    <update id="disableManual">
+        UPDATE operations_hot_recommendation
+        SET enabled = 0, <include refid="audit"/>
+        WHERE id = #{manual.id} AND deleted = 0 AND mode = 'MANUAL' AND version = #{manual.version} AND enabled = 1
+    </update>
+    <update id="deleteManual">
+        UPDATE operations_hot_recommendation
+        SET deleted = 1, <include refid="audit"/>
+        WHERE id = #{id} AND deleted = 0 AND mode = 'MANUAL' AND enabled = 0 AND version = #{version}
+    </update>
+</mapper>

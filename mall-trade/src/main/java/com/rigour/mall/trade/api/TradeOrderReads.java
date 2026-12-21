@@ -36,6 +36,12 @@ public interface TradeOrderReads {
     /** 按已授权的订单批量读取实购行和赠品快照，订单内实购优先，各按行主键升序。 */
     List<OrderReadLine> linesByOrders(List<Long> orderIds);
 
+    /** 批量读取订单实购销售行的在售货架编号，同单同商品只返回一次；赠品与空编号不返回。 */
+    List<OrderSaleLine> saleLines(List<Long> orderIds);
+
+    /** 订单与在售货架编号的成交关系，供首页热销按订单数统计。 */
+    record OrderSaleLine(long orderId, String saleProductNo) {}
+
     /** 读取成交地址快照，无快照时返回 null。 */
     OrderAddress address(long orderId);
 

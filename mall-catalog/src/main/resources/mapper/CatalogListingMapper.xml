@@ -413,6 +413,20 @@
           AND l.sale_product_no IN
         <foreach collection="numbers" item="number" open="(" separator="," close=")">#{number}</foreach>
     </select>
+    <select id="productCode" resultType="string">
+        SELECT product_code FROM catalog_listing
+        WHERE sale_product_no = #{saleProductNo} AND deleted = 0
+    </select>
+    <select id="buyableCards" resultType="com.rigour.mall.catalog.api.ListingCatalog$HotCard">
+        SELECT l.sale_product_no, p.code AS product_code, c.code AS category_code, c.name AS category_name,
+               p.name AS product_name,
+               (SELECT i.file_ref->>'$.file_key' FROM catalog_listing_image i
+                WHERE i.deleted = 0 AND i.sale_product_no = l.sale_product_no
+                ORDER BY i.is_cover DESC, i.sort_order, i.id LIMIT 1) AS cover_file_key,
+               s.base_price * CASE WHEN l.sale_unit_mode = 'CASE' THEN l.box_qty ELSE 1 END AS price_from
+        <include refid="buyable"/>
+        ORDER BY c.sort_order, c.id, l.sort_order, l.id DESC
+    </select>
     <select id="buyableOptions" resultType="com.rigour.mall.catalog.api.ListingCatalog$PublishedListing">
         SELECT c.code AS category_code, l.sale_product_no, p.name AS product_name
         <include refid="buyableFilter"/>

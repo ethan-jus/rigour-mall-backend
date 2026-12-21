@@ -48,6 +48,9 @@ interface TradeOrderReadsMapper extends TradeOrderReads {
     List<OrderReadLine> linesByOrders(@Param("orderIds") List<Long> orderIds);
 
     @Override
+    List<OrderSaleLine> saleLines(@Param("orderIds") List<Long> orderIds);
+
+    @Override
     OrderAddress address(@Param("orderId") long orderId);
 
     @Override
