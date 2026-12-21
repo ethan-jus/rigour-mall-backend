@@ -1,8 +1,8 @@
 package com.rigour.mall.usecase.trade.checkout;
 
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.supply.api.DispatchWarehouse;
 import com.rigour.mall.supply.api.OrderSupplyReads;
+import com.rigour.mall.trade.api.TradeError;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
@@ -27,7 +27,7 @@ record CheckoutWarehouses(Set<String> directCategories, String headquarters, Str
     static CheckoutWarehouses resolve(OrderSupplyReads supply, ObjectMapper json, String city,
                                       LocalDateTime now, boolean lock) {
         if (city == null || city.isBlank()) {
-            throw BizException.stateConflict("收货地址缺少城市编码，请重新选择地址");
+            throw TradeError.ADDRESS_CITY_REQUIRED.exception();
         }
         JsonNode array = null;
         try {

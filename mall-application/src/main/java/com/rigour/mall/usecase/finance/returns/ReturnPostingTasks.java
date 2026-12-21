@@ -3,6 +3,7 @@ package com.rigour.mall.usecase.finance.returns;
 import static com.rigour.mall.usecase.finance.returns.ReturnSettlement.require;
 
 import com.rigour.mall.aftersale.api.AfterSaleCases;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.OrderReturns;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms;
@@ -35,17 +36,17 @@ public class ReturnPostingTasks {
         var no = result.afterSaleNo();
         var items = cases.items(java.util.List.of(operation.orderNo())).stream()
                 .filter(item -> no.equals(item.no())).toList();
-        require(!items.isEmpty(), "未找到对应售后明细");
+        require(!items.isEmpty(), FinanceError.RETURN_DETAIL_MISSING);
         if (!"RETURN_REFUND".equals(items.getFirst().type())) return;
         if ("AF_APPLY_STAFF".equals(operation.action())) {
             var selected = new HashMap<Long, Integer>();
             items.stream().filter(i -> "SALE".equals(i.kind()))
                     .forEach(i -> selected.merge(i.sourceId(), i.applied(), Math::addExact));
-            require(!selected.isEmpty(), "退货退款须至少包含一项实购商品");
+            require(!selected.isEmpty(), FinanceError.RETURN_PURCHASE_REQUIRED);
             sales.quote(operation.orderNo(), selected, false);
         } else if ("AF_WAREHOUSE_CHECK_STAFF".equals(operation.action())
                 && items.stream().allMatch(i -> "DONE".equals(i.progress()))) {
-            require(accounts.enqueue(ids.nextId(), operation.orderNo(), no) == 1, "核收清算任务保存失败");
+            require(accounts.enqueue(ids.nextId(), operation.orderNo(), no) == 1, FinanceError.RETURN_POSTING_FAILED);
         }
     }
 }

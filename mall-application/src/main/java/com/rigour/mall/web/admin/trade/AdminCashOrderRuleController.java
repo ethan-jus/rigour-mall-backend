@@ -4,10 +4,10 @@ import com.rigour.mall.catalog.api.cash.CashOrderRule;
 import com.rigour.mall.catalog.api.cash.CashOrderRulePage;
 import com.rigour.mall.catalog.api.cash.CashOrderRules;
 import com.rigour.mall.config.OrderRequestLogFilter;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.supply.api.WarehouseDirectory;
 import com.rigour.mall.supply.api.WarehouseDirectory.Region;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.trade.AdminOrderPermissions;
 import com.rigour.mall.usecase.trade.ManageCashOrderRules;
 import io.swagger.v3.oas.annotations.Operation;
@@ -97,7 +97,7 @@ class AdminCashOrderRuleController {
     CashOrderRule update(@RequestAttribute Actor actor, @PathVariable long ruleId, @RequestHeader("Idempotency-Key") String key,
                          @Valid @RequestBody CashOrderRuleRequest body, HttpServletRequest request) {
         if (body.version() == null) {
-            throw BizException.badRequest("version", "缺少规则版本号，请刷新后重新编辑");
+            throw TradeError.CASH_RULE_VERSION_REQUIRED.field("version");
         }
         recordInput(body);
         return record(request, manage.update(actor, checkPositive(ruleId, "ruleId"), body.version(), key, body.draft()));
@@ -140,7 +140,8 @@ class AdminCashOrderRuleController {
 
     private static long checkPositive(long value, String field) {
         if (value <= 0) {
-            throw BizException.badRequest(field, "ruleId".equals(field) ? "折扣规则编号必须大于零" : "折扣规则版本号必须大于零");
+            throw ("ruleId".equals(field)
+                    ? TradeError.CASH_RULE_ID_INVALID : TradeError.CASH_RULE_VERSION_INVALID).field(field);
         }
         return value;
     }

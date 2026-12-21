@@ -1,7 +1,5 @@
 package com.rigour.mall.trade.internal;
 
-import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PublicImageUrls;
 import com.rigour.mall.trade.api.OrderSettlementMode;
@@ -11,6 +9,7 @@ import com.rigour.mall.trade.api.OrderSubmissionItem;
 import com.rigour.mall.trade.api.OrderSubmissionReceipt;
 import com.rigour.mall.trade.api.SalesOrderNumber;
 import com.rigour.mall.trade.api.TradeCheckoutOrders;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradePaymentPolicy;
 import com.rigour.mall.trade.internal.model.CheckoutOrderGiftRow;
 import com.rigour.mall.trade.internal.model.CheckoutOrderInsert;
@@ -27,7 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     private static final TradePaymentPolicy DEFAULT_POLICY = new TradePaymentPolicy(null, null, 30);
-    private static final String CART_CHANGED = "采购单商品、勾选状态或数量已变化，请重新结算";
 
     private final TradeCheckoutOrderMapper mapper;
     private final PublicImageUrls imageUrls;
@@ -72,7 +70,7 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     public void bindApproval(String orderNo, String userNo, String clubCode, String ownerPhone, String quoteTokenHash,
                              String approvalTokenHash) {
         if (mapper.bindApproval(orderNo, userNo, clubCode, ownerPhone, quoteTokenHash, approvalTokenHash) != 1) {
-            throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "负责人验证已失效或不适用于本次订单，请重新验证");
+            throw TradeError.ORDER_APPROVAL_INVALID.exception();
         }
     }
 
@@ -80,7 +78,7 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     public void validateCart(String userNo, String clubCode, List<OrderSubmissionItem> items) {
         String cartClubCode = clubCode == null ? "" : clubCode;
         if (items.isEmpty() || mapper.countEligibleCartRows(userNo, cartClubCode, items) != items.size()) {
-            throw BizException.stateConflict(CART_CHANGED);
+            throw TradeError.CART_CHANGED.exception();
         }
     }
 
@@ -89,7 +87,7 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     public void removeFromCart(String userNo, String clubCode, List<OrderSubmissionItem> items) {
         String cartClubCode = clubCode == null ? "" : clubCode;
         if (items.isEmpty() || mapper.deductCart(userNo, cartClubCode, items) != items.size()) {
-            throw BizException.stateConflict(CART_CHANGED);
+            throw TradeError.CART_CHANGED.exception();
         }
         mapper.deleteEmptyCartRows(userNo, cartClubCode, items);
     }
@@ -101,7 +99,7 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
         boolean credit = draft.settlementMode() == OrderSettlementMode.CREDIT;
         if (credit != (draft.reservedOrderId() != null) || credit && draft.reservedOrderId() <= 0
                 || !credit && (draft.termCode() != null || draft.creditTermDays() != null)) {
-            throw BizException.stateConflict("订单编号、账期和结算方式不匹配，请重新预结算");
+            throw TradeError.SETTLEMENT_MISMATCH.exception();
         }
         var items = draft.items().stream().map(item -> new CheckoutOrderItemRow(ids.nextId(), item,
                 basePrice(item.unitPrice(), item.packQuantity()),
@@ -110,7 +108,7 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
         String orderNo = SalesOrderNumber.fromId(orderId);
         // 报价预留编号不代表已签署。写任何交易记录前必须锁定经核验的本人合同。
         if (credit && !signatures.matches(orderNo, draft)) {
-            throw BizException.stateConflict("本次账期合同未签署或与订单不一致，请重新确认并签署");
+            throw TradeError.SIGNED_CONTRACT_MISMATCH.exception();
         }
         long priceVersionId = ids.nextId();
         String status = draft.settlementMode() == OrderSettlementMode.CASH ? "PENDING_PAY" : "PENDING_SIGN";

@@ -1,11 +1,11 @@
 package com.rigour.mall.catalog.internal;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.cash.CashOrderRule;
 import com.rigour.mall.catalog.api.cash.CashOrderRulePage;
 import com.rigour.mall.catalog.api.cash.CashOrderRules;
 import com.rigour.mall.catalog.api.cash.CashRuleDraft;
 import com.rigour.mall.catalog.internal.model.CashOrderRuleRow;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PageResponse;
 import java.time.Instant;
@@ -41,7 +41,7 @@ class DatabaseCashOrderRules implements CashOrderRules {
         PageResponse.validate(page, size);
         String keyword = name == null || name.isBlank() ? null : name.strip();
         if (keyword != null && keyword.length() > 120) {
-            throw BizException.badRequest("name", "现金规则名称筛选不可超过 120 字");
+            throw SaleError.SALES_DISCOUNT_NAME_TOO_LONG.field("name");
         }
         return new CashOrderRulePage(mapper.page(keyword, enabled, (long) (page - 1) * size, size).stream()
                 .map(this::view).toList(), mapper.count(keyword, enabled), page, size,
@@ -62,18 +62,18 @@ class DatabaseCashOrderRules implements CashOrderRules {
     @Transactional(propagation = Propagation.MANDATORY)
     public CashOrderRule create(long actorId, CashRuleDraft draft) {
         if (draft.ruleCode() != null && !draft.ruleCode().isBlank()) {
-            throw BizException.badRequest("ruleCode", "新增现金折扣规则由系统生成编号，请勿填写规则编码");
+            throw SaleError.SALES_DISCOUNT_GENERATED_CODE_REQUIRED.field("ruleCode");
         }
         long id = ids.nextId();
         if (id <= 0) {
-            throw BizException.stateConflict("现金折扣规则编号生成失败，请重试");
+            throw SaleError.SALES_DISCOUNT_CODE_GENERATION_FAILED.exception();
         }
         String code = CatalogBusinessCode.CASH_RULE.format(id);
         var row = row(id, code, actorId, 1L, null, draft);
         try {
             mapper.insert(row);
         } catch (DuplicateKeyException failure) {
-            throw BizException.duplicate("现金折扣规则编号冲突，请重试");
+            throw SaleError.SALES_DISCOUNT_CODE_DUPLICATE.exception();
         }
         return find(id);
     }
@@ -84,7 +84,7 @@ class DatabaseCashOrderRules implements CashOrderRules {
         var before = requireRule(id, true);
         String requestedCode = draft.ruleCode() == null ? null : draft.ruleCode().strip();
         if (requestedCode != null && !requestedCode.isEmpty() && !before.ruleCode().equals(requestedCode)) {
-            throw BizException.badRequest("ruleCode", "已保存的现金折扣规则编码不可修改");
+            throw SaleError.SALES_DISCOUNT_CODE_IMMUTABLE.field("ruleCode");
         }
         requireChange(mapper.updateRule(row(id, before.ruleCode(), actorId, version, before, draft)));
         return find(id);
@@ -106,7 +106,7 @@ class DatabaseCashOrderRules implements CashOrderRules {
     public void delete(long actorId, long id, long version) {
         var before = requireRule(id, true);
         if (before.enabled()) {
-            throw BizException.stateConflict("请停用现金折扣规则后再删除");
+            throw SaleError.SALES_DISCOUNT_ACTIVE_NOT_DELETABLE.exception();
         }
         requireChange(mapper.deleteRule(actorId, id, version));
     }
@@ -114,7 +114,7 @@ class DatabaseCashOrderRules implements CashOrderRules {
     private CashOrderRuleRow requireRule(long id, boolean lock) {
         var row = mapper.find(id, lock);
         if (row == null) {
-            throw BizException.notFound("现金折扣规则不存在");
+            throw SaleError.SALES_DISCOUNT_NOT_FOUND.exception();
         }
         return row;
     }
@@ -127,13 +127,13 @@ class DatabaseCashOrderRules implements CashOrderRules {
         var provinces = draft.provinceCodes() == null ? List.<String>of() : draft.provinceCodes();
         if (provinces.size() > 34 || provinces.stream().anyMatch(p -> p == null || !PROVINCE.matcher(p).matches())
                 || provinces.stream().distinct().count() != provinces.size()) {
-            throw BizException.badRequest("provinceCodes", "收货省份必须是互不重复的六位省级区划编码");
+            throw SaleError.SALES_DISCOUNT_PROVINCES_INVALID.field("provinceCodes");
         }
         var cities = draft.cityCodes() == null ? List.<String>of() : draft.cityCodes();
         if (cities.size() > 400 || cities.stream().distinct().count() != cities.size()
                 || cities.stream().anyMatch(city -> city == null || !CITY.matcher(city).matches()
                     || PROVINCE.matcher(city).matches() || !provinces.contains(city.substring(0, 2) + "0000"))) {
-            throw BizException.badRequest("cityCodes", "收货城市必须是已选省份下互不重复的市级区划编码");
+            throw SaleError.SALES_DISCOUNT_CITIES_INVALID.field("cityCodes");
         }
         Integer min = draft.salesMinRateBps();
         Integer max = draft.salesMaxRateBps();
@@ -142,13 +142,13 @@ class DatabaseCashOrderRules implements CashOrderRules {
         // 旧规则允许零门槛或长期有效；新设销售权限须明确门槛和期限。
         if (draft.minOrderAmount().signum() == 0
                 && (!hasRange || before.minOrderAmount().signum() != 0)) {
-            throw BizException.badRequest("minOrderAmount", "销售折扣最低消费金额必须大于零");
+            throw SaleError.SALES_DISCOUNT_MINIMUM_INVALID.field("minOrderAmount");
         }
         if (draft.validTo() == null && (!hasRange || before.validTo() != null)) {
-            throw BizException.badRequest("validTo", "请填写销售折扣结束时间");
+            throw SaleError.SALES_DISCOUNT_END_REQUIRED.field("validTo");
         }
         if (draft.validTo() != null && !draft.validTo().isAfter(draft.validFrom())) {
-            throw BizException.badRequest("validTo", "折扣结束时间必须晚于开始时间");
+            throw SaleError.SALES_DISCOUNT_TIME_RANGE_INVALID.field("validTo");
         }
         return new CashOrderRuleRow(id, code, draft.ruleName().strip(), json.writeValueAsString(provinces),
                 json.writeValueAsString(cities),
@@ -158,16 +158,16 @@ class DatabaseCashOrderRules implements CashOrderRules {
 
     private static void validateRange(Integer min, Integer max) {
         if (min == null || max == null) {
-            throw BizException.badRequest(min == null ? "salesMinRateBps" : "salesMaxRateBps", "最低和最高折扣必须同时填写");
+            throw SaleError.SALES_DISCOUNT_RATE_RANGE_REQUIRED.field(min == null ? "salesMinRateBps" : "salesMaxRateBps");
         }
         if (min < 1000 || min > 10000 || min % 100 != 0) {
-            throw BizException.badRequest("salesMinRateBps", "最低折扣须在 1 至 10 折之间，最多保留一位小数");
+            throw SaleError.SALES_DISCOUNT_MIN_RATE_INVALID.field("salesMinRateBps");
         }
         if (max < 1000 || max > 10000 || max % 100 != 0) {
-            throw BizException.badRequest("salesMaxRateBps", "最高折扣须在 1 至 10 折之间，最多保留一位小数");
+            throw SaleError.SALES_DISCOUNT_MAX_RATE_INVALID.field("salesMaxRateBps");
         }
         if (min > max) {
-            throw BizException.badRequest("salesMaxRateBps", "最高折扣不能低于最低折扣");
+            throw SaleError.SALES_DISCOUNT_RATE_RANGE_INVALID.field("salesMaxRateBps");
         }
     }
 
@@ -190,7 +190,7 @@ class DatabaseCashOrderRules implements CashOrderRules {
 
     private static void requireChange(int affected) {
         if (affected != 1) {
-            throw BizException.versionConflict("现金折扣规则已变化，请刷新");
+            throw SaleError.SALES_DISCOUNT_VERSION_CONFLICT.exception();
         }
     }
 }

@@ -155,6 +155,9 @@ class CatalogListingImportWorkflowTest {
                 token, "batch-publish"));
         response(200, send("PATCH", statusPath, Map.of("status", "PENDING", "version", 3),
                 token, "batch-unpublish"));
+        // 取消发布即下架，保留发布时间也不能从原链接查看。
+        assertThat(response(404, send("GET", "/api/mini/v1/catalog/products/" + listed, null, null, null))
+                .get("detail").asString()).contains("已下架", "重新选择");
         assertThat(response(409, send("DELETE", LISTINGS + "/" + listed + "?version=4", null, token, "delete-history"))
                 .get("code").asString()).isEqualTo("LISTING_NOT_DELETABLE");
 
@@ -165,6 +168,7 @@ class CatalogListingImportWorkflowTest {
                 null, token, "delete-draft").statusCode()).isEqualTo(204);
         assertThat(send("DELETE", deletePath, null, token, "delete-draft").statusCode()).isEqualTo(204);
         assertThat(send("GET", LISTINGS + "/" + draft, null, token, null).statusCode()).isEqualTo(404);
+        response(404, send("GET", "/api/mini/v1/catalog/products/" + draft, null, null, null));
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM catalog_listing_image WHERE sale_product_no = ? AND deleted = 1",
                 Long.class, draft)).isEqualTo(1);
@@ -199,6 +203,9 @@ class CatalogListingImportWorkflowTest {
         byte[] csv = (header + row + row + "未知商品\r\n").getBytes(StandardCharsets.UTF_8);
         var wrongType = response(400, upload(token, csv, "CREATE_ONLY", "SKIP", "csv-bad-extension", "test.xls", XLS));
         assertThat(wrongType.at("/errors/0/field").asString()).isEqualTo("file");
+        assertThat(wrongType.get("reason").asString()).isEqualTo("LISTING_IMPORT_TEMPLATE_INVALID");
+        assertThat(wrongType.get("reasonCode").isString()).isTrue();
+        assertThat(wrongType.get("reasonCode").asString()).isEqualTo("73000081");
         assertThat(wrongType.get("detail").asString()).contains("在售商品模板");
         var wrongMode = response(400, upload(token, csv, "UNKNOWN", "SKIP", "csv-bad-mode", "test.csv", "text/csv"));
         assertThat(wrongMode.at("/errors/0/field").asString()).isEqualTo("importMode");

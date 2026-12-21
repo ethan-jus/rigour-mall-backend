@@ -7,15 +7,29 @@ import java.util.Objects;
  */
 public class BizException extends RuntimeException {
     private final ErrorCode errorCode;
+    private final BusinessError reason;
 
     public BizException(ErrorCode errorCode, String detail) {
         super(detail);
+        this.reason = null;
         this.errorCode = Objects.requireNonNull(errorCode, "errorCode must not be null");
     }
 
     public BizException(ErrorCode errorCode, String detail, Throwable cause) {
         super(detail, cause);
+        this.reason = null;
         this.errorCode = Objects.requireNonNull(errorCode, "errorCode must not be null");
+    }
+
+    BizException(BusinessError reason, String detail, Throwable cause) {
+        super(detail, cause);
+        this.reason = Objects.requireNonNull(reason);
+        this.errorCode = Objects.requireNonNull(reason.code());
+    }
+
+    /** 旧调用及框架校验没有细分原因，调用方仍按 errorCode 处理。 */
+    public BusinessError reason() {
+        return reason;
     }
 
     public ErrorCode errorCode() {
@@ -41,6 +55,11 @@ public class BizException extends RuntimeException {
 
         public InvalidField(ErrorCode code, String field, String detail) {
             super(code, detail);
+            this.field = Objects.requireNonNull(field);
+        }
+
+        InvalidField(BusinessError reason, String field, String detail) {
+            super(reason, detail, null);
             this.field = Objects.requireNonNull(field);
         }
 

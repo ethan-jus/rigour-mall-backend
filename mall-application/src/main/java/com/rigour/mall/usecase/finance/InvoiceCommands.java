@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.finance;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
@@ -10,7 +11,6 @@ import com.rigour.mall.finance.api.invoice.InvoiceRow;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.identity.api.StaffPlatform;
@@ -82,12 +82,12 @@ public class InvoiceCommands {
 
     public InvoiceMutation apply(long buyerId, String key, List<String> orders, InvoiceProfile input) {
         var profile = InvoicePolicy.validate(input);
-        if (orders == null) throw BizException.badRequest("orderNos", "请选择需要开票的订单");
+        if (orders == null) throw FinanceError.INVOICE_ORDER_REQUIRED.field("orderNos");
         return tx.execute(status -> retries.run(buyerId, "MINI_INVOICE", key, List.of(orders, profile),
                 InvoiceMutation.class, () -> {
                     InvoicePolicy.checkLengths(profile, null);
                     var buyer = buyers.findActiveBuyer(buyerId);
-                    if (buyer == null) throw BizException.forbidden("会员已停用");
+                    if (buyer == null) throw FinanceError.INVOICE_MEMBER_DISABLED.exception();
                     var heads = eligibility.lock(orders, buyer.userNo());
                     String no = FinanceNumber.INVOICE_REQUEST.generate(ids.nextId());
                     var available = eligibility.available(heads, null);
@@ -103,7 +103,7 @@ public class InvoiceCommands {
         InvoicePolicy.require(actor, "invoicePending.edit");
         var profile = InvoicePolicy.validate(data);
         if (profile.taxRate() != null && dictionaries.options(List.of("tax_rate")).get("tax_rate").stream()
-                .noneMatch(v -> profile.taxRate().equals(v.code()))) throw BizException.badRequest("taxRate", "请重新选择有效税率");
+                .noneMatch(v -> profile.taxRate().equals(v.code()))) throw FinanceError.INVOICE_TAX_RATE_INVALID.field("taxRate");
         return write(actor, no, "INV_EDIT", key, List.of(no, version, profile), () -> {
             var row = pending(no, version);
             InvoicePolicy.checkLengths(profile, row);
@@ -125,7 +125,7 @@ public class InvoiceCommands {
         invoices.lock(no, version);
         var row = invoices.find(no);
         if (row == null || row.status() != InvoiceStatus.PENDING || row.payableNo() != null) {
-            throw BizException.stateConflict("仅允许操作有效待开票申请");
+            throw FinanceError.INVOICE_REQUEST_NOT_PENDING.exception();
         }
         return row;
     }
@@ -159,13 +159,13 @@ public class InvoiceCommands {
         try {
             date = dateText == null || dateText.isBlank() ? null : LocalDate.parse(dateText);
         } catch (java.time.format.DateTimeParseException ex) {
-            throw BizException.badRequest("issuedAt", "请按年-月-日填写有效的开票日期");
+            throw FinanceError.INVOICE_DATE_INVALID.field("issuedAt");
         }
         if (!type.displayName(file).toLowerCase(java.util.Locale.ROOT).endsWith("." + type.extension())
                 && !(type == UploadType.JPEG && type.displayName(file).toLowerCase(java.util.Locale.ROOT).endsWith(".jpeg"))) {
-            throw BizException.badRequest("file", "文件扩展名和实际内容不符，请重新选择发票原件");
+            throw FinanceError.INVOICE_FILE_MISMATCH.field("file");
         }
-        if (date != null && date.isAfter(LocalDate.now(ZONE))) throw BizException.badRequest("issuedAt", "开票日期不能晚于今天");
+        if (date != null && date.isAfter(LocalDate.now(ZONE))) throw FinanceError.INVOICE_DATE_FUTURE.field("issuedAt");
         if (type == UploadType.PDF) validatePdf(file);
         var input = new InvoiceUpload(invoiceNo, date, number != null, dateText != null,
                 type.displayName(file), hash(file), version);
@@ -210,24 +210,24 @@ public class InvoiceCommands {
         }
         var bill = ledgers.payable(no, true);
         if (bill == null) {
-            if ("INV_SUPPLIER".equals(action)) throw BizException.notFound("供应商账款不存在");
+            if ("INV_SUPPLIER".equals(action)) throw FinanceError.PAYABLE_NOT_FOUND.exception();
             invoices.lock(no, input.version());
         } else if (bill.status() == LedgerStatus.CLOSED) {
-            throw BizException.stateConflict("供应商账款已关闭，不能上传或替换发票原件");
+            throw FinanceError.PAYABLE_CLOSED.exception();
         } else if (bill.version() != input.version()) {
-            throw BizException.versionConflict("应付账款发生变化，请刷新");
+            throw FinanceError.PAYABLE_VERSION_CHANGED.exception();
         }
         var existing = invoices.find(no);
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
-            if (existing.version() != input.version()) throw BizException.versionConflict("发票已更新，请刷新后核对最新记录");
+            if (existing.version() != input.version()) throw FinanceError.INVOICE_UPDATED.exception();
             return ref -> {
                 invoices.replace(existing, source(input, ref, fileSize, existing), user);
                 return "替换发票原件";
             };
         }
-        if (!"INV_SUPPLIER".equals(action) || bill == null) throw BizException.stateConflict("未找到已开票记录");
+        if (!"INV_SUPPLIER".equals(action) || bill == null) throw FinanceError.INVOICE_ISSUED_NOT_FOUND.exception();
         var supplier = supply.suppliers(List.of(bill.supplierCode())).stream().findFirst()
-                .orElseThrow(() -> BizException.stateConflict("未找到关联供应商"));
+                .orElseThrow(() -> FinanceError.INVOICE_SUPPLIER_MISSING.exception());
         var terms = ledgers.terms(List.of(bill.accountNo())).get(bill.accountNo());
         String raw = terms == null ? supplier.invoiceType() : terms.invoiceType();
         String type = raw == null || raw.isBlank() ? null : InvoicePolicy.supplierType(raw,
@@ -258,7 +258,7 @@ public class InvoiceCommands {
                 return new InvoiceMutation(no);
             }));
         } catch (DuplicateKeyException e) {
-            throw BizException.duplicate("发票号码或原件版本重复，请刷新核对");
+            throw FinanceError.INVOICE_DUPLICATE.exception();
         }
     }
 
@@ -269,10 +269,10 @@ public class InvoiceCommands {
             input.skipNBytes(Math.max(0, file.getSize() - 8 - 3072));
             String tail = new String(input.readNBytes(3072), StandardCharsets.ISO_8859_1);
             if (!header.matches("%PDF-[12]\\.[0-9]") || !tail.stripTrailing().endsWith("%%EOF")) {
-                throw BizException.badRequest("file", "PDF 内容不完整，请重新选择原件");
+                throw FinanceError.INVOICE_PDF_INCOMPLETE.field("file");
             }
         } catch (IOException e) {
-            throw BizException.badRequest("file", "无法读取 PDF，请重新选择原件");
+            throw FinanceError.INVOICE_PDF_UNREADABLE.field("file");
         }
     }
 
@@ -281,7 +281,7 @@ public class InvoiceCommands {
             in.transferTo(OutputStream.nullOutputStream());
             return HexFormat.of().formatHex(in.getMessageDigest().digest());
         } catch (IOException | NoSuchAlgorithmException e) {
-            throw BizException.badRequest("file", "无法校验文件，请重新选择文件后上传");
+            throw FinanceError.INVOICE_FILE_INVALID.field("file");
         }
     }
 }

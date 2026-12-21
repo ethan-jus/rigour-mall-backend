@@ -5,9 +5,11 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.util.List;
 
-/** 采购单按当前目录估价。收货地区、支付方式、赠品和最终应付以预结算为准。 */
+/** 购物车按当前目录估价。收货地区、支付方式、赠品和最终应付以预结算为准。 */
 public record CartView(
         @Schema(description = "采购俱乐部 ID，个人采购为空。") String clubId,
+        @Schema(description = "当前主体整车采购意向版本，含失效及未勾选行。清空时原样传回可防止误删后来变更的商品。",
+                pattern = "^[0-9a-f]{64}$") String cartRevision,
         @Schema(description = "采购明细，含可移除的已失效商品。") List<CartItem> items,
         @Schema(description = "有效商品销售单位总数。") long totalQuantity,
         @Schema(description = "已勾选的有效商品销售单位总数。") long selectedQuantity,
@@ -19,7 +21,7 @@ public record CartView(
 
     /** 可售时以在售编号、SKU 编码和销售单位数提交预结算，失效行不计价。 */
     public record CartItem(
-            @Schema(description = "采购单明细 ID。") String itemId,
+            @Schema(description = "购物车明细 ID。") String itemId,
             @Schema(description = "当前行版本，修改和删除时原样传回。") String version,
             @Schema(description = "是否勾选。") boolean selected,
             @Schema(description = "当前能否按所选数量结算。") boolean available,

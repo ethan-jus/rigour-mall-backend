@@ -2,6 +2,7 @@ package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.contract.api.SignedCheckoutAgreement;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
@@ -108,6 +109,6 @@ final class ContractReceipts {
     }
 
     private static BizException unavailable() {
-        return BizException.stateConflict("签约回执暂不可用，请稍后重试或更换支付方式");
+        return TradeError.SIGNING_RECEIPT_UNAVAILABLE.exception();
     }
 }

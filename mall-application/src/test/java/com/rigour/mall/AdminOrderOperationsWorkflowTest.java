@@ -88,6 +88,8 @@ class AdminOrderOperationsWorkflowTest {
                 Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9000)));
         body(409, send("POST", SINGLE + "/price-adjustments", token, "wrong-step",
                 Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9150)));
+        assertThat(outside.get("reasonCode").isString()).isTrue();
+        assertThat(outside.get("reasonCode").asString()).isEqualTo("71000080");
         assertThat(outside.get("code").asString()).isEqualTo("STATE_CONFLICT");
         assertThat(outside.get("detail").asString()).contains("从可用档位中选择折扣");
         assertThat(body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/eligible").asBoolean()).isFalse();
@@ -98,6 +100,8 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(editable.at("/salesDiscount/history").size()).isZero();
         var apply = Map.of("version", 1, "action", "APPLY", "ruleId", ruleId, "rateBps", 9100, "reason", "测试销售调整");
         var blocked = body(409, send("POST", BLOCKED + "/price-adjustments", token, "blocked-adjust", apply));
+        assertThat(blocked.get("reasonCode").isString()).isTrue();
+        assertThat(blocked.get("reasonCode").asString()).isEqualTo("71000079");
         assertThat(blocked.get("detail").asString()).isNotBlank().isEqualTo(
                 body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/reason").asString());
         assertThat(send("DELETE", BLOCKED + "?version=1", token, "blocked-delete", null).statusCode()).isEqualTo(409);

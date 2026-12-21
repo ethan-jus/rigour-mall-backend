@@ -8,6 +8,7 @@ import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.trade.view.MiniContractPage;
 import com.rigour.mall.usecase.trade.view.MiniOrderContract;
@@ -40,7 +41,7 @@ public class MiniOrderContractQueries {
         var buyer = buyers.findActiveBuyer(userId);
         if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()
                 || buyer.verifiedPhone() == null || buyer.verifiedPhone().isBlank() || buyer.phoneVerifiedAt() == null) {
-            throw BizException.forbidden("请登录并完成会员手机号核验后查看本人合同");
+            throw TradeError.CONTRACT_PHONE_REQUIRED.exception();
         }
         return buyer.userNo();
     }
@@ -74,7 +75,7 @@ public class MiniOrderContractQueries {
         }
         if (order.creditDays() != null && order.creditDays() != agreement.creditDays()
                 || agreement.amount().compareTo(order.payableAmount()) != 0) {
-            throw BizException.stateConflict("订单与合同的成交金额或账期天数不一致，请联系运营核对");
+            throw TradeError.CONTRACT_TERMS_MISMATCH.exception();
         }
         return preview(order, agreement);
     }
@@ -89,6 +90,6 @@ public class MiniOrderContractQueries {
     }
 
     private static BizException unavailable() {
-        return BizException.notFound("订单合同不存在或无权查看");
+        return TradeError.CONTRACT_INVISIBLE.exception();
     }
 }

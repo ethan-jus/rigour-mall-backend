@@ -3,7 +3,7 @@ package com.rigour.mall.usecase.trade.checkout;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderApprovals;
 import com.rigour.mall.trade.api.TradeOrderApprovals.Scope;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -75,7 +75,7 @@ public final class MiniOrderApprovals {
         var quote = checkout.checkApprovalQuote(intent, quoteToken);
         String phone = mobile(quote);
         if (!ready()) {
-            throw new BizException(ErrorCode.ORDER_SMS_UNAVAILABLE, "负责人短信验证暂未开通，请联系管理员");
+            throw TradeError.APPROVAL_SMS_UNAVAILABLE.exception();
         }
         var scope = new Scope(quote.userNo(), quote.clubCode(), quote.ownerPhone(), QuoteTickets.hash(quoteToken));
         var cooldown = PREFIX + "send:" + fingerprint(scope);
@@ -93,7 +93,7 @@ public final class MiniOrderApprovals {
         }
         if (count("buyer:" + QuoteTickets.hash(quote.userNo()), Duration.ofMinutes(5)) > 5
                 || count("phone:" + QuoteTickets.hash(phone), Duration.ofHours(1)) > 12) {
-            throw new BizException(ErrorCode.RATE_LIMITED, "验证码发送过于频繁，请稍后重试");
+            throw TradeError.APPROVAL_SMS_FREQUENT.exception();
         }
         String challengeNo = UUID.randomUUID().toString().replace("-", "");
         String code = String.format(Locale.ROOT, "%0" + codeLength + "d", RANDOM.nextInt((int) Math.pow(10, codeLength)));
@@ -105,7 +105,7 @@ public final class MiniOrderApprovals {
         sms.send(phone, challengeNo, code, validity);
         Duration remaining = Duration.between(Instant.now(), expiry);
         if (remaining.toMillis() < 1) {
-            throw new BizException(ErrorCode.QUOTE_CHANGED, "报价已过期，请重新确认订单");
+            throw TradeError.QUOTE_EXPIRED.exception();
         }
         redis.opsForValue().set(secretKey(scope, challengeNo), Base64.getEncoder().encodeToString(key), remaining);
         approvals.sent(scope, challengeNo, QuoteTickets.hash(proof(key, "code", code)),
@@ -120,10 +120,10 @@ public final class MiniOrderApprovals {
         var scope = new Scope(quote.userNo(), quote.clubCode(), quote.ownerPhone(), QuoteTickets.hash(quoteToken));
         var secret = redis.opsForValue().get(secretKey(scope, challengeNo));
         if (secret == null) {
-            throw new BizException(ErrorCode.ORDER_APPROVAL_TOKEN_INVALID, "本次验证已失效，请重新获取验证码");
+            throw TradeError.APPROVAL_EXPIRED.exception();
         }
         if (count("attempts:" + challengeNo, ATTEMPT_WINDOW) > 5) {
-            throw new BizException(ErrorCode.RATE_LIMITED, "验证码尝试次数已达上限，请在倒计时结束后重新发送");
+            throw TradeError.APPROVAL_ATTEMPTS_EXCEEDED.exception();
         }
         // 响应丢失时可用同一挑战和正确验证码恢复原凭证。签发与验证用不同域，重放不得换发凭证。
         var key = Base64.getDecoder().decode(secret);
@@ -133,16 +133,16 @@ public final class MiniOrderApprovals {
     }
 
     private static BizException sending() {
-        return new BizException(ErrorCode.RATE_LIMITED, "验证码已请求，请稍后查看短信或重试");
+        return TradeError.APPROVAL_SMS_PENDING.exception();
     }
 
     private static String mobile(ApprovalQuote quote) {
         if (quote == null || quote.clubCode() == null) {
-            throw BizException.forbidden("个人采购无需负责人验证");
+            throw TradeError.PERSONAL_APPROVAL_FORBIDDEN.exception();
         }
         String phone = quote.ownerPhone() == null ? "" : quote.ownerPhone().replaceFirst("^(?:\\+86|0086|86)", "");
         if (!phone.matches("1[3-9][0-9]{9}")) {
-            throw BizException.stateConflict("俱乐部负责人手机号缺失或格式无效，请联系管理员");
+            throw TradeError.APPROVER_PHONE_INVALID.exception();
         }
         return phone;
     }

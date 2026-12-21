@@ -8,7 +8,7 @@ import java.math.BigDecimal;
  *
  * @param totalAmount 当前筛选账款净总额。
  * @param paidAmount 累计已收或已付总额。
- * @param unpaidAmount 待结清余额，已关闭不再计入。
+ * @param unpaidAmount 当前筛选内，订单账款仅汇总账期订单的未收余额，供应商账款汇总未付余额，均排除已关闭账款。
  * @param overdueCount 逾期账期订单数。
  * @param pendingInvoiceCount 当前筛选内未登记有效进项票的应付单数，含匹配的已关闭账款。
  * @param openCount 待收或待付笔数。
@@ -19,7 +19,7 @@ import java.math.BigDecimal;
 public record LedgerSummary(
         @Schema(description = "当前筛选账款净总额。") BigDecimal totalAmount,
         @Schema(description = "累计已收或已付总额。") BigDecimal paidAmount,
-        @Schema(description = "待结清余额，已关闭不再计入。") BigDecimal unpaidAmount,
+        @Schema(description = "当前筛选内，订单账款仅汇总账期订单的未收余额，供应商账款汇总未付余额，均排除已关闭账款。") BigDecimal unpaidAmount,
         @Schema(description = "逾期账期订单数。") long overdueCount,
         @Schema(description = "当前筛选内未登记有效进项票的应付单数，含匹配的已关闭账款。") long pendingInvoiceCount,
         @Schema(description = "待收或待付笔数。") long openCount,

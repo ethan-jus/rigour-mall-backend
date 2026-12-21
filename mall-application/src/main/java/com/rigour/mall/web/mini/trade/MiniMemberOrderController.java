@@ -3,11 +3,11 @@ package com.rigour.mall.web.mini.trade;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.config.OrderRequestLogFilter;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.AcceptedLine;
 import com.rigour.mall.usecase.trade.MiniCreditSummary;
 import com.rigour.mall.usecase.trade.MiniMemberOrders;
@@ -124,7 +124,7 @@ class MiniMemberOrderController {
                           @JsonDeserialize(using = OrderQuantityDeserializer.class) @NotNull @Positive Integer acceptedQty) {
         @JsonAnySetter
         void unknown(String name, Object value) {
-            throw BizException.badRequest(name, "签收明细只允许提交行类型、来源行编号和实签件数");
+            throw TradeError.SIGNATURE_ITEM_FIELD_INVALID.field(name);
         }
     }
 
@@ -132,7 +132,7 @@ class MiniMemberOrderController {
     record AcceptanceRequest(@NotEmpty List<@NotNull @Valid AcceptanceLine> lines) {
         @JsonAnySetter
         void unknown(String name, Object value) {
-            throw BizException.badRequest(name, "只需提交本批实签明细");
+            throw TradeError.SIGNATURE_FIELD_INVALID.field(name);
         }
     }
 

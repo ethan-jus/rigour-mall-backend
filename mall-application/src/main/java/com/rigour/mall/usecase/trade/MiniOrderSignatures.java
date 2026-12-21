@@ -1,6 +1,5 @@
 package com.rigour.mall.usecase.trade;
 
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.supply.api.OrderDeliveryLine;
@@ -9,6 +8,7 @@ import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.Acceptance;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.AcceptedLine;
@@ -73,44 +73,44 @@ public class MiniOrderSignatures {
     public void accept(long buyerId, String no, String shipmentNo, long version, String key, List<AcceptedLine> lines) {
         ManageOrderOperations.requireOrderNumber(no);
         if (version < 1 || shipmentNo == null || !SHIPMENT.matcher(shipmentNo).matches()) {
-            throw BizException.badRequest("订单版本或配送批次号无效");
+            throw TradeError.RECEIPT_REQUEST_INVALID.exception();
         }
         if (lines == null || lines.isEmpty() || lines.stream().anyMatch(l -> l == null || l.lineId() <= 0
                 || !("SALE".equals(l.itemKind()) || "GIFT".equals(l.itemKind()))
                 || l.acceptedQty() <= 0 || l.rejectedQty() != 0)) {
-            throw BizException.badRequest("请核对本人实签件数，拒收或短收请先处理配送差异");
+            throw TradeError.RECEIPT_QUANTITY_INVALID.exception();
         }
         var submitted = lines.stream().sorted(Comparator.comparing(AcceptedLine::itemKind)
                 .thenComparingLong(AcceptedLine::lineId)).toList();
         var buyer = buyers.findActiveBuyer(buyerId);
         if (buyer == null || buyer.userNo() == null || buyer.userNo().isBlank()) {
-            throw BizException.forbidden("会员信息不可用，请重新登录");
+            throw TradeError.MEMBER_UNAVAILABLE.exception();
         }
         retries.run(buyerId, "MINI_ACCEPT", key, List.of(no, shipmentNo, version, buyer.userNo(), submitted), Boolean.class, () -> {
             var order = writes.lockOrder(no) == null ? null : orders.find(no);
             if (order == null || !no.equals(order.orderNo()) || !buyer.userNo().equals(order.userNo())) {
-                throw BizException.notFound("订单不存在或不可见");
+                throw TradeError.ORDER_INVISIBLE.exception();
             }
-            if (order.version() != version || !open(order)) throw BizException.stateConflict("订单状态已变更，请刷新后重试");
+            if (order.version() != version || !open(order)) throw TradeError.RECEIPT_ORDER_CHANGED.exception();
             var origin = supply.lockShipmentOrigin(no, shipmentNo);
-            if (origin == null) throw BizException.stateConflict("未找到本单的有效发货批次");
+            if (origin == null) throw TradeError.RECEIPT_BATCH_MISSING.exception();
             var delivery = supply.lockShipmentLines(no, origin.shipmentId());
             var batch = supply.shipments(no).stream().filter(s -> shipmentNo.equals(s.shipmentNo())
                     && origin.shipmentId() == s.id() && eligible(s) && s.shippedAt().equals(origin.shippedAt()))
-                    .findFirst().orElseThrow(() -> BizException.stateConflict("当前配送批次不可签收"));
+                    .findFirst().orElseThrow(() -> TradeError.RECEIPT_BATCH_INELIGIBLE.exception());
             var expected = reconcile(batch, orders.pendingShipmentLines(no, List.of(shipmentNo)), delivery);
-            if (expected.isEmpty()) throw BizException.stateConflict("本批已登记签收或实发明细不符，请刷新核对");
-            if (submitted.size() != expected.size()) throw BizException.badRequest("请逐行确认本批商品和赠品");
+            if (expected.isEmpty()) throw TradeError.RECEIPT_BATCH_MISMATCH.exception();
+            if (submitted.size() != expected.size()) throw TradeError.RECEIPT_LINES_REQUIRED.exception();
             for (int i = 0; i < submitted.size(); i++) {
                 var actual = submitted.get(i);
                 var line = expected.get(i);
                 if (!actual.itemKind().equals(line.itemKind()) || !line.itemId().equals(Long.toString(actual.lineId()))
                         || actual.acceptedQty() != line.shippedQty()) {
-                    throw BizException.badRequest("本批实签明细与实发不一致，拒收或短收请先处理配送差异");
+                    throw TradeError.RECEIPT_LINES_MISMATCH.exception();
                 }
             }
             if (!signatures.recordAcceptance(new Acceptance(no, shipmentNo, "QS" + ids.nextId(), Mode.BUYER_CONFIRM,
-                    buyerId, Instant.now(), List.of(), submitted))) throw BizException.stateConflict("本批已登记签收");
+                    buyerId, Instant.now(), List.of(), submitted))) throw TradeError.RECEIPT_ALREADY_RECORDED.exception();
             return true;
         });
     }

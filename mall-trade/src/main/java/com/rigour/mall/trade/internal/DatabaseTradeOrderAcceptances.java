@@ -1,8 +1,8 @@
 package com.rigour.mall.trade.internal;
 
 import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.trade.internal.TradeOrderAcceptanceMapper.ReceiptRow;
@@ -69,15 +69,15 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
 
     private boolean apply(Acceptance r) {
         String before = shipments.lockStatus(r.orderNo());
-        if (before == null) throw BizException.stateConflict("订单不存在或已删除");
+        if (before == null) throw TradeError.ACCEPTANCE_ORDER_MISSING.exception();
         var head = orders.find(r.orderNo());
-        if (head == null) throw BizException.stateConflict("订单不存在或已删除");
+        if (head == null) throw TradeError.ACCEPTANCE_ORDER_MISSING.exception();
         if (r.acceptMode() == Mode.BUYER_CONFIRM && !buyers.matches(r.confirmerId(), head.userNo())) {
-            throw BizException.forbidden("仅允许下单人本人确认签收");
+            throw TradeError.ACCEPTANCE_BUYER_REQUIRED.exception();
         }
         var utc = LocalDateTime.ofInstant(r.acceptedAt(), ZoneOffset.UTC);
         var shipped = shipments.recordedAt(r.orderNo(), r.shipmentNo());
-        if (shipped == null || utc.isBefore(shipped)) throw BizException.stateConflict("批次未发货或签收时间早于出库");
+        if (shipped == null || utc.isBefore(shipped)) throw TradeError.ACCEPTANCE_BEFORE_SHIPMENT.exception();
         Long prior = db.existing(r, utc);
         if (prior != null) {
             if (prior == 0 || !r.lines().equals(db.details(prior))) throw duplicate();
@@ -85,21 +85,21 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
             return false;
         }
         if (!"PARTIAL_SHIPPED".equals(before) && !"SHIPPED".equals(before)) {
-            throw BizException.stateConflict("订单当前状态不允许签收");
+            throw TradeError.ACCEPTANCE_NOT_ALLOWED.exception();
         }
         var rows = reconcile(r);
         long id = ids.nextId();
         // 员工审计字段不写会员 ID，实际确认人另记在回执及订单事件上。
         Long employeeId = r.acceptMode() == Mode.STAFF_PROOF ? r.confirmerId() : null;
         try {
-            if (db.register(id, r, utc, employeeId) != 1) throw BizException.stateConflict("签收回执登记失败");
+            if (db.register(id, r, utc, employeeId) != 1) throw TradeError.RECEIPT_REGISTRATION_FAILED.exception();
         } catch (DuplicateKeyException ex) {
             throw duplicate();
         }
         var sold = r.lines().stream().filter(l -> "SALE".equals(l.itemKind()) && l.acceptedQty() > 0).toList();
         if (db.insertLines(id, employeeId, rows) != rows.size()
                 || (!sold.isEmpty() && db.increment(r.orderNo(), employeeId, sold) != sold.size())) {
-            throw BizException.stateConflict("签收数量与交易实发数量不符");
+            throw TradeError.ACCEPTED_QUANTITY_MISMATCH.exception();
         }
         // 赠品实签按来源行汇总，不能将已配送数量当成签收量。
         var lines = orders.lines(head.id());
@@ -107,12 +107,12 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
         var sources = new HashSet<Source>();
         for (var line : lines) {
             if (line.acceptedQty() < 0 || line.acceptedQty() > line.shippedQty() || line.shippedQty() > line.quantity()) {
-                throw BizException.stateConflict("订单出库或签收数量异常");
+                throw TradeError.FULFILLMENT_QUANTITY_INVALID.exception();
             }
             sources.add(new Source(line.itemKind(), line.id()));
         }
         if (r.lines().stream().anyMatch(l -> !sources.contains(new Source(l.itemKind(), l.lineId())))) {
-            throw BizException.stateConflict("本批对应的订单来源行缺失或已删除");
+            throw TradeError.ACCEPTANCE_LINE_MISSING.exception();
         }
         long accepted = r.lines().stream().mapToLong(AcceptedLine::acceptedQty).sum();
         long rejected = r.lines().stream().mapToLong(AcceptedLine::rejectedQty).sum();
@@ -124,7 +124,7 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
                 + " 件" + (missing + rejected > 0 ? "，待异常处理" : "");
         if (db.advance(r.orderNo(), employeeId, before, after) != 1
                 || db.log(ids.nextId(), r, before, after, remark, utc, employeeId) != 1) {
-            throw BizException.stateConflict("订单签收状态已变化");
+            throw TradeError.ACCEPTANCE_STALE.exception();
         }
         LOG.log(missing + rejected > 0 ? System.Logger.Level.WARNING : System.Logger.Level.INFO,
                 "recordAcceptance 订单签收回写，订单={0} 批次={1} 回执={2} 结果={3} 状态={4} 签收来源行={5}",
@@ -136,14 +136,14 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
 
     private List<ReceiptRow> reconcile(Acceptance r) {
         var dispatched = shipments.recordedLines(r.orderNo(), r.shipmentNo());
-        if (dispatched.size() != r.lines().size()) throw BizException.stateConflict("须逐行回传本批全部实发来源行");
+        if (dispatched.size() != r.lines().size()) throw TradeError.ACCEPTANCE_LINES_INCOMPLETE.exception();
         var rows = new ArrayList<ReceiptRow>();
         for (int i = 0; i < dispatched.size(); i++) {
             var source = dispatched.get(i);
             var line = r.lines().get(i);
             if (!source.itemKind().equals(line.itemKind()) || source.lineId() != line.lineId()
                     || (long) line.acceptedQty() + line.rejectedQty() > source.shippedQty()) {
-                throw BizException.stateConflict("来源行或签收数量与本批出库不符");
+                throw TradeError.ACCEPTANCE_LINE_MISMATCH.exception();
             }
             rows.add(new ReceiptRow(ids.nextId(), line, source.shippedQty() - line.acceptedQty() - line.rejectedQty()));
         }
@@ -151,17 +151,17 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
     }
 
     private BizException duplicate() {
-        return new BizException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "配送批次或回执编号已使用，不能修改最终签收结果");
+        return TradeError.RECEIPT_REUSED.exception();
     }
 
     static Acceptance normalize(Acceptance r) {
         if (r == null || !number(r.orderNo(), 32) || !number(r.shipmentNo(), 32) || !number(r.acceptanceNo(), 64)
                 || r.acceptedAt() == null || r.acceptedAt().isAfter(Instant.now()) || r.acceptedAt().isBefore(Instant.EPOCH)
                 || r.acceptMode() == null || r.lines() == null || r.lines().isEmpty()) {
-            throw BizException.badRequest("订单、批次、回执、签收时间、方式及明细必须有效");
+            throw TradeError.ACCEPTANCE_REQUEST_INVALID.exception();
         }
         if (r.acceptMode() == Mode.LOGISTICS ? r.confirmerId() != null : r.confirmerId() == null || r.confirmerId() <= 0) {
-            throw BizException.badRequest("客户、员工须有确认人，物流回执不得冒用人员身份");
+            throw TradeError.ACCEPTANCE_ACTOR_INVALID.exception();
         }
         List<String> proofs = r.proofKeys() == null ? List.of() : new ArrayList<>(r.proofKeys());
         if ((r.acceptMode() == Mode.STAFF_PROOF && proofs.isEmpty()) || proofs.stream().anyMatch(k ->
@@ -169,18 +169,18 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
                 || k.contains("\\") || k.contains("?") || k.contains("#") || k.contains(":")
                 || k.chars().anyMatch(Character::isISOControl) || k.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 1024)
                 || new HashSet<>(proofs).size() != proofs.size()) {
-            throw BizException.badRequest("线下确认须上传凭证，凭证只接收不重复的私桶文件键");
+            throw TradeError.ACCEPTANCE_PROOF_INVALID.exception();
         }
         var lines = new ArrayList<>(r.lines());
         for (var line : lines) {
             if (line == null || !("SALE".equals(line.itemKind()) || "GIFT".equals(line.itemKind()))
                     || line.lineId() <= 0 || line.acceptedQty() < 0 || line.rejectedQty() < 0) {
-                throw BizException.badRequest("签收来源行无效或数量为负");
+                throw TradeError.ACCEPTANCE_QUANTITY_INVALID.exception();
             }
         }
         lines.sort(SOURCE);
         for (int i = 1; i < lines.size(); i++) {
-            if (SOURCE.compare(lines.get(i - 1), lines.get(i)) == 0) throw BizException.badRequest("签收来源行重复");
+            if (SOURCE.compare(lines.get(i - 1), lines.get(i)) == 0) throw TradeError.ACCEPTANCE_LINE_DUPLICATE.exception();
         }
         return new Acceptance(r.orderNo(), r.shipmentNo(), r.acceptanceNo(), r.acceptMode(), r.confirmerId(),
                 r.acceptedAt().truncatedTo(ChronoUnit.MICROS), proofs.stream().sorted().toList(), List.copyOf(lines));

@@ -2,6 +2,7 @@ package com.rigour.mall.usecase.finance.ledger;
 
 import com.rigour.mall.customer.api.OrderClubIdentity;
 import com.rigour.mall.customer.api.OrderClubReads;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
@@ -9,7 +10,6 @@ import com.rigour.mall.finance.api.ledger.LedgerHistoryLine;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.finance.api.ledger.OpenReceivable;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.OrderBuyerIdentity;
 import com.rigour.mall.identity.api.OrderIdentityReads;
 import com.rigour.mall.identity.api.StaffPlatform;
@@ -104,21 +104,21 @@ public class LedgerQueries {
             Consumer<T> sink) {
         LedgerPolicy.require(actor, menu, sink == null ? null : "export");
         String input = filter.keyword() == null ? "" : filter.keyword().strip();
-        if (input.length() > 100) throw BizException.badRequest("keyword", "搜索关键词不能超过 100 个字符");
+        if (input.length() > 100) throw FinanceError.KEYWORD_TOO_LONG.field("keyword");
         // 先核对用户输入长度，避免大小写转换展开字符后误报超长。
         String keyword = input.toLowerCase(Locale.ROOT);
-        if (filter.page() < 1) throw BizException.badRequest("page", "页码从 1 开始");
-        if (filter.size() < 1 || filter.size() > 100) throw BizException.badRequest("size", "每页条数应为 1 至 100 条");
+        if (filter.page() < 1) throw FinanceError.PAGE_INVALID.field("page");
+        if (filter.size() < 1 || filter.size() > 100) throw FinanceError.PAGE_SIZE_INVALID.field("size");
         if (filter.payMode() != null && !List.of("", "CASH", "CREDIT").contains(filter.payMode())) {
-            throw BizException.badRequest("payMode", "请选择现金支付或账期支付");
+            throw FinanceError.PAYMENT_MODE_INVALID.field("payMode");
         }
         if (filter.settlementMode() != null && filter.settlementMode().length() > 100) {
-            throw BizException.badRequest("settlementMode", "供应商结算方式不能超过 100 个字符");
+            throw FinanceError.SETTLEMENT_MODE_TOO_LONG.field("settlementMode");
         }
         String invoiceStatus = filter.invoiceStatus();
         boolean byInvoice = invoiceStatus != null && !invoiceStatus.isBlank();
         if (byInvoice && !List.of("PENDING", "ISSUED").contains(invoiceStatus)) {
-            throw BizException.badRequest("invoiceStatus", "请选择待开票或已开票");
+            throw FinanceError.INVOICE_STATUS_INVALID.field("invoiceStatus");
         }
         LOG.info("查询账款，员工={}，菜单={}，状态={}，关键字长度={}，页码={}，每页={}，导出={}",
                 actor.access().id(), menu, filter.status(), keyword.length(), filter.page(), filter.size(), sink != null);

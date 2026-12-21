@@ -1,7 +1,7 @@
 package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.trade.api.TradeError;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -81,7 +81,7 @@ final class QuoteTickets {
             throw changed();
         }
         if (!digest(intent).equals(parts[1])) {
-            throw new BizException(ErrorCode.QUOTE_SCOPE_MISMATCH, "下单信息与预结算不一致，请重新确认");
+            throw TradeError.QUOTE_SCOPE_MISMATCH.exception();
         }
         String[] bound = parts[2].split("[.]", 3);
         return new QuoteTicket(token, expiry, parts[3].isEmpty() ? null : parts[3], bound[0],
@@ -152,6 +152,6 @@ final class QuoteTickets {
     }
 
     private static BizException changed() {
-        return new BizException(ErrorCode.QUOTE_CHANGED, "报价已失效或成交条件发生变化，请重新预结算");
+        return TradeError.QUOTE_CHANGED.exception();
     }
 }

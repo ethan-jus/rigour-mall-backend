@@ -75,7 +75,7 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
                 "items", List.of(Map.of("offerId", "ZS39815", "skuCode", "CHECK-A", "quantity", 2)));
         assertThat(call(admin, "GET", RULES + "/" + number, null, null, 200)
                 .at("/gift/available").asBoolean()).isTrue();
-        // 采购单仅有赠品规格，未买条件商品时保留已公开条件及完整差额。
+        // 购物车仅有赠品规格，未买条件商品时保留已公开条件及完整差额。
         var cart = call(buyer, "POST", "/api/mini/v1/trade/cart/items",
                 Map.of("offerId", "ZS39816", "skuCode", "GIFT-B", "quantity", 2), "add-gift", 200);
         assertThat(cart.at("/promotionOptions/0/conditionSkuCode").asString()).isEqualTo("CHECK-A");
@@ -136,6 +136,11 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
         submission.put("quoteToken", oldQuote.get("quoteToken").asString());
         call(admin, "PATCH", CATALOG + "/listings/ZS39816/status",
                 Map.of("status", "OFF_SHELF", "version", 1), "withdraw-gift", 200);
+        // 纯赠品可按主档箱规继续赠送，但停售的货架不再对外展示或接受加购。
+        var hiddenGift = call(null, "GET", "/api/mini/v1/catalog/products/ZS39816", null, null, 404);
+        assertThat(hiddenGift.get("detail").asString()).contains("已下架", "重新选择");
+        call(buyer, "POST", "/api/mini/v1/trade/cart/items",
+                Map.of("offerId", "ZS39816", "skuCode", "GIFT-B", "quantity", 2), "stopped-gift", 409);
         verifyGiftPack(admin, 12);
         assertThat(call(admin, "GET", RULES + "/" + number, null, null, 200)
                 .at("/gift/packQty").asInt()).isEqualTo(12);
@@ -168,6 +173,9 @@ class CatalogGiftCheckoutWorkflowTest extends AdminHttpTestSupport {
         // 纯赠品不要求货架。条件停售时配置仍生效，单独提示条件暂时不可达，不阻止停用和编辑。
         call(admin, "PATCH", CATALOG + "/listings/ZS39815/status",
                 Map.of("status", "OFF_SHELF", "version", 1), "withdraw-condition", 200);
+        var hiddenProduct = call(null, "GET", "/api/mini/v1/catalog/products/ZS39815?quantity=2", null, null, 404);
+        assertThat(hiddenProduct.get("detail").asString()).contains("已下架", "重新选择");
+        call(buyer, "POST", ORDERS + "/quote", purchase, null, 409);
         var withdrawn = call(admin, "GET", RULES + "/" + number, null, null, 200);
         assertThat(withdrawn.get("status").asString()).isEqualTo("ACTIVE");
         assertThat(withdrawn.at("/condition/available").asBoolean()).isTrue();

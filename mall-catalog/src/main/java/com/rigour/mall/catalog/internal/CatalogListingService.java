@@ -1,5 +1,6 @@
 package com.rigour.mall.catalog.internal;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.CatalogOrderReferences;
 import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.dto.Actions;
@@ -33,7 +34,6 @@ import com.rigour.mall.catalog.internal.model.ListingRow;
 import com.rigour.mall.catalog.internal.model.RequestRow;
 import com.rigour.mall.catalog.internal.model.SkuRow;
 import com.rigour.mall.foundation.BizException;
-import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.foundation.PublicImageUrls;
@@ -112,7 +112,7 @@ class CatalogListingService implements ListingCatalog {
         Edit edit = normalize(input);
         ListingStatus target = edit.status() == null ? ListingStatus.PENDING : edit.status();
         if (target == ListingStatus.OFF_SHELF) {
-            throw BizException.badRequest("status", "新增在售商品时请选择待发布或在售");
+            throw SaleError.LISTING_CREATE_STATUS_INVALID.field("status");
         }
         RequestRow request = reserve(staffId, "CREATE", requestKey, digest(
                 body(edit, Objects.toString(target), edit.productCode(), edit.skuCode())));
@@ -143,7 +143,7 @@ class CatalogListingService implements ListingCatalog {
                 throw new IllegalStateException("在售商品主记录未写入");
             }
         } catch (DuplicateKeyException duplicate) {
-            throw BizException.duplicate("该规格已添加到在售商品列表，请在列表中查看或编辑");
+            throw SaleError.LISTING_SKU_DUPLICATE.exception();
         }
         replaceImages(saleProductNo, staffId, edit.imageFileKeys());
         return requireListing(mapper.detail(saleProductNo));
@@ -164,7 +164,7 @@ class CatalogListingService implements ListingCatalog {
         ListingStatus target = edit.status() != row.status() ? edit.status() : null;
         if (target != null) {
             if (!mayChangeStatus) {
-                throw BizException.forbidden("没有变更在售商品状态的权限，请联系管理员授权");
+                throw SaleError.LISTING_STATUS_FORBIDDEN.exception();
             }
             checkTransition(row, target, true);
         }
@@ -187,14 +187,14 @@ class CatalogListingService implements ListingCatalog {
         boolean emptyDraft = row.status() == ListingStatus.PENDING && row.firstPublishedAt() == null && target == null;
         boolean stopping = row.status() == ListingStatus.ON_SALE && target == ListingStatus.OFF_SHELF;
         if (hasImages || !(emptyDraft || stopping)) {
-            throw BizException.badRequest("imageFileKeys", "发布或编辑已有图片的商品须保留至少一张效果图");
+            throw SaleError.LISTING_IMAGE_REQUIRED.field("imageFileKeys");
         }
     }
 
     private ListingRow updateListing(long staffId, ListingRow row, Edit edit, ListingStatus target) {
         if ((edit.productCode() != null && !edit.productCode().equals(row.productCode()))
                 || (edit.skuCode() != null && !edit.skuCode().equals(row.skuCode()))) {
-            throw BizException.stateConflict("该在售商品已绑定规格，其他规格请单独新增");
+            throw SaleError.LISTING_SKU_IMMUTABLE.exception();
         }
         // 页面编辑和旧模板覆盖都可能发生在商品主档变化之后。取消发布、停售仍允许清退失效商品。
         if (target == null) {
@@ -240,7 +240,7 @@ class CatalogListingService implements ListingCatalog {
     @Transactional
     public Mutation<Saved> delete(long staffId, String saleProductNo, long version, String requestKey) {
         if (version < 1) {
-            throw BizException.badRequest("version", "商品版本无效，请刷新后再删除");
+            throw SaleError.LISTING_DELETE_VERSION_INVALID.field("version");
         }
         RequestRow request = reserveForNumber(staffId, "DELETE", requestKey, saleProductNo,
                 number -> digest(List.of(number, Long.toString(version))));
@@ -250,10 +250,10 @@ class CatalogListingService implements ListingCatalog {
 
         ListingRow row = requireVersion(saleProductNo, version);
         if (!deletable(row)) {
-            throw new BizException(ErrorCode.LISTING_NOT_DELETABLE, "仅允许删除从未发布的待发布草稿，已发布的商品可改为停售");
+            throw SaleError.LISTING_NOT_DELETABLE.exception();
         }
         if (!references.orderedListings(List.of(row.saleProductNo())).isEmpty()) {
-            throw BizException.stateConflict("该货架已被订单引用，不能删除");
+            throw SaleError.LISTING_ORDER_REFERENCED.exception();
         }
         if (mapper.deleteDraft(row.id(), version, staffId) != 1) {
             throw changed();
@@ -272,7 +272,7 @@ class CatalogListingService implements ListingCatalog {
         mapper.claimRequest(idGenerator.nextId(), staffId, "IMPORT", requestKey, requestHash);
         ImportRequestRow existing = mapper.readImportRequest(staffId, requestKey);
         if (existing == null || !requestHash.equals(existing.requestHash())) {
-            throw BizException.stateConflict("本次提交凭证已用于另一批导入，请先核对导入结果再重新提交");
+            throw SaleError.LISTING_IMPORT_KEY_REUSED.exception();
         }
         return existing.resultJson();
     }
@@ -281,7 +281,7 @@ class CatalogListingService implements ListingCatalog {
     @Transactional(propagation = Propagation.MANDATORY)
     public void completeImport(long staffId, String requestKey, String resultJson) {
         if (mapper.completeImportRequest(staffId, requestKey, resultJson) != 1) {
-            throw BizException.stateConflict("本次导入结果已保存，请刷新列表核对");
+            throw SaleError.LISTING_IMPORT_RESULT_SAVED.exception();
         }
     }
 
@@ -291,7 +291,7 @@ class CatalogListingService implements ListingCatalog {
                                             ListingDuplicateStrategy duplicateStrategy, boolean publishAllowed) {
         String skuCode = clean(draft.skuCode());
         if (skuCode == null) {
-            throw BizException.badRequest("skuCode", "请填写 SKU 编码");
+            throw SaleError.LISTING_SKU_REQUIRED.field("skuCode");
         }
         ListingRow existing = mapper.listingBySku(skuCode);
         if (existing != null && (mode == ListingImportMode.CREATE_ONLY
@@ -299,17 +299,17 @@ class CatalogListingService implements ListingCatalog {
             return ListingImportRowAction.SKIPPED;
         }
         if (existing == null && draft.version() != null) {
-            throw BizException.stateConflict("指定版本的货架已不存在，请核对原货架。新增时请清空当前版本");
+            throw SaleError.LISTING_IMPORT_TARGET_MISSING.exception();
         }
         Edit edit = normalize(new Edit(null, draft.skuCode(), draft.saleUnitMode(), draft.boxQty(),
                 draft.casePackQty(), draft.status(), draft.description(), draft.imageFileKeys()), existing != null);
         if (existing != null) {
             if (draft.version() == null || draft.version() < 1) {
-                throw BizException.badRequest("覆盖已有货架时须填写其当前版本");
+                throw SaleError.LISTING_IMPORT_VERSION_REQUIRED.exception();
             }
             ListingRow locked = requireVersion(existing.saleProductNo(), draft.version());
             if (edit.status() != null && edit.status() != locked.status()) {
-                throw BizException.stateConflict("导入覆盖不变更货架状态，请在页面发布、取消发布或停售");
+                throw SaleError.LISTING_IMPORT_STATUS_IMMUTABLE.exception();
             }
             if (edit.imageFileKeys().isEmpty()) {
                 validateEmptyImages(locked, null, !mapper.images(List.of(locked.saleProductNo())).isEmpty());
@@ -322,15 +322,16 @@ class CatalogListingService implements ListingCatalog {
 
         ListingStatus target = edit.status() == null ? ListingStatus.PENDING : edit.status();
         if (target == ListingStatus.OFF_SHELF) {
-            throw BizException.badRequest("status", "新增在售商品时请选择待发布或在售");
+            throw SaleError.LISTING_CREATE_STATUS_INVALID.field("status");
         }
         if (target == ListingStatus.ON_SALE && !publishAllowed) {
-            throw BizException.forbidden("缺少直接发布货架的权限");
+            throw SaleError.LISTING_PUBLISH_FORBIDDEN.exception();
         }
         SkuRow sku = mapper.lockAvailableSku(null, edit.skuCode(), target == ListingStatus.ON_SALE);
         if (sku == null) {
-            throw BizException.badRequest(target == ListingStatus.ON_SALE
-                    ? "请确认商品规格已启用，所属品类及上级品类均已发布" : "SKU 编码未匹配到启用的商品规格");
+            throw target == ListingStatus.ON_SALE
+                    ? SaleError.LISTING_IMPORT_PUBLISH_SKU_UNAVAILABLE.exception()
+                    : SaleError.LISTING_IMPORT_SKU_UNAVAILABLE.exception();
         }
         createListing(staffId, edit, sku, target);
         return ListingImportRowAction.CREATED;
@@ -356,16 +357,16 @@ class CatalogListingService implements ListingCatalog {
     public ListingImportRowAction importPrototypeRow(long staffId, ListingImportSkuResolution match,
                                                       ListingImportPatch patch, Actions actions) {
         if (match == null || match.ambiguous() || clean(match.skuCode()) == null) {
-            throw BizException.badRequest("未唯一匹配到启用的商品规格，请在商品名称列填写准确 SKU 编码");
+            throw SaleError.LISTING_IMPORT_SKU_AMBIGUOUS.exception();
         }
         if (match.saleProductNo() == null) {
             // 十列模板不提供图文，新建只生成待发布草稿。并发首次新增由渠道和 SKU 的唯一约束拦截。
             if (patch.targetStatus(ListingStatus.PENDING) != ListingStatus.PENDING) {
-                throw BizException.badRequest("新增货架只能待发布，导入后补齐图片和描述再发布");
+                throw SaleError.LISTING_IMPORT_DRAFT_ONLY.exception();
             }
             SkuRow sku = mapper.lockAvailableSku(null, match.skuCode(), false);
             if (sku == null) {
-                throw BizException.badRequest("商品规格已停用，请核对 SKU 编码后重试");
+                throw SaleError.LISTING_IMPORT_SKU_DISABLED.exception();
             }
             SaleUnitMode mode = patch.saleUnitMode() == null ? SaleUnitMode.SINGLE : patch.saleUnitMode();
             int boxQty = mode == SaleUnitMode.CASE ? Math.max(1, sku.defaultPackQty()) : 1;
@@ -375,7 +376,7 @@ class CatalogListingService implements ListingCatalog {
             return ListingImportRowAction.CREATED;
         }
         if (!actions.edit()) {
-            throw BizException.forbidden("缺少编辑在售商品权限");
+            throw SaleError.LISTING_EDIT_FORBIDDEN.exception();
         }
         // 十列没有客户端版本。以批量解析时读到的业务编号和版本为准，拒绝期间的编辑、删除和同 SKU 重建。
         if (match.version() == null || match.version() < 1) {
@@ -393,7 +394,7 @@ class CatalogListingService implements ListingCatalog {
         }
         if (changeStatus) {
             if (!actions.changeStatus()) {
-                throw BizException.forbidden("没有变更在售商品状态的权限，请联系管理员授权");
+                throw SaleError.LISTING_STATUS_FORBIDDEN.exception();
             }
             checkTransition(row, target, false);
         } else {
@@ -469,7 +470,7 @@ class CatalogListingService implements ListingCatalog {
     public MiniProductDetail publishedProduct(String saleProductNo) {
         ListingRow row = mapper.publishedProduct(saleProductNo);
         if (row == null) {
-            throw BizException.notFound("商品不存在或已下架，请返回商品列表重新选择");
+            throw SaleError.MINI_PRODUCT_UNAVAILABLE.exception();
         }
         Offer offer = offer(row);
         return new MiniProductDetail(row.saleProductNo(), row.productCode(), row.productName(), row.categoryCode(),
@@ -482,19 +483,20 @@ class CatalogListingService implements ListingCatalog {
                            SaleUnitMode unit, int casePack, int masterPack) {
         boolean withdrawing = previous == ListingStatus.ON_SALE && next != ListingStatus.ON_SALE;
         if (!withdrawing && !mapper.minimumFitsPack(skuCode, unit == SaleUnitMode.CASE ? casePack : 1)) {
-            throw BizException.stateConflict("起订数量或金额超出下单范围，请核对商品起订量、售价和销售箱规");
+            throw SaleError.LISTING_MINIMUM_UNSUPPORTED.exception();
         }
         if (next == ListingStatus.ON_SALE || withdrawing) {
             String rule = mapper.overflowingPromotion(skuCode, withdrawing ? masterPack : casePack);
             if (rule != null) {
-                throw BizException.stateConflict("箱规变更将导致买赠数量超出范围，请先调整促销规则 " + rule);
+                var reason = SaleError.LISTING_PROMOTION_OVERFLOW;
+                throw reason.exception(reason.detail().formatted(rule));
             }
         }
     }
 
     private void checkTransition(ListingRow row, ListingStatus target, boolean replacingImages) {
         if (row.status() != ListingStatus.ON_SALE && target != ListingStatus.ON_SALE) {
-            throw BizException.stateConflict("只有在售商品可以取消发布或停售");
+            throw SaleError.LISTING_OFF_SALE_INVALID.exception();
         }
         if (target == ListingStatus.ON_SALE) {
             requireSku(row.productCode(), row.skuCode(), true);
@@ -503,16 +505,15 @@ class CatalogListingService implements ListingCatalog {
                 var images = mapper.images(List.of(row.saleProductNo()));
                 if (clean(row.description()) == null || row.description().length() > 6000
                         || images.isEmpty() || images.size() > 10) {
-                    throw BizException.stateConflict("发布前请填写不超过 6000 字的商品描述并维护 1 至 10 张在售商品图片");
+                    throw SaleError.LISTING_PUBLISH_CONTENT_INVALID.exception();
                 }
                 validateImageKeys(images.stream().map(ImageRow::fileKey).toList());
                 try {
                     images.forEach(image -> imageUrls.requirePublicImageReference(image.fileKey()));
                 } catch (BizException invalid) {
                     throw switch (invalid.errorCode()) {
-                        case INVALID_PARAMETER -> BizException.badRequest("商品效果图已失效，请编辑商品并重新上传后再发布");
-                        case OBJECT_STORAGE_UNAVAILABLE -> new BizException(invalid.errorCode(),
-                                "商品图片服务暂不可用，请稍后再发布", invalid);
+                        case INVALID_PARAMETER -> SaleError.LISTING_PUBLISH_IMAGE_EXPIRED.exception();
+                        case OBJECT_STORAGE_UNAVAILABLE -> SaleError.LISTING_PUBLISH_STORAGE_UNAVAILABLE.exception(invalid);
                         default -> invalid;
                     };
                 }
@@ -522,13 +523,13 @@ class CatalogListingService implements ListingCatalog {
 
     private SkuRow requireSku(String productCode, String skuCode, boolean requirePublished) {
         if (productCode == null || skuCode == null) {
-            throw BizException.badRequest("请选择商品及其 SKU");
+            throw SaleError.LISTING_PRODUCT_REQUIRED.exception();
         }
         SkuRow sku = mapper.lockAvailableSku(productCode, skuCode, requirePublished);
         if (sku == null) {
-            throw BizException.stateConflict(requirePublished
-                    ? "请确认商品可售、规格已启用且与商品匹配，所属品类及上级品类均已发布"
-                    : "商品、品类或规格当前不可用，或规格与商品不匹配，请重新选择");
+            throw requirePublished
+                    ? SaleError.LISTING_PUBLISH_SKU_UNAVAILABLE.exception()
+                    : SaleError.LISTING_SKU_UNAVAILABLE.exception();
         }
         return sku;
     }
@@ -543,13 +544,13 @@ class CatalogListingService implements ListingCatalog {
 
     private static ListingRow requireListing(ListingRow row) {
         if (row == null) {
-            throw BizException.notFound("在售商品不存在或当前不可见，请刷新列表重新选择");
+            throw SaleError.LISTING_NOT_FOUND.exception();
         }
         return row;
     }
 
     private static BizException changed() {
-        return BizException.versionConflict("商品已被更新，请刷新后再操作");
+        return SaleError.LISTING_VERSION_CONFLICT.exception();
     }
 
     private void replaceImages(String saleProductNo, long staffId, List<String> keys) {
@@ -662,22 +663,22 @@ class CatalogListingService implements ListingCatalog {
     private static Edit normalize(Edit value, boolean editing) {
         if (value.saleUnitMode() == null || value.boxQty() < 1
                 || (value.saleUnitMode() == SaleUnitMode.SINGLE && value.boxQty() != 1)) {
-            throw BizException.badRequest("boxQty", "每个售卖单位的基础件数须为正整数，按件销售时请填 1");
+            throw SaleError.LISTING_BOX_QUANTITY_INVALID.field("boxQty");
         }
         Integer casePackQty = value.casePackQty();
         if (casePackQty != null && (casePackQty < 1
                 || (value.saleUnitMode() == SaleUnitMode.CASE && casePackQty != value.boxQty()))) {
-            throw BizException.badRequest("casePackQty", "整箱数量须为正整数，按箱销售时须与每售卖单位件数一致");
+            throw SaleError.LISTING_CASE_QUANTITY_INVALID.field("casePackQty");
         }
         if (value.imageFileKeys() == null || (!editing && value.imageFileKeys().isEmpty())
                 || value.imageFileKeys().size() > 10) {
-            throw BizException.badRequest("imageFileKeys", "请上传 1 至 10 张商品效果图");
+            throw SaleError.LISTING_IMAGE_COUNT_INVALID.field("imageFileKeys");
         }
         List<String> keys = value.imageFileKeys().stream().map(CatalogListingService::clean).toList();
         validateImageKeys(keys);
         String description = clean(value.description());
         if (description == null || description.length() > 6000) {
-            throw BizException.badRequest("description", "请填写商品描述，最多 6000 个字符");
+            throw SaleError.LISTING_DESCRIPTION_INVALID.field("description");
         }
         return new Edit(clean(value.productCode()), clean(value.skuCode()), value.saleUnitMode(), value.boxQty(),
                 casePackQty, value.status(), description, keys);
@@ -687,16 +688,16 @@ class CatalogListingService implements ListingCatalog {
         if (keys.stream().anyMatch(key -> key == null || !FILE_KEY.matcher(key).matches()
                 || key.endsWith("/") || key.contains("//") || key.contains("/../") || key.endsWith("/..")
                 || key.contains("/./") || key.endsWith("/."))) {
-            throw BizException.badRequest("imageFileKeys", "商品效果图无效，请重新上传");
+            throw SaleError.LISTING_IMAGE_INVALID.field("imageFileKeys");
         }
         if (new HashSet<>(keys).size() != keys.size()) {
-            throw BizException.badRequest("imageFileKeys", "商品效果图重复，请移除重复图片后保存");
+            throw SaleError.LISTING_IMAGE_DUPLICATE.field("imageFileKeys");
         }
     }
 
     private static void validateRequestKey(String requestKey) {
         if (requestKey == null || !REQUEST_KEY.matcher(requestKey).matches()) {
-            throw BizException.badRequest("Idempotency-Key", "提交凭证无效，请刷新页面后重新提交");
+            throw SaleError.LISTING_REQUEST_KEY_INVALID.field("Idempotency-Key");
         }
     }
 
@@ -722,7 +723,7 @@ class CatalogListingService implements ListingCatalog {
         RequestRow existing = mapper.readRequest(actorId, action, requestKey);
         if (existing == null || (!requestHash.equals(existing.requestHash())
                 && !matchesAlternateHash.test(existing.requestHash()))) {
-            throw BizException.stateConflict("本次提交内容与上次不一致，请先刷新商品列表核对结果再提交");
+            throw SaleError.LISTING_REQUEST_KEY_REUSED.exception();
         }
         return existing;
     }

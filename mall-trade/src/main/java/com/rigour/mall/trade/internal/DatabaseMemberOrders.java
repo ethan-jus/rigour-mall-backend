@@ -1,11 +1,11 @@
 package com.rigour.mall.trade.internal;
 
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.trade.api.MemberOrders;
 import com.rigour.mall.trade.api.OrderPaymentCandidate;
 import com.rigour.mall.trade.api.OrderReadFilters;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
+import com.rigour.mall.trade.api.TradeError;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -56,7 +56,7 @@ class DatabaseMemberOrders implements MemberOrders {
         if (db.change(orderNo, version, userNo, from, cancel) != 1
                 || db.logAction(ids.nextId(), orderNo, buyerId, from, cancel) != 1
                 || (!cancel && db.enqueueReminder(ids.nextId(), orderNo, version) != 1)) {
-            throw BizException.stateConflict("订单状态已更新，请刷新后重试");
+            throw TradeError.MEMBER_ORDER_STALE.exception();
         }
     }
 }

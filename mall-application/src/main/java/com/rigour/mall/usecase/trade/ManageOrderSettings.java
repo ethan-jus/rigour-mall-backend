@@ -1,9 +1,9 @@
 package com.rigour.mall.usecase.trade;
 
 import com.rigour.mall.contract.api.TemplateManagement;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
 import com.rigour.mall.usecase.trade.view.OrderContractDetail;
@@ -31,7 +31,7 @@ public class ManageOrderSettings {
     public static long require(Actor actor, String permission) {
         if (actor.access().permissions().get("orders") != Scope.ALL
                 || actor.access().permissions().get(permission) != Scope.ALL) {
-            throw BizException.forbidden("缺少订单全局访问或当前操作权限");
+            throw TradeError.ORDER_OPERATION_FORBIDDEN.exception();
         }
         return actor.access().id();
     }
@@ -43,7 +43,7 @@ public class ManageOrderSettings {
         ManageOrderOperations.requireOrderNumber(orderNo);
         var order = trade.find(orderNo);
         if (order == null) {
-            throw BizException.notFound("订单不存在");
+            throw TradeError.ORDER_NOT_FOUND.exception();
         }
         var row = contracts.agreement(order.orderNo());
         var content = AgreementContent.render(trade, order, row);

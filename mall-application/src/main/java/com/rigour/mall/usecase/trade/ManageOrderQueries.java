@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.trade;
 
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
 import com.rigour.mall.aftersale.api.AfterSaleCases;
@@ -18,7 +19,6 @@ import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.OrderCollectionsRead;
 import com.rigour.mall.finance.api.OrderFinanceReads;
 import com.rigour.mall.finance.api.OrderInvoiceRead;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.OrderBuyerIdentity;
 import com.rigour.mall.identity.api.OrderDisplayName;
@@ -236,7 +236,7 @@ public class ManageOrderQueries {
 
     OrderReadFilters filters(OrderListCriteria request) {
         if (request.keyword() != null && request.keyword().length() > 100) {
-            throw BizException.badRequest("keyword", "订单查询关键词不能超过 100 个字符");
+            throw TradeError.ORDER_KEYWORD_TOO_LONG.field("keyword");
         }
         String keyword = request.keyword() == null || request.keyword().isBlank() ? null : request.keyword().strip();
         List<String> buyers = keyword == null ? List.of() : identity.matchBuyerKeys(keyword);
@@ -342,21 +342,21 @@ public class ManageOrderQueries {
     public OrderDetail detail(Actor actor, String orderNo, String focusAfterSaleNo) {
         authorize(actor);
         if (orderNo == null || !ORDER_NUMBER.matcher(orderNo).matches()) {
-            throw BizException.badRequest("orderNo", "订单编号格式不正确，请核对后重试");
+            throw TradeError.ORDER_NUMBER_FORMAT_INVALID.field("orderNo");
         }
         if (focusAfterSaleNo != null && !ORDER_NUMBER.matcher(focusAfterSaleNo).matches()) {
-            throw BizException.badRequest("focusAfterSaleNo", "售后单号格式不正确，请核对后重试");
+            throw TradeError.AFTERSALE_NUMBER_INVALID.field("focusAfterSaleNo");
         }
         var order = trade.find(orderNo);
         if (order == null) {
-            throw BizException.notFound("订单不存在");
+            throw TradeError.ORDER_NOT_FOUND.exception();
         }
         long id = order.id();
         var orderKey = Map.of(id, order.orderNo());
         var relatedAfterSales = afterSale.byOrder(order.orderNo());
         if (focusAfterSaleNo != null && relatedAfterSales.stream()
                 .noneMatch(record -> record.afterSaleNo().equals(focusAfterSaleNo))) {
-            throw BizException.notFound("该订单没有这个售后单");
+            throw TradeError.AFTERSALE_NOT_FOUND.exception();
         }
 
         var party = party(order);
@@ -868,7 +868,7 @@ public class ManageOrderQueries {
     private static void authorize(Actor actor) {
         // 菜单定义为 GLOBAL。未获全局订单读取授权时，列表、详情和所有关联事实均不可访问。
         if (actor.access().permissions().get(ORDERS) != Scope.ALL) {
-            throw BizException.forbidden("缺少订单列表全局数据权限");
+            throw TradeError.ORDER_LIST_FORBIDDEN.exception();
         }
     }
 }

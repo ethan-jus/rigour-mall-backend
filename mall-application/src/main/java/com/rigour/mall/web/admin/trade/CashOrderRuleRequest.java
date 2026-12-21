@@ -2,7 +2,7 @@ package com.rigour.mall.web.admin.trade;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.rigour.mall.catalog.api.cash.CashRuleDraft;
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -42,7 +42,7 @@ public record CashOrderRuleRequest(
                 deprecated = true) Boolean enabled) {
     @JsonAnySetter
     void unknown(String name, Object value) {
-        throw BizException.badRequest(name, "现金折扣定期配置仅授权销售设置折扣范围，请刷新后再提交");
+        throw TradeError.CASH_RULE_FIELD_FORBIDDEN.field(name);
     }
 
     CashRuleDraft draft() {

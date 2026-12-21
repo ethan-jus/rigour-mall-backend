@@ -33,6 +33,6 @@ public final class ContractNumber {
     }
 
     private static BizException invalid() {
-        return BizException.stateConflict("合同编号无效，请重新确认订单");
+        return ContractError.CONTRACT_NUMBER_INVALID.exception();
     }
 }

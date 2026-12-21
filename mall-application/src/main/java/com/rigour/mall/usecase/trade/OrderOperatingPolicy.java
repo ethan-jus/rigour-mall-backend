@@ -62,8 +62,8 @@ class OrderOperatingPolicy {
         return activityOrders(orders, true);
     }
 
-    /** 超时关闭保留客户原始授权。下单前的短信授权不等同于支付、签约或发货。 */
-    boolean blocksExpiry(OrderHead head) {
+    /** 新发起付款及超时关闭均保留客户原始授权。下单前的短信授权不等同于支付、签约或发货。 */
+    boolean hasSettlementActivity(OrderHead head) {
         return !activityOrders(Map.of(head.id(), head.orderNo()), false).isEmpty();
     }
 

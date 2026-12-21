@@ -1,6 +1,7 @@
 package com.rigour.mall.web.mini.trade;
 
 import com.rigour.mall.config.MiniBuyerPrincipal;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.trade.checkout.MiniOrderApprovals;
 import com.rigour.mall.usecase.trade.checkout.MiniOrderApprovals.OrderApprovalChallenge;
 import com.rigour.mall.usecase.trade.checkout.MiniOrderApprovals.OrderApprovalGrant;
@@ -86,7 +87,7 @@ class MiniOrderApprovalController {
 
     private static OrderIntention intent(MiniBuyerPrincipal buyer, QuoteOrderRequest order) {
         return new OrderIntention(buyer.userId(), TradeRequestIds.club(order.clubId()),
-                TradeRequestIds.positive(order.addressId(), "addressId", "收货地址编号无效，请重新选择地址"),
+                TradeRequestIds.positive(order.addressId(), "addressId", TradeError.ADDRESS_ID_INVALID),
                 order.settlementMode(), order.termCode(), order.source(), order.items().stream()
                 .map(item -> new PurchaseLine(item.offerId(), item.skuCode(), item.quantity())).toList());
     }

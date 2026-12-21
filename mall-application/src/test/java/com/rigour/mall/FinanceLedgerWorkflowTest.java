@@ -203,6 +203,9 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(admin.read(AR + "?keyword=" + "%C4%B0".repeat(51)).get("total").asLong()).isZero();
         var tooLong = admin.write("GET", AR + "?keyword=" + "x".repeat(101), null, 400);
         assertThat(tooLong.at("/errors/0/field").asString()).isEqualTo("keyword");
+        assertThat(tooLong.path("reasonCode").isString()).isTrue();
+        assertThat(tooLong.path("reasonCode").asString()).isEqualTo("72000094");
+        assertThat(tooLong.path("reason").asString()).isEqualTo("KEYWORD_TOO_LONG");
         assertThat(tooLong.path("detail").asString()).isEqualTo("搜索关键词不能超过 100 个字符");
         var accounts = admin.read(AR + "?keyword=AR3963&size=1");
         assertThat(accounts.get("total").asInt()).isEqualTo(2);

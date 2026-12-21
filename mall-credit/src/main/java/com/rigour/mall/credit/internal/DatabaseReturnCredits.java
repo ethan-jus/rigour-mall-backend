@@ -1,5 +1,6 @@
 package com.rigour.mall.credit.internal;
 
+import com.rigour.mall.credit.api.CreditError;
 import com.rigour.mall.credit.api.ReturnCredits;
 import com.rigour.mall.credit.internal.ReturnCreditMapper.Movement;
 import com.rigour.mall.credit.internal.ReturnCreditMapper.Reservation;
@@ -84,7 +85,7 @@ class DatabaseReturnCredits implements ReturnCredits {
     public void release(String orderNo, String afterSaleNo, BigDecimal amount) {
         if (ORDER.parse(orderNo).isEmpty() || AFTER_SALE.parse(afterSaleNo).isEmpty()
                 || amount == null || amount.signum() <= 0 || amount.stripTrailingZeros().scale() > 2) {
-            throw BizException.badRequest("请核对退货订单号、售后单号和实际冲减额");
+            throw CreditError.CREDIT_RETURN_INVALID.exception();
         }
         var row = reservation(orderNo, true);
         if (row == null) {
@@ -109,6 +110,6 @@ class DatabaseReturnCredits implements ReturnCredits {
     }
 
     private static BizException mismatch() {
-        return BizException.stateConflict("订单授信明细、账户或退货流水不一致，请核对原单占额及已退金额");
+        return CreditError.CREDIT_RETURN_MISMATCH.exception();
     }
 }

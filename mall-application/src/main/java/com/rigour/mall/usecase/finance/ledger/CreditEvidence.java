@@ -2,8 +2,8 @@ package com.rigour.mall.usecase.finance.ledger;
 
 import com.rigour.mall.contract.api.OrderAgreementFact;
 import com.rigour.mall.contract.api.OrderContractReads;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPaymentStage;
 import com.rigour.mall.trade.api.OrderSettlementMode;
@@ -35,7 +35,7 @@ public class CreditEvidence {
         if (scope.isEmpty()) return Map.of();
         var facts = lock ? contracts.lockAgreements(scope) : contracts.agreementsOnPage(scope);
         return facts.stream().collect(Collectors.toMap(OrderAgreementFact::orderId, Function.identity(), (a, b) -> {
-            throw BizException.stateConflict("同一订单关联多份合同，请核对原单");
+            throw FinanceError.CREDIT_MULTIPLE_CONTRACTS.exception();
         }));
     }
 
@@ -54,10 +54,15 @@ public class CreditEvidence {
 
     /** 列表与提交共用校验。按北京时间下单日核算，不使用当前合同模板或退款后的余额。 */
     public static String warning(OrderHead order, LocalDate due, Map<Long, OrderAgreementFact> signed) {
+        var error = contractError(order, due, signed);
+        return error == null ? null : error.detail();
+    }
+
+    public static FinanceError contractError(OrderHead order, LocalDate due, Map<Long, OrderAgreementFact> signed) {
         if (!releasedCredit(order)) return null;
         var fact = signed.get(order.id());
         if (fact == null || !"SIGNED".equals(fact.status()) || fact.signedAt() == null) {
-            return "已放行账期缺少已签合同，请核对原单";
+            return FinanceError.CREDIT_CONTRACT_MISSING;
         }
         if (order.clubCode() == null || !order.clubCode().equals(fact.clubCode())
                 || order.userNo() == null || !order.userNo().equals(fact.signer())
@@ -66,7 +71,7 @@ public class CreditEvidence {
                 || due == null || !due.equals(fact.dueDate()) || order.createdAt() == null
                 || !due.equals(order.createdAt().atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.of("Asia/Shanghai"))
                         .toLocalDate().plusDays(order.creditDays()))) {
-            return "账期合同与订单或应收记录不一致，请核对原单";
+            return FinanceError.CREDIT_CONTRACT_MISMATCH;
         }
         return null;
     }
@@ -75,9 +80,9 @@ public class CreditEvidence {
     public void check(OrderHead order, LedgerBalance balance, boolean lock) {
         if (order.settlementMode() != OrderSettlementMode.CREDIT) return;
         if (!releasedCredit(order) || !matchesBill(order, balance.clubCode(), balance.originalAmount(), balance.amount())) {
-            throw BizException.stateConflict("账期订单未放行或应收记录不一致");
+            throw FinanceError.CREDIT_RELEASE_MISMATCH.exception();
         }
-        var reason = warning(order, balance.dueDate(), load(List.of(order), lock));
-        if (reason != null) throw BizException.stateConflict(reason);
+        var reason = contractError(order, balance.dueDate(), load(List.of(order), lock));
+        if (reason != null) throw reason.exception();
     }
 }

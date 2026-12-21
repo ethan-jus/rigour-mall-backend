@@ -8,6 +8,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.finance.ledger.CashPaymentSettlement;
@@ -65,7 +66,7 @@ public class OrderFulfillmentRelease {
         long start = System.nanoTime();
         if (no == null || !no.matches("[A-Za-z0-9._-]{1,32}") || evidence == null || evidence.isBlank()) {
             LOG.warn("订单放行参数无效，方式={}", mode);
-            throw BizException.badRequest("放行须提供有效订单号和支付流水号或签约合同号");
+            throw TradeError.RELEASE_REFERENCE_INVALID.exception();
         }
         DeliveryTransactionLog.observe("releaseOrder", no, "release-" + no, start);
         LOG.info("核验订单放行，订单号={}，方式={}", no, mode);
@@ -74,11 +75,11 @@ public class OrderFulfillmentRelease {
                 if (mode == OrderSettlementMode.CASH && no.equals(closedPayments.lockClosed(no))) {
                     return recordClosedPayment(no, evidence);
                 }
-                throw BizException.notFound("订单不存在或已删除");
+                throw TradeError.RELEASE_ORDER_MISSING.exception();
             }
             var order = orders.find(no);
             if (order == null || !no.equals(order.orderNo()) || order.settlementMode() != mode) {
-                throw BizException.stateConflict("订单编号或支付方式不符");
+                throw TradeError.RELEASE_PAYMENT_MISMATCH.exception();
             }
             if (closedCash(order)) {
                 return recordClosedPayment(no, evidence);
@@ -88,7 +89,7 @@ public class OrderFulfillmentRelease {
             retries.run(0L, "RELEASE_ORDER", no, List.of(no, mode.name(), evidence), String.class, () -> {
                 if (!pending || order.paidAt() != null || order.createdAt() == null || order.pricingVersion() == null
                         || order.payableAmount().signum() <= 0) {
-                    throw BizException.stateConflict("订单状态或报价不满足放行条件");
+                    throw TradeError.RELEASE_NOT_ALLOWED.exception();
                 }
                 return settleAndEnqueue(order, evidence);
             });
@@ -123,7 +124,7 @@ public class OrderFulfillmentRelease {
                         && p.paymentTxnNo() != null && !p.paymentTxnNo().isBlank() && p.amount().signum() > 0
                         && p.paidAt() != null && !p.paidAt().isAfter(p.checkedAt()))
                 .toList();
-        if (receipts.size() != 1) throw BizException.stateConflict("找不到唯一的已到账流水");
+        if (receipts.size() != 1) throw TradeError.RECEIPT_NOT_UNIQUE.exception();
         var txn = receipts.getFirst();
         retries.run(0L, "REVIEW_CLOSED_PAYMENT", txn.paymentTxnNo(),
                 List.of(orderNo, evidence, txn.amount(), txn.paidAt()), String.class, () -> {
@@ -141,7 +142,7 @@ public class OrderFulfillmentRelease {
             var txns = finance.collectionTransactions(List.of(no), true);
             if (txns.size() != 1 || !txns.getFirst().verified()
                     || !evidence.equals(txns.getFirst().transactionNo()) || txns.getFirst().paidAt() == null) {
-                throw BizException.stateConflict("找不到唯一匹配的有效微信支付流水");
+                throw TradeError.WECHAT_TRANSACTION_NOT_UNIQUE.exception();
             }
             writes.release(order, txns.getFirst().paidAt());
             settlement.settle(no, evidence);
@@ -155,7 +156,7 @@ public class OrderFulfillmentRelease {
     private LocalDateTime signedAt(OrderHead order, String contractNo) {
         String no = order.orderNo();
         if (order.clubCode() == null || order.creditDays() == null || order.creditDays() <= 0) {
-            throw BizException.stateConflict("订单缺少俱乐部或成交账期");
+            throw TradeError.CREDIT_ORDER_INCOMPLETE.exception();
         }
         var due = order.createdAt().atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.of("Asia/Shanghai"))
                 .toLocalDate().plusDays(order.creditDays());
@@ -163,7 +164,7 @@ public class OrderFulfillmentRelease {
         if (balance == null || !no.equals(balance.orderNo()) || !Objects.equals(order.clubCode(), balance.clubCode())
                 || balance.status() != LedgerStatus.OPEN || balance.paidAmount().signum() != 0
                 || balance.amount().compareTo(order.payableAmount()) != 0 || !due.equals(balance.dueDate())) {
-            throw BizException.stateConflict("账期应收与订单或冻结到期日不符");
+            throw TradeError.CREDIT_LEDGER_MISMATCH.exception();
         }
         var signed = contracts.lockForRelease(no, order.clubCode(), order.userNo());
         if (signed == null || !contractNo.equals(signed.contractNo()) || !no.equals(signed.orderNo())
@@ -171,17 +172,17 @@ public class OrderFulfillmentRelease {
                 || signed.signedPdfKey() == null || signed.signedPdfKey().isBlank()
                 || signed.amount().compareTo(order.payableAmount()) != 0 || signed.creditDays() != order.creditDays()
                 || !due.equals(signed.dueDate())) {
-            throw BizException.stateConflict("本人签署合同的原件、金额或账期不匹配");
+            throw TradeError.CREDIT_CONTRACT_MISMATCH.exception();
         }
         if (!credit.lockReservation(no, order.clubCode(), order.payableAmount())) {
-            throw BizException.stateConflict("该订单未在有效俱乐部账户足额预占授信");
+            throw TradeError.CREDIT_RESERVATION_MISSING.exception();
         }
         // 本人手签可以早于订单。新单最早在建单事务中放行，合同保留真实签署时刻。
         var signedAt = LocalDateTime.ofInstant(signed.signedAt(), ZoneOffset.UTC);
         if (signed.signedSnapshot()) {
             if (signedAt.isAfter(order.createdAt()) || !signed.signedAt().atZone(ZoneId.of("Asia/Shanghai"))
                     .toLocalDate().plusDays(signed.creditDays()).equals(due)) {
-                throw BizException.stateConflict("本单签署已跨日或时间不一致，请重新确认");
+                throw TradeError.CREDIT_SIGNING_TIME_INVALID.exception();
             }
             return order.createdAt();
         }

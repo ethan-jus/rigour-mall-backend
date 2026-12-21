@@ -1,8 +1,8 @@
 package com.rigour.mall.usecase.finance.returns;
 
 import com.rigour.mall.aftersale.api.AfterSaleCases;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.OrderReturns;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
 import com.rigour.mall.usecase.aftersale.AfterSaleCommands;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms;
@@ -63,12 +63,12 @@ public class BuyerReturns {
             var origin = goods.get(item.receiptId());
             if (origin == null || !("SALE".equals(origin.itemKind()) || "GIFT".equals(origin.itemKind())) || !seen.add(item.receiptId())
                     || item.quantity() < 1 || item.quantity() > origin.available()) {
-                throw BizException.stateConflict("请按可退实签明细选择商品，不能重复或超过可申请数量");
+                throw FinanceError.RETURN_SELECTION_INVALID.exception();
             }
             if ("GIFT".equals(origin.itemKind())) continue;
             selected.merge(origin.sourceId(), item.quantity(), Math::addExact);
         }
-        if (selected.isEmpty()) throw BizException.badRequest("items", "请至少选择一项已实签的实购商品");
+        if (selected.isEmpty()) throw FinanceError.RETURN_ITEMS_REQUIRED.field("items");
         var quote = settlement.quote(orderNo, selected, false);
         return new Quote(orderNo, quote.priceVersion(), quote.refund(), quote.adjustment(),
                 quote.lines().stream().filter(line -> selected.containsKey(line.itemId()))
@@ -84,12 +84,12 @@ public class BuyerReturns {
                 .map(AfterSaleView.Goods::receiptId).collect(Collectors.toSet());
         if (form.type() != AfterSaleForms.Type.RETURN_REFUND
                 || form.items().stream().noneMatch(item -> real.contains(item.receiptId()))) {
-            throw BizException.badRequest("items", "请至少选择一项已实签的实购商品");
+            throw FinanceError.RETURN_ITEMS_REQUIRED.field("items");
         }
         var result = commands.apply(access, no, key, form);
         // 公共售后持有订单锁并完成幂等判定后，复核本次实际占用的行。已审核的重试不再重新申请。
         var items = cases.items(List.of(no)).stream().filter(i -> result.afterSaleNo().equals(i.no())).toList();
-        if (items.isEmpty()) throw BizException.stateConflict("未找到本次退货明细");
+        if (items.isEmpty()) throw FinanceError.RETURN_LINES_MISSING.exception();
         if ("PENDING_REVIEW".equals(items.getFirst().status())) {
             var selected = new HashMap<Long, Integer>();
             items.stream().filter(item -> "SALE".equals(item.kind()))

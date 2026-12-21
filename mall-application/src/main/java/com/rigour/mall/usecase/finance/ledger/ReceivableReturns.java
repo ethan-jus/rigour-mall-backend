@@ -2,6 +2,7 @@ package com.rigour.mall.usecase.finance.ledger;
 
 import com.rigour.mall.aftersale.api.AfterSaleCases;
 import com.rigour.mall.aftersale.api.OrderAfterSaleReads;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.ledger.LedgerBalance;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderSettlementMode;
@@ -15,7 +16,7 @@ import org.springframework.stereotype.Component;
 /** 在办退货可能改变应收净额，暂停人工核销。换货不影响收款，仓库办完也不代表退货已结案。 */
 @Component
 final class ReceivableReturns {
-    static final String BLOCK_REASON = "退货申请处理中，暂停确认收款，请核对退货结果和应收金额";
+    static final String BLOCK_REASON = FinanceError.COLLECTION_RETURN_PENDING.detail();
     private static final Set<String> PENDING = Set.of("PENDING_REVIEW", "APPROVED", "RETURNING", "INSPECTING");
     private final OrderAfterSaleReads reads;
     private final AfterSaleCases cases;

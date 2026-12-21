@@ -23,7 +23,7 @@ public record SubmitOrderRequest(
         @NotNull(message = "请选择支付方式") OrderSettlementMode settlementMode,
         @Schema(description = "已启用支付档位编码，账期必填，现金省略。")
         @Pattern(regexp = "[A-Za-z0-9_-]{1,32}", message = "账期档位编码无效，请重新选择档位") String termCode,
-        @Schema(description = "DIRECT 立即购买（默认），CART 采购单结算。")
+        @Schema(description = "DIRECT 立即购买（默认），CART 购物车结算。")
         CheckoutSource source,
         @Schema(description = "结算明细，同一货架只能出现一次。")
         @NotEmpty(message = "请选择要结算的商品") @Size(max = 100, message = "一次最多结算 100 条商品明细")

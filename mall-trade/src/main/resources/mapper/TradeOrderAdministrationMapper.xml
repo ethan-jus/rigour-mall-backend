@@ -65,9 +65,19 @@
                     WHERE p.order_no=trade_order.order_no AND p.version_no=trade_order.current_price_version_no
                       AND p.adjusted_amount=trade_order.payable_amount AND p.deleted=0 AND p.is_active=1)
     </sql>
-    <select id="expiredCash" resultType="com.rigour.mall.trade.api.ExpiringCash">
+    <select id="cashExpiryCutoff" resultType="java.time.LocalDateTime">
+        SELECT UTC_TIMESTAMP(6)
+    </select>
+    <sql id="expiredCashRows">
         SELECT id, order_no, version, current_price_version_no AS pricing_version, payable_amount, pay_expire_at AS deadline
         FROM trade_order WHERE <include refid="expiredCashScope"/>
+    </sql>
+    <select id="expiredCashOrder" resultType="com.rigour.mall.trade.api.ExpiringCash">
+        <include refid="expiredCashRows"/> AND order_no=#{orderNo}
+    </select>
+    <select id="expiredCash" resultType="com.rigour.mall.trade.api.ExpiringCash">
+        <include refid="expiredCashRows"/>
+        AND pay_expire_at &lt; #{before}
         <if test="after != null">
             AND (pay_expire_at &gt; #{after.deadline} OR (pay_expire_at=#{after.deadline} AND id &gt; #{after.id}))
         </if>

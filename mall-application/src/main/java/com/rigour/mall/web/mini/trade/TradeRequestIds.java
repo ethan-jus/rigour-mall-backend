@@ -1,6 +1,6 @@
 package com.rigour.mall.web.mini.trade;
 
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import java.util.regex.Pattern;
 
 /** 采购、预结算及下单共用的编号校验。19 位十进制串仍可能超过 long 上限。 */
@@ -10,17 +10,17 @@ final class TradeRequestIds {
     private TradeRequestIds() {}
 
     static Long club(String value) {
-        return value == null ? null : positive(value, "clubId", "俱乐部编号无效，请重新选择俱乐部");
+        return value == null ? null : positive(value, "clubId", TradeError.CLUB_ID_INVALID);
     }
 
-    static long positive(String value, String field, String message) {
+    static long positive(String value, String field, TradeError error) {
         if (value == null || !POSITIVE.matcher(value).matches()) {
-            throw BizException.badRequest(field, message);
+            throw error.field(field);
         }
         try {
             return Long.parseLong(value);
         } catch (NumberFormatException outOfRange) {
-            throw BizException.badRequest(field, message);
+            throw error.field(field);
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.catalog;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.CheckoutCatalog;
 import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
@@ -12,7 +13,6 @@ import com.rigour.mall.catalog.api.dto.ProductSearch;
 import com.rigour.mall.catalog.api.enums.CatalogSort;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.credit.api.PaymentTerms;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
@@ -95,7 +95,7 @@ public class MiniCatalogQueries {
     @Transactional(readOnly = true)
     public MiniProductDetail product(String saleProductNo, Integer quantity, String provinceCode, String cityCode) {
         if (quantity != null && (quantity <= 0 || quantity > 1_000_000)) {
-            throw BizException.badRequest("quantity", "购买数量须为 1 至 1000000 之间的整数");
+            throw SaleError.MINI_QUANTITY_INVALID.field("quantity");
         }
         validateRegion(provinceCode, cityCode);
         var product = listings.publishedProduct(saleProductNo);
@@ -117,14 +117,15 @@ public class MiniCatalogQueries {
             return;
         }
         if (province == null || !province.matches("[0-9]{6}")) {
-            throw BizException.badRequest("provinceCode", "请选择收货省份，省份编码须为 6 位数字");
+            throw SaleError.MINI_PROVINCE_INVALID.field("provinceCode");
         }
         if (city != null && !city.matches("[0-9]{6}")) {
-            throw BizException.badRequest("cityCode", "请重新选择收货城市，城市编码须为 6 位数字");
+            throw SaleError.MINI_CITY_INVALID.field("cityCode");
         }
         if (!mapper.validRegion(province, city)) {
-            throw BizException.badRequest(city == null ? "provinceCode" : "cityCode",
-                    city == null ? "收货省份无效，请重新选择" : "收货地区无效，请重新选择省份及对应的城市");
+            throw city == null
+                    ? SaleError.MINI_PROVINCE_UNAVAILABLE.field("provinceCode")
+                    : SaleError.MINI_REGION_UNAVAILABLE.field("cityCode");
         }
     }
 
@@ -163,22 +164,22 @@ public class MiniCatalogQueries {
     static MiniPurchase estimate(Offer offer, MiniListingStock stock, Integer requested, ProductUnitLabels units,
                                  BigDecimal baseRate, Set<String> direct, List<CheckoutGiftRule> gifts) {
         if (stock == null) {
-            throw BizException.notFound("商品不存在或已下架，请返回商品列表重新选择");
+            throw SaleError.MINI_PRODUCT_UNAVAILABLE.exception();
         }
         long minimum = Math.ceilDiv(stock.minimumPieces(), (long) offer.packQty());
         long quantity = requested == null ? minimum : requested;
         String unit = offer.saleUnitMode() == SaleUnitMode.CASE ? units.box() : units.base(offer.baseUnit());
         if (quantity < minimum) {
-            throw BizException.badRequest("quantity", "该规格的起订量为 " + minimum
-                    + (unit == null ? "" : unit) + "，请增加购买数量");
+            var reason = SaleError.MINI_MINIMUM_REQUIRED;
+            throw reason.field("quantity", reason.detail().formatted(minimum, unit == null ? "" : unit));
         }
         if (quantity > 1_000_000 || quantity * offer.packQty() > Integer.MAX_VALUE) {
-            throw BizException.badRequest("quantity", "购买数量过大，请减少数量后重试");
+            throw SaleError.MINI_QUANTITY_OVERFLOW.field("quantity");
         }
         var price = money(offer.listPrice());
         var original = price.multiply(BigDecimal.valueOf(quantity));
         if (original.precision() > 18) {
-            throw BizException.badRequest("quantity", "商品总金额超出允许范围，请减少购买数量后重试");
+            throw SaleError.MINI_AMOUNT_OVERFLOW.field("quantity");
         }
         // 匿名目录只展示基础现金折扣。买赠资格按折前金额计算。
         var rate = CheckoutCalculator.bestRate(null, baseRate);

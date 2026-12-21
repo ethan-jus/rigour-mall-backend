@@ -2,8 +2,8 @@ package com.rigour.mall.credit.internal;
 
 import com.rigour.mall.credit.api.CheckoutCredit;
 import com.rigour.mall.credit.api.CreditConditions;
+import com.rigour.mall.credit.api.CreditError;
 import com.rigour.mall.credit.internal.model.CheckoutCreditReservation;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PrefixedId;
 import java.math.BigDecimal;
@@ -46,17 +46,17 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
     public void reserve(CreditConditions conditions, String orderNo, BigDecimal amount) {
         // 新单同时把订单编号用作预占防重键，旧预占查询、释放仍按原号。
         if (ORDER.parse(orderNo).isEmpty()) {
-            throw BizException.stateConflict("授信预占的销售订单编号无效，请重新确认订单");
+            throw CreditError.CREDIT_ORDER_INVALID.exception();
         }
         if (conditions == null || conditions.accountId() <= 0 || conditions.termCode() == null
                 || conditions.termCode().isBlank() || conditions.templateCode() == null || conditions.templateCode().isBlank()) {
-            throw BizException.stateConflict("授信账户、账期档位或合同模板缺失，请重新确认订单");
+            throw CreditError.CREDIT_ACCOUNT_INCOMPLETE.exception();
         }
         if (amount == null || amount.signum() <= 0) {
-            throw BizException.badRequest("账期订单的额度预占金额必须大于零");
+            throw CreditError.RESERVATION_AMOUNT_INVALID.exception();
         }
         if (mapper.reserve(conditions.accountId(), amount) != 1) {
-            throw BizException.stateConflict("俱乐部额度不足或账期账户已停用，请更换支付方式或联系管理员");
+            throw CreditError.CREDIT_UNAVAILABLE.exception();
         }
         var reservation = new CheckoutCreditReservation(ids.nextId(), conditions.accountId(), orderNo, amount);
         if (mapper.insert(reservation) != 1

@@ -1,7 +1,7 @@
 package com.rigour.mall.usecase.trade.checkout;
 
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.TradeError;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -18,7 +18,7 @@ public record OrderIntention(
         OrderSettlementMode settlementMode,
         /** 账期档位，现金为空。 */
         String termCode,
-        /** 立即购买或采购单。 */
+        /** 立即购买或购物车。 */
         CheckoutSource source,
         /** 排序且去重检查通过的销售行。 */
         List<PurchaseLine> items) {
@@ -26,11 +26,11 @@ public record OrderIntention(
         source = source == null ? CheckoutSource.DIRECT : source;
         items = items.stream().sorted(Comparator.comparing(PurchaseLine::offerId)).toList();
         if (items.stream().map(PurchaseLine::offerId).distinct().count() != items.size()) {
-            throw BizException.badRequest("items", "同一售卖规格请合并数量后提交");
+            throw TradeError.CHECKOUT_SKU_DUPLICATE.field("items");
         }
         if ((settlementMode == OrderSettlementMode.CREDIT) != (termCode != null)) {
-            throw BizException.badRequest("termCode", settlementMode == OrderSettlementMode.CREDIT
-                    ? "账期支付请选择账期档位" : "现金支付请勿填写账期档位");
+            throw (settlementMode == OrderSettlementMode.CREDIT
+                    ? TradeError.CHECKOUT_TERM_REQUIRED : TradeError.CASH_TERM_FORBIDDEN).field("termCode");
         }
     }
 

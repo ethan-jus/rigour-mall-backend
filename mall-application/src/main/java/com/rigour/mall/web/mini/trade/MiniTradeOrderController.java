@@ -2,8 +2,8 @@ package com.rigour.mall.web.mini.trade;
 
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.config.OrderRequestLogFilter;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.trade.checkout.CheckoutSource;
 import com.rigour.mall.usecase.trade.checkout.MiniCheckout;
 import com.rigour.mall.usecase.trade.checkout.OrderIntention;
@@ -50,7 +50,7 @@ import org.springframework.web.bind.annotation.RestController;
         content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
 @ApiResponse(responseCode = "404", description = "俱乐部、收货地址不存在或不属于本次采购主体",
         content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
-@ApiResponse(responseCode = "409", description = "商品、额度、报价、采购单或幂等键冲突",
+@ApiResponse(responseCode = "409", description = "商品、额度、报价、购物车或幂等键冲突",
         content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
 class MiniTradeOrderController {
     private static final Logger LOG = LoggerFactory.getLogger(MiniTradeOrderController.class);
@@ -112,14 +112,14 @@ class MiniTradeOrderController {
 
     private static void validateKey(String key) {
         if (key.indexOf(',') >= 0 || !key.matches("[!-~]{1,128}")) {
-            throw BizException.badRequest("Idempotency-Key", "下单请求号无效，请核对原请求号");
+            throw TradeError.SUBMISSION_KEY_INVALID.field("Idempotency-Key");
         }
     }
 
     private OrderIntention intent(MiniBuyerPrincipal buyer, String clubId, String addressId,
             OrderSettlementMode mode, String term, CheckoutSource source, List<CheckoutItemRequest> items) {
         var intent = new OrderIntention(buyer.userId(), TradeRequestIds.club(clubId),
-                TradeRequestIds.positive(addressId, "addressId", "收货地址编号无效，请重新选择地址"),
+                TradeRequestIds.positive(addressId, "addressId", TradeError.ADDRESS_ID_INVALID),
                 mode, term, source,
                 items.stream().map(item -> new PurchaseLine(item.offerId(), item.skuCode(), item.quantity())).toList());
         LOG.info("结算入参 traceId={} 会员ID={} 俱乐部ID={} 来源={} 支付方式={} 档位={} 货架数量={}",

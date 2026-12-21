@@ -10,6 +10,7 @@ import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.integration.cos.CosObjectStorage;
 import com.rigour.mall.trade.api.CartLine;
 import com.rigour.mall.trade.api.TradeCart;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.usecase.trade.checkout.CartView.CartItem;
@@ -33,9 +34,14 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/** 买家采购单。与提交订单按同一会员行串行写入，同一俱乐部的不同买家独立管理。 */
+/** 买家购物车。与提交订单按同一会员行串行写入，同一俱乐部的不同买家独立管理。 */
 @Service
 public class MiniCart {
+    private static final Duration ADD_TTL = Duration.ofMinutes(10);
+    private static final DefaultRedisScript<Long> RENEW_ADD = new DefaultRedisScript<>("""
+            if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('pexpire',KEYS[1],ARGV[2]) end
+            return 0
+            """, Long.class);
     private static final DefaultRedisScript<Long> RELEASE_ADD = new DefaultRedisScript<>("""
             if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) end
             return 0
@@ -63,7 +69,7 @@ public class MiniCart {
 
     /**
      * 仅接受绝对数量和勾选状态，不接收主体或价格。
-     * @param itemId 采购单明细 ID
+     * @param itemId 购物车明细 ID
      * @param version 原始行版本
      * @param quantity 修改后销售单位数，空值保持不变
      * @param selected 修改后勾选状态，空值保持不变
@@ -82,30 +88,20 @@ public class MiniCart {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CartView add(long buyerId, Long clubId, PurchaseLine request, String key) {
         if (key == null || !key.matches("[!-~]{1,128}") || key.contains(",")) {
-            throw BizException.badRequest("Idempotency-Key", "加购请求号无效，请刷新后重试");
+            throw TradeError.CART_REQUEST_KEY_INVALID.field("Idempotency-Key");
+        }
+        if (request.quantity() < 1 || request.quantity() > 1_000_000) {
+            throw TradeError.CART_ADD_QUANTITY_INVALID.field("quantity");
         }
         var scope = scope(buyerId, clubId, true);
-        var current = cart.items(scope.userNo(), scope.clubCode(), true).stream()
-                .filter(row -> row.skuCode().equals(request.skuCode())).findFirst().orElse(null);
+        reserveAdd(buyerId, key);
+        var current = cart.lockSku(scope.userNo(), scope.clubCode(), request.skuCode());
         var offer = offers(List.of(request.offerId()), true).get(request.offerId());
         if (current != null && !current.offerId().equals(request.offerId())) {
-            throw BizException.stateConflict("该规格在售编号已变化，请移除旧商品后重新加购");
+            throw TradeError.CART_OFFER_CHANGED.exception();
         }
         int count = current == null ? 0 : quantity(current, offer);
         int units = baseQuantity(request.offerId(), request.skuCode(), (long) count + request.quantity(), offer, "quantity");
-        // 只保存短期请求摘要，不将采购单或价格缓存。先做业务校验，避免无效输入占用重试键。
-        var dedup = "rigour:mall:trade:cart:add:" + buyerId + ":" + QuoteTickets.hash(key);
-        var owner = UUID.randomUUID().toString();
-        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(dedup, owner, Duration.ofMinutes(10)))) {
-            throw BizException.duplicate("本次加购请求已处理，请刷新采购单");
-        }
-        // 仅明确回滚时释放本次占位。连接中断导致提交结果未知时仍需防重，旧事务也不能误删后来的键。
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK) redis.execute(RELEASE_ADD, List.of(dedup), owner);
-            }
-        });
         if (current == null) {
             var line = new CartLine(ids.nextId(), request.offerId(), request.skuCode(), units, true, 1);
             checkCount(cart.insert(scope.userNo(), scope.clubCode(), line), 1);
@@ -116,14 +112,42 @@ public class MiniCart {
         return view(scope);
     }
 
+    /** 同一会员串行加购。回滚仅释放自己的键，提交结果未知时保留占位供客户端刷新确认。 */
+    private void reserveAdd(long buyerId, String key) {
+        var dedup = "rigour:mall:trade:cart:add:" + buyerId + ":" + QuoteTickets.hash(key);
+        var owner = UUID.randomUUID().toString();
+        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(dedup, owner, ADD_TTL))) {
+            throw TradeError.CART_ADD_REPLAY.exception();
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void beforeCommit(boolean readOnly) {
+                // 防重键先于事务过期、丢失或被替换时，不允许在无保护的状态下提交累计数量。
+                var renewed = redis.execute(RENEW_ADD, List.of(dedup), owner, Long.toString(ADD_TTL.toMillis()));
+                if (!Long.valueOf(1).equals(renewed)) {
+                    throw TradeError.CART_ADD_EXPIRED.exception();
+                }
+            }
+
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) redis.execute(RELEASE_ADD, List.of(dedup), owner);
+            }
+        });
+    }
+
     /** 先校验全部明细，再一次更新，任一行越权、版本冲突或数量无效则整体回滚。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CartView change(long buyerId, Long clubId, List<Edit> edits) {
-        if (edits.stream().map(Edit::itemId).distinct().count() != edits.size()) {
-            throw BizException.badRequest("items", "同一采购单明细不可重复提交");
+        if (edits.isEmpty() || edits.size() > 100) {
+            throw TradeError.CART_BATCH_SIZE_INVALID.field("items");
+        }
+        var itemIds = edits.stream().map(Edit::itemId).toList();
+        if (itemIds.stream().distinct().count() != edits.size()) {
+            throw TradeError.CART_LINE_DUPLICATE.field("items");
         }
         var scope = scope(buyerId, clubId, true);
-        var rows = cart.items(scope.userNo(), scope.clubCode(), true).stream()
+        var rows = cart.lockItems(scope.userNo(), scope.clubCode(), itemIds).stream()
                 .collect(Collectors.toMap(CartLine::id, Function.identity()));
         var requested = edits.stream().map(edit -> checked(rows.get(edit.itemId()), edit.version())).toList();
         var offers = offers(requested.stream().map(CartLine::offerId).toList(), true);
@@ -132,7 +156,8 @@ public class MiniCart {
             var edit = edits.get(i);
             var row = requested.get(i);
             if (edit.quantity() == null && edit.selected() == null) {
-                throw BizException.badRequest("items[" + i + "]", "第 " + (i + 1) + " 条采购单明细请指定购买数量或勾选状态");
+                throw TradeError.CART_EDIT_REQUIRED.field("items[" + i + "]",
+                    TradeError.CART_EDIT_REQUIRED.detail().formatted(i + 1));
             }
             int units = row.baseQuantity();
             // 失效行仍允许取消勾选及移除，不能在停售后继续追加购买。
@@ -151,16 +176,44 @@ public class MiniCart {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void remove(long buyerId, Long clubId, long itemId, long version) {
         var scope = scope(buyerId, clubId, true);
-        var row = cart.items(scope.userNo(), scope.clubCode(), true).stream()
-                .filter(line -> line.id() == itemId).findFirst().orElse(null);
+        var row = cart.lockItems(scope.userNo(), scope.clubCode(), List.of(itemId)).stream().findFirst().orElse(null);
         checked(row, version);
         checkCount(cart.remove(scope.userNo(), scope.clubCode(), itemId, version), 1);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public int clear(long buyerId, Long clubId) {
+    public int clear(long buyerId, Long clubId, String cartRevision) {
+        if (cartRevision != null && !cartRevision.matches("[0-9a-f]{64}")) {
+            throw TradeError.CART_REVISION_INVALID.field("cartRevision");
+        }
         var scope = scope(buyerId, clubId, true);
-        return cart.clear(scope.userNo(), scope.clubCode());
+        if (cartRevision == null) return cart.clear(scope.userNo(), scope.clubCode());
+        var rows = cart.items(scope.userNo(), scope.clubCode(), true);
+        if (!cartRevision.equals(revision(scope, rows))) {
+            throw TradeError.CART_CLEAR_STALE.exception();
+        }
+        int removed = cart.clear(scope.userNo(), scope.clubCode());
+        checkCount(removed, rows.size());
+        return removed;
+    }
+
+    /** 只标识当前采购意向，价格变化不改变版本。锁定读取与页面读取均按明细 ID 降序。 */
+    private static String revision(Scope scope, List<CartLine> rows) {
+        var data = new StringBuilder();
+        appendCode(data, scope.userNo());
+        appendCode(data, scope.clubCode());
+        data.append(scope.clubId()).append('|');
+        for (var row : rows) {
+            appendCode(data, row.offerId());
+            appendCode(data, row.skuCode());
+            data.append(row.id()).append('|').append(row.version()).append('|')
+                    .append(row.baseQuantity()).append('|').append(row.selected()).append('|');
+        }
+        return QuoteTickets.hash(data.toString());
+    }
+
+    private static void appendCode(StringBuilder data, String value) {
+        data.append(value.length()).append(':').append(value);
     }
 
     private Scope scope(long buyerId, Long clubId, boolean lock) {
@@ -168,7 +221,7 @@ public class MiniCart {
         var club = subjects.select(buyer, clubId, lock);
         if (buyer.userNo() == null || buyer.userNo().isBlank()
                 || club != null && (club.clubCode() == null || club.clubCode().isBlank())) {
-            throw BizException.stateConflict("会员或俱乐部资料不完整，请联系管理员补全编号");
+            throw TradeError.BUYER_REFERENCE_MISSING.exception();
         }
         return club == null ? new Scope(buyer.userNo(), "", null, null)
                 : new Scope(buyer.userNo(), club.clubCode(), Long.toString(club.clubId()), club.levelDiscountRate());
@@ -180,7 +233,7 @@ public class MiniCart {
 
     private static CartLine checked(CartLine row, long version) {
         if (row == null) {
-            throw BizException.notFound("未找到当前采购单明细，请刷新采购单后重试");
+            throw TradeError.CART_ITEM_NOT_FOUND.exception();
         }
         checkCount(row.version(), version);
         return row;
@@ -188,23 +241,23 @@ public class MiniCart {
 
     private static void checkCount(long actual, long expected) {
         if (actual != expected) {
-            throw BizException.versionConflict("采购单已变化，请刷新后重试");
+            throw TradeError.CART_VERSION_CHANGED.exception();
         }
     }
 
     private static int quantity(CartLine row, CheckoutOffer offer) {
         if (offer == null || !row.skuCode().equals(offer.skuCode())) {
-            throw BizException.stateConflict("商品已停售或规格已变化，请重新选择商品");
+            throw TradeError.CART_SKU_UNAVAILABLE.exception();
         }
         if (offer.packQty() <= 0 || row.baseQuantity() % offer.packQty() != 0) {
-            throw BizException.stateConflict("箱规已变化，请重新选择购买数量");
+            throw TradeError.CART_PACK_CHANGED.exception();
         }
         return row.baseQuantity() / offer.packQty();
     }
 
     private static int baseQuantity(String offerId, String skuCode, long quantity, CheckoutOffer offer, String field) {
         if (quantity < 1 || quantity > 1_000_000) {
-            throw BizException.badRequest(field, "同一规格的购买总数须在 1 至 1000000 之间，请调整购买数量");
+            throw TradeError.CART_QUANTITY_INVALID.field(field);
         }
         return CheckoutCalculator.price(new PurchaseLine(offerId, skuCode, (int) quantity), offer, false).baseQty();
     }
@@ -241,7 +294,8 @@ public class MiniCart {
                 options.add(CheckoutCalculator.option(rule, goods, quantities, null, units));
             }
         }
-        return new CartView(scope.clubId(), items, total, selected, goods, goods.subtract(payable), payable, rate, options);
+        return new CartView(scope.clubId(), revision(scope, rows), items, total, selected, goods, goods.subtract(payable),
+                payable, rate, options);
     }
 
     private CartItem item(CartLine row, CheckoutOffer offer, ProductUnitLabels units) {
@@ -251,7 +305,7 @@ public class MiniCart {
         try {
             count = quantity(row, offer);
             if (count < 1 || count > 1_000_000) {
-                throw BizException.stateConflict("购买数量超出可结算范围，请调整数量后重试");
+                throw TradeError.CART_QUANTITY_UNSETTLEABLE.exception();
             }
             amount = CheckoutCalculator.price(new PurchaseLine(row.offerId(), row.skuCode(), count), offer, false);
         } catch (BizException invalid) {

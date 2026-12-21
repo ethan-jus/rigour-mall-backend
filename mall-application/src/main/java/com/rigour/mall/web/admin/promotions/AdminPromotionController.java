@@ -1,11 +1,11 @@
 package com.rigour.mall.web.admin.promotions;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.promotion.PromotionFilters;
 import com.rigour.mall.catalog.api.promotion.PromotionRule;
 import com.rigour.mall.catalog.api.promotion.PromotionRuleStatus;
 import com.rigour.mall.catalog.api.promotion.PromotionRuleType;
 import com.rigour.mall.config.CatalogRequestLogFilter;
-import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.usecase.catalog.ManagePromotions;
@@ -111,7 +111,7 @@ public class AdminPromotionController {
                 @Parameter(description = "最近查询的规则版本") @RequestParam long version,
                 HttpServletRequest request) {
         if (version < 1) {
-            throw BizException.badRequest("version", "促销规则版本无效，请刷新后重试");
+            throw SaleError.PROMOTION_VERSION_INVALID.field("version");
         }
         CatalogRequestLogFilter.recordWriteDetails(request, Map.of("version", version), null, null);
         manage.delete(actor, requireNumber(ruleNo), version, requestKey);
@@ -141,7 +141,7 @@ public class AdminPromotionController {
 
     private static String requireNumber(String ruleNo) {
         if (ruleNo.isBlank() || ruleNo.length() > 64) {
-            throw BizException.badRequest("ruleNo", "促销规则编号无效，请从列表重新选择");
+            throw SaleError.PROMOTION_NUMBER_INVALID.field("ruleNo");
         }
         return ruleNo;
     }

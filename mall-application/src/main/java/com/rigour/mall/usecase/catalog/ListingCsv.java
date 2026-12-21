@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.catalog;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.foundation.BizException;
 import java.io.IOException;
 import java.io.StringReader;
@@ -21,14 +22,14 @@ final class ListingCsv {
     static List<ListingWorkbookRow> read(byte[] bytes, Map<String, Map<String, String>> labels) {
         String content = decode(bytes);
         if (content.indexOf('\0') >= 0) {
-            throw BizException.badRequest("CSV 文件包含无效字符，请按模板另存为 UTF-8 CSV");
+            throw SaleError.LISTING_IMPORT_CSV_CHARACTER_INVALID.exception();
         }
         // RFC 4180 保留空行，双引号内的逗号、引号和换行均属于原单元格。错误行号与表格软件一致。
         try (var parser = CSVFormat.RFC4180.parse(new StringReader(content))) {
             var records = parser.iterator();
             if (!records.hasNext() || !records.next().stream().map(String::strip).toList()
                     .equals(ListingWorkbook.TEMPLATE_COLUMNS)) {
-                throw BizException.badRequest("请保留在售商品 CSV 模板的十列表头和顺序");
+                throw SaleError.LISTING_IMPORT_CSV_HEADER_INVALID.exception();
             }
             var rows = new ArrayList<ListingWorkbookRow>();
             while (records.hasNext()) {
@@ -37,7 +38,7 @@ final class ListingCsv {
                     continue;
                 }
                 if (rows.size() == ListingWorkbook.MAX_ROWS) {
-                    throw BizException.badRequest("每次最多导入 500 个非空数据行");
+                    throw SaleError.LISTING_IMPORT_ROW_LIMIT.exception();
                 }
                 int number = Math.toIntExact(row.getRecordNumber());
                 try {
@@ -49,11 +50,11 @@ final class ListingCsv {
                 }
             }
             if (rows.isEmpty()) {
-                throw BizException.badRequest("导入模板没有可处理的数据行，请填写实际商品");
+                throw SaleError.LISTING_IMPORT_EMPTY.exception();
             }
             return List.copyOf(rows);
         } catch (IOException | UncheckedIOException malformed) {
-            throw BizException.badRequest("CSV 格式无效，请检查引号和分隔符");
+            throw SaleError.LISTING_IMPORT_CSV_FORMAT_INVALID.exception();
         }
     }
 
@@ -71,7 +72,7 @@ final class ListingCsv {
                 return Charset.forName("GB18030").newDecoder().decode(data.rewind()).toString();
             }
         } catch (CharacterCodingException malformed) {
-            throw BizException.badRequest("CSV 编码无效，请另存为 UTF-8 或 GB18030 文件");
+            throw SaleError.LISTING_IMPORT_CSV_ENCODING_INVALID.exception();
         }
     }
 
@@ -82,10 +83,10 @@ final class ListingCsv {
                 continue;
             }
             if (index >= ListingWorkbook.TEMPLATE_COLUMNS.size()) {
-                throw BizException.badRequest("数据行含模板以外的字段");
+                throw SaleError.LISTING_IMPORT_EXTRA_COLUMNS.exception();
             }
             if ("=+-@".indexOf(value.charAt(0)) >= 0) {
-                throw BizException.badRequest("导入单元格不能使用公式");
+                throw SaleError.LISTING_IMPORT_FORMULA_UNSUPPORTED.exception();
             }
         }
     }

@@ -1,6 +1,6 @@
 package com.rigour.mall.usecase.trade.checkout;
 
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -57,7 +57,7 @@ final class SignedContractPdf implements AutoCloseable {
             return result.toByteArray();
         } catch (IOException | IllegalArgumentException error) {
             // 字体无法覆盖正文时禁止删字或替换后签署。底层异常可能含正文字符。
-            throw BizException.stateConflict("签署文件生成失败，请联系管理员核对合同模板与字体");
+            throw TradeError.SIGNED_PDF_FAILED.exception();
         }
     }
 

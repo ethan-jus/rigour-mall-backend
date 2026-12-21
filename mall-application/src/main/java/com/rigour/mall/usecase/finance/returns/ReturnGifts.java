@@ -6,6 +6,7 @@ import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
 import com.rigour.mall.catalog.api.checkout.CheckoutPromotionItem;
 import com.rigour.mall.catalog.api.enums.SaleUnitMode;
 import com.rigour.mall.catalog.api.promotion.PromotionRuleType;
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.usecase.trade.checkout.CheckoutCalculator;
 
@@ -25,10 +26,10 @@ public final class ReturnGifts {
         require(settlement != null && gift != null && rule != null && rule.ruleNo() != null
                 && !rule.ruleNo().isBlank() && rule.ruleNo().equals(gift.ruleNo())
                 && rule.version() > 0 && rule.version() == gift.ruleVersion()
-                && settlement.orderNo().equals(gift.orderNo()), "原订单或赠品活动版本不符");
+                && settlement.orderNo().equals(gift.orderNo()), FinanceError.GIFT_PROMOTION_MISMATCH);
         require(rule.ruleType() == PromotionRuleType.DEFAULT_GIFT && rule.condition() == null
                 || rule.ruleType() == PromotionRuleType.PRODUCT_GIFT && rule.condition() != null,
-                "原赠品活动类型与门槛不符");
+                FinanceError.GIFT_THRESHOLD_INVALID);
         ReturnSettlement.money(rule.minOrderAmount());
         if (rule.condition() != null) {
             validate(rule.condition());
@@ -38,8 +39,8 @@ public final class ReturnGifts {
                 && (long) rule.gift().quantity() * rule.gift().packQty() == gift.original()
                 && gift.signed() >= 0 && gift.signed() <= gift.original()
                 && gift.recovered() >= 0 && gift.waived() >= 0
-                && (long) gift.recovered() + gift.waived() <= gift.signed(), "原赠品规格、签收或追回记录不符");
-        require(eligible(rule, settlement.original()), "原单未满足该赠品活动条件");
+                && (long) gift.recovered() + gift.waived() <= gift.signed(), FinanceError.GIFT_HISTORY_MISMATCH);
+        require(eligible(rule, settlement.original()), FinanceError.GIFT_CONDITION_UNMET);
         int stillDue = eligible(rule, settlement.remaining()) ? gift.original() : 0;
         int toRecover = Math.max(0, gift.signed() - gift.recovered() - gift.waived() - stillDue);
         return new Estimate(gift.skuCode(), stillDue, toRecover);
@@ -55,6 +56,6 @@ public final class ReturnGifts {
         require(item != null && item.skuCode() != null && !item.skuCode().isBlank()
                 && item.quantity() > 0 && item.unitMode() != null && item.packQty() > 0
                 && (item.unitMode() != SaleUnitMode.SINGLE || item.packQty() == 1),
-                "原赠品活动缺少有效规格或箱规");
+                FinanceError.GIFT_PACK_MISSING);
     }
 }

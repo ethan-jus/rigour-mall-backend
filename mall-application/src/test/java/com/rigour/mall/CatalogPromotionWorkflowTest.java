@@ -208,7 +208,11 @@ class CatalogPromotionWorkflowTest {
         send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 4), token, "bad-default-pack");
         jdbc.update("UPDATE catalog_sku SET pieces_per_box=8 WHERE sku_code='PROMO-SKU-GIFT'");
         jdbc.update("UPDATE catalog_sku SET deleted = 1 WHERE sku_code = 'PROMO-SKU-GIFT'");
-        assertThat(send(409, "POST", RULES, create, token, "deleted-gift").get("detail").asString())
+        var deletedGift = send(409, "POST", RULES, create, token, "deleted-gift");
+        assertThat(deletedGift.get("reason").asString()).isEqualTo("PROMOTION_GIFT_UNAVAILABLE");
+        assertThat(deletedGift.get("reasonCode").isString()).isTrue();
+        assertThat(deletedGift.get("reasonCode").asString()).isEqualTo("73000093");
+        assertThat(deletedGift.get("detail").asString())
                 .contains("赠送商品规格", "重新选择赠品");
         send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 4), token, "deleted-default");
         jdbc.update("UPDATE catalog_sku SET deleted = 0 WHERE sku_code = 'PROMO-SKU-GIFT'");

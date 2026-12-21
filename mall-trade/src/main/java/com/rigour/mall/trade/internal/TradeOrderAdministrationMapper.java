@@ -8,6 +8,7 @@ import com.rigour.mall.trade.api.OrderPriceBaseLine;
 import com.rigour.mall.trade.api.OrderPriceEvent;
 import com.rigour.mall.trade.api.OrderSalesAdjustment;
 import com.rigour.mall.trade.internal.model.AdminOrderPriceVersion;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -36,7 +37,12 @@ interface TradeOrderAdministrationMapper extends BaseMapper<AdminOrderPriceVersi
     int retireCurrentPrice(@Param("orderId") long orderId, @Param("newId") long newId,
                            @Param("actorId") long actorId);
 
-    List<ExpiringCash> expiredCash(@Param("after") ExpiringCash after, @Param("limit") int limit);
+    LocalDateTime cashExpiryCutoff();
+
+    List<ExpiringCash> expiredCash(@Param("after") ExpiringCash after, @Param("before") LocalDateTime before,
+                                   @Param("limit") int limit);
+
+    ExpiringCash expiredCashOrder(@Param("orderNo") String orderNo);
 
     int closeExpiredCash(ExpiringCash candidate);
 

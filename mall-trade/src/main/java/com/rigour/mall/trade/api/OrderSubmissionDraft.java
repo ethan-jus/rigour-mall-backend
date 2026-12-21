@@ -83,6 +83,6 @@ public record OrderSubmissionDraft(long buyerId, String userNo, Long clubId, Str
     }
 
     private static BizException inconsistent() {
-        return BizException.stateConflict("商品数量、折扣分摊或订单应付金额不一致，请重新预结算");
+        return TradeError.ORDER_AMOUNTS_MISMATCH.exception();
     }
 }

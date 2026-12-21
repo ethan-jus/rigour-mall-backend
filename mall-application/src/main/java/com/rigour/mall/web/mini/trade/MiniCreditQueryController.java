@@ -2,7 +2,7 @@ package com.rigour.mall.web.mini.trade;
 
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.config.OrderRequestLogFilter;
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.trade.MiniOrderContractQueries;
 import com.rigour.mall.usecase.trade.checkout.MiniCreditOptionQueries;
 import com.rigour.mall.usecase.trade.checkout.MiniCreditOptions;
@@ -85,7 +85,7 @@ class MiniCreditQueryController {
     MiniOrderContract contract(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                                @PathVariable String orderNo, HttpServletRequest request, HttpServletResponse response) {
         if (!orderNo.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
-            throw BizException.badRequest("orderNo", "订单编号无效，请从订单列表重新选择");
+            throw TradeError.ORDER_NUMBER_INVALID.field("orderNo");
         }
         response.setHeader("Cache-Control", "private, no-store");
         LOG.info("小程序查询订单合同 会员={} 订单={}", buyer.userId(), orderNo);

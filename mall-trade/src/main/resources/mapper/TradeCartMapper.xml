@@ -5,13 +5,28 @@
         cart.user_no = #{userNo} AND cart.club_code = #{clubCode} AND cart.deleted = 0
     </sql>
 
-    <select id="items" resultType="com.rigour.mall.trade.api.CartLine">
+    <sql id="scopedItems">
         SELECT cart.id, cart.sale_product_no AS offer_id, cart.sku_code, cart.quantity AS base_quantity,
                cart.selected, cart.version
         FROM trade_cart_item cart
         WHERE <include refid="scope"/>
+    </sql>
+
+    <select id="items" resultType="com.rigour.mall.trade.api.CartLine">
+        <include refid="scopedItems"/>
         ORDER BY cart.id DESC
         <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <select id="lockSku" resultType="com.rigour.mall.trade.api.CartLine">
+        <include refid="scopedItems"/> AND cart.sku_code = #{skuCode}
+        FOR UPDATE
+    </select>
+
+    <select id="lockItems" resultType="com.rigour.mall.trade.api.CartLine">
+        <include refid="scopedItems"/> AND cart.id IN
+        <foreach collection="itemIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY cart.id DESC FOR UPDATE
     </select>
 
     <insert id="insert">

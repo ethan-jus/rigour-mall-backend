@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.catalog;
 
+import com.rigour.mall.catalog.api.SaleError;
 import com.rigour.mall.catalog.api.ListingCatalog;
 import com.rigour.mall.catalog.api.dto.Actions;
 import com.rigour.mall.catalog.api.dto.Edit;
@@ -136,8 +137,8 @@ public class ManageListings {
             storage.requirePublicImageReference(key);
         } catch (BizException invalid) {
             throw switch (invalid.errorCode()) {
-                case INVALID_PARAMETER -> BizException.badRequest("imageFileKeys", "商品效果图无效，请重新上传");
-                case OBJECT_STORAGE_UNAVAILABLE -> new BizException(invalid.errorCode(), "商品图片服务暂不可用，请稍后重试", invalid);
+                case INVALID_PARAMETER -> SaleError.LISTING_IMAGE_INVALID.field("imageFileKeys");
+                case OBJECT_STORAGE_UNAVAILABLE -> SaleError.LISTING_IMAGE_SERVICE_UNAVAILABLE.exception(invalid);
                 default -> invalid;
             };
         }
@@ -147,14 +148,14 @@ public class ManageListings {
         requireAll(actor, PAGE);
         var permissions = actor.access().permissions();
         if (permissions.get(CREATE) != Scope.ALL && permissions.get(EDIT) != Scope.ALL) {
-            throw BizException.forbidden("没有上传商品效果图的权限，请联系管理员授权");
+            throw SaleError.LISTING_UPLOAD_FORBIDDEN.exception();
         }
     }
 
     private static void requireAll(Actor actor, String permission) {
         // 小程序渠道为全局资源，不能使用个人或仓库范围操作全局货架。
         if (actor.access().permissions().get(permission) != Scope.ALL) {
-            throw BizException.forbidden("没有对全部在售商品执行此操作的权限，请联系管理员授权");
+            throw SaleError.LISTING_SCOPE_FORBIDDEN.exception();
         }
     }
 }

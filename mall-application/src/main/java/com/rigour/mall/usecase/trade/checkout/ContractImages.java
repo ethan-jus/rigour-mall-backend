@@ -1,6 +1,7 @@
 package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -118,15 +119,15 @@ final class ContractImages {
         }
         // 与原型相同，笔迹至少跨越画布一边的 2%，拒绝空白、单点以及整幅涂黑。
         if (ink < 16 || ink > width * height / 2 || ((maxX - minX) * 50 < width && (maxY - minY) * 50 < height)) {
-            throw BizException.badRequest("signaturePngBase64", "请在签名区完整手写本人姓名");
+            throw TradeError.SIGNATURE_REQUIRED.field("signaturePngBase64");
         }
     }
 
     private static BizException invalid() {
-        return BizException.badRequest("signaturePngBase64", "请重新手写签名，需使用 1200×420 且不超过 2 MiB 的 PNG 图片");
+        return TradeError.SIGNATURE_FORMAT_INVALID.field("signaturePngBase64");
     }
 
     private static BizException invalidSeal() {
-        return BizException.stateConflict("合同电子章无法读取，请联系管理员");
+        return TradeError.SEAL_UNREADABLE.exception();
     }
 }

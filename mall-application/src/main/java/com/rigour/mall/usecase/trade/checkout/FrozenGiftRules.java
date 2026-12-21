@@ -1,7 +1,7 @@
 package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.catalog.api.checkout.CheckoutGiftRule;
-import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.trade.api.TradeError;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -17,7 +17,7 @@ public final class FrozenGiftRules {
         try {
             return JsonMapper.shared().readValue(value, CheckoutGiftRule.class);
         } catch (JacksonException e) {
-            throw BizException.stateConflict("原赠品活动快照不可读，请复核原成交凭据");
+            throw TradeError.GIFT_SNAPSHOT_INVALID.exception();
         }
     }
 }
