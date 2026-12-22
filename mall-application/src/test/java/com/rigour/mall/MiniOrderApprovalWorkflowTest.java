@@ -12,26 +12,33 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.integration.sms.OrderApprovalSms;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderApprovals;
 import com.rigour.mall.usecase.trade.checkout.ApprovalQuote;
 import com.rigour.mall.usecase.trade.checkout.MiniCheckout;
 import com.rigour.mall.usecase.trade.checkout.MiniOrderApprovals;
 import com.rigour.mall.usecase.trade.checkout.OrderIntention;
 import com.rigour.mall.usecase.trade.checkout.PurchaseLine;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 只模拟预结算复核和短信通道，实际使用 MySQL 与 Redis，绝不对外发送。 */
 class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
@@ -42,6 +49,7 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
     @MockitoBean OrderApprovalSms sms;
     @Autowired MiniOrderApprovals service;
     @Autowired TradeOrderApprovals approvals;
+    @Autowired PlatformTransactionManager transactions;
     @Autowired StringRedisTemplate tokens;
     private Instant expiry;
     private final Map<String, String> messages = new HashMap<>();
@@ -59,6 +67,29 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
             messages.put(call.getArgument(1), call.getArgument(2));
             return null;
         }).when(sms).send(any(), any(), any(), any());
+    }
+
+    /** 仅在本测试类的临时 Redis 中复现共享 DEV 商城账号的命令范围。 */
+    @BeforeAll
+    static void restrictRedisToMallCommands() throws Exception {
+        var acl = redis.execInContainer("redis-cli", "ACL", "SETUSER", "default", "-@all",
+                "+ping", "+hello", "+get", "+set", "+del", "+unlink", "+exists", "+expire", "+pexpire",
+                "+ttl", "+pttl", "+mget", "+mset", "+incr", "+decr");
+        assertThat(acl.getStdout().trim()).isEqualTo("OK");
+    }
+
+    @Test
+    void differentQuotesUseOneBuyerWindowAndRetainItsExpiry() throws Exception {
+        stub("QA-WINDOW", "13800000097");
+        var key = "rigour:mall:trade:approval:buyer:" + digest("QA-WINDOW");
+        service.send(CASH, "window-first");
+        assertThat(tokens.getExpire(key)).isBetween(290L, 300L);
+        assertThat(tokens.expire(key, java.time.Duration.ofSeconds(80))).isTrue();
+        for (int i = 2; i <= 5; i++) service.send(CASH, "window-" + i);
+        assertLimitAndReplay("window-6");
+        assertThat(tokens.opsForValue().get(key)).isEqualTo("6");
+        assertThat(tokens.getExpire(key)).isBetween(60L, 80L);
+        assertThat(messages).hasSize(5);
     }
 
     @Test
@@ -156,13 +187,83 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
         String code = messages.get(sent.challengeNo());
         var grant = service.verify(CASH, ticket, sent.challengeNo(), code);
         var hash = digest(grant.approvalToken());
-        jdbc.update("UPDATE trade_club_order_verification SET expires_at=UTC_TIMESTAMP(6) WHERE challenge_no=?",
-                sent.challengeNo());
-        assertThatThrownBy(() -> service.verify(CASH, ticket, sent.challengeNo(), code)).isInstanceOf(BizException.class);
-        assertThatThrownBy(() -> service.send(CASH, ticket)).isInstanceOf(BizException.class);
-        assertThatThrownBy(() -> approvals.requireVerified("QA-SHORT", "QA-CLUB", "13800000094", digest(ticket), hash))
-                .isInstanceOf(BizException.class);
+        // 使用真实签发记录。只在测试事务持有的 MySQL 会话推进时间，跨过边界时不依赖宿主机和容器时钟同步。
+        var ticketHash = digest(ticket);
+        long deadline = ChronoUnit.MICROS.between(Instant.EPOCH, grant.expiresAt());
+        atDatabaseMicros(deadline - 1, () -> {
+            assertThat(service.send(CASH, ticket).challengeNo()).isEqualTo(sent.challengeNo());
+            approvals.requireVerified("QA-SHORT", "QA-CLUB", "13800000094", ticketHash, hash);
+        });
+        for (long micros : List.of(deadline, deadline + 1)) {
+            atDatabaseMicros(micros, () -> {
+                assertThatThrownBy(() -> service.verify(CASH, ticket, sent.challengeNo(), code))
+                        .isInstanceOfSatisfying(BizException.class,
+                                e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_CODE_INVALID));
+                assertThatThrownBy(() -> service.send(CASH, ticket))
+                        .isInstanceOfSatisfying(BizException.class,
+                                e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_EXPIRED));
+                assertThatThrownBy(() -> approvals.requireVerified("QA-SHORT", "QA-CLUB", "13800000094",
+                        ticketHash, hash)).isInstanceOfSatisfying(BizException.class,
+                                e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_SCOPE_MISMATCH));
+            });
+        }
+        String scope = digest(ticketHash + ":QA-SHORT:QA-CLUB:13800000094");
+        String prefix = "rigour:mall:trade:approval:";
+        // 仅模拟测试容器的核验材料丢失和冷却结束，不制作验证码或审批凭据。
+        assertThat(tokens.delete(prefix + "key:" + scope + ":" + sent.challengeNo())).isTrue();
+        assertThatThrownBy(() -> service.send(CASH, ticket)).isInstanceOfSatisfying(BizException.class,
+                e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_EXPIRED));
+        assertThat(tokens.delete(prefix + "send:" + scope)).isTrue();
+        when(checkout.checkApprovalQuote(eq(CASH), eq(ticket))).thenReturn(new ApprovalQuote(
+                "QA-SHORT", "QA-CLUB", "13800000094", Instant.now().plusSeconds(20)));
+        assertThatThrownBy(() -> service.send(CASH, ticket)).isInstanceOfSatisfying(BizException.class,
+                e -> assertThat(e.reason()).isEqualTo(TradeError.QUOTE_LIFETIME_TOO_SHORT));
+        assertThat(tokens.opsForValue().get(prefix + "buyer:" + digest("QA-SHORT"))).isEqualTo("1");
         assertThat(messages).hasSize(1);
+    }
+
+    @Test
+    void applicationDeadlineAlsoBlocksRecoveryAndVerificationWhenDatabaseLags() throws Exception {
+        // 只在当前调用线程移动应用端读到的 UTC 时间。数据库、缓存和报价仍有效。
+        stub("QA-APP-CLOCK", "13800000086");
+        String ticket = UUID.randomUUID().toString();
+        var sent = service.send(CASH, ticket);
+        var code = messages.get(sent.challengeNo());
+        var grant = service.verify(CASH, ticket, sent.challengeNo(), code);
+        var next = UUID.randomUUID().toString();
+        var pending = service.send(CASH, next);
+        var cutoff = LocalDateTime.ofInstant(pending.expiresAt(), ZoneOffset.UTC);
+        var scope = digest(ticket);
+        var hash = digest(grant.approvalToken());
+        try (var time = org.mockito.Mockito.mockStatic(LocalDateTime.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            time.when(() -> LocalDateTime.now(ZoneOffset.UTC)).thenReturn(cutoff);
+            assertThatThrownBy(() -> service.verify(CASH, next, pending.challengeNo(), messages.get(pending.challengeNo())))
+                    .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_EXPIRED));
+            assertThatThrownBy(() -> service.verify(CASH, ticket, sent.challengeNo(), code))
+                    .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_EXPIRED));
+            assertThatThrownBy(() -> approvals.requireVerified("QA-APP-CLOCK", "QA-CLUB", "13800000086", scope, hash))
+                    .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_SCOPE_MISMATCH));
+            assertThatThrownBy(() -> service.send(CASH, next)).isInstanceOfSatisfying(BizException.class,
+                    e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_EXPIRED));
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM trade_club_order_verification WHERE challenge_no=?",
+                String.class, pending.challengeNo())).isEqualTo("PENDING");
+        assertThat(messages).hasSize(2);
+    }
+
+    private void atDatabaseMicros(long micros, Runnable assertions) {
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            try {
+                jdbc.execute("SET SESSION timestamp = " + BigDecimal.valueOf(micros, 6).toPlainString());
+                assertThat(jdbc.queryForObject("""
+                        SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6))
+                        """, Long.class)).isEqualTo(micros);
+                assertions.run();
+            } finally {
+                jdbc.execute("SET SESSION timestamp = DEFAULT");
+            }
+        });
     }
 
     @Test
@@ -173,10 +274,19 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
             for (int j = 0; j < sends; j++) {
                 service.send(CASH, UUID.randomUUID().toString());
             }
-            assertThatThrownBy(() -> service.send(CASH, UUID.randomUUID().toString())).isInstanceOf(BizException.class)
-                    .hasMessageContaining("过于频繁");
+            assertLimitAndReplay(UUID.randomUUID().toString());
         }
         assertThat(messages).hasSize(12);
+    }
+
+    private void assertLimitAndReplay(String ticket) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThatThrownBy(() -> service.send(CASH, ticket)).isInstanceOfSatisfying(BizException.class, e -> {
+                assertThat(e.httpStatus()).isEqualTo(429);
+                assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_SMS_FREQUENT);
+                assertThat(e.getMessage()).contains("发送过于频繁").doesNotContain("查看短信");
+            });
+        }
     }
 
     private static String digest(String input) throws Exception {

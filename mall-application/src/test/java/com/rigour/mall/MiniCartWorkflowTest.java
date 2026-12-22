@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -40,6 +41,15 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
     @Autowired StringRedisTemplate tokens;
     @Autowired MiniCart cart;
     @Autowired PlatformTransactionManager transactionManager;
+
+    /** 仅在本测试类的临时 Redis 中复现共享 DEV 商城账号的命令范围。 */
+    @BeforeAll
+    static void restrictRedisToMallCommands() throws Exception {
+        var acl = redis.execInContainer("redis-cli", "ACL", "SETUSER", "default", "-@all",
+                "+ping", "+hello", "+get", "+set", "+del", "+unlink", "+exists", "+expire", "+pexpire",
+                "+ttl", "+pttl", "+mget", "+mset", "+incr", "+decr");
+        assertThat(acl.getStdout().trim()).isEqualTo("OK");
+    }
 
     @Test
     void verifiedBuyerOnlyAndAtomicCartMutationWithCheckoutDeduction() throws Exception {

@@ -4,6 +4,7 @@ import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderApprovals;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,7 +35,7 @@ class DatabaseTradeOrderApprovals implements TradeOrderApprovals {
     @Override
     public LocalDateTime activeUntil(Scope scope, String challengeNo) {
         var expiry = mapper.activeUntil(scope, challengeNo);
-        if (expiry == null) {
+        if (expired(expiry)) {
             throw TradeError.APPROVAL_EXPIRED.exception();
         }
         return expiry;
@@ -49,12 +50,21 @@ class DatabaseTradeOrderApprovals implements TradeOrderApprovals {
         if (expiry == null) {
             throw TradeError.APPROVAL_CODE_INVALID.exception();
         }
+        // 在原核验事务内复核，应用侧期限已过时回滚本次核验，不能因数据库慢钟延长授权。
+        if (expired(expiry)) {
+            throw TradeError.APPROVAL_EXPIRED.exception();
+        }
         return expiry;
+    }
+
+    private static boolean expired(LocalDateTime expiry) {
+        return expiry == null || !expiry.isAfter(LocalDateTime.now(ZoneOffset.UTC));
     }
 
     @Override
     public void requireVerified(String userNo, String clubCode, String ownerPhone, String quoteTokenHash, String approvalTokenHash) {
-        if (mapper.verifiedUntil(new Scope(userNo, clubCode, ownerPhone, quoteTokenHash), approvalTokenHash) == null) {
+        var scope = new Scope(userNo, clubCode, ownerPhone, quoteTokenHash);
+        if (expired(mapper.verifiedUntil(scope, approvalTokenHash))) {
             throw TradeError.APPROVAL_SCOPE_MISMATCH.exception();
         }
     }

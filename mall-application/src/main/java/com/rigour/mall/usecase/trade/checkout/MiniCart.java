@@ -27,7 +27,6 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,14 +37,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Service
 public class MiniCart {
     private static final Duration ADD_TTL = Duration.ofMinutes(10);
-    private static final DefaultRedisScript<Long> RENEW_ADD = new DefaultRedisScript<>("""
-            if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('pexpire',KEYS[1],ARGV[2]) end
-            return 0
-            """, Long.class);
-    private static final DefaultRedisScript<Long> RELEASE_ADD = new DefaultRedisScript<>("""
-            if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) end
-            return 0
-            """, Long.class);
     private final CheckoutBuyerReads buyers;
     private final MiniCheckoutSubjects subjects;
     private final TradeCart cart;
@@ -112,28 +103,41 @@ public class MiniCart {
         return view(scope);
     }
 
-    /** 同一会员串行加购。回滚仅释放自己的键，提交结果未知时保留占位供客户端刷新确认。 */
+    /**
+     * 所有占位和续期都在会员行锁内执行。回滚回调执行时行锁可能已经释放，
+     * 因此只为本次占位留下回滚凭证，下次持锁后再接管，绝不删除后来的占位。
+     * 提交结果未知时保留占位。仅使用商城 Redis 账号可用的基本命令。
+     */
     private void reserveAdd(long buyerId, String key) {
         var dedup = "rigour:mall:trade:cart:add:" + buyerId + ":" + QuoteTickets.hash(key);
         var owner = UUID.randomUUID().toString();
-        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(dedup, owner, ADD_TTL))) {
-            throw TradeError.CART_ADD_REPLAY.exception();
+        var values = redis.opsForValue();
+        if (!Boolean.TRUE.equals(values.setIfAbsent(dedup, owner, ADD_TTL))) {
+            String previous = values.get(dedup);
+            if (previous == null || !Boolean.TRUE.equals(redis.hasKey(rollbackKey(dedup, previous)))) {
+                throw TradeError.CART_ADD_REPLAY.exception();
+            }
+            values.set(dedup, owner, ADD_TTL);
         }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void beforeCommit(boolean readOnly) {
-                // 防重键先于事务过期、丢失或被替换时，不允许在无保护的状态下提交累计数量。
-                var renewed = redis.execute(RENEW_ADD, List.of(dedup), owner, Long.toString(ADD_TTL.toMillis()));
-                if (!Long.valueOf(1).equals(renewed)) {
+                if (!owner.equals(values.get(dedup)) || !Boolean.TRUE.equals(redis.expire(dedup, ADD_TTL))) {
                     throw TradeError.CART_ADD_EXPIRED.exception();
                 }
             }
 
             @Override
             public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK) redis.execute(RELEASE_ADD, List.of(dedup), owner);
+                if (status == STATUS_ROLLED_BACK) {
+                    values.set(rollbackKey(dedup, owner), "1", ADD_TTL);
+                }
             }
         });
+    }
+
+    private static String rollbackKey(String dedup, String owner) {
+        return dedup + ":rollback:" + owner;
     }
 
     /** 先校验全部明细，再一次更新，任一行越权、版本冲突或数量无效则整体回滚。 */

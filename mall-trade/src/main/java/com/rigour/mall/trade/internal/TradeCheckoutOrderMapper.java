@@ -46,7 +46,7 @@ interface TradeCheckoutOrderMapper extends BaseMapper<CheckoutOrderInsert> {
 
     int bindApproval(@Param("orderNo") String orderNo, @Param("userNo") String userNo, @Param("clubCode") String clubCode,
                      @Param("ownerPhone") String ownerPhone, @Param("quoteTokenHash") String quoteTokenHash,
-                     @Param("approvalTokenHash") String approvalTokenHash);
+                     @Param("approvalTokenHash") String approvalTokenHash, @Param("applicationNow") LocalDateTime applicationNow);
 
     int countEligibleCartRows(@Param("userNo") String userNo, @Param("clubCode") String clubCode,
                               @Param("items") List<OrderSubmissionItem> items);
