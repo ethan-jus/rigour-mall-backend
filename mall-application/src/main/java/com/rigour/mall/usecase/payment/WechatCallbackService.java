@@ -135,7 +135,7 @@ public class WechatCallbackService {
         }
         var entry = returns.entries(orderNo).stream()
                 .filter(e -> refundNo.equals(e.refundNo())).findFirst().orElse(null);
-        if (entry == null) {
+        if (entry == null || !orderNo.equals(entry.orderNo())) {
             LOG.error("微信退款回调未找到退款调整记录，退款单号={}", refundNo);
             return;
         }
@@ -144,17 +144,18 @@ public class WechatCallbackService {
             return;
         }
         String refundId = text(resource, "refund_id");
-        if (refundId == null || !FinanceNumber.validExternalSerial(refundId)) {
-            LOG.error("微信退款成功回调缺少有效退款单号，退款单号={}", refundNo);
+        if (!FinanceNumber.validExternalSerial(refundId)
+                || (entry.channelNo() != null && !entry.channelNo().equals(refundId))) {
+            LOG.error("微信退款成功回调渠道退款单号缺失或不一致，退款单号={}", refundNo);
             return;
         }
         String outTradeNo = text(resource, "out_trade_no");
-        if (outTradeNo != null && !outTradeNo.equals(entry.paymentNo())) {
+        if (outTradeNo == null || outTradeNo.isBlank() || !outTradeNo.equals(entry.paymentNo())) {
             LOG.error("微信退款回调原支付单号与记录不一致，退款单号={}", refundNo);
             return;
         }
-        if (!refundAmountMatches(resource, orderNo, entry)) {
-            LOG.error("微信退款回调金额或币种与退款记录不一致，退款单号={}", refundNo);
+        if (!refundEvidenceMatches(resource, orderNo, entry)) {
+            LOG.error("微信退款回调原交易号、金额或币种与本地凭据不符，退款单号={}", refundNo);
             return;
         }
         try {
@@ -164,26 +165,32 @@ public class WechatCallbackService {
         }
     }
 
-    private boolean refundAmountMatches(JsonNode resource, String orderNo, OrderReturns.Entry entry) {
+    private boolean refundEvidenceMatches(JsonNode resource, String orderNo, OrderReturns.Entry entry) {
+        String transactionId = text(resource, "transaction_id");
+        if (!FinanceNumber.validExternalSerial(transactionId)) {
+            return false;
+        }
         JsonNode amount = resource.get("amount");
         if (amount == null || !amount.isObject()) {
             return false;
         }
         JsonNode refund = amount.get("refund");
         JsonNode total = amount.get("total");
+        // 微信退款通知的标准金额对象不含币种。原支付和退款查询均限定微信人民币，
+        // 若通知显式声明币种则必须一致。这里只触发查单，最终入账仍核验渠道查单凭据。
         JsonNode currency = amount.get("currency");
         if (refund == null || !refund.isIntegralNumber() || !refund.canConvertToLong()
                 || total == null || !total.isIntegralNumber() || !total.canConvertToLong()
-                || currency == null || !currency.isString() || !"CNY".equals(currency.asString())) {
+                || refund.asLong() <= 0 || refund.asLong() > total.asLong()
+                || (currency != null && (!currency.isString() || !"CNY".equals(currency.asString())))
+                || !fenEquals(entry.amount(), refund.asLong()) || !fenEquals(entry.refundAmount(), refund.asLong())) {
             return false;
         }
-        var payment = returns.payments(orderNo).stream()
-                .filter(p -> entry.paymentNo() != null && entry.paymentNo().equals(p.number()))
-                .findFirst().orElse(null);
-        if (payment == null) {
-            return false;
-        }
-        return fenEquals(entry.amount(), refund.asLong()) && fenEquals(payment.amount(), total.asLong());
+        var matches = returns.payments(orderNo).stream()
+                .filter(p -> entry.paymentNo().equals(p.number()))
+                .limit(2).toList();
+        return matches.size() == 1 && transactionId.equals(matches.getFirst().channelNo())
+                && fenEquals(matches.getFirst().amount(), total.asLong());
     }
 
     private static boolean fenEquals(java.math.BigDecimal yuan, long fen) {

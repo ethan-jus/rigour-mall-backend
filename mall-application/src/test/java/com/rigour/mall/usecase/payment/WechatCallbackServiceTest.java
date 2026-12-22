@@ -179,6 +179,67 @@ class WechatCallbackServiceTest {
     }
 
     @Test
+    void refundNoticeWithoutCurrencyUsesVerifiedPaymentAndOnlyTriggersQuery() throws Exception {
+        givenRefundResource("""
+                {"mchid":"1900000109","out_trade_no":"ZF1","transaction_id":"4200001",
+                 "out_refund_no":"TK1","refund_id":"5000001","refund_status":"SUCCESS",
+                 "success_time":"2026-12-22T11:00:00+08:00","user_received_account":"支付用户零钱",
+                 "amount":{"total":12345,"refund":5000,"payer_total":12000,"payer_refund":4800}}
+                """);
+        when(returns.findOrderNoByRefund("TK1")).thenReturn("DD1");
+        when(returns.entries("DD1")).thenReturn(java.util.List.of(refundEntry()));
+        when(returns.payments("DD1")).thenReturn(java.util.List.of(refundPayment(new BigDecimal("123.45"))));
+
+        service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+
+        verify(refunds).reconcileRefund("DD1", "TK1");
+        verifyNoInteractions(payments, settlement, writes);
+    }
+
+    @Test
+    void refundNoticeRequiresBothOriginalNumbersAndIntegerFenEvenWithoutCurrency() throws Exception {
+        when(returns.findOrderNoByRefund("TK1")).thenReturn("DD1");
+        when(returns.entries("DD1")).thenReturn(java.util.List.of(refundEntry()));
+        when(returns.payments("DD1")).thenReturn(java.util.List.of(refundPayment(new BigDecimal("123.45"))));
+        String valid = refund("SUCCESS", "5000001", 12345, 5000, "CNY");
+        String standard = valid.replace(",\"currency\":\"CNY\"", "");
+        for (String invalid : java.util.List.of(
+                valid.replace("4200001", "4200999"),
+                valid.replace("transaction_id", "missing"),
+                valid.replace("out_trade_no", "missing"),
+                standard.replace("4200001", "4200999"),
+                standard.replace("transaction_id", "missing"),
+                standard.replace("out_trade_no", "missing"),
+                standard.replace("12345", "12345.0"),
+                standard.replace("5000}", "5000.0}"),
+                standard.replace("12345", "9223372036854775808"),
+                standard.replace("12345", "12346"),
+                standard.replace("5000}", "4999}"),
+                valid.replace("\"CNY\"", "null"),
+                valid.replace("\"CNY\"", "123"))) {
+            givenRefundResource(invalid);
+            service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+        }
+        verifyNoInteractions(refunds);
+    }
+
+    @Test
+    void refundNoticeCannotSupplyMissingOrAmbiguousLocalEvidence() throws Exception {
+        givenRefundResource(refund("SUCCESS", "5000001", 12345, 5000, "CNY"));
+        when(returns.findOrderNoByRefund("TK1")).thenReturn("DD1");
+        when(returns.entries("DD1")).thenReturn(java.util.List.of(refundEntry()));
+        var original = refundPayment(new BigDecimal("123.45"));
+        var missingChannel = new OrderReturns.Payment(11L, "ZF1", null, 1, original.amount(), original.paidAt());
+        when(returns.payments("DD1")).thenReturn(java.util.List.of())
+                .thenReturn(java.util.List.of(missingChannel))
+                .thenReturn(java.util.List.of(original, original));
+        for (int i = 0; i < 3; i++) {
+            service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+        }
+        verifyNoInteractions(refunds);
+    }
+
+    @Test
     void refundCallbackSwallowsBusinessConflictButPropagatesInfrastructureFailure() throws Exception {
         givenRefundResource(refund("SUCCESS", "5000001", 12345, 5000, "CNY"));
         when(returns.findOrderNoByRefund("TK1")).thenReturn("DD1");

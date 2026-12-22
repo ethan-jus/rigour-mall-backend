@@ -1,6 +1,8 @@
 package com.rigour.mall.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -8,8 +10,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.MDC;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.servlet.HandlerMapping;
+import tools.jackson.databind.json.JsonMapper;
 
 @ExtendWith(OutputCaptureExtension.class)
 class OrderRequestLogFilterTest {
@@ -39,13 +45,52 @@ class OrderRequestLogFilterTest {
                 .doesNotContain("not-an-order", "not-a-refund", "personal-data", "secret-key", "secret-query");
     }
 
+    @Test
+    void connectionFailureBeforeDispatchKeepsTheTraceAndNeverEchoesInternalData() throws Exception {
+        var filter = new OrderRequestLogFilter(mock(RedisConnectionFactory.class));
+        for (String path : java.util.List.of("/api/mini/v1/trade/cart/items", MINI + "DD123", "/api/admin/v1/finance/invoices")) {
+            var request = new MockHttpServletRequest("GET", path);
+            request.setServletPath(path);
+            var response = new MockHttpServletResponse();
+            filter.doFilter(request, response, (req, res) -> {
+                throw new RedisConnectionFailureException("private-host");
+            });
+            var body = JsonMapper.shared().readTree(response.getContentAsString());
+            assertThat(response.getStatus()).isEqualTo(500);
+            assertThat(body.path("code").asString()).isEqualTo("INTERNAL_ERROR");
+            assertThat(body.path("detail").asString()).isEqualTo("系统繁忙，请稍后重试");
+            assertThat(body.path("traceId").asString()).isNotBlank().isEqualTo(response.getHeader("X-Trace-Id"));
+            assertThat(response.getContentAsString()).doesNotContain("private-host", "reasonCode");
+            assertThat(MDC.get(OrderRequestLogFilter.TRACE_KEY)).isNull();
+        }
+    }
+
+    @Test
+    void neverSwallowsUnrelatedFailuresOrRewritesStartedResponses() throws Exception {
+        var filter = new OrderRequestLogFilter(mock(RedisConnectionFactory.class));
+        var request = new MockHttpServletRequest();
+        request.setServletPath(MINI + "DD123");
+        var response = new MockHttpServletResponse();
+        var bug = new IllegalStateException();
+        assertThatThrownBy(() -> filter.doFilter(request, response, (req, res) -> { throw bug; })).isSameAs(bug);
+        var cache = new RedisConnectionFailureException("unavailable");
+        request.setAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE, new Object());
+        assertThatThrownBy(() -> filter.doFilter(request, response, (req, res) -> { throw cache; })).isSameAs(cache);
+        request.removeAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE);
+        response.setStatus(401);
+        response.flushBuffer();
+        assertThatThrownBy(() -> filter.doFilter(request, response, (req, res) -> { throw cache; })).isSameAs(cache);
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(MDC.get(OrderRequestLogFilter.TRACE_KEY)).isNull();
+    }
+
     private static void trace(String method, String path, int status) throws Exception {
         var request = new MockHttpServletRequest(method, path);
         request.setServletPath(path);
         request.addHeader("Idempotency-Key", "secret-key");
         request.addParameter("keyword", "secret-query");
         var response = new MockHttpServletResponse();
-        new OrderRequestLogFilter().doFilter(request, response, (req, res) -> {
+        new OrderRequestLogFilter(mock(RedisConnectionFactory.class)).doFilter(request, response, (req, res) -> {
             String trace = response.getHeader("X-Trace-Id");
             assertThat(trace).isNotBlank();
             assertThat(UUID.fromString(trace).toString()).isEqualTo(MDC.get(OrderRequestLogFilter.TRACE_KEY));

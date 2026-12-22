@@ -1,11 +1,13 @@
 package com.rigour.mall.config;
 
+import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.PrefixedId;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -14,10 +16,18 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.context.Lifecycle;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.RedisSystemException;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.HandlerMapping;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 记录订单操作、账期、合同和小程序成交的经过范围约束的入参和结果摘要，避免输出个人资料或签名地址。 */
 @Component
@@ -41,6 +51,12 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     private static final Pattern BUSINESS_NUMBER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,31}");
     private static final Pattern QUERY_VALUE = Pattern.compile("[A-Z_0-9-]{1,24}");
     private static final Logger LOG = LoggerFactory.getLogger(OrderRequestLogFilter.class);
+
+    private final RedisConnectionFactory connections;
+
+    public OrderRequestLogFilter(RedisConnectionFactory connections) {
+        this.connections = connections;
+    }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -131,12 +147,33 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             LOG.info("订单接口请求 traceId={} operation={} input={}", traceId, operation, input(request));
             try {
                 chain.doFilter(request, response);
+            } catch (RuntimeException failure) {
+                // 认证阶段连接不可用时尚未进入 MVC，沿用商城 500 契约。不能放行、重试或覆盖业务响应。
+                if (response.isCommitted() || request.getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE) != null
+                        || !cacheUnavailable(failure)) {
+                    throw failure;
+                }
+                LOG.error("订单请求进入业务前失败 traceId={} exceptionType={}", traceId, failure.getClass().getSimpleName());
+                response.resetBuffer();
+                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+                response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                response.getWriter().write(JsonMapper.shared().writeValueAsString(Map.of(
+                        "title", "Internal Server Error", "status", 500, "code", ErrorCode.INTERNAL_ERROR.name(),
+                        "detail", "系统繁忙，请稍后重试", "traceId", traceId)));
             } finally {
                 LOG.info("订单接口响应 traceId={} operation={} result={} httpStatus={} durationMs={}",
                         traceId, operation, summary(request, response), response.getStatus(),
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             }
         }
+    }
+
+    private boolean cacheUnavailable(RuntimeException failure) {
+        return failure instanceof RedisConnectionFailureException || failure instanceof RedisSystemException
+                || failure instanceof QueryTimeoutException
+                || (failure instanceof IllegalStateException && connections instanceof Lifecycle lifecycle
+                    && !lifecycle.isRunning());
     }
 
     private static Object summary(HttpServletRequest request, HttpServletResponse response) {
