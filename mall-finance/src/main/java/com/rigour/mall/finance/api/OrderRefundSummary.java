@@ -9,5 +9,11 @@ import java.math.BigDecimal;
  * @param refundedAmount 退款成功的人民币合计金额。
  * @param pending 是否有尚在途的退款。
  * @param failed 是否有失败、凭据缺失、状态异常或币种不符的退款。
+ * @param wechatRefundClosed 是否存在最新轮次有明确关闭凭据的微信退款单。
  */
-public record OrderRefundSummary(long orderId, BigDecimal refundedAmount, boolean pending, boolean failed) {}
+public record OrderRefundSummary(long orderId, BigDecimal refundedAmount, boolean pending, boolean failed,
+                                 boolean wechatRefundClosed) {
+    public OrderRefundSummary(long orderId, BigDecimal refundedAmount, boolean pending, boolean failed) {
+        this(orderId, refundedAmount, pending, failed, false);
+    }
+}

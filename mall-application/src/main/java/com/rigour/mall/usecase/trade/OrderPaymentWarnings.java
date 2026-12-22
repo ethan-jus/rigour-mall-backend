@@ -69,6 +69,10 @@ record OrderPaymentWarnings(Map<Long, OrderRefundSummary> refunds, Map<String, L
             notes.add(comparison < 0 ? "已部分退款" : comparison == 0 ? "已全额退款" : "退款金额超出实付");
         }
         if (refund != null && (refund.failed() || refunded && !verifiedRefund)) notes.add("退款渠道异常");
+        if (refund != null && refund.failed() && refund.wechatRefundClosed() && paid && matched
+                && channel.size() == 1 && receipt != null && "WECHAT".equals(receipt.receiptChannel())) {
+            notes.add("微信退款单已关闭，请联系财务核对该笔退款");
+        }
         if (channel.isEmpty()) {
             if (paid && (!credit || receipt != null && "WECHAT".equals(receipt.receiptChannel()))) {
                 notes.add("缺少可核验的微信支付流水");

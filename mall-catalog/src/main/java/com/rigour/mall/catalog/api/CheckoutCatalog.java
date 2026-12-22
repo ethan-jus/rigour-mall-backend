@@ -17,7 +17,7 @@ public interface CheckoutCatalog {
     List<CheckoutOffer> offers(List<String> offerIds, boolean lock);
 
     /**
-     * 采购单展示当前公开且可参加的活动，包括尚未选购条件商品的规则。
+     * 购物车展示当前公开且可参加的活动，包括尚未选购条件商品的规则。
      * @param nowUtc 规则有效期核验时间，按 UTC 解释。
      * @return 条件规格对客可售的生效活动和当前默认满赠。
      */
