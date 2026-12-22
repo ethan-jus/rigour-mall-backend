@@ -37,6 +37,8 @@ import java.time.ZoneOffset;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -116,6 +118,94 @@ class WechatPrepaymentTest {
         verify(payments).close("DD1", "ZF1");
         verify(payments).insert(any());
         verify(settlement, never()).confirmPaid(any(), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        // 订单版本、请求版本、流水版本。第三行模拟读完订单后另一端调价并完成新预付。
+        "2, 1, 2",
+        "2, 3, 2",
+        "1, 1, 2",
+        "2, 1, 1",
+        "2, 2, 1"
+    })
+    void staleOrFutureVersionNeverTouchesPending(int current, int requested, int pending) {
+        when(orders.find("DD1")).thenReturn(order(OrderWorkflowStatus.PENDING_PAY, current));
+        when(payments.all("DD1")).thenReturn(List.of(txn("ZF1", "PENDING", pending)));
+        assertThatThrownBy(() -> prepayment.prepay(1001L, "wx-app", "oOpen_1", "DD1", requested))
+                .isInstanceOfSatisfying(BizException.class,
+                        error -> assertThat(error.reason()).isEqualTo(TradeError.PAYMENT_PRICE_CHANGED));
+        verifyNoInteractions(client, preparation, settlement);
+        verifyNoPaymentWrite();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "DD2, WECHAT, 123.45, PENDING,   72000262",
+        "DD1, OTHER,  123.45, PENDING,   72000262",
+        "DD1, WECHAT, 123.44, PENDING,   71000057",
+        "DD1, WECHAT, 123.451,PENDING,   71000057",
+        "DD1, WECHAT,       , PENDING,   71000057",
+        "DD1, WECHAT, 123.44, SUCCEEDED, 71000057"
+    })
+    void rejectsUnrelatedOrIncorrectPaymentBeforeQueryOrSettlement(
+            String orderNo, String channel, BigDecimal amount, String status, String reason) {
+        var record = new PaymentTransactions.Txn(1L, "ZF1", orderNo, channel, "4200001", 1, amount,
+                status, LocalDateTime.ofInstant(NOW, ZoneOffset.UTC), 1);
+        when(payments.all("DD1")).thenReturn(List.of(record));
+
+        assertThatThrownBy(() -> prepayment.prepay(1001L, "wx-app", "oOpen_1", "DD1", 1))
+                .isInstanceOfSatisfying(BizException.class,
+                        error -> assertThat(error.reason().number()).isEqualTo(reason));
+        verifyNoInteractions(client, preparation, settlement);
+        verifyNoPaymentWrite();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"NOTPAY, 12344, CNY", "USERPAYING, 12345, USD", "CLOSED, 12344, CNY", "PAYERROR, 12346, CNY"})
+    void mismatchedQueryDoesNotCloseOrReplacePending(String state, int fen, String currency) {
+        when(payments.all("DD1")).thenReturn(List.of(txn("ZF1", "PENDING", 1)));
+        when(client.query("ZF1")).thenReturn(new WechatPayClient.PaymentStatus(state, null, null, fen, currency));
+        assertUnknownResult();
+        verify(client, never()).close(any());
+    }
+
+    @Test
+    void mismatchedRequeryDoesNotConfirmClosureOrAllowRetry() {
+        when(payments.all("DD1")).thenReturn(List.of(txn("ZF1", "PENDING", 1)));
+        when(client.query("ZF1")).thenReturn(new WechatPayClient.PaymentStatus("NOTPAY", null, null, 12345, "CNY"),
+                new WechatPayClient.PaymentStatus("CLOSED", null, null, 12344, "CNY"));
+        assertUnknownResult();
+        verify(client).close("ZF1");
+    }
+
+    private void assertUnknownResult() {
+        assertThatThrownBy(() -> prepayment.prepay(1001L, "wx-app", "oOpen_1", "DD1", 1))
+                .isInstanceOfSatisfying(BizException.class,
+                        error -> assertThat(error.reason()).isEqualTo(FinanceError.WECHAT_PAY_UNKNOWN));
+        verifyNoInteractions(preparation, settlement);
+        verifyNoPaymentWrite();
+    }
+
+    private void verifyNoPaymentWrite() {
+        verify(payments, never()).close(any(), any());
+        verify(payments, never()).fail(any(), any());
+        verify(payments, never()).insert(any());
+    }
+
+    @Test
+    void rejectsDifferentTxnReturnedAfterAmbiguousPrepaymentRejection() {
+        prepareCreate();
+        when(client.prepay(any())).thenThrow(WechatPayException.rejected("ORDERPAID"));
+        when(payments.find("ZF9001")).thenReturn(txn("ZF2", "PENDING", 1));
+        assertThatThrownBy(() -> prepayment.prepay(1001L, "wx-app", "oOpen_1", "DD1", 1))
+                .isInstanceOfSatisfying(BizException.class,
+                        error -> assertThat(error.reason()).isEqualTo(FinanceError.PAYMENT_TXN_STATE_CONFLICT));
+
+        verify(client, never()).query(any());
+        verify(client, never()).close(any());
+        verify(payments, never()).close(any(), any());
+        verifyNoInteractions(settlement);
     }
 
     @Test
@@ -244,12 +334,16 @@ class WechatPrepaymentTest {
     }
 
     private static OrderHead order(OrderWorkflowStatus status) {
+        return order(status, 1);
+    }
+
+    private static OrderHead order(OrderWorkflowStatus status, int pricingVersion) {
         BigDecimal amount = new BigDecimal("123.45");
         return new OrderHead(1L, "DD1", "UY1001", null, "PERSONAL", OrderSettlementMode.CASH, status, null, null,
                 amount, BigDecimal.ZERO, amount, BigDecimal.ONE, "SYSTEM_QUOTE", 1L,
                 LocalDateTime.of(2026, 12, 22, 1, 0), null, null, null,
                 LocalDateTime.of(2026, 12, 22, 2, 30), null, null, null, BigDecimal.ZERO,
-                null, null, null, null, 1);
+                null, null, null, null, pricingVersion);
     }
 
     private static PlatformTransactionManager noopTx() {

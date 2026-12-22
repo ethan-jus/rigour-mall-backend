@@ -25,7 +25,7 @@ class RefundReconciliationTest {
     private final OrderReturns tasks = mock(OrderReturns.class);
     private final SalesReturns sales = mock(SalesReturns.class);
     private final RefundReconciliation.Channel channel = mock(RefundReconciliation.Channel.class);
-    private final RefundReconciliation reconciliation = new RefundReconciliation(provider, tasks, sales);
+    private final RefundReconciliation reconciliation = new RefundReconciliation(provider, tasks, sales, mock(), 10);
     private final Attempt attempt = new Attempt("DD1", "TK1", "ZF1", new BigDecimal("50.00"), 1);
 
     @Test

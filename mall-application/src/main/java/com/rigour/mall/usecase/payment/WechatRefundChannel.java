@@ -47,32 +47,10 @@ public class WechatRefundChannel implements RefundReconciliation.Channel {
         if (!ready(attempt)) {
             return unknown(attempt);
         }
-        var payment = returns.payments(attempt.orderNo()).stream()
-                .filter(p -> attempt.paymentNo() != null && attempt.paymentNo().equals(p.number()))
-                .findFirst().orElse(null);
-        if (payment == null || !FinanceNumber.validExternalSerial(payment.channelNo())
-                || payment.amount() == null || attempt.amount() == null
-                || payment.amount().signum() <= 0 || attempt.amount().signum() <= 0
-                || attempt.amount().compareTo(payment.amount()) > 0) {
-            LOG.error("微信退款申请缺少可核验的原支付流水，退款单号={}", attempt.refundNo());
-            return unknown(attempt);
-        }
-        long totalFen;
-        long refundFen;
+        var expected = expectedPayment(attempt);
+        if (expected == null) return unknown(attempt);
         try {
-            totalFen = payment.amount().movePointRight(2).longValueExact();
-            refundFen = attempt.amount().movePointRight(2).longValueExact();
-        } catch (ArithmeticException invalid) {
-            LOG.error("微信退款金额精度无效，退款单号={}", attempt.refundNo());
-            return unknown(attempt);
-        }
-        if (refundFen <= 0 || totalFen <= 0 || refundFen > totalFen) {
-            LOG.error("微信退款金额超出原支付范围，退款单号={}", attempt.refundNo());
-            return unknown(attempt);
-        }
-        try {
-            var submit = client.refund(new WechatPayClient.RefundOrder(attempt.paymentNo(), attempt.refundNo(),
-                    refundFen, totalFen));
+            var submit = client.refund(expected.order());
             if (submit.refundId() == null || !FinanceNumber.validExternalSerial(submit.refundId())) {
                 LOG.error("微信退款受理响应缺少有效退款单号，退款单号={}", attempt.refundNo());
                 return unknown(attempt);
@@ -107,6 +85,37 @@ public class WechatRefundChannel implements RefundReconciliation.Channel {
         }
     }
 
+    private record ExpectedPayment(WechatPayClient.RefundOrder order, String transactionId) {}
+
+    private ExpectedPayment expectedPayment(Attempt attempt) {
+        var matches = returns.payments(attempt.orderNo()).stream()
+                .filter(p -> attempt.paymentNo() != null && attempt.paymentNo().equals(p.number()))
+                .limit(2).toList();
+        var payment = matches.size() == 1 ? matches.getFirst() : null;
+        if (payment == null || !FinanceNumber.validExternalSerial(payment.channelNo())
+                || payment.amount() == null || attempt.amount() == null
+                || payment.amount().signum() <= 0 || attempt.amount().signum() <= 0
+                || attempt.amount().compareTo(payment.amount()) > 0) {
+            LOG.error("微信退款缺少可核验的原支付流水，退款单号={}", attempt.refundNo());
+            return null;
+        }
+        long totalFen;
+        long refundFen;
+        try {
+            totalFen = payment.amount().movePointRight(2).longValueExact();
+            refundFen = attempt.amount().movePointRight(2).longValueExact();
+        } catch (ArithmeticException invalid) {
+            LOG.error("微信退款金额精度无效，退款单号={}", attempt.refundNo());
+            return null;
+        }
+        if (refundFen <= 0 || totalFen <= 0 || refundFen > totalFen) {
+            LOG.error("微信退款金额超出原支付范围，退款单号={}", attempt.refundNo());
+            return null;
+        }
+        return new ExpectedPayment(new WechatPayClient.RefundOrder(attempt.paymentNo(), attempt.refundNo(),
+                refundFen, totalFen), payment.channelNo());
+    }
+
     @Override
     public Receipt query(Attempt attempt) {
         if (!ready(attempt)) {
@@ -121,6 +130,13 @@ public class WechatRefundChannel implements RefundReconciliation.Channel {
         }
         if ("NOT_EXIST".equals(status.status())) {
             return new Receipt(attempt, State.NOT_FOUND, null, null);
+        }
+        // 同一 TK 的错单、错金额或缺凭据不能触发入账，也不能被视为渠道从未受理。
+        var expected = expectedPayment(attempt);
+        if (expected == null || !expected.order().equals(status.evidence())
+                || (status.transactionId() != null && !expected.transactionId().equals(status.transactionId()))) {
+            LOG.error("微信退款查单与原支付或本次退款不符，保留原轮次待核对，退款单号={}", attempt.refundNo());
+            return unknown(attempt);
         }
         var window = returns.receiptWindow(attempt.refundNo(), attempt.attemptNo());
         if (window == null || window.databaseNow() == null) {

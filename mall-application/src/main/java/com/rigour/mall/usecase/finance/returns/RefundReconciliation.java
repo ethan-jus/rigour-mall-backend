@@ -2,10 +2,14 @@ package com.rigour.mall.usecase.finance.returns;
 
 import com.rigour.mall.finance.api.OrderReturns;
 import com.rigour.mall.usecase.finance.returns.SalesReturns.Attempt;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -25,12 +29,18 @@ public class RefundReconciliation {
     private final ObjectProvider<Channel> provider;
     private final OrderReturns tasks;
     private final SalesReturns sales;
-    private long cursor;
+    private final StringRedisTemplate redis;
+    private final Duration dispatchWindow;
+    private volatile long cursor;
 
-    RefundReconciliation(ObjectProvider<Channel> provider, OrderReturns tasks, SalesReturns sales) {
+    RefundReconciliation(ObjectProvider<Channel> provider, OrderReturns tasks, SalesReturns sales,
+                         StringRedisTemplate redis,
+                         @Value("${mall.wechat.pay.request-timeout-seconds:10}") int timeoutSeconds) {
         this.provider = provider;
         this.tasks = tasks;
         this.sales = sales;
+        this.redis = redis;
+        this.dispatchWindow = Duration.ofSeconds(Math.max(15L, timeoutSeconds + 5L));
     }
 
     @Scheduled(initialDelay = 30000, fixedDelay = 30000)
@@ -51,10 +61,11 @@ public class RefundReconciliation {
 
     private void process(Channel channel, OrderReturns.Dispatch task) {
         var attempt = new Attempt(task.orderNo(), task.refundNo(), task.paymentNo(), task.amount(), task.attemptNo());
+        long started = System.nanoTime();
         var receipt = channel.query(attempt);
         if (!matches(attempt, receipt)) return;
         if (receipt.state() == State.NOT_FOUND && "PENDING".equals(task.status())) {
-            sales.verifyDispatch(attempt);
+            if (!reserveDispatch(attempt, started)) return;
             receipt = channel.submit(attempt);
             if (!matches(attempt, receipt)) return;
         }
@@ -64,6 +75,26 @@ public class RefundReconciliation {
             case PROCESSING -> sales.processing(attempt, receipt.occurredAt());
             case NOT_FOUND, UNKNOWN -> LOG.warn("退款结果未确认，保留原轮次查单，退款单号 {}", task.refundNo());
         }
+    }
+
+    /**
+     * 同一 TK 同一轮只允许一个实例投递。查单和回调始终可用，只有明确未受理才占位。
+     * 不主动删除占位，结果未知或进程中断时等它自然过期，再按原 TK 查单。
+     * 从查单起计时，过慢的结果不再使用，留出至少一个请求超时窗口完成投递。
+     */
+    private boolean reserveDispatch(Attempt attempt, long started) {
+        String key = "rigour:mall:finance:refund:dispatch:" + attempt.refundNo() + ":" + attempt.attemptNo();
+        String owner = UUID.randomUUID().toString();
+        var values = redis.opsForValue();
+        if (!Boolean.TRUE.equals(values.setIfAbsent(key, owner, dispatchWindow.multipliedBy(2)))) {
+            return false;
+        }
+        sales.verifyDispatch(attempt);
+        if (!owner.equals(values.get(key)) || System.nanoTime() - started >= dispatchWindow.toNanos()) {
+            LOG.warn("退款投递占位或查单已过期，保留原轮次待查，单号 {}，轮次 {}", attempt.refundNo(), attempt.attemptNo());
+            return false;
+        }
+        return true;
     }
 
     /** 退款回调触发的单笔核对：只查单并复用受保护结果转换，不投递新轮次，重复回调幂等。 */

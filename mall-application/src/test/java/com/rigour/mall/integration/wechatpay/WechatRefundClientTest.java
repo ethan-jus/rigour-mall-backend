@@ -110,15 +110,35 @@ class WechatRefundClientTest {
         assertThat(verify(merchant.getPublic(), message, signature)).isTrue();
     }
 
+    private static final String VALID_REFUND = """
+            {"refund_id":"5000001","out_refund_no":"TK123","out_trade_no":"ZF123","status":"SUCCESS",
+            "success_time":"2026-12-22T11:05:00+08:00","amount":{"total":12345,"refund":5000,"currency":"CNY"}}
+            """.strip();
+
+    @Test
+    void refusesIncompleteOrInvalidRefundEvidence() throws Exception {
+        var client = client();
+        for (String bad : java.util.List.of(
+                VALID_REFUND.replace("TK123", "TK124"), VALID_REFUND.replace("out_refund_no", "absent"),
+                VALID_REFUND.replace("out_trade_no", "absent"), VALID_REFUND.replace("amount", "absent"),
+                VALID_REFUND.replace("CNY", "USD"), VALID_REFUND.replace("currency", "absent"),
+                VALID_REFUND.replace("12345", "12345.9"), VALID_REFUND.replace("12345", "9223372036854775808"),
+                VALID_REFUND.replace(":5000", ":0"), VALID_REFUND.replace(":5000", ":12346"),
+                VALID_REFUND.replace(":5000", ":4999.9"))) {
+            queryResponses.add(Stub.signed(200, bad));
+            assertUnknown(() -> client.queryRefund("TK123"), "INVALID_RESPONSE");
+        }
+    }
+
     @Test
     void queryMapsSuccessNotExistsAndFailuresToUnknown() throws Exception {
         var client = client();
-        queryResponses.add(Stub.signed(200, "{\"refund_id\":\"5000001\",\"out_refund_no\":\"TK123\","
-                + "\"status\":\"SUCCESS\",\"success_time\":\"2026-12-22T11:05:00+08:00\"}"));
+        queryResponses.add(Stub.signed(200, VALID_REFUND));
 
         var success = client.queryRefund("TK123");
         assertThat(lastMethod.get()).isEqualTo("GET");
         assertThat(lastPath.get()).isEqualTo("/v3/refund/domestic/refunds/TK123");
+        assertThat(success.evidence()).isEqualTo(new WechatPayClient.RefundOrder("ZF123", "TK123", 5000, 12345));
         assertThat(success.status()).isEqualTo("SUCCESS");
         assertThat(success.refundId()).isEqualTo("5000001");
         assertThat(success.successTime()).isEqualTo(Instant.parse("2026-12-22T03:05:00Z"));

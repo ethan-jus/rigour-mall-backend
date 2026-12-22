@@ -57,7 +57,7 @@ class WechatRefundChannelTest {
     void submitRejectedQueriesFirstAndFailsOnlyWhenNeverAccepted() {
         when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
         when(client.refund(any())).thenThrow(WechatPayException.rejected("NOT_ENOUGH"));
-        when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("NOT_EXIST", null, null));
+        when(client.queryRefund("TK1")).thenReturn(reply("NOT_EXIST", null, null));
         when(returns.receiptWindow("TK1", 1)).thenReturn(window(STARTED, null, NOW));
 
         Receipt receipt = channel.submit(attempt);
@@ -72,7 +72,7 @@ class WechatRefundChannelTest {
     void submitRejectedButQueryShowsAcceptedReturnsQueryState() {
         when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
         when(client.refund(any())).thenThrow(WechatPayException.rejected("SYSTEM_BUSY"));
-        when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("PROCESSING", "5000001", null));
+        when(client.queryRefund("TK1")).thenReturn(reply("PROCESSING", "5000001", null));
         when(returns.receiptWindow("TK1", 1)).thenReturn(window(STARTED, null, NOW));
 
         Receipt receipt = channel.submit(attempt);
@@ -106,7 +106,8 @@ class WechatRefundChannelTest {
 
     @Test
     void querySuccessPrefersRecordedRefundedAtForReplayStability() {
-        when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("SUCCESS", "5000001",
+        when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
+        when(client.queryRefund("TK1")).thenReturn(reply("SUCCESS", "5000001",
                 Instant.parse("2026-12-22T03:05:00Z")));
         when(returns.receiptWindow("TK1", 1)).thenReturn(window(STARTED, null, NOW));
         when(returns.entries("DD1")).thenReturn(List.of(entry("SUCCEEDED", LocalDateTime.of(2026, 12, 22, 3, 4))));
@@ -120,7 +121,8 @@ class WechatRefundChannelTest {
 
     @Test
     void querySuccessClampsWechatTimeIntoRecordedWindow() {
-        when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("SUCCESS", "5000001",
+        when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
+        when(client.queryRefund("TK1")).thenReturn(reply("SUCCESS", "5000001",
                 Instant.parse("2026-12-22T02:50:00Z")));
         when(returns.receiptWindow("TK1", 1)).thenReturn(window(STARTED, NOTIFIED, NOW));
         when(returns.entries("DD1")).thenReturn(List.of());
@@ -128,7 +130,7 @@ class WechatRefundChannelTest {
         Receipt early = channel.query(attempt);
         assertThat(early.occurredAt()).isEqualTo(instant(NOTIFIED));
 
-        when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("SUCCESS", "5000001",
+        when(client.queryRefund("TK1")).thenReturn(reply("SUCCESS", "5000001",
                 Instant.parse("2026-12-22T03:30:00Z")));
         Receipt future = channel.query(attempt);
         assertThat(future.occurredAt()).isEqualTo(instant(NOW));
@@ -136,7 +138,8 @@ class WechatRefundChannelTest {
 
     @Test
     void queryProcessingUsesRecordedNotifiedAtOrDatabaseNow() {
-        when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("PROCESSING", "5000001", null));
+        when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
+        when(client.queryRefund("TK1")).thenReturn(reply("PROCESSING", "5000001", null));
         when(returns.receiptWindow("TK1", 1)).thenReturn(window(STARTED, NOTIFIED, NOW));
         Receipt recorded = channel.query(attempt);
         assertThat(recorded.state()).isEqualTo(State.PROCESSING);
@@ -150,15 +153,16 @@ class WechatRefundChannelTest {
 
     @Test
     void queryClosedAndAbnormalMapToFailedWithSpecificCodes() {
+        when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
         when(returns.receiptWindow("TK1", 1)).thenReturn(window(STARTED, NOTIFIED, NOW));
-        when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("CLOSED", "5000001",
+        when(client.queryRefund("TK1")).thenReturn(reply("CLOSED", "5000001",
                 Instant.parse("2026-12-22T03:06:00Z")));
         Receipt closed = channel.query(attempt);
         assertThat(closed.state()).isEqualTo(State.FAILED);
         assertThat(closed.reference()).isEqualTo("WX_REFUND_CLOSED");
         assertThat(closed.occurredAt()).isEqualTo(instant(NOTIFIED));
 
-        when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("ABNORMAL", "5000001", null));
+        when(client.queryRefund("TK1")).thenReturn(reply("ABNORMAL", "5000001", null));
         Receipt abnormal = channel.query(attempt);
         assertThat(abnormal.state()).isEqualTo(State.FAILED);
         assertThat(abnormal.reference()).isEqualTo("WX_REFUND_ABNORMAL");
@@ -167,7 +171,7 @@ class WechatRefundChannelTest {
 
     @Test
     void queryNotFoundOnlyForExplicitResourceNotExists() {
-        when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("NOT_EXIST", null, null));
+        when(client.queryRefund("TK1")).thenReturn(reply("NOT_EXIST", null, null));
         Receipt receipt = channel.query(attempt);
         assertThat(receipt.state()).isEqualTo(State.NOT_FOUND);
         assertThat(receipt.reference()).isNull();
@@ -177,10 +181,11 @@ class WechatRefundChannelTest {
 
     @Test
     void queryFailureOrMissingRefundIdOnSuccessIsUnknown() {
+        when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
         when(client.queryRefund("TK1")).thenThrow(WechatPayException.unknown("HTTP_500", "服务异常"));
         assertThat(channel.query(attempt).state()).isEqualTo(State.UNKNOWN);
 
-        org.mockito.Mockito.doReturn(new WechatPayClient.RefundStatus("SUCCESS", null,
+        org.mockito.Mockito.doReturn(reply("SUCCESS", null,
                 Instant.parse("2026-12-22T03:05:00Z"))).when(client).queryRefund("TK1");
         assertThat(channel.query(attempt).state()).isEqualTo(State.UNKNOWN);
         verify(client, org.mockito.Mockito.times(2)).queryRefund("TK1");
@@ -197,6 +202,35 @@ class WechatRefundChannelTest {
         assertThat(disabled.query(attempt).state()).isEqualTo(State.UNKNOWN);
         assertThat(disabled.submit(attempt).state()).isEqualTo(State.UNKNOWN);
         verifyNoInteractions(client, returns);
+    }
+
+    private static WechatPayClient.RefundStatus reply(String status, String refundId, Instant time) {
+        var evidence = "NOT_EXIST".equals(status) ? null : new WechatPayClient.RefundOrder("ZF1", "TK1", 5000, 12345);
+        return new WechatPayClient.RefundStatus(status, refundId, time, evidence, null);
+    }
+
+    @Test
+    void rejectsUnrelatedOrUnverifiableChannelEvidenceBeforeAnyTransition() {
+        when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
+        for (String status : List.of("SUCCESS", "PROCESSING", "ABNORMAL", "CLOSED")) {
+            for (var evidence : List.of(
+                    new WechatPayClient.RefundOrder("ZF2", "TK1", 5000, 12345),
+                    new WechatPayClient.RefundOrder("ZF1", "TK2", 5000, 12345),
+                    new WechatPayClient.RefundOrder("ZF1", "TK1", 5001, 12345),
+                    new WechatPayClient.RefundOrder("ZF1", "TK1", 5000, 12344))) {
+                when(client.queryRefund("TK1")).thenReturn(
+                        new WechatPayClient.RefundStatus(status, "5000001", instant(NOW), evidence, null));
+                assertThat(channel.query(attempt).state()).isEqualTo(State.UNKNOWN);
+            }
+        }
+        var ok = reply("SUCCESS", "5000001", instant(NOW));
+        when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("SUCCESS", "5000001",
+                instant(NOW), ok.evidence(), "4200002"));
+        assertThat(channel.query(attempt).state()).isEqualTo(State.UNKNOWN);
+        when(client.queryRefund("TK1")).thenReturn(ok);
+        when(returns.payments("DD1")).thenReturn(List.of(payment("123.45"), payment("123.45")));
+        assertThat(channel.query(attempt).state()).isEqualTo(State.UNKNOWN);
+        verify(returns, never()).receiptWindow("TK1", 1);
     }
 
     private static OrderReturns.Payment payment(String amount) {

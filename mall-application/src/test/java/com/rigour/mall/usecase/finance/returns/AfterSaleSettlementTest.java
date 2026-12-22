@@ -399,7 +399,7 @@ class AfterSaleSettlementTest {
         ObjectProvider<RefundReconciliation.Channel> provider = mock();
         when(provider.getIfAvailable()).thenReturn(channel);
         var callbacks = mock(SalesReturns.class);
-        var job = new RefundReconciliation(provider, returns, callbacks);
+        var job = new RefundReconciliation(provider, returns, callbacks, mock(), 10);
         var attempt = new SalesReturns.Attempt(ORDER, "TK5", "ZF4", VALUE, 2);
         when(returns.pendingRefunds(0)).thenReturn(List.of(
                 new OrderReturns.Dispatch(5, ORDER, "TK5", "ZF4", VALUE, "PROCESSING", 2)));
