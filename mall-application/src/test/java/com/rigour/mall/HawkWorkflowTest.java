@@ -7,23 +7,30 @@ import static org.awaitility.Awaitility.await;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 class HawkWorkflowTest extends AdminHttpTestSupport {
     private static final AtomicInteger CALLS = new AtomicInteger();
     private static HttpServer source;
+    @Autowired StringRedisTemplate tokens;
 
     @DynamicPropertySource
     static void source(DynamicPropertyRegistry registry) throws IOException {
@@ -36,21 +43,38 @@ class HawkWorkflowTest extends AdminHttpTestSupport {
                 var route = exchange.getRequestURI().getPath();
                 boolean export = body.path("export").asBoolean(false);
                 int size = export ? 5000 : body.get("pageSize").asInt();
-                String data = switch (route.substring(route.lastIndexOf('/') + 1)) {
-                    case "clubs" -> """
-                            "items":[{"clubId":"10","clubName":"=测试店","deviceCount":0,"purchaseCount":0,
-                            "rentCount":0,"onlineCount":0,"unknownOwnershipCount":0,"phone":"private"}],
-                            "summary":{"clubCount":1,"deviceCount":0,"purchaseCount":0,"rentCount":0,
-                            "onlineCount":0,"unknownOwnershipCount":0},"total":1
+                String resource = route.substring(route.lastIndexOf('/') + 1);
+                String data;
+                if (route.contains("/member/")) {
+                    data = resource.equals("clubs")
+                            ? """
+                            "items":[{"clubId":"10","clubName":"我管理的店","province":"浙江省","city":"杭州市",
+                            "deviceCount":1,"purchaseCount":0,"rentCount":1,"onlineCount":1,"unknownOwnershipCount":0}],
+                            "total":1
+                            """
+                            : """
+                            "items":[{"clubId":"10","deviceId":"101","sn":"S-1","deviceName":"智训一体机","site":"1号台",
+                            "status":1,"lastOnlineTime":"2026-12-21T10:00:00.000+08:00","onlineSeconds":3600,
+                            "cooperationType":1,"startDate":"2026-01-01","endDate":"2027-01-01",
+                            "contractNeedsReview":false}],"total":1
                             """;
-                    case "users" -> """
-                            "items":[{"userId":"u-1","userName":"测试","maskedPhone":"130****0000","aiCount":1,
-                            "manualCount":0,"challengeCount":0,"endgameCount":0,"arenaCount":0,"trainingCount":0,
-                            "gradingCount":0,"latestActivityAt":"2026-12-16T09:00:00+08:00"}],"total":1,
-                            "summary":{"userCount":1,"todayUsers":1,"yesterdayUsers":0,"last30Users":1}
-                            """;
-                    default -> "\"items\":[],\"total\":0";
-                };
+                } else {
+                    data = switch (resource) {
+                        case "clubs" -> """
+                                "items":[{"clubId":"10","clubName":"=测试店","deviceCount":0,"purchaseCount":0,
+                                "rentCount":0,"onlineCount":0,"unknownOwnershipCount":0,"phone":"private"}],
+                                "summary":{"clubCount":1,"deviceCount":0,"purchaseCount":0,"rentCount":0,
+                                "onlineCount":0,"unknownOwnershipCount":0},"total":1
+                                """;
+                        case "users" -> """
+                                "items":[{"userId":"u-1","userName":"测试","maskedPhone":"130****0000","aiCount":1,
+                                "manualCount":0,"challengeCount":0,"endgameCount":0,"arenaCount":0,"trainingCount":0,
+                                "gradingCount":0,"latestActivityAt":"2026-12-16T09:00:00+08:00"}],"total":1,
+                                "summary":{"userCount":1,"todayUsers":1,"yesterdayUsers":0,"last30Users":1}
+                                """;
+                        default -> "\"items\":[],\"total\":0";
+                    };
+                }
                 byte[] bytes = ("{\"code\":0,\"data\":{\"pageNum\":1,\"pageSize\":" + size + "," + data + "}}")
                         .getBytes(UTF_8);
                 exchange.sendResponseHeaders(200, bytes.length);
@@ -68,6 +92,60 @@ class HawkWorkflowTest extends AdminHttpTestSupport {
         if (source != null) {
             source.stop(0);
         }
+    }
+
+    @Test
+    void memberReadsOnlyManagedClubsAndDevicesByVerifiedPhone() throws Exception {
+        jdbc.update("""
+                INSERT INTO identity_user (id,user_no,display_name,verified_phone,phone_verified_at)
+                VALUES (97001,'UY-97001','已核验会员','13800000001',UTC_TIMESTAMP(6)),
+                       (97002,'UY-97002','未核验会员',NULL,NULL)
+                """);
+        String base = "http://127.0.0.1:" + port + "/api/mini/v1/hawk";
+        var http = HttpClient.newHttpClient();
+        assertThat(get(base + "/clubs", null, http).statusCode()).isEqualTo(401);
+        int before = CALLS.get();
+        var unverified = get(base + "/clubs", token(97002), http);
+        assertThat(unverified.statusCode()).isEqualTo(403);
+        assertThat(json.readTree(unverified.body()).get("reasonCode").asString()).isEqualTo("77000001");
+        assertThat(get(base + "/clubs/10/devices", token(97002), http).statusCode()).isEqualTo(403);
+        assertThat(CALLS.get()).isEqualTo(before);
+
+        String verified = token(97001);
+        var clubsResponse = get(base + "/clubs?page=1&size=20", verified, http);
+        assertThat(clubsResponse.statusCode()).as(clubsResponse.body()).isEqualTo(200);
+        JsonNode clubs = json.readTree(clubsResponse.body());
+        assertThat(clubs.get("total").asLong()).isEqualTo(1);
+        assertThat(clubs.at("/items/0/clubName").asString()).isEqualTo("我管理的店");
+        assertThat(clubsResponse.body()).doesNotContain("13800000001", "phone");
+        var devicesResponse = get(base + "/clubs/10/devices?keyword=" + java.net.URLEncoder.encode("一体机", UTF_8), verified, http);
+        assertThat(devicesResponse.statusCode()).as(devicesResponse.body()).isEqualTo(200);
+        JsonNode devices = json.readTree(devicesResponse.body());
+        assertThat(devices.at("/items/0/deviceId").asString()).isEqualTo("101");
+        assertThat(devices.at("/items/0/startDate").asString()).isEqualTo("2026-01-01");
+        assertThat(devices.toString()).doesNotContain("userId", "userName", "phone");
+
+        int afterCalls = CALLS.get();
+        assertThat(get(base + "/clubs/0/devices", verified, http).statusCode()).isEqualTo(400);
+        assertThat(get(base + "/clubs/999999999999/devices", verified, http).statusCode()).isEqualTo(400);
+        assertThat(get(base + "/clubs/10/devices?size=101", verified, http).statusCode()).isEqualTo(400);
+        assertThat(CALLS.get()).isEqualTo(afterCalls);
+    }
+
+    private HttpResponse<String> get(String url, String token, HttpClient http) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(url)).GET();
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private String token(long userId) {
+        byte[] opaque = new byte[32];
+        new SecureRandom().nextBytes(opaque);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(opaque);
+        tokens.opsForValue().set("rigour:mall:auth:mini:token:" + token, userId + "|1", Duration.ofMinutes(10));
+        return token;
     }
 
     @Test

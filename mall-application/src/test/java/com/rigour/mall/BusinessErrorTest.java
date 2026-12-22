@@ -9,6 +9,7 @@ import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.BusinessError;
 import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.hawk.api.HawkError;
 import com.rigour.mall.identity.api.CustomerError;
 import com.rigour.mall.trade.api.TradeError;
 import java.util.HashSet;
@@ -26,6 +27,7 @@ class BusinessErrorTest {
         check(numbers, "74", ContractError.values());
         check(numbers, "75", CreditError.values());
         check(numbers, "76", CustomerError.values());
+        check(numbers, "77", HawkError.values());
     }
 
     private static void check(Set<String> numbers, String prefix, BusinessError[] reasons) {
