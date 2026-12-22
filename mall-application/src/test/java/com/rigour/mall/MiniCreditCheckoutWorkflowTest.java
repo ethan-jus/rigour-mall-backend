@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.foundation.FileStorage;
 import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import com.rigour.mall.integration.sms.OrderApprovalSms;
 import java.io.ByteArrayOutputStream;
@@ -77,6 +78,7 @@ import tools.jackson.databind.ObjectMapper;
 /** 经真实 HTTP 验证俱乐部审批、购物车扣减、额度预占和建单，签约放行后独立补推仓库。 */
 @Testcontainers
 @ActiveProfiles("local")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"mall.trade.fulfillment.cron=* * * * * *", "mall.trade.signatures.initial-delay-ms=3600000"})
 class MiniCreditCheckoutWorkflowTest {
@@ -322,6 +324,7 @@ class MiniCreditCheckoutWorkflowTest {
         var granted = post(200, checks + "verify", Map.of("order", checkout, "quoteToken", quoteToken,
                 "challengeNo", challenge, "code", code.getValue()), token, null);
         assertThat(granted.get("expiresAt")).isEqualTo(sent.get("expiresAt"));
+        awaitVerificationTime(challenge);
         submission.put("approvalToken", granted.get("approvalToken").asString());
         assertQuoteHasNoSideEffects();
         resultFor(token, ORDER_KEY, 404);
@@ -384,8 +387,8 @@ class MiniCreditCheckoutWorkflowTest {
                     AND f.receivable_amount=o.payable_amount AND f.due_date=a.due_date
                     AND f.received_amount=0 AND f.status='OPEN' AND f.deleted=0
                 JOIN contract_template_version t ON t.template_code=a.template_code AND t.version_no=a.template_version_no
-                JOIN credit_reservation r ON r.order_no=o.order_no
-                JOIN credit_movement m ON m.order_no=o.order_no
+                JOIN credit_reservation r ON r.order_no=o.order_no AND r.club_code=o.club_code
+                JOIN credit_movement m ON m.order_no=o.order_no AND m.club_code=o.club_code
                 WHERE a.signer_user_no=o.user_no AND t.id=39753 AND a.status='SIGNED' AND a.signed_at<=o.created_at
                   AND a.signature_image->>'$.file_key' LIKE '%.png' AND a.signed_pdf->>'$.file_key' LIKE '%.pdf'
                   AND LENGTH(a.signed_snapshot->>'$.document_sha256')=64 AND a.signed_snapshot->>'$.approval_hash'=v.approval_token_hash
@@ -433,6 +436,11 @@ class MiniCreditCheckoutWorkflowTest {
         var signedOwner = new FileStorage.Owner("contract_signed", orderId);
         var stored = archivedFiles.remove(signedOwner);
         var missing = get(200, adminPath + "/contract", staff);
+        var reference = get(200, adminPath + "/contract/template-reference", staff);
+        assertThat(reference.size()).isEqualTo(2);
+        assertThat(reference.path("orderNo").asString()).isEqualTo(orderNo);
+        assertThat(reference.path("templateCode").asString()).isNotBlank()
+                .isEqualTo(recorded.path("templateCode").asString());
         assertThat(missing.path("hasSignature").asBoolean()).isFalse();
         assertThat(missing.path("signatureUrl").isNull()).isTrue();
         assertThat(missing.path("status").asString()).isEqualTo("SIGNED");
@@ -506,6 +514,7 @@ class MiniCreditCheckoutWorkflowTest {
         var managedDetail = get(200, ORDERS + "/" + orderNo, owner);
         assertThat(managedDetail.get("order")).isEqualTo(creditSummary);
         assertThat(managedDetail.at("/order/mine").asBoolean()).isFalse();
+        assertThat(managedDetail.path("buyerNote").isNull() || !managedDetail.has("buyerNote")).isTrue();
         assertThat(managedDetail.path("address").isNull() || !managedDetail.has("address")).isTrue();
         assertThat(managedDetail.get("canCancel").asBoolean()).isFalse();
         jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE id=39712");
@@ -593,6 +602,13 @@ class MiniCreditCheckoutWorkflowTest {
             var quote = post(200, ORDERS + "/quote", order, token, null);
             assertThat(quote.path("approvalRequired").asBoolean()).isTrue();
             String quoteToken = quote.path("quoteToken").asString();
+            assertThat(quote.get("settlementMode").asString()).isEqualTo(cash ? "CASH" : "CREDIT");
+            if (!cash) assertThat(new BigDecimal(quote.get("discountRate").asString())).isEqualByComparingTo("1");
+            var noApproval = new LinkedHashMap<>(order);
+            noApproval.put("quoteToken", quoteToken);
+            var denied = post(403, ORDERS, noApproval, token, "submit-" + code);
+            assertThat(denied.path("code").asString()).isEqualTo("ORDER_APPROVAL_TOKEN_INVALID");
+            resultFor(token, "submit-" + code, 404);
             var challenge = post(200, checks + "send", Map.of("order", order, "quoteToken", quoteToken), token, null);
             var message = ArgumentCaptor.forClass(String.class);
             verify(sms, times(++attempts)).send(any(), any(), message.capture(), org.mockito.ArgumentMatchers.anyInt());
@@ -613,6 +629,7 @@ class MiniCreditCheckoutWorkflowTest {
                         "signaturePngBase64", testInk()));
             }
             var key = "submit-" + code;
+            awaitVerificationTime(challenge.get("challengeNo").asString());
             var result = post(201, ORDERS, order, token, key);
             assertThat(resultFor(token, key, 200)).isEqualTo(result);
             assertThat(result.get("nextAction").asString()).isEqualTo(cash ? "PAY" : "VIEW_ORDER");
@@ -638,6 +655,39 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(count("SELECT COUNT(*) FROM finance_receivable WHERE status='OPEN' AND received_amount=0")).isEqualTo(4);
         assertThat(cartQuantity()).isEqualTo(1);
         verifyChannelRepayment(token);
+        verifyClubCashCancellation(token, resultFor(token, "submit-CASH", 200).get("orderNo").asString());
+    }
+
+    /** 短信验证只授权创建订单，不能阻塞下单人撤销未付款现金单，也不能让负责人代为撤单。 */
+    private void verifyClubCashCancellation(String buyer, String no) throws Exception {
+        String path = ORDERS + "/" + no;
+        String owner = issueMiniToken(39702L);
+        var before = get(200, path, buyer);
+        assertThat(before.get("canCancel").asBoolean()).isTrue();
+        assertThat(get(200, path, owner).get("canCancel").asBoolean()).isFalse();
+        var cancel = path + "/cancel?version=" + before.at("/order/version").asLong();
+        post(404, cancel, Map.of(), owner, "other-cancel");
+        var balance = usedCredit();
+        for (int i = 0; i < 2; i++) {
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + cancel))
+                    .timeout(Duration.ofSeconds(20)).header("Authorization", "Bearer " + buyer)
+                    .header("Idempotency-Key", "buyer-cancel").POST(HttpRequest.BodyPublishers.noBody()).build();
+            assertThat(http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+        }
+        for (String token : List.of(buyer, owner)) {
+            var after = get(200, path, token);
+            assertThat(after.at("/order/paymentStatus").asString()).isEqualTo("CANCELED");
+            assertThat(after.get("canCancel").asBoolean()).isFalse();
+        }
+        assertThat(usedCredit()).isEqualByComparingTo(balance);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finance_receivable WHERE order_no=? AND deleted=1
+                 AND status='CLOSED' AND received_amount=0
+                """, Long.class, no)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_club_order_verification WHERE order_no=?",
+                Long.class, no)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=? AND to_status='CANCELLED'",
+                Long.class, no)).isOne();
     }
 
     /** 复用本人签约的 15 天订单。模拟消息服务和微信流水，财务仍由有权用户确认到账。 */
@@ -933,6 +983,17 @@ class MiniCreditCheckoutWorkflowTest {
         var response = http.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as("HTTP trace %s", response.headers().firstValue("X-Trace-Id")).isEqualTo(expected);
         return json.readTree(response.body());
+    }
+
+    // 隔离虚拟机曾在核验与提交间校时超过一秒。等待数据库确认生效 1.5 秒，仍只提交一次，不更改授权。
+    private void awaitVerificationTime(String challenge) {
+        await().pollDelay(Duration.ZERO).atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                assertThat(jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM trade_club_order_verification
+                        WHERE challenge_no=? AND status='VERIFIED'
+                          AND verified_at <= UTC_TIMESTAMP(6) - INTERVAL 1500000 MICROSECOND
+                          AND expires_at > UTC_TIMESTAMP(6) AND order_no IS NULL
+                        """, Integer.class, challenge)).isEqualTo(1));
     }
 
     private JsonNode post(int expected, String path, Map<String, ?> body, String token, String key) throws Exception {

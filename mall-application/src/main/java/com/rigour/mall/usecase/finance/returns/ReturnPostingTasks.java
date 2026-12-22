@@ -29,24 +29,34 @@ public class ReturnPostingTasks {
         this.ids = ids;
     }
 
+    /** 混合申请的实购先收齐。仅通知财务复核，不能据此认定已入库或擅自完成售后。 */
+    public record PurchasedReceived(String orderNo, String afterSaleNo) {}
+
     @EventListener
     @Transactional(propagation = Propagation.MANDATORY)
-    public void record(OrderOperation operation) {
-        if (!(operation.result() instanceof AfterSaleForms.Result result)) return;
+    public PurchasedReceived record(OrderOperation operation) {
+        if (!(operation.result() instanceof AfterSaleForms.Result result)) return null;
         var no = result.afterSaleNo();
         var items = cases.items(java.util.List.of(operation.orderNo())).stream()
                 .filter(item -> no.equals(item.no())).toList();
         require(!items.isEmpty(), FinanceError.RETURN_DETAIL_MISSING);
-        if (!"RETURN_REFUND".equals(items.getFirst().type())) return;
+        if (!"RETURN_REFUND".equals(items.getFirst().type())) return null;
         if ("AF_APPLY_STAFF".equals(operation.action())) {
             var selected = new HashMap<Long, Integer>();
             items.stream().filter(i -> "SALE".equals(i.kind()))
                     .forEach(i -> selected.merge(i.sourceId(), i.applied(), Math::addExact));
             require(!selected.isEmpty(), FinanceError.RETURN_PURCHASE_REQUIRED);
             sales.quote(operation.orderNo(), selected, false);
-        } else if ("AF_WAREHOUSE_CHECK_STAFF".equals(operation.action())
-                && items.stream().allMatch(i -> "DONE".equals(i.progress()))) {
+        } else if ("AF_WAREHOUSE_CHECK_STAFF".equals(operation.action())) {
+            var sales = items.stream().filter(i -> "SALE".equals(i.kind())).toList();
+            if (sales.isEmpty() || sales.stream().anyMatch(i -> !"DONE".equals(i.progress()))) return null;
+            // 后到的赠品仍由原流程核收，复用同一 SH 的待办及财务调整。
+            if (items.size() != sales.size() && accounts.postingExists(operation.orderNo(), no)) return null;
             require(accounts.enqueue(ids.nextId(), operation.orderNo(), no) == 1, FinanceError.RETURN_POSTING_FAILED);
+            if (items.stream().anyMatch(i -> "GIFT".equals(i.kind()) && !"DONE".equals(i.progress()))) {
+                return new PurchasedReceived(operation.orderNo(), no);
+            }
         }
+        return null;
     }
 }

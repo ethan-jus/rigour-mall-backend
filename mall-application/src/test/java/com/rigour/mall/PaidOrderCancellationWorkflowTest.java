@@ -93,9 +93,15 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
         }
         assertThatThrownBy(() -> orders.act(BUYER, original, 1, "another-key", true)).isInstanceOf(BizException.class);
         var attempt = cancelled(original);
+        var stopped = orders.detail(BUYER, original).order();
+        assertThat(stopped.closed()).isTrue();
+        assertThat(stopped.closedAt()).isNotNull();
+        assertThat(stopped.paidAt()).isNotNull();
+        assertThat(stopped.closeReason()).isEqualTo("订单已取消");
+        assertThat(stopped.paymentStatus().name()).isEqualTo("PAID");
         assertThat(mini(BUYER, route(original, "PS999", orders.detail(BUYER, original).order().version()),
                 received(96201, 2), "cancelled-sign").statusCode()).isEqualTo(409);
-        refunds.processing(attempt, now());
+        refunds.processing(attempt, receiptTime(attempt, 1));
         // 隔离故障注入。原支付暂不可见时不能误报无需退款，也不可泄漏未核实的退款明细。
         jdbc.update("UPDATE finance_payment_txn SET deleted=1 WHERE order_no=?", original);
         var unresolved = admin.read("trade/orders/" + original);
@@ -105,7 +111,7 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
         assertThat(unresolved.at("/payment/refunds").size()).isZero();
         jdbc.update("UPDATE finance_payment_txn SET deleted=0 WHERE order_no=?", original);
         assertThatThrownBy(() -> refunds.retry(attempt)).isInstanceOf(BizException.class);
-        var failedAt = now();
+        var failedAt = receiptTime(attempt, 2);
         refunds.fail(attempt, "NOT_SENT", failedAt);
         refunds.fail(attempt, "NOT_SENT", failedAt);
         assertProgress(original, "FAILED", 0, 0);
@@ -120,7 +126,7 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
         assertThat(next.attemptNo()).isEqualTo(2);
         assertThatThrownBy(() -> refunds.confirm(attempt, "WX-OLD", now())).isInstanceOf(BizException.class);
         assertProgress(original, "PENDING", 89, 0);
-        var paidAt = now();
+        var paidAt = receiptTime(next.attempt(), 1);
         refunds.confirm(next.attempt(), "WX-CANCEL-96201", paidAt);
         refunds.confirm(next.attempt(), "WX-CANCEL-96201", paidAt);
         assertThatThrownBy(() -> refunds.fail(next.attempt(), "NOT_SENT", now())).isInstanceOf(BizException.class);
@@ -155,7 +161,7 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
             assertThat(balance.get("reservedQty").asInt()).isZero();
             assertThat(balance.get("availableQty").asInt()).isEqualTo(available);
             var attempt = cancelled(no);
-            refunds.confirm(attempt, "WX-CANCEL-" + no, now());
+            refunds.confirm(attempt, "WX-CANCEL-" + no, receiptTime(attempt, 1));
             assertProgress(no, "REFUNDED", 0, 89);
         }
     }
@@ -216,10 +222,15 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
             assertThat(mini(BUYER, url, received(96241, value), "bad").statusCode()).as("实签 %s", value).isEqualTo(400);
         }
         assertThat(mini(BUYER, url, received(96242, 2), "other-line").statusCode()).isEqualTo(400);
-        assertThat(mini(BUYER, url, Map.of("lines", body.get("lines"), "acceptanceNo", "QS999"), "forge")
-                .statusCode()).isEqualTo(400);
-        assertThat(mini(BUYER, url, Map.of("lines", List.of(Map.of("itemId", "96241", "itemKind", "SALE",
-                "acceptedQty", 2, "rejectedQty", 1))), "reject").statusCode()).isEqualTo(400);
+        var forged = mini(BUYER, url, Map.of("lines", body.get("lines"), "acceptanceNo", "QS999"), "forge");
+        assertThat(forged.statusCode()).isEqualTo(400);
+        assertThat(json.readTree(forged.body()).path("reasonCode").asString()).isEqualTo("71000225");
+        assertThat(json.readTree(forged.body()).at("/errors/0/field").asString()).isEqualTo("acceptanceNo");
+        var rejected = mini(BUYER, url, Map.of("lines", List.of(Map.of("itemId", "96241", "itemKind", "SALE",
+                "acceptedQty", 2, "rejectedQty", 1))), "reject");
+        assertThat(rejected.statusCode()).isEqualTo(400);
+        assertThat(json.readTree(rejected.body()).path("reasonCode").asString()).isEqualTo("71000224");
+        assertThat(json.readTree(rejected.body()).at("/errors/0/field").asString()).isEqualTo("rejectedQty");
         assertThat(orders.detail(BUYER, task.no()).logistics().getFirst().canAccept()).isTrue();
         try (var pool = Executors.newFixedThreadPool(2)) {
             var first = pool.submit(() -> mini(BUYER, url, body, "buyer-accept"));
@@ -411,6 +422,17 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn WHERE order_no=?", Long.class, no)).isZero();
     }
 
+    /** 仅等待隔离数据库时钟跨过回执时刻，避免虚机校时回拨造成已保存轮次暂时不可见。 */
+    private Instant receiptTime(SalesReturns.Attempt attempt, int millis) {
+        var window = returns.receiptWindow(attempt.refundNo(), attempt.attemptNo());
+        var event = window.startedAt().toInstant(ZoneOffset.UTC).plusMillis(millis);
+        org.awaitility.Awaitility.await().alias("等待数据库时钟稳定越过退款回执").pollInSameThread()
+                .pollDelay(java.time.Duration.ZERO).pollInterval(java.time.Duration.ofMillis(50))
+                .atMost(java.time.Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(now()).isAfterOrEqualTo(event.plusSeconds(1)));
+        return event;
+    }
+
     private Instant now() {
         return jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", LocalDateTime.class).toInstant(ZoneOffset.UTC);
     }
@@ -500,11 +522,11 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
 
         var attempt = simulateStop(no, lock, false);
         assertThat(orders.detail(BUYER, no).refundingAmount()).isEqualByComparingTo("32.00");
-        refunds.fail(attempt, "NOT_SENT", now());
+        refunds.fail(attempt, "NOT_SENT", receiptTime(attempt, 2));
         var retry = refunds.retry(attempt).attempt();
         assertThat(retry.refundNo()).isEqualTo(attempt.refundNo());
         assertThatThrownBy(() -> refunds.confirm(attempt, "WX-OLD-STOP", now())).isInstanceOf(BizException.class);
-        var paidAt = now();
+        var paidAt = receiptTime(retry, 1);
         refunds.confirm(retry, "WX-PART-96251", paidAt);
         refunds.confirm(retry, "WX-PART-96251", paidAt);
         assertThatThrownBy(() -> simulateStop(no, lock, false)).isInstanceOf(BizException.class);
@@ -562,7 +584,7 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
             assertThat(returns.startAttempt(96251, entry.refundNo(), 1)).isOne();
             assertThat(returns.addEntry(entry)).isOne();
             var attempt = new SalesReturns.Attempt(no, entry.refundNo(), payment.number(), quote.refund(), 1);
-            refunds.processing(attempt, now());
+            refunds.processing(attempt, receiptTime(attempt, 1));
             if (rollback) throw new IllegalStateException("模拟停发回执事务失败");
             return attempt;
         });

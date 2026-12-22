@@ -149,6 +149,9 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
         assertBalance("100", "0", "CLOSED", 2);
         var detail = memberOrders.detail(BUYER, ORDER);
         assertThat(detail.order().paymentStatus()).isEqualTo(OrderPaymentStatus.CANCELED);
+        assertThat(detail.order().closed()).isFalse();
+        assertThat(detail.order().closedAt()).isNull();
+        assertThat(detail.order().closeReason()).isNull();
         assertThat(detail.order().outstandingAmount()).isZero();
         assertThat(detail.order().settledAt()).isNull();
         assertThat(detail.order().reminderDue()).isFalse();

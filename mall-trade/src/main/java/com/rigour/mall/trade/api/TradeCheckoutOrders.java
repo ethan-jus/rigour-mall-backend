@@ -56,8 +56,9 @@ public interface TradeCheckoutOrders {
      * @param userNo 已鉴权的下单会员编号。
      * @param clubCode 俱乐部采购场景的俱乐部编号，个人购买时为空。
      * @param items 已按成交售卖单位换算基础件数，且没有重复货架的实购行。
+     * @return 仅包含本次实购的购物车行，按行号降序，供报价绑定与提交复核
      */
-    void validateCart(String userNo, String clubCode, List<OrderSubmissionItem> items);
+    List<CartLine> validateCart(String userNo, String clubCode, List<OrderSubmissionItem> items);
 
     /**
      * 在同一买家锁下按货架和 SKU 批量扣减选中的足量购物车行，任一行变化时整体失败。

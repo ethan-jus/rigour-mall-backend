@@ -8,6 +8,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 import com.rigour.mall.finance.api.InvoiceStatus;
+import com.rigour.mall.finance.api.invoice.FinanceInvoices;
+import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
 import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.foundation.BizException;
@@ -16,6 +18,7 @@ import com.rigour.mall.finance.api.ledger.PayableTerms;
 import com.rigour.mall.usecase.finance.InvoiceCommands;
 import com.rigour.mall.usecase.finance.InvoiceQueries;
 import java.io.ByteArrayInputStream;
+import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -31,7 +34,9 @@ import java.util.concurrent.TimeUnit;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 
@@ -44,11 +49,13 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private static final String SUPPLIER_NUMBER = "26001234567890123456";
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired InvoiceCommands commands;
+    @Autowired com.rigour.mall.finance.api.ledger.FinanceLedgers ledgers;
     @Autowired org.springframework.context.ApplicationEventPublisher events;
     @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
     @Autowired InvoiceQueries queries;
     @Autowired StaffPlatform staff;
     @MockitoBean FinanceObjectStorage storage;
+    @MockitoSpyBean FinanceInvoices invoices;
 
     @Test
     void fullCollectionAllowsOneRequestAndOneValidDocument() throws Exception {
@@ -108,9 +115,14 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertBlankFace(issued);
         assertBlankFace(admin.read(path));
         assertBlankFace(admin.read(path).at("/files/0"));
+        String uploader = staff.access("developer").name();
+        assertThat(admin.read(path).at("/files/0/uploadedByName").asString()).isEqualTo(uploader).isNotBlank();
+        assertThat(issued.path("files").isEmpty()).isTrue();
+        assertThat(queries.detail(without("invoiceDone.preview"), no).files()).isEmpty();
         assertThat(admin.read(path).at("/files/0/url").asString()).isNotEqualTo(admin.read(path).at("/files/0/url").asString());
         String salesKey = jdbc.queryForObject("SELECT invoice_no FROM finance_invoice_document WHERE request_no=?", String.class, no);
         assertThat(salesKey).startsWith("FP");
+        verifyInvalidIssuedLinks(admin, token, no);
         LocalDate date = LocalDate.now(BEIJING).minusDays(1);
         upload(token, path + "/file", 3, SALES_NUMBER + "0", date, 400);
         upload(token, path + "/file", 3, SALES_NUMBER, date.plusDays(2), 400);
@@ -118,6 +130,8 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertFace(admin.read(path), SALES_NUMBER, date);
         var history = admin.read(path).get("files");
         assertThat(history.size()).isEqualTo(2);
+        assertThat(history.at("/0/uploadedByName").asString()).isEqualTo(uploader);
+        assertThat(history.at("/1/uploadedByName").asString()).isEqualTo(uploader);
         assertThat(history.get(0).get("current").asBoolean()).isTrue();
         assertThat(history.get(1).get("current").asBoolean()).isFalse();
         assertFace(history.get(0), SALES_NUMBER, date);
@@ -128,6 +142,10 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
                 Integer.class)).isOne();
         jdbc.update("INSERT INTO supply_supplier(id,supplier_code,name,tax_rate,invoice_type) VALUES (3791,'SUP-INV','专业台球器材','13%','LOCAL')");
         jdbc.update("INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount) VALUES (3792,'AP3792','SUP-INV',180)");
+        // 账款尚无发票记录，不得在待开票或已开票台账中出现，也不能用应付号绕过入口校验。
+        assertThat(admin.get(BASE + "/AP3792").statusCode()).isEqualTo(404);
+        assertThat(admin.read("finance/payables/AP3792").at("/account/invoiceStatus").asString()).isEqualTo("NOT_APPLIED");
+        upload(token, BASE + "/AP3792/issue", 1, null, null, 409);
         upload(token, BASE + "/supplier/AP3792", 1, null, null, 409);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_supplier_invoice WHERE payable_no='AP3792'",
                 Integer.class)).isZero();
@@ -138,13 +156,115 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         verifySupplierReplacements(admin, token, date, salesKey);
         verifySalesReplacements(admin, token, path, date, salesKey);
         verifyPayableInvoiceFilter(admin);
+        verifyPendingSupplierQuery(admin, token);
         verifyTabCounts(admin);
         verifySupplierInvoiceViews(admin, token, date);
         verifyRedExclusion(admin, no, salesKey);
+        verifyInvalidPendingLinks(admin, token, 0);
         verifyOrderKeyword(admin);
+        verifyInvalidPendingLinks(admin, token, 2);
+        verifyLegacyCancellation(admin, token);
         verifyNetIssueAndReplay(admin, token);
         verifyExportSnapshot(admin);
+        verifyPendingSupplierIssue(admin, token);
         verifySupplierTerms(admin, token);
+    }
+
+    private StaffPlatform.Actor without(String... excluded) {
+        var current = staff.access("developer");
+        var permissions = new java.util.HashMap<>(current.permissions());
+        for (var code : excluded) permissions.remove(code);
+        return new StaffPlatform.Actor(new StaffPlatform.Access(current.id(), current.username(), current.name(),
+                current.epoch(), false, current.roles(), current.units(), current.enabledWarehouseUnits(), permissions), "127.0.0.1");
+    }
+
+    private void verifyPendingSupplierQuery(Browser admin, String token) throws Exception {
+        String filter = "?status=PENDING&businessType=SUPPLIER_PAYABLE&keyword=ap3795&invoiceType=VAT_NORMAL";
+        var page = admin.read(BASE + filter + "&size=1&page=2");
+        assertThat(page.path("total").asInt()).isEqualTo(2);
+        assertThat(page.at("/stats/supplierCount").asInt()).isEqualTo(2);
+        assertThat(page.at("/stats/totalAmount").asInt()).isEqualTo(115 + 155);
+        assertThat(page.at("/stats/taxRates/0/count").asInt()).isEqualTo(2);
+        var bill = admin.read(BASE + "/AP37951");
+        assertThat(page.at("/items/0")).isEqualTo(bill);
+        assertThat(bill.path("createdAt").isNull()).isTrue();
+        assertThat(bill.path("requestNo").asString()).isEqualTo("AP37951");
+        assertThat(bill.path("payableNo").asString()).isEqualTo("AP37951");
+        assertThat(bill.path("title").asString()).isEqualTo("专业台球器材");
+        assertThat(bill.path("totalAmount").asInt()).isEqualTo(115);
+        assertThat(bill.path("taxRate").asString()).isEqualTo("13%");
+        assertThat(bill.path("actions").size()).isOne();
+        assertThat(bill.at("/actions/0").asString()).isEqualTo("invoicePending.issue");
+        assertThat(invoices.find("AP37951")).isNull();
+        var issuer = without("payables", "payables.invoice");
+        var pending = queries.page(issuer, InvoiceStatus.PENDING, "AP37951", "SUPPLIER_PAYABLE", null, 1, 10);
+        assertThat(pending.items()).singleElement().isEqualTo(queries.detail(issuer, "AP37951"));
+        assertThat(pending.items().getFirst().actions()).containsExactly("invoicePending.issue");
+        assertThat(queries.detail(issuer, "AP37952").actions()).isEmpty();
+        assertThat(queries.detail(without("invoicePending.issue"), "AP37951").actions()).isEmpty();
+        for (String missing : List.of("invoicePending", "invoicePending.issue")) {
+            var actor = without(missing);
+            assertThatThrownBy(() -> commands.issue(actor, "AP37951", "unauth", null, 1, null, null))
+                    .isInstanceOf(BizException.class).hasMessageContaining("财务操作权限");
+        }
+        for (String missing : List.of("payables", "payables.invoice")) {
+            var actor = without(missing);
+            assertThatThrownBy(() -> commands.supplier(actor, "AP37951", "unauth", null, 1, null, null))
+                    .isInstanceOf(BizException.class).hasMessageContaining("财务操作权限");
+        }
+        assertThatThrownBy(() -> queries.detail(without("invoicePending"), "AP37951")).isInstanceOf(BizException.class);
+        assertThat(admin.read(BASE + "/AP37952").path("actions").isEmpty()).isTrue();
+        upload(token, BASE + "/AP37952/issue", 2, null, null, 409);
+        upload(token, BASE + "/AP37951/file", 2, null, null, 409);
+        assertThat(admin.read(BASE + filter.replace("VAT_NORMAL", "VAT_SPECIAL")).path("total").asInt()).isZero();
+        String title = java.net.URLEncoder.encode("台球", java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(admin.read(BASE + filter.replace("ap3795", title)).path("total").asInt()).isEqualTo(2);
+        var export = admin.download(BASE + "/export" + filter);
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(export.body()))) {
+            var sheet = book.getSheetAt(0);
+            assertThat(sheet.getLastRowNum()).isEqualTo(2);
+            var row = sheet.getRow(2);
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("-");
+            assertThat(row.getCell(3).getStringCellValue()).isEqualTo("AP37951");
+            assertThat(row.getCell(6).getNumericCellValue() + sheet.getRow(1).getCell(6).getNumericCellValue()).isEqualTo(270);
+            assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(0.13);
+            assertThat(row.getCell(10).getStringCellValue()).isEqualTo("待开票");
+        }
+    }
+
+    private void verifyPendingSupplierIssue(Browser admin, String token) throws Exception {
+        var path = BASE + "/AP37951";
+        String key = UUID.randomUUID().toString();
+        String data = "%PDF-1.7\n" + " ".repeat(4096) + "%%EOF\r\n";
+        pdf(token, BASE + "/supplier/AP37951", 1, data, 400);
+        var file = new MockMultipartFile("file", "invoice.pdf", "application/pdf",
+                data.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var issuer = without("payables", "payables.invoice");
+        var first = commands.issue(issuer, "AP37951", key, file, 2, null, null);
+        assertThat(first.requestNo()).isEqualTo("AP37951");
+        assertThat(commands.issue(issuer, "AP37951", key, file, 2, null, null)).isEqualTo(first);
+        for (String missing : List.of("invoicePending", "invoicePending.issue")) {
+            var actor = without(missing);
+            assertThatThrownBy(() -> commands.issue(actor, "AP37951", key, file, 2, null, null))
+                    .isInstanceOf(BizException.class).hasMessageContaining("财务操作权限");
+        }
+        var replay = pdf(token, path + "/issue", 2, data, 200, key);
+        assertThat(pdf(token, path + "/issue", 2, data, 200, key)).isEqualTo(replay);
+        pdf(token, path + "/issue", 2, data, 409);
+        pdf(token, path + "/issue", 3, data, 409);
+        var issued = admin.read(path);
+        assertThat(issued.path("status").asString()).isEqualTo("ISSUED");
+        assertThat(issued.path("totalAmount").asInt()).isEqualTo(115);
+        assertThat(issued.path("files").size()).isOne();
+        assertThat(issued.path("version").asInt()).isEqualTo(3);
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx -> ledgers.markInvoicePending(
+                "AP37951", "SUP-INV", 3, staff.access("developer").id()))).isInstanceOf(BizException.class);
+        assertThat(admin.read(BASE + "?status=PENDING&keyword=AP37951").path("total").asInt()).isZero();
+        assertThat(admin.read("finance/payables/AP37951").at("/account/invoiceStatus").asString()).isEqualTo("ISSUED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_supplier_invoice WHERE payable_no='AP37951'",
+                Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_invoice_request WHERE request_no='AP37951'",
+                Integer.class)).isZero();
     }
 
     /** 模拟已授权的采购确认事件。应付、导出和进项登记不得随后续供应商档案修改而漂移。 */
@@ -183,6 +303,15 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.getCell(6).getStringCellValue()).isEqualTo("月结 30 天");
             assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(0.13);
         }
+        assertThat(bill.path("invoiceStatus").asString()).isEqualTo("NOT_APPLIED");
+        assertThat(bill.path("invoiceRequestNo").isNull() || bill.path("invoiceRequestNo").isMissingNode()).isTrue();
+        assertThat(admin.get(BASE + "/AP37953").statusCode()).isEqualTo(404);
+        for (String state : List.of("PENDING", "ISSUED")) {
+            var none = admin.read(BASE + "?keyword=AP37953&status=" + state);
+            assertThat(none.path("total").asLong()).isZero();
+            assertThat(none.at("/stats/supplierCount").asLong()).isZero();
+        }
+        upload(token, BASE + "/AP37953/issue", 2, null, null, 409);
         upload(token, BASE + "/supplier/AP37953", 2);
         var ticket = admin.read(BASE + "/AP37953");
         assertThat(ticket.get("invoiceType").asString()).isEqualTo("VAT_NORMAL");
@@ -254,13 +383,29 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         }
     }
 
-    /** 未收进项票按应付单筛选，不能据此生成商户开票申请。 */
+    /** 明确待开票按应付单筛选，不能据此生成商户开票申请。 */
     private void verifyPayableInvoiceFilter(Browser admin) throws Exception {
         String list = "finance/payables";
         jdbc.update("""
                 INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount,status)
-                VALUES (37951,'AP37951','SUP-INV',115,'OPEN'),(37952,'AP37952','SUP-INV',155,'CLOSED')
+                VALUES (37951,'AP37951','SUP-INV',115,'OPEN'),(37952,'AP37952','SUP-INV',155,'OPEN')
                 """);
+        var actor = staff.access("developer").id();
+        assertThat(admin.read(list).at("/summary/pendingInvoiceCount").asLong()).isZero();
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx ->
+                ledgers.markInvoicePending("AP37951", "SUP-OTHER", 1, actor))).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx ->
+                ledgers.markInvoicePending("AP37951", "SUP-INV", 2, actor))).isInstanceOf(BizException.class);
+        transactions.executeWithoutResult(tx -> {
+            ledgers.markInvoicePending("AP37951", "SUP-INV", 1, actor);
+            tx.setRollbackOnly();
+        });
+        assertThat(admin.read(list).at("/summary/pendingInvoiceCount").asLong()).isZero();
+        for (String no : List.of("AP37951", "AP37952", "AP37951")) {
+            transactions.executeWithoutResult(tx -> ledgers.markInvoicePending(no, "SUP-INV", 1, actor));
+        }
+        assertThat(admin.read(list + "/AP37951").at("/account/version").asLong()).isEqualTo(2);
+        jdbc.update("UPDATE finance_supplier_payable SET status='CLOSED' WHERE payable_no='AP37952'");
         assertThat(admin.read(list).at("/summary/pendingInvoiceCount").asLong()).isEqualTo(2);
         var pending = admin.read(list + "?invoiceStatus=PENDING&size=1&page=2");
         assertThat(pending.path("total").asLong()).isEqualTo(2);
@@ -314,7 +459,84 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(invalid.at("/errors/0/field").asString()).isEqualTo("invoiceStatus");
     }
 
-    /** 同一申请命中多笔订单，列表、金额、各业务页签和导出均只算一次。 */
+    /** 只替换历史关联读取结果，沿用已开票原件。换件被拒时不得上传或改变票据版本。 */
+    private void verifyInvalidIssuedLinks(Browser admin, String token, String no) throws Exception {
+        var path = BASE + "/" + no;
+        var version = admin.read(path).path("version").asInt();
+        var legacy = List.of(new InvoiceAllocation(no, "DD3793", new BigDecimal("80.00")),
+                new InvoiceAllocation(no, "DD3794", new BigDecimal("100.00")));
+        org.mockito.Mockito.clearInvocations(storage);
+        for (var links : List.of(List.<InvoiceAllocation>of(), legacy)) {
+            org.mockito.Mockito.doReturn(links).when(invoices).allocations(List.of(no));
+            try {
+                var detail = admin.read(path);
+                assertThat(detail.path("orderNos").size()).isEqualTo(links.size());
+                assertThat(detail.path("actions").size()).isOne();
+                assertThat(detail.at("/actions/0").asString()).isEqualTo("invoiceDone.preview");
+                assertThat(detail.path("files").size()).isOne();
+                assertInvalidLink(upload(token, path + "/file", version, null, null, 409));
+                var unchanged = admin.read(path);
+                assertThat(unchanged.path("version").asInt()).isEqualTo(version);
+                assertThat(unchanged.path("files").size()).isOne();
+                assertThat(unchanged.path("status").asString()).isEqualTo("ISSUED");
+            } finally {
+                org.mockito.Mockito.reset(invoices);
+            }
+        }
+        org.mockito.Mockito.verify(storage, org.mockito.Mockito.never())
+                .upload(anyString(), anyString(), anyString(), anyLong(), any());
+    }
+
+    /** 复用已有待补充历史样本，分别检查无关联、两笔关联，先拦截再上传。 */
+    private void verifyInvalidPendingLinks(Browser admin, String token, int links) throws Exception {
+        String path = BASE + "/KP37980";
+        var prior = admin.read(path);
+        var version = prior.path("version").asInt();
+        assertThat(prior.path("orderNos").size()).isEqualTo(links);
+        assertThat(prior.path("actions").size()).isOne();
+        assertThat(prior.at("/actions/0").asString()).isEqualTo("invoicePending.delete");
+        var edit = Map.of("version", version, "title", "不得改写的抬头", "invoiceType", "VAT_NORMAL");
+        org.mockito.Mockito.clearInvocations(storage);
+        assertInvalidLink(send(token, path, "PUT", edit, 409));
+        assertInvalidLink(upload(token, path + "/issue", version, null, null, 409));
+        org.mockito.Mockito.verify(storage, org.mockito.Mockito.never())
+                .upload(anyString(), anyString(), anyString(), anyLong(), any());
+        var after = admin.read(path);
+        assertThat(after.path("title")).isEqualTo(prior.path("title"));
+        assertThat(after.path("version").asInt()).isEqualTo(version);
+        assertThat(after.path("orderNos")).isEqualTo(prior.path("orderNos"));
+        assertThat(after.path("status").asString()).isEqualTo("PENDING");
+        assertThat(after.path("hasFile").asBoolean()).isFalse();
+    }
+
+    private void assertInvalidLink(String response) {
+        var problem = json.readTree(response);
+        assertThat(problem.path("code").asString()).isEqualTo("STATE_CONFLICT");
+        assertThat(problem.path("reason").asString()).isEqualTo("INVOICE_ORDER_LINK_INVALID");
+        assertThat(problem.path("reasonCode").isString()).isTrue();
+        assertThat(problem.path("reasonCode").asString()).isEqualTo("72000268");
+        assertThat(problem.path("detail").asString()).isEqualTo("发票未关联唯一订单，请核对原申请");
+    }
+
+    private void verifyLegacyCancellation(Browser admin, String token) throws Exception {
+        var path = BASE + "/KP37980";
+        var orders = List.of("DD37981", "DD37982");
+        var links = invoices.allocations(List.of("KP37980"));
+        assertThat(links).extracting(InvoiceAllocation::orderNo).containsExactlyInAnyOrderElementsOf(orders);
+        var held = invoices.reserved(orders, null);
+        assertThat(held).extracting(row -> row.orderNo()).containsExactlyInAnyOrderElementsOf(orders);
+        assertThat(held).allSatisfy(row -> assertThat(row.amount())
+                .isEqualByComparingTo("DD37981".equals(row.orderNo()) ? "80.00" : "100.00"));
+        var request = path + "?version=" + admin.read(path).path("version").asInt();
+        var key = UUID.randomUUID().toString();
+        String canceled = send(token, request, "DELETE", null, 200, key);
+        assertThat(send(token, request, "DELETE", null, 200, key)).isEqualTo(canceled);
+        assertThat(invoices.reserved(orders, null)).isEmpty();
+        assertThat(invoices.allocations(List.of("KP37980"))).containsExactlyInAnyOrderElementsOf(links);
+        assertThat(admin.read(BASE + "?status=PENDING&keyword=KP37980").path("total").asInt()).isZero();
+    }
+
+    /** 历史同一申请命中多笔订单，列表、金额、各业务页签和导出均只算一次。 */
     private void verifyOrderKeyword(Browser admin) throws Exception {
         jdbc.update("""
                 INSERT INTO finance_invoice_order(id,request_no,order_no,applied_amount,deleted)
@@ -424,8 +646,20 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(reversed.path("items").isEmpty()).isTrue();
         assertThat(reversed.at("/stats/orderCount").asInt()).isZero();
         var pending = admin.read(BASE + "?status=PENDING");
-        assertThat(pending.path("total").asInt()).isOne();
+        assertThat(pending.path("total").asInt()).isEqualTo(3);
+        assertThat(pending.at("/stats/orderCount").asInt()).isOne();
+        assertThat(pending.at("/stats/supplierCount").asInt()).isEqualTo(2);
+        assertThat(pending.at("/stats/totalAmount").asInt()).isEqualTo(180 + 155 + 115);
         assertThat(pending.at("/items/0/requestNo").asString()).isEqualTo("KP37980");
+        var first = admin.read(BASE + "?status=PENDING&size=2");
+        var second = admin.read(BASE + "?status=PENDING&size=2&page=2");
+        assertThat(first.at("/items/1/requestNo").asString()).isEqualTo("AP37952");
+        assertThat(second.at("/items/0/requestNo").asString()).isEqualTo("AP37951");
+        assertThat(second.path("items").size()).isOne();
+        var orders = admin.read(BASE + "?status=PENDING&businessType=MERCHANT_ORDER");
+        assertThat(orders.path("total").asInt()).isOne();
+        assertThat(orders.at("/stats/totalAmount").asInt()).isEqualTo(180);
+        assertThat(orders.at("/stats/supplierCount").asInt()).isEqualTo(2);
     }
 
     /** 首次登记不填票号仍算已开。换件省略参数沿用，显式空值清空。历史原件保留当时票面。 */
@@ -540,13 +774,15 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         verifyClosedSupplierInvoice(admin, token, invoices);
         jdbc.update("UPDATE finance_supplier_invoice SET supplier_code='SUP-OTHER' WHERE payable_no='AP3792'");
         assertThat(admin.read(invoices).path("total").asInt()).isZero();
+        // 错归属的原件不允许显示，也不得凭空转成待开票。
         assertThat(admin.get(BASE + "/AP3792").statusCode()).isEqualTo(404);
-        assertThat(admin.read(payables).at("/items/0/invoiceStatus").asString()).isEqualTo("PENDING");
+        assertThat(admin.get(BASE + "/AP3792/files/1").statusCode()).isEqualTo(404);
+        assertThat(admin.read(payables).at("/items/0/invoiceStatus").asString()).isEqualTo("NOT_APPLIED");
         assertThat(admin.read("finance/payables?invoiceStatus=ISSUED").path("total").asLong()).isZero();
         var unmatched = admin.read("finance/payables?invoiceStatus=PENDING&status=OPEN");
-        assertThat(unmatched.path("total").asLong()).isEqualTo(2);
-        assertThat(unmatched.at("/items/1/payableNo").asString()).isEqualTo("AP3792");
-        assertThat(unmatched.at("/summary/pendingInvoiceCount").asLong()).isEqualTo(2);
+        assertThat(unmatched.path("total").asLong()).isOne();
+        assertThat(unmatched.at("/items/0/payableNo").asString()).isEqualTo("AP37951");
+        assertThat(unmatched.at("/summary/pendingInvoiceCount").asLong()).isOne();
         assertThat(unmatched.at("/summary/closedCount").asLong()).isOne();
         assertThat(admin.read("finance/payables/AP3792").at("/account/invoiceNo").isNull()).isTrue();
     }
@@ -575,19 +811,28 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         return commands.apply(3790, key, List.of("DD3793"), PROFILE).requestNo();
     }
 
-    private void send(String token, String path, String method, Object body, int status) throws Exception {
+    private String send(String token, String path, String method, Object body, int status) throws Exception {
+        return send(token, path, method, body, status, UUID.randomUUID().toString());
+    }
+
+    private String send(String token, String path, String method, Object body, int status, String key) throws Exception {
         var req = HttpRequest.newBuilder(uri(path)).header("Authorization", "Bearer " + token)
-                .header("Idempotency-Key", UUID.randomUUID().toString()).header("Content-Type", "application/json")
+                .header("Idempotency-Key", key).header("Content-Type", "application/json")
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
         var result = http.send(req, HttpResponse.BodyHandlers.ofString());
         assertThat(result.statusCode()).as(result.body()).isEqualTo(status);
+        return result.body();
     }
 
     /** 原件上传接口允许 PDF，供应商账款入口只允许图片。 */
     private String pdf(String token, String path, int version, String content, int expected) throws Exception {
+        return pdf(token, path, version, content, expected, UUID.randomUUID().toString());
+    }
+
+    private String pdf(String token, String path, int version, String content, int expected, String key) throws Exception {
         var req = HttpRequest.newBuilder(uri(path + "?version=" + version)).header("Authorization", "Bearer " + token)
-                .header("Idempotency-Key", UUID.randomUUID().toString()).header("Content-Type", "multipart/form-data; boundary=invoice")
+                .header("Idempotency-Key", key).header("Content-Type", "multipart/form-data; boundary=invoice")
                 .POST(HttpRequest.BodyPublishers.ofString("--invoice\r\nContent-Disposition: form-data; name=\"file\"; filename=\"invoice.pdf\"\r\n"
                         + "Content-Type: application/pdf\r\n\r\n" + content + "\r\n--invoice--\r\n")).build();
         var result = http.send(req, HttpResponse.BodyHandlers.ofString());

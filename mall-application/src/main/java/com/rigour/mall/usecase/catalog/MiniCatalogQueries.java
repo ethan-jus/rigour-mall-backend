@@ -198,7 +198,7 @@ public class MiniCatalogQueries {
                 || (stock.rootCategoryCode() != null && direct.contains(stock.rootCategoryCode())));
         return new MiniPurchase(stock.stockQuantity(), stock.stockWarning(), direct == null ? null : hq,
                 unit, stock.casePackQty(), (int) minimum, (int) quantity, rate, money(price.multiply(rate)),
-                original, cash, original.subtract(cash), progress);
+                original, cash, original.subtract(cash), progress, CheckoutCalculator.cashEstimateWarning(original, cash));
     }
 
     private static BigDecimal money(BigDecimal value) {

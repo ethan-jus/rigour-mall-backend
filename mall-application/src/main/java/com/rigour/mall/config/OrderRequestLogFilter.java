@@ -1,5 +1,6 @@
 package com.rigour.mall.config;
 
+import com.rigour.mall.foundation.PrefixedId;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -32,6 +33,10 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     private static final String APPROVALS = "/api/mini/v1/trade/order-approvals";
     private static final String CLUBS = "/api/mini/v1/trade/order-club-options";
     private static final String ADDRESSES = "/api/mini/v1/trade/order-address-options";
+    private static final PrefixedId ORDER_NUMBER = new PrefixedId("DD");
+    private static final PrefixedId REFUND_NUMBER = new PrefixedId("TK");
+    private static final Pattern REFUND_RETRY = Pattern.compile("/api/admin/v1/orders/([^/]+)/refunds/([^/]+)/retries");
+    private static final Pattern MINI_ORDER = Pattern.compile(MINI + "/([^/]+)(?:/.*)?");
     private static final Pattern AFTER_SALE = Pattern.compile("/api/(admin|mini)/v1/orders/[^/]+/after-sales(?:/.*)?");
     private static final Pattern BUSINESS_NUMBER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,31}");
     private static final Pattern QUERY_VALUE = Pattern.compile("[A-Z_0-9-]{1,24}");
@@ -40,7 +45,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getServletPath();
-        return !(AFTER_SALE.matcher(path).matches()
+        return !(AFTER_SALE.matcher(path).matches() || REFUND_RETRY.matcher(path).matches()
                 || resource(path, "/api/admin/v1/finance") || resource(path, "/api/mini/v1/finance")
                 || resource(path, "/api/mini/v1/trade/cart")
                 || resource(path, APPROVALS) || resource(path, MINI) || path.equals("/api/mini/v1/trade/order-credit-options") || resource(path, CREDIT)
@@ -56,6 +61,8 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
         if (AFTER_SALE.matcher(path).matches()) {
             return method + " 订单售后";
         }
+        if (REFUND_RETRY.matcher(path).matches()) return "重试失败退款";
+        if (path.startsWith(MINI + "/") && path.endsWith("/payments")) return "发起微信预支付";
         if (resource(path, "/api/mini/v1/trade/cart")) return method + " 购物车";
         if (path.startsWith(MINI + "/") && path.endsWith("/refunds/estimate")) return "试算订单退款金额";
         if (path.startsWith(MINI + "/") && path.endsWith("/refunds")) {
@@ -90,14 +97,15 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             case "/api/mini/v1/trade/order-contracts" -> "查询本人订单合同列表";
             case APPROVALS + "/send" -> "发送负责人验证码";
             case APPROVALS + "/verify" -> "核验负责人验证码";
+            case MINI + "/credit-summary" -> "查询会员账期汇总";
             case MINI + "/submission-result" -> "查询订单提交结果";
             case MINI + "/quote" -> "订单预结算";
             case CREDIT + "/risk" -> "保存内部风控";
-            case CREDIT -> "PUT".equals(method) ? "保存账期预警" : "查询账期预警";
+            case CREDIT -> "PUT".equals(method) ? "保存支付与账期" : "查询支付与账期";
             case BASE -> "订单列表";
             case BASE + "/export" -> "导出订单";
             default -> {
-                if (path.endsWith("/cancel")) yield "取消未支付订单";
+                if (path.endsWith("/cancel")) yield "取消现金订单";
                 if (path.endsWith("/reminders")) yield "提醒发货";
                 if (path.endsWith("/acceptance")) yield "下单人确认收货";
                 if (path.endsWith("/logistics")) yield "查询订单物流";
@@ -144,11 +152,19 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     private static Map<String, Object> input(HttpServletRequest request) {
         var fields = new LinkedHashMap<String, Object>();
         String path = request.getServletPath();
+        fields.put("提供请求号", request.getHeader("Idempotency-Key") != null);
+        var retry = REFUND_RETRY.matcher(path);
+        if (retry.matches()) {
+            if (ORDER_NUMBER.parse(retry.group(1)).isPresent()) fields.put("orderNo", retry.group(1));
+            if (REFUND_NUMBER.parse(retry.group(2)).isPresent()) fields.put("refundNo", retry.group(2));
+            return fields;
+        }
         if (path.startsWith(MINI) || resource(path, APPROVALS) || AFTER_SALE.matcher(path).matches()) {
-            return Map.of("提供请求号", request.getHeader("Idempotency-Key") != null);
+            var order = MINI_ORDER.matcher(path);
+            if (order.matches() && ORDER_NUMBER.parse(order.group(1)).isPresent()) fields.put("orderNo", order.group(1));
+            return fields;
         }
         fields.put("请求方法", request.getMethod());
-        fields.put("提供请求号", request.getHeader("Idempotency-Key") != null);
         if (path.contains("/finance/")) {
             String[] parts = path.substring(path.indexOf("/finance/") + 9).split("/");
             for (int index = 0; index < parts.length; index++) {

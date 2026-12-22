@@ -109,10 +109,11 @@ class MiniCartController {
     @DeleteMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(operationId = "shopCartClear", summary = "购物车清空",
-            description = "建议传回最近一次确认的整车版本。版本变化返回 409，刷新后重新确认。不传则清空当前主体全部明细。")
+            description = "必须传回用户确认的整车版本。缺失或格式错误返回 400，版本变化返回 409。均不清空，请刷新并重新确认。")
     void clear(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @RequestParam(required = false) String clubId,
-               @Parameter(description = "购物车返回的整车版本，64 位小写十六进制。", schema = @Schema(pattern = "^[0-9a-f]{64}$"))
+               @Parameter(required = true, description = "购物车返回的整车版本，64 位小写十六进制。", schema = @Schema(pattern = "^[0-9a-f]{64}$"))
                @RequestParam(required = false) String cartRevision, HttpServletRequest request) {
+        // 缺参交给业务层统一返回购物车字段错误，避免框架给出通用缺参提示。
         int removed = cart.clear(buyer.userId(), subject(buyer, clubId, 0), cartRevision);
         OrderRequestLogFilter.result(request, Map.of("移除行数", removed));
     }

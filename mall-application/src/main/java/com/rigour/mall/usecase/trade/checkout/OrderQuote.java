@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.trade.checkout;
 
+import com.rigour.mall.trade.api.OrderSettlementMode;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -36,4 +37,8 @@ public record OrderQuote(
         @Schema(description = "本次报价最终采用的俱乐部ID，以字符串传输；个人采购为空。")
         String clubId,
         @Schema(description = "账期订单预览，现金为空。阅读预览不签约、不建单、不占用额度。")
-        CreditContractPreview contractPreview) {}
+        CreditContractPreview contractPreview,
+        @Schema(description = "本次报价的支付方式，现金或账期。")
+        OrderSettlementMode settlementMode,
+        @Schema(description = "本次报价使用的折扣系数，1 表示无折扣。不要从舍入后的应付金额倒推。")
+        BigDecimal discountRate) {}

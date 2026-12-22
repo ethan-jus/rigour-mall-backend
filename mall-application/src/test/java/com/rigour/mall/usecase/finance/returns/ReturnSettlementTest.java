@@ -182,6 +182,34 @@ class ReturnSettlementTest {
         assertThat(result.refund()).isEqualByComparingTo("160");
     }
 
+    @ParameterizedTest(name = "退货后折前剩 300.00 元，活动门槛 {0} 元，应追回 {1} 件")
+    @CsvSource({"299.9999,0", "300.0000,0", "300.0001,6"})
+    void frozenGiftThresholdKeepsFourDecimalPlaces(BigDecimal threshold, int recover) {
+        var settlement = basket(3);
+        var gift = new ReturnGifts.Gift("DD", "RULE", 7, "GIFT", 6, 6, 0, 0);
+        for (var type : List.of(PromotionRuleType.PRODUCT_GIFT, PromotionRuleType.DEFAULT_GIFT)) {
+            var condition = type == PromotionRuleType.PRODUCT_GIFT ? sku("A", 1) : null;
+            var rule = new CheckoutGiftRule(1, "RULE", "活动", type, threshold, 7, condition, sku("GIFT", 2));
+            var estimate = ReturnGifts.estimate(settlement, gift, rule);
+            assertThat(estimate.toRecover()).isEqualTo(recover);
+            assertThat(estimate.stillDue()).isEqualTo(6 - recover);
+        }
+        assertThat(settlement.refund()).isEqualByComparingTo("120.00");
+        assertThatThrownBy(() -> ReturnSettlement.money(threshold)).hasMessageContaining("精度");
+    }
+
+    @Test
+    void giftThresholdMustMatchTheOriginalPromotionDomain() {
+        var gift = new ReturnGifts.Gift("DD", "RULE", 7, "GIFT", 6, 6, 0, 0);
+        var settlement = basket(3);
+        for (String invalid : new String[] {null, "-0.0001", "0", "1.23456", "100000000000000000"}) {
+            var rule = new CheckoutGiftRule(1, "RULE", "满额赠", PromotionRuleType.DEFAULT_GIFT,
+                    invalid == null ? null : new BigDecimal(invalid), 7, null, sku("GIFT", 2));
+            assertThatThrownBy(() -> ReturnGifts.estimate(settlement, gift, rule)).hasMessageContaining("门槛");
+        }
+        assertThat(ReturnGifts.estimate(settlement, gift, rule(0)).stillDue()).isEqualTo(6);
+    }
+
     @Test
     void refusesUnknownOriginalPromotionsAndContradictoryGiftCounts() {
         var basket = basket(3);

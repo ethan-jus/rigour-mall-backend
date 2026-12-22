@@ -31,7 +31,7 @@ public class MiniInvoiceController {
     @PostMapping("/api/mini/v1/finance/invoices")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "miniInvoiceApply", summary = "会员订单开票申请",
-            description = "现金订单按微信到账流水自动核销，账期订单需财务确认全额收款。全部签收且无进行中售后、仍有可开金额时可申请。同一提交凭证重试须保持请求内容一致。")
+            description = "每张发票只能关联一个订单，请分开申请。现金订单按微信到账流水自动核销，账期订单需财务确认全额收款。全部签收且无进行中售后、仍有可开金额时可申请。同一提交凭证重试须保持请求内容一致。")
     public InvoiceMutation apply(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
                                  @RequestHeader("Idempotency-Key") String key, @RequestBody InvoiceApplication body) {
         return commands.apply(buyer.userId(), key, body.orderNos(), new InvoiceProfile(body.title(), body.taxNo(),

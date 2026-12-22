@@ -6,6 +6,7 @@ import java.math.BigDecimal;
  * 账期结算时能够使用的一组实际额度与政策配置。
  *
  * @param accountId 有效的俱乐部额度账户内部 ID。
+ * @param clubCode 唯一定位原授信账户的俱乐部编码。
  * @param termCode 当前启用的账期档位业务编码。
  * @param termName 显示给下单人的账期档位名称。
  * @param days 当前档位的自然日账期天数。
@@ -14,5 +15,5 @@ import java.math.BigDecimal;
  * @param creditLimit 俱乐部实际核准的授信总额，人民币元。
  * @param availableAmount 授信额度减去占用及冻结的可用金额，人民币元。
  */
-public record CreditConditions(long accountId, String termCode, String termName, int days, long termVersion,
+public record CreditConditions(long accountId, String clubCode, String termCode, String termName, int days, long termVersion,
                                String templateCode, BigDecimal availableAmount, BigDecimal creditLimit) {}

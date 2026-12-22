@@ -14,13 +14,14 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
-import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.springframework.data.redis.connection.ExpirationOptions;
+import org.springframework.data.redis.core.ExpireChanges.ExpiryChangeState;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.types.Expiration;
 import org.springframework.stereotype.Service;
 
 /** 俱乐部现金和账期共用的负责人验证。授权只能用于这份报价，不构成手写签名或订单。 */
@@ -30,11 +31,7 @@ public final class MiniOrderApprovals {
     private static final String PREFIX = "rigour:mall:trade:approval:";
     private static final Duration RESEND = Duration.ofMinutes(1);
     private static final Duration ATTEMPT_WINDOW = Duration.ofMinutes(30);
-    private static final DefaultRedisScript<Long> COUNT = new DefaultRedisScript<>("""
-            local count = redis.call('INCR', KEYS[1])
-            if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
-            return count
-            """, Long.class);
+    private static final ExpirationOptions IF_PERSISTENT = ExpirationOptions.builder().nx().build();
     private final MiniCheckout checkout;
     private final TradeOrderApprovals approvals;
     private final ApprovalChannel sms;
@@ -82,17 +79,30 @@ public final class MiniOrderApprovals {
         // 响应丢失或连点时返回已有挑战，不能再发第二条短信。换报价仍受会员、号码两种总量限制。
         String cached = redis.opsForValue().get(cooldown);
         if (cached != null) {
-            if ("sending".equals(cached)) throw sending();
+            if ("sending".equals(cached)) throw sending(); // 滚动升级期间仍有上一版的发送占位。
+            if (cached.startsWith("sending:")) {
+                if (Boolean.TRUE.equals(redis.hasKey(PREFIX + "limited:" + cached))) {
+                    throw TradeError.APPROVAL_SMS_FREQUENT.exception();
+                }
+                throw sending();
+            }
             Instant expiry = approvals.activeUntil(scope, cached).toInstant(ZoneOffset.UTC);
+            // 冷却记录不能证明挑战仍可核验。失去核验材料或已到期时不回放，也不额外发短信。
+            if (!Instant.now().isBefore(expiry) || !Boolean.TRUE.equals(redis.hasKey(secretKey(scope, cached)))) {
+                throw TradeError.APPROVAL_EXPIRED.exception();
+            }
             return challenge(phone, cached, expiry, Math.max(1, redis.getExpire(cooldown).intValue()));
         }
         // 报价时间不足时不占用发送名额，冷却期内仍可恢复之前已签发的挑战。
         var validity = sms.validity(Instant.now(), quote.expiresAt());
-        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(cooldown, "sending", RESEND))) {
+        String reservation = "sending:" + UUID.randomUUID();
+        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(cooldown, reservation, RESEND))) {
             throw sending();
         }
         if (count("buyer:" + QuoteTickets.hash(quote.userNo()), Duration.ofMinutes(5)) > 5
                 || count("phone:" + QuoteTickets.hash(phone), Duration.ofHours(1)) > 12) {
+            // 只为本次占位记录未投递原因。即使限流判断迟到，也不会覆盖下一次挑战或重置冷却时间。
+            redis.opsForValue().set(PREFIX + "limited:" + reservation, "1", RESEND);
             throw TradeError.APPROVAL_SMS_FREQUENT.exception();
         }
         String challengeNo = UUID.randomUUID().toString().replace("-", "");
@@ -153,8 +163,15 @@ public final class MiniOrderApprovals {
     }
 
     private long count(String key, Duration window) {
-        var count = redis.execute(COUNT, List.of(PREFIX + key), Long.toString(window.toSeconds()));
-        return count == null ? Long.MAX_VALUE : count;
+        // INCR 原子分配次数。只给没有过期时间的计数器设置窗口，重试不延长窗口。
+        // 两条命令之间若进程中断，下次也会补齐过期时间，未确认限次成功前不发送、不授权。
+        String counter = PREFIX + key;
+        Long count = redis.opsForValue().increment(counter);
+        var expiry = redis.expire(counter, Expiration.from(window), IF_PERSISTENT);
+        if (count == null || (expiry != ExpiryChangeState.OK && expiry != ExpiryChangeState.CONDITION_NOT_MET)) {
+            return Long.MAX_VALUE;
+        }
+        return count;
     }
 
     private static String fingerprint(Scope scope) {

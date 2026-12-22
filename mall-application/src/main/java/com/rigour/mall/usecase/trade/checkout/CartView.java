@@ -8,7 +8,7 @@ import java.util.List;
 /** 购物车按当前目录估价。收货地区、支付方式、赠品和最终应付以预结算为准。 */
 public record CartView(
         @Schema(description = "采购俱乐部 ID，个人采购为空。") String clubId,
-        @Schema(description = "当前主体整车采购意向版本，含失效及未勾选行。清空时原样传回可防止误删后来变更的商品。",
+        @Schema(description = "当前主体整车采购意向版本，含失效及未勾选行。清空时必须原样传回，避免误删后来变更的商品。",
                 pattern = "^[0-9a-f]{64}$") String cartRevision,
         @Schema(description = "采购明细，含可移除的已失效商品。") List<CartItem> items,
         @Schema(description = "有效商品销售单位总数。") long totalQuantity,
@@ -17,7 +17,9 @@ public record CartView(
         @Schema(description = "预估现金优惠（元），基础现金折扣与俱乐部等级折扣择优，不叠加。") BigDecimal discountAmount,
         @Schema(description = "预估现金应付（元），不含运费。") BigDecimal payableAmount,
         @Schema(description = "预估现金折扣系数，1 表示无优惠。") BigDecimal discountRate,
-        @Schema(description = "按已勾选商品计算公开买赠门槛、进度与差额，实际选择在预结算时确认。") List<PromotionChoice> promotionOptions) {
+        @Schema(description = "按已勾选商品计算公开买赠门槛、进度与差额，实际选择在预结算时确认。") List<PromotionChoice> promotionOptions,
+        @Schema(description = "勾选合计超出金额范围或现金折后不足一分时的提示。未勾选或金额正常时为空，最终以预结算为准。")
+        String cashEstimateWarning) {
 
     /** 可售时以在售编号、SKU 编码和销售单位数提交预结算，失效行不计价。 */
     public record CartItem(

@@ -1,5 +1,6 @@
 package com.rigour.mall.finance.api.ledger;
 
+import com.rigour.mall.finance.api.InvoiceStatus;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -26,8 +27,9 @@ import java.time.LocalDateTime;
  * @param lastPaymentNo 最近一次真实供应商付款单号，仅用于补传。
  * @param invoiceNo 进项票内部唯一编号，用于判断是否已登记。
  * @param printedNo 当前有效供应商票面号码，未登记为空。
- * @param paymentConsistent 供应商付款明细合计、归属和状态是否与应付单相符。
  * @param invoiceIssuedAt 进项票登记的开具时间（UTC），未登记为空。
+ * @param paymentConsistent 供应商付款明细合计、归属和状态是否与应付单相符。
+ * @param invoicePending 应付已明确标记待开票且无有效进项票。应收固定为否。
  */
 public record LedgerBalance(
         long id,
@@ -49,4 +51,25 @@ public record LedgerBalance(
         String lastPaymentNo,
         String invoiceNo,
         String printedNo,
-        LocalDateTime invoiceIssuedAt, boolean paymentConsistent) {}
+        LocalDateTime invoiceIssuedAt,
+        boolean paymentConsistent,
+        boolean invoicePending) {
+    /** 旧调用方没有明确待开凭据，不从缺票倒推待开。 */
+    public LedgerBalance(long id, String accountNo, String orderNo, String clubCode, String supplierCode,
+                         String purchaseNo, BigDecimal originalAmount, BigDecimal amount, BigDecimal paidAmount,
+                         LocalDate dueDate, LedgerStatus status, long version, LocalDateTime confirmedAt,
+                         String receiptTransactionNo, String receiptNo, String receiptChannel, String lastPaymentNo,
+                         String invoiceNo, String printedNo, LocalDateTime invoiceIssuedAt, boolean paymentConsistent) {
+        this(id, accountNo, orderNo, clubCode, supplierCode, purchaseNo, originalAmount, amount, paidAmount,
+                dueDate, status, version, confirmedAt, receiptTransactionNo, receiptNo, receiptChannel, lastPaymentNo,
+                invoiceNo, printedNo, invoiceIssuedAt, paymentConsistent, false);
+    }
+
+    /** 仅用于供应商应付的进项票展示。有效票据优先于标记，未标且无有效票时不推断待开。 */
+    public InvoiceStatus invoiceStatus() {
+        if (invoiceNo != null) {
+            return InvoiceStatus.ISSUED;
+        }
+        return invoicePending ? InvoiceStatus.PENDING : InvoiceStatus.NOT_APPLIED;
+    }
+}

@@ -38,15 +38,18 @@ public class InvoiceQueries {
     private final OrderIdentityReads buyers;
     private final StaffPlatform staff;
     private final LedgerSupplyReads supply;
+    private final PendingSupplierInvoices pending;
 
     InvoiceQueries(FinanceInvoices invoices, FinanceFiles files, OrderClubReads clubs,
-                   OrderIdentityReads buyers, StaffPlatform staff, LedgerSupplyReads supply) {
+                   OrderIdentityReads buyers, StaffPlatform staff, LedgerSupplyReads supply,
+                   PendingSupplierInvoices pending) {
         this.invoices = invoices;
         this.files = files;
         this.clubs = clubs;
         this.buyers = buyers;
         this.staff = staff;
         this.supply = supply;
+        this.pending = pending;
     }
 
     @Transactional(readOnly = true)
@@ -58,11 +61,19 @@ public class InvoiceQueries {
         if (size < 1 || size > 100) throw FinanceError.PAGE_SIZE_INVALID.field("size");
         // 在同一读快照一次按业务和税率分组，保留其他页签笔数，列表总数仍匹配全部筛选条件。
         var base = new InvoiceQuery(query.status(), query.keyword(), null, query.invoiceType());
-        var stats = summarize(invoices.groups(base), query.businessType());
+        var groups = new ArrayList<>(invoices.groups(base));
+        long recorded = groups.stream().filter(g -> query.businessType() == null || query.businessType().equals(g.businessType()))
+                .mapToLong(InvoiceGroup::count).sum();
+        long offset = (page - 1L) * size;
+        var rows = new ArrayList<InvoiceView>();
+        if (offset < recorded) rows.addAll(views(actor, invoices.page(query, offset, size), false));
+        if (status == InvoiceStatus.PENDING) {
+            int remaining = "MERCHANT_ORDER".equals(query.businessType()) ? 0 : size - rows.size();
+            groups.addAll(pending.page(actor, base, Math.max(0, offset - recorded), remaining, rows::add));
+        }
+        var stats = summarize(groups, query.businessType());
         long count = query.businessType() == null ? stats.orderCount() + stats.supplierCount()
                 : "MERCHANT_ORDER".equals(query.businessType()) ? stats.orderCount() : stats.supplierCount();
-        long offset = (page - 1L) * size;
-        var rows = offset >= count ? List.<InvoiceView>of() : views(actor, invoices.page(query, offset, size), false);
         LOG.info("查询开票台账 员工={} 状态={} 业务={} 票种={} 有关键词={} 页码={} 页长={} 总数={} 返回={} 合计={}",
                 actor.access().id(), status, query.businessType(), query.invoiceType(), query.keyword() != null,
                 page, size, count, rows.size(), stats.totalAmount());
@@ -84,8 +95,12 @@ public class InvoiceQueries {
             var rows = views(actor, invoices.page(query, count, size), false);
             rows.forEach(append);
             count += rows.size();
-            if (rows.size() < size) return count;
+            if (rows.size() < size) break;
         }
+        if (query.status() == InvoiceStatus.PENDING && !"MERCHANT_ORDER".equals(query.businessType())) {
+            count += pending.scan(actor, query, 0, Long.MAX_VALUE, append).stream().mapToLong(InvoiceGroup::count).sum();
+        }
+        return count;
     }
 
     public void exported(Actor actor, InvoiceQuery query, long count) {
@@ -117,16 +132,17 @@ public class InvoiceQueries {
 
     @Transactional(readOnly = true)
     public InvoiceView detail(Actor actor, String requestNo) {
-        var row = visible(actor, requestNo);
-        var result = views(actor, List.of(row), true).getFirst();
-        LOG.info("开票详情 员工={} 申请={} 状态={} 关联订单数={} 原件版本数={}", actor.access().id(),
+        var row = invoices.find(requestNo);
+        var result = row == null ? pending.detail(actor, requestNo)
+                : views(actor, List.of(visible(actor, row)), true).getFirst();
+        LOG.info("开票详情 员工={} 业务编号={} 状态={} 关联订单数={} 原件版本数={}", actor.access().id(),
                 requestNo, result.status(), result.orderNos().size(), result.files().size());
         return result;
     }
 
     public InvoiceAttachment original(Actor actor, String requestNo, int versionNo) {
         InvoicePolicy.require(actor, "invoiceDone.preview");
-        var row = visible(actor, requestNo);
+        var row = visible(actor, invoices.find(requestNo));
         var original = invoices.files(row.invoiceNo()).stream().filter(f -> f.versionNo() == versionNo)
                 .findFirst().orElseThrow(() -> FinanceError.INVOICE_VERSION_NOT_FOUND.exception());
         staff.record(actor, "财务管理", "读取发票原件", requestNo + " 版本 " + versionNo, true);
@@ -134,8 +150,7 @@ public class InvoiceQueries {
         return original;
     }
 
-    private InvoiceRow visible(Actor actor, String no) {
-        var row = invoices.find(no);
+    private InvoiceRow visible(Actor actor, InvoiceRow row) {
         if (row == null || !InvoicePolicy.allowed(actor, InvoicePolicy.menu(row.status()))) {
             throw FinanceError.INVOICE_UNAVAILABLE.exception();
         }
@@ -163,22 +178,37 @@ public class InvoiceQueries {
         }
         var result = new ArrayList<InvoiceView>();
         for (var r : rows) {
+            var numbers = byRequest.getOrDefault(r.requestNo(), List.of());
+            boolean single = r.payableNo() != null || numbers.size() == 1 && InvoiceEligibility.validOrderNo(numbers.getFirst());
             var actions = (r.status() == InvoiceStatus.PENDING
                     ? List.of("invoicePending.edit", "invoicePending.delete", "invoicePending.issue")
                     : List.of("invoiceDone.preview", "invoiceDone.replace")).stream()
+                    .filter(code -> single || "invoicePending.delete".equals(code) || "invoiceDone.preview".equals(code))
                     .filter(code -> !r.payableClosed() || !"invoiceDone.replace".equals(code))
                     .filter(code -> InvoicePolicy.allowed(actor, code)).toList();
-            var history = detail && actions.contains("invoiceDone.preview") ? invoices.files(r.invoiceNo()).stream()
-                    .map(f -> new InvoiceFileView(f.versionNo(), f.fileName(), files.url(f.fileRef()),
-                            f.uploadedAt().toInstant(ZoneOffset.UTC), f.printedNo(),
-                            f.issuedAt() == null ? null : f.issuedAt().toInstant(ZoneOffset.UTC), f.current())).toList() : List.<InvoiceFileView>of();
+            var history = detail && actions.contains("invoiceDone.preview")
+                    ? fileHistory(r.invoiceNo()) : List.<InvoiceFileView>of();
             result.add(new InvoiceView(r.requestNo(), r.createdAt().toInstant(ZoneOffset.UTC), r.businessType(),
                     r.payableNo() == null ? names.getOrDefault(r.applicant(), r.applicant())
                             : suppliers.getOrDefault(r.applicant(), r.title() == null ? r.applicant() : r.title()),
                     r.payableNo(), r.title(), r.taxNo(), r.receiveEmail(), r.totalAmount(), r.invoiceType(), r.taxRate(),
                     r.status(), r.printedNo(), r.issuedAt() == null ? null : r.issuedAt().toInstant(ZoneOffset.UTC),
-                    r.version(), r.hasFile(), byRequest.getOrDefault(r.requestNo(), List.of()), actions, history));
+                    r.version(), r.hasFile(), numbers, actions, history));
         }
         return result;
+    }
+
+    /** 只有具备原件预览权的详情请求才调用。按版本行的创建人取名，换件人不覆盖历史上传人。 */
+    private List<InvoiceFileView> fileHistory(String invoiceNo) {
+        var versions = invoices.files(invoiceNo);
+        var ids = versions.stream().map(InvoiceAttachment::uploadedBy)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        var names = ids.isEmpty() ? Map.<Long, String>of() : staff.displayNames(ids);
+        return versions.stream()
+                .map(f -> new InvoiceFileView(f.versionNo(), f.fileName(), files.url(f.fileRef()),
+                        f.uploadedAt().toInstant(ZoneOffset.UTC), f.printedNo(),
+                        f.issuedAt() == null ? null : f.issuedAt().toInstant(ZoneOffset.UTC),
+                        f.uploadedBy() == null ? null : names.get(f.uploadedBy()), f.current()))
+                .toList();
     }
 }

@@ -75,6 +75,7 @@ class DatabaseReturnCredits implements ReturnCredits {
 
     private static void verifyMovement(Movement previous, Reservation row, String afterSaleNo, BigDecimal amount) {
         if (previous == null || previous.accountId() != row.accountId() || !row.orderNo().equals(previous.orderNo())
+                || previous.clubCode() != null && !previous.clubCode().equals(row.clubCode())
                 || !afterSaleNo.equals(previous.afterSaleNo()) || previous.delta().compareTo(amount.negate()) != 0) {
             throw mismatch();
         }
@@ -97,7 +98,7 @@ class DatabaseReturnCredits implements ReturnCredits {
             verifyMovement(previous, row, afterSaleNo, amount);
             return;
         }
-        var movement = new Movement(row.accountId(), orderNo, afterSaleNo, amount.negate());
+        var movement = new Movement(row.accountId(), row.clubCode(), orderNo, afterSaleNo, amount.negate());
         try {
             if (row.reserved().subtract(row.released()).compareTo(amount) < 0
                     || mapper.adjust(row, amount) != 1 || mapper.reduce(row, amount) != 1

@@ -75,6 +75,13 @@ class TradeAcceptanceWorkflowTest extends AdminHttpTestSupport {
                 .containsExactly(tuple("PARTIAL_SHIPPED", "STAFF"), tuple("PARTIAL_SHIPPED", "CUSTOMER"),
                         tuple("SHIPPED", "STAFF"), tuple("COMPLETED", "SYSTEM"));
         assertThat(reads.acceptances(id)).hasSize(2);
+        assertThat(jdbc.queryForList("""
+                SELECT CONCAT(i.item_kind, ':', i.acceptance_no)
+                FROM trade_delivery_acceptance_item i JOIN trade_delivery_acceptance a ON i.acceptance_no=a.acceptance_no
+                WHERE a.order_no=? AND i.acceptance_id=a.id
+                """, String.class, order)).containsExactlyInAnyOrder("SALE:RC-BUYER", "GIFT:RC-GIFT");
+        reject(new Acceptance(order, "SHIP-GIFT", "RC-BUYER", Mode.LOGISTICS, null, last.acceptedAt(),
+                null, last.lines()), ErrorCode.IDEMPOTENCY_KEY_REUSED);
         assertThat(signedGoods.lines(List.of(order))).extracting(SignedGoods.Line::itemKind, SignedGoods.Line::signedQty)
                 .containsExactlyInAnyOrder(tuple("SALE", 3), tuple("GIFT", 2));
     }

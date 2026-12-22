@@ -28,6 +28,7 @@ import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.math.BigDecimal;
 import java.time.Instant;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -67,6 +68,7 @@ import tools.jackson.databind.ObjectMapper;
 /** 用真实 MySQL、Redis 和 HTTP 验证现金订单从确认到后台可查的交易闭环。 */
 @Testcontainers
 @ActiveProfiles("local")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"mall.trade.fulfillment.cron=-", "mall.trade.cash.expiry.cron=-"})
 class MiniOrderCheckoutWorkflowTest {
     @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
@@ -202,6 +204,12 @@ class MiniOrderCheckoutWorkflowTest {
         jdbc.update("UPDATE catalog_cash_discount_rule SET enabled=0,version=version+1 WHERE id=39662");
         jdbc.update("UPDATE sys_dict_item SET item_label='箱' WHERE dict_code='product_aux_unit' AND item_code='箱'");
         String quoteToken = quoteToken(quoted);
+        assertThat(quoted.get("approvalRequired").asBoolean()).isFalse();
+        assertThat(quoted.get("settlementMode").asString()).isEqualTo("CASH");
+        assertMoney(quoted, "/discountRate", "0.80");
+        var noSms = body(400, send("POST", "/api/mini/v1/trade/order-approvals/send",
+                Map.of("order", purchase, "quoteToken", quoteToken), buyerToken, null));
+        assertThat(noSms.get("detail").asString()).contains("个人采购无需负责人验证");
         assertMoney(quoted, "/goodsAmount", "190.00");
         assertMoney(quoted, "/discountAmount", "38.00");
         assertMoney(quoted, "/freightAmount", "0.00");
@@ -324,6 +332,7 @@ class MiniOrderCheckoutWorkflowTest {
                 .containsExactlyInAnyOrder("结算验收总部仓", "结算验收洛阳仓");
         var detail = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
         assertThat(detail.at("/order/orderNo").asString()).isEqualTo(orderNo);
+        assertThat(detail.at("/order/sourceName").asString()).isEqualTo("瑞盖体育商城小程序");
         assertThat(detail.at("/logistics/warehouseNames").valueStream().map(JsonNode::asString).toList())
                 .containsExactlyInAnyOrder("结算验收总部仓", "结算验收洛阳仓");
         assertThat(detail.get("items").valueStream()
@@ -361,6 +370,11 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(body(200, send("GET", ORDERS + "?managed=true", null, buyerToken, null))
                 .get("total").asLong()).isZero();
         var mine = body(200, send("GET", path, null, buyerToken, null));
+        assertThat(mine.at("/order/closed").asBoolean()).isFalse();
+        assertThat(mine.get("buyerNote").asString()).isEqualTo("验收备注");
+        assertMoney(mine, "/discountRate", "0.80");
+        assertThat(mine.at("/order/closedAt").isNull()).isTrue();
+        assertThat(mine.at("/order/closeReason").isNull()).isTrue();
         assertThat(mine.get("canCancel").asBoolean()).isTrue();
         assertThat(mine.at("/order/termCode").isNull()).isTrue();
         assertThat(mine.at("/order/creditDays").isNull()).isTrue();
@@ -485,10 +499,15 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(releases.releaseCash(no, transaction)).isFalse();
         assertThatThrownBy(() -> releases.releaseCash(no, "WX-OTHER")).isInstanceOf(BizException.class);
         assertState(no, state);
-        assertThat(body(200, send("GET", ORDERS + "/" + no, null, buyer, null))
-                .at("/order/paymentStatus").asString()).isEqualTo("CANCELED");
-        assertThat(body(200, send("GET", ORDERS + "?keyword=" + no, null, buyer, null))
-                .at("/items/0/paymentStatus").asString()).isEqualTo("CANCELED");
+        var order = body(200, send("GET", ORDERS + "/" + no, null, buyer, null)).get("order");
+        var row = body(200, send("GET", ORDERS + "?keyword=" + no, null, buyer, null)).at("/items/0");
+        for (var item : List.of(order, row)) {
+            assertThat(item.get("paymentStatus").asString()).isEqualTo("CANCELED");
+            assertThat(item.get("closed").asBoolean()).isTrue();
+            assertThat(item.get("closedAt").isString()).isTrue();
+            assertThat(item.get("closeReason").asString()).isEqualTo(state.equals("CLOSED") ? "支付超时" : "订单已取消");
+        }
+        assertThat(row.get("closedAt")).isEqualTo(order.get("closedAt"));
         assertThat(body(200, send("GET", ADMIN_ORDERS + "/" + no, null, admin, null))
                 .at("/payment/paymentStatus").asString()).isEqualTo("CANCELED");
         assertThat(body(200, send("GET", ADMIN_ORDERS + "?keyword=" + no + "&paymentStatus=PAID", null, admin, null))
@@ -559,6 +578,49 @@ class MiniOrderCheckoutWorkflowTest {
         var create = api.get("paths").get(ORDERS).get("post");
         var schemas = api.at("/components/schemas");
         var paths = api.get("paths");
+        for (String name : List.of("CartChanges", "QuoteOrderRequest", "SubmitOrderRequest")) {
+            var lines = schemas.at("/" + name + "/properties/items");
+            assertThat(lines.get("minItems").asInt()).isEqualTo(1);
+            assertThat(lines.get("maxItems").asInt()).isEqualTo(100);
+        }
+        for (String name : List.of("SubmitOrderRequest", "SendOrderApproval", "VerifyOrderApproval")) {
+            assertThat(schemas.at("/" + name + "/properties/quoteToken/minLength").asInt()).isEqualTo(1);
+        }
+        assertThat(schemas.at("/QuoteOrderRequest/properties/promotionSelectionIds/items/minLength").asInt())
+                .isEqualTo(1);
+        assertThat(schemas.at("/CartEdit/anyOf").valueStream().map(r -> r.at("/required/0").asString()))
+                .containsExactlyInAnyOrder("quantity", "selected");
+        assertThat(schemas.at("/MiniOrderDetail/properties").propertyNames()).contains("buyerNote", "discountRate");
+        var fulfillment = schemas.at("/MiniOrderSummary/properties/orderStatus");
+        assertThat(fulfillment.get("type").valueStream().map(n -> n.asString()))
+                .containsExactlyInAnyOrder("string", "null");
+        assertThat(fulfillment.get("enum").valueStream().anyMatch(n -> n.isNull())).isTrue();
+        for (String name : List.of("orderStatus", "displayStatus")) {
+            var initial = schemas.at("/SubmittedOrder/properties/" + name);
+            assertThat(initial.get("type").valueStream().map(n -> n.asString())).contains("null");
+            assertThat(initial.get("enum").valueStream().anyMatch(n -> n.isNull())).isTrue();
+        }
+        assertThat(schemas.at("/MiniOrderSummary/properties/payableAmount/type").asString()).isEqualTo("number");
+        assertThat(schemas.at("/MiniOrderDetail/properties/discountRate/type").valueStream().map(n -> n.asString()))
+                .containsExactlyInAnyOrder("number", "null");
+        assertThat(schemas.at("/RefundRequest/properties/fileIds/items/type").asString()).isEqualTo("string");
+        assertThat(schemas.at("/InvoiceApplication/required").valueStream().map(n -> n.asString()))
+                .contains("orderNos", "title", "invoiceType");
+        assertThat(schemas.at("/InvoiceApplication/properties/orderNos/maxItems").asInt()).isEqualTo(1);
+        var keyPattern = create.get("parameters").valueStream()
+                .filter(row -> "Idempotency-Key".equals(row.get("name").asString())).findFirst().orElseThrow()
+                .at("/schema/pattern").asString();
+        assertThat("submit-1").matches(keyPattern);
+        assertThat("submit,1").doesNotMatch(keyPattern);
+        var cartAdd = paths.get("/api/mini/v1/trade/cart/items").get("post");
+        assertThat(cartAdd.get("parameters").valueStream()
+                .filter(p -> "Idempotency-Key".equals(p.get("name").asString())).findFirst().orElseThrow()
+                .at("/schema/pattern").asString()).isEqualTo(keyPattern);
+        var productParams = paths.get("/api/mini/v1/catalog/products").at("/get/parameters");
+        var keyword = productParams.valueStream().filter(p -> "keyword".equals(p.get("name").asString()))
+                .findFirst().orElseThrow().get("schema");
+        assertThat(keyword.has("pattern")).isFalse();
+        assertThat(keyword.get("maxLength").asInt()).isEqualTo(100);
         var success = "/responses/200/content/application~1json/schema/$ref";
         assertThat(paths.get(ORDERS + "/submission-result").get("get").at(success).asString()).endsWith("/SubmittedOrder");
         var approvals = "/api/mini/v1/trade/order-approvals/";
@@ -631,16 +693,19 @@ class MiniOrderCheckoutWorkflowTest {
                 VALUES (39682,'QA-CHECKOUT-BUYER','',?,'QA-SKU-PIECE',3,0)
                 """, PIECE_OFFER);
         assertCartConflict(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
-        jdbc.update("UPDATE trade_cart_item SET selected=1 WHERE id=39682");
-        jdbc.update("UPDATE trade_cart_item SET quantity=11 WHERE id=39681");
+        var cartItems = "/api/mini/v1/trade/cart/items";
+        body(200, send("PATCH", cartItems, Map.of("items", List.of(
+                Map.of("itemId", "39682", "version", "1", "selected", true))), buyerToken, null));
+        // 旧购物车中 15 件虽够买 2 箱，但整行不符合当前每箱 6 件的箱规。
         assertCartConflict(body(409, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
-
-        jdbc.update("UPDATE trade_cart_item SET quantity=15 WHERE id=39681");
+        body(200, send("PATCH", cartItems, Map.of("items", List.of(
+                Map.of("itemId", "39681", "version", "1", "quantity", 3))), buyerToken, null));
         // 总部暂停时允许直发商品及赠品暂缺仓，普通商品仍按唯一城市仓结算。
         jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-WH-HQ'");
         var quote = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
         var submit = submission(purchase, quoteToken(quote), "验证写入回滚");
-        jdbc.update("UPDATE trade_cart_item SET quantity=1 WHERE id=39682");
+        body(200, send("PATCH", cartItems, Map.of("items", List.of(
+                Map.of("itemId", "39682", "version", "2", "quantity", 1))), buyerToken, null));
         assertCartConflict(body(409, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back")));
         assertThat(countOrders()).isEqualTo(1);
         assertThat(jdbc.queryForObject("""
@@ -659,16 +724,21 @@ class MiniOrderCheckoutWorkflowTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_gift", Long.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_price_version", Long.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_status_log", Long.class)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(15);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(18);
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39682", Integer.class)).isEqualTo(1);
 
-        jdbc.update("UPDATE trade_cart_item SET quantity=3, selected=0 WHERE id=39682");
+        body(200, send("PATCH", cartItems, Map.of("items", List.of(
+                Map.of("itemId", "39682", "version", "3", "quantity", 3, "selected", false))), buyerToken, null));
         assertCartConflict(body(409, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back")));
         assertThat(countOrders()).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(15);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(18);
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39682", Integer.class)).isEqualTo(3);
 
-        jdbc.update("UPDATE trade_cart_item SET selected=1 WHERE id=39682");
+        body(200, send("PATCH", cartItems, Map.of("items", List.of(
+                Map.of("itemId", "39682", "version", "4", "selected", true))), buyerToken, null));
+        assertCartConflict(body(409, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back")));
+        var refreshed = body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null));
+        submit = submission(purchase, quoteToken(refreshed), "验证写入回滚");
         var created = body(201, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back"));
         assertThat(body(200, send("POST", ORDERS, submit, buyerToken, "qa-rolled-back"))).isEqualTo(created);
         assertThat(countOrders()).isEqualTo(2);
@@ -678,7 +748,7 @@ class MiniOrderCheckoutWorkflowTest {
                 """, String.class, orderNo)).containsExactly(null, "QA-WH-LY");
         assertThat(jdbc.queryForObject("SELECT default_warehouse_code FROM trade_order_gift WHERE order_no=?",
                 String.class, orderNo)).isNull();
-        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39681", Integer.class)).isEqualTo(6);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_cart_item WHERE id=39682", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39683", Integer.class)).isEqualTo(20);
         assertThat(jdbc.queryForObject("SELECT quantity FROM trade_cart_item WHERE id=39684", Integer.class)).isEqualTo(20);

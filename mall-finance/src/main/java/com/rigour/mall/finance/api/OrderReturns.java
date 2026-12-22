@@ -15,6 +15,9 @@ public interface OrderReturns {
     /** 重投仅携带关联号，金额、库存与账款在原清算流程重新核验。 */
     record Posting(long id, String orderNo, String afterSaleNo, int retries, long version) {}
 
+    /** 持原单锁按售后单复核，赠品补收不重复登记，也不重置历史状态。 */
+    boolean postingExists(String orderNo, String afterSaleNo);
+
     int enqueue(long id, String orderNo, String afterSaleNo);
 
     List<Posting> duePostings();

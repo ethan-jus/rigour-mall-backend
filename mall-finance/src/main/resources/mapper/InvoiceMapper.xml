@@ -4,7 +4,7 @@
     <!-- 红冲与订单查询保持一致。申请单和进项票分别按申请号、应付单号关联。 -->
     <sql id="notFullyReversed">
         <!-- 历史红票兼有正负记账。只有同一申请、同一蓝票的唯一有效全额红票才解除占用。
-             部分、超额或重复回执仍保留原票，不能推断合开各单的可释放金额。 -->
+             部分、超额或重复回执仍保留原票，不能推断可释放的开票金额。 -->
         NOT EXISTS (
             SELECT 1 FROM finance_invoice_document red
             WHERE red.red_for_invoice_no = d.invoice_no AND red.request_no = d.request_no
@@ -22,6 +22,28 @@
             OR d.status = 'ISSUED')
         AND <include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>
     </sql>
+    <!-- 和供应商账款共用进项票有效性定义。独立于真实发票查询，避免待收应付参与换件。 -->
+    <sql id="pendingSupplierScope">
+        FROM finance_supplier_payable p
+        WHERE p.deleted = 0 AND <include refid="com.rigour.mall.finance.internal.ledger.LedgerMapper.pendingSupplierInvoice"/>
+    </sql>
+    <select id="pendingSupplierGroups" resultType="com.rigour.mall.finance.api.invoice.PendingSupplierGroup">
+        SELECT IF(p.terms_recorded_at IS NULL, p.supplier_code, NULL) AS legacy_supplier,
+               IF(p.terms_recorded_at IS NULL, NULL, p.tax_rate_snapshot) AS tax_rate,
+               COUNT(*) AS count, SUM(p.payable_amount) AS amount
+        <include refid="pendingSupplierScope"/>
+        GROUP BY legacy_supplier, tax_rate
+    </select>
+    <select id="pendingSuppliers" resultType="com.rigour.mall.finance.api.invoice.PendingSupplierInvoice">
+        SELECT p.id, p.payable_no, p.supplier_code, p.payable_amount AS amount,
+               p.terms_recorded_at IS NOT NULL AS terms_recorded,
+               p.invoice_type_snapshot AS invoice_type, p.tax_rate_snapshot AS tax_rate,
+               p.version, p.status = 'CLOSED' AS closed
+        <include refid="pendingSupplierScope"/>
+        <if test="payableNo != null">AND p.payable_no = #{payableNo}</if>
+        <if test="before != null">AND p.id &lt; #{before}</if>
+        ORDER BY p.id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
     <sql id="scope">
         WITH source AS (
             SELECT r.request_no, r.created_at, 'MERCHANT_ORDER' AS business_type,
@@ -49,7 +71,7 @@
     </sql>
     <sql id="filter">
         <if test="q != null">
-            <!-- 对订单号只扫描一次并按申请号去重，避免关联多单时放大列表与统计。 -->
+            <!-- 对订单号只扫描一次并按申请号去重，避免历史异常关联放大列表与统计。 -->
             <if test="q.keyword != null">
                 LEFT JOIN (
                     SELECT DISTINCT o.request_no AS matched_no FROM finance_invoice_order o
@@ -87,8 +109,15 @@
         <foreach collection="requests" item="no" open="(" separator="," close=")">#{no}</foreach>
         ORDER BY order_no
     </select>
+    <select id="documentOrders" resultType="com.rigour.mall.finance.api.invoice.InvoiceAllocation">
+        SELECT d.request_no, a.order_no, a.allocated_amount AS amount
+        FROM finance_invoice_document d
+        JOIN finance_invoice_document_order a ON a.invoice_no = d.invoice_no AND a.deleted = 0
+        WHERE d.invoice_no = #{invoiceNo} AND d.deleted = 0
+        LIMIT 2
+    </select>
     <select id="files" resultType="com.rigour.mall.finance.api.invoice.InvoiceAttachment">
-        SELECT version_no, file_name, printed_no, issued_at, file_ref, uploaded_at, is_current AS `current`
+        SELECT version_no, file_name, printed_no, issued_at, file_ref, uploaded_at, created_by AS uploaded_by, is_current AS `current`
         FROM finance_invoice_file_version WHERE deleted = 0 AND invoice_no = #{no} ORDER BY version_no DESC
     </select>
     <select id="reserved" resultType="com.rigour.mall.finance.api.invoice.InvoiceReservation">
@@ -172,7 +201,9 @@
             <otherwise>AND status = 'ISSUED'</otherwise></choose>
     </update>
     <update id="touchPayable">
-        UPDATE finance_supplier_payable SET version = version + 1, updated_by = #{actor}, updated_at = UTC_TIMESTAMP(6)
+        <!-- 同一事务内完成登记或换件后，清除待开标记。原件写入失败随原版本一起回滚。 -->
+        UPDATE finance_supplier_payable SET invoice_pending = 0, version = version + 1,
+            updated_by = #{actor}, updated_at = UTC_TIMESTAMP(6)
         WHERE payable_no = #{no} AND version = #{version} AND deleted = 0 AND status != 'CLOSED'
     </update>
     <insert id="supplier">

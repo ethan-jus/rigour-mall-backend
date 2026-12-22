@@ -43,26 +43,24 @@ public class ManageListings {
                 permissions.get(DELETE) == Scope.ALL);
     }
 
-    /** 新增在售与促销编辑共用选品数据。只读、单独编辑货架或单独查看促销均不可取数。 */
+    /** 新增和编辑草稿共用在售选品。促销选品由 requirePicker 额外检查促销权限。 */
     public void requireSaleableOptions(Actor actor) {
         requireAll(actor, PAGE);
         if (actor.access().permissions().get(CREATE) != Scope.ALL) {
-            requireAll(actor, "onSale.promotions");
             requireAll(actor, EDIT);
         }
     }
 
-    /** 旧分页接口与新选品接口共用权限，促销选品还需买赠入口，避免只读角色换接口取得选品数据。 */
+    /** 两代促销选品均由管理促销规则按钮授权。旧版货架选品只用于新增。 */
     public void requirePicker(Actor actor, boolean promotion) {
         if (promotion) {
-            requireSaleableOptions(actor);
-            requireAll(actor, "onSale.promotions");
+            ManagePromotions.requirePromotionAccess(actor);
         } else {
             requireCreate(actor);
         }
     }
 
-    /** 促销编辑的只读选品权限不能用于新增货架。 */
+    /** 编辑选品权限不能用于新增货架。 */
     private void requireCreate(Actor actor) {
         requireAll(actor, PAGE);
         requireAll(actor, CREATE);
@@ -124,7 +122,7 @@ public class ManageListings {
 
     void requireImport(Actor actor, ListingImportMode mode, ListingDuplicateStrategy duplicateStrategy) {
         requireAll(actor, PAGE);
-        requireAll(actor, CREATE);
+        // 导入本身允许创建待发布草稿，覆盖和发布仍按实际操作分别校验。
         requireAll(actor, IMPORT);
         if (mode == ListingImportMode.CREATE_OR_UPDATE && duplicateStrategy == ListingDuplicateStrategy.OVERWRITE) {
             requireAll(actor, EDIT);

@@ -146,7 +146,8 @@ class OrderSplitDeliveryWorkflowTest extends AdminHttpTestSupport {
         assertThat(backOffice.at("/fulfillment/stage").asString()).isEqualTo("SHIPPED");
         assertThat(jdbc.queryForList("""
                 SELECT CONCAT(i.item_kind,':',i.accepted_qty,':',i.rejected_qty,':',i.short_qty)
-                FROM trade_delivery_acceptance_item i JOIN trade_delivery_acceptance a ON a.id=i.acceptance_id
+                FROM trade_delivery_acceptance_item i JOIN trade_delivery_acceptance a
+                    ON a.acceptance_no=i.acceptance_no AND a.id=i.acceptance_id
                 WHERE a.order_no=? AND a.shipment_no=?
                 """, String.class, no, last.shipmentNo())).containsExactlyInAnyOrder(
                 "SALE:" + accepted + ":" + refused + ":" + (40 - accepted - refused),

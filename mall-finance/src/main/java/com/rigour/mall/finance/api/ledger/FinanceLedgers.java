@@ -14,7 +14,7 @@ public interface FinanceLedgers {
         return page(receivable, status, null, offset, size);
     }
 
-    /** 只读取当前页。pendingInvoice 仅对应付生效，true 表示未收进项票，false 表示已收，空值不限。 */
+    /** 只读取当前页。pendingInvoice 仅对应付生效，true 表示已明确待开且无有效进项票，false 表示已收，空值不限。 */
     List<LedgerBalance> page(boolean receivable, LedgerStatus status, Boolean pendingInvoice, long offset, int size);
 
     /** 按主键倒序分批读取符合状态筛选、未关闭且有余额的应收。 */
@@ -28,6 +28,13 @@ public interface FinanceLedgers {
 
     /** 按应付编号读取有效账款，不存在返回空。 */
     LedgerBalance payable(String payableNo, boolean lock);
+
+    /**
+     * 上游取得明确待开凭据并校验权限后，在同一事务内按应付编号、供应商编码和账款版本标记。
+     * 同一应付已标待开时重复通知不写入。归属不符、已关单、已收票或首次标记版本冲突均拒绝。
+     * 只更新应付标记和审计字段，不生成申请、票据、付款或凭证。
+     */
+    void markInvoicePending(String payableNo, String supplierCode, long version, long actorId);
 
     /** 按已授权的应付编号批量读取原始条件，未收到确认事件的历史应付没有记录。 */
     Map<String, PayableTerms> terms(List<String> payableNos);

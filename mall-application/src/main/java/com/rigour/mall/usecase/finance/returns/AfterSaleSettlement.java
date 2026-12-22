@@ -72,6 +72,11 @@ public class AfterSaleSettlement {
                 FinanceError.RETURN_EVIDENCE_MISSING);
     }
 
+    /** 买家和销售共用凭据核对规则。买家另需区分渠道已受理和待发起。 */
+    static boolean requiresReview(String orderNo, Entry entry) {
+        return result(orderNo, entry) == REVIEW;
+    }
+
     private static Result result(String orderNo, Entry entry) {
         if (!orderNo.equals(entry.orderNo()) || entry.receivableNo() == null || entry.receivableNo().isBlank()
                 || entry.amount() == null || entry.amount().signum() <= 0) {

@@ -53,11 +53,43 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
     @Autowired StaffPlatform staff;
     @MockitoBean FileStorage files;
     @Autowired SalesReturns refunds;
+    @Autowired org.apache.ibatis.session.SqlSessionFactory sqlSessions;
     @Autowired MiniMemberOrders orders;
     @Autowired BuyerReturns buyer;
     @Autowired TransactionTemplate transactions;
     @Autowired StringRedisTemplate tokens;
     private static final String endpoint = "trade/orders/" + order + "/refunds";
+
+    // 仅替换这三条只读语句的取时时刻。回拨一秒不应让同一笔已入账退款在三个入口消失。
+    private void verifyPostedRefundAfterClockRegression() {
+        String attempt = clockBehind("OrderReturnsMapper.entries", Map.of("orderNo", order));
+        assertThat(jdbc.queryForMap(attempt, order)).containsEntry("attempt_status", "SUCCEEDED");
+        String history = clockBehind("OrderFinanceReadsMapper.refunds", Map.of("orderNo", order));
+        assertThat(jdbc.queryForMap(history, order)).containsEntry("status", "SUCCEEDED");
+        String summary = clockBehind("OrderFinanceReadsMapper.refundsOnPage", Map.of("orders", Map.of(1L, order)));
+        var result = jdbc.queryForMap(summary, 1L, order);
+        assertThat((BigDecimal) result.get("refunded_amount")).isEqualByComparingTo("80");
+        assertThat(((Number) result.get("failed")).intValue()).isZero();
+    }
+
+    // 仅在只读查询中模拟回拨。缺少轮次或退款主单的写入证据时，必须仍然拒认这份回执。
+    private void verifyProcessingClock(String expected) {
+        String sql = sqlSessions.getConfiguration().getMappedStatement(
+                "com.rigour.mall.finance.internal.OrderReturnsMapper.entries")
+                .getBoundSql(Map.of("orderNo", order)).getSql()
+                .replace("UTC_TIMESTAMP(6)", "TIMESTAMPADD(SECOND,-1,t.notified_at)");
+        assertThat(jdbc.queryForMap(sql, order)).containsEntry("attempt_status", expected);
+        for (String proof : List.of("t.updated_at", "f.updated_at")) {
+            String incomplete = sql.replace(proof, "TIMESTAMPADD(SECOND,-1,t.notified_at)");
+            assertThat(jdbc.queryForMap(incomplete, order).get("attempt_status")).isNull();
+        }
+    }
+
+    private String clockBehind(String statement, Map<String, ?> parameters) {
+        String name = "com.rigour.mall.finance.internal." + statement;
+        String query = sqlSessions.getConfiguration().getMappedStatement(name).getBoundSql(parameters).getSql();
+        return query.replace("UTC_TIMESTAMP(6)", "TIMESTAMPADD(SECOND,-1,f.refunded_at)");
+    }
 
     @Test
     void paidOrderReturnsOnlyAllocatedGoodsAndDoesNotPayOnApplication() throws Exception {
@@ -71,9 +103,14 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
         // 顶层和每一行均有白名单。即使混在合法多行请求中，也不能传入客户端的金额、编号或审核结果。
         for (String field : List.of("amount", "refundAmount", "status", "refundNo", "orderNo", "discountRate")) {
             var forged = List.of(items.getFirst(), Map.of("receiptId", "45402", "quantity", 1, field, "1"));
-            assertThat(mini(45101, preview, Map.of("items", forged), "bad-estimate").statusCode()).as(field).isEqualTo(400);
-            assertThat(mini(45101, endpoint, Map.of("reason", "退货", "items", forged, "fileIds", List.of()),
-                    "bad-submit").statusCode()).as(field).isEqualTo(400);
+            assertFieldError(mini(45101, preview, Map.of("items", items, field, "1"), "bad-estimate"),
+                    field, "RETURN_LINES_ONLY", "71000230");
+            assertFieldError(mini(45101, endpoint, Map.of("reason", "退货", "items", items, "fileIds", List.of(1L),
+                    field, "1"), "bad-submit"), field, "RETURN_READ_ONLY_FIELDS", "71000231");
+            assertFieldError(mini(45101, preview, Map.of("items", forged), "bad-estimate-line"),
+                    field, "RETURN_ITEM_FIELD_INVALID", "71000227");
+            assertFieldError(mini(45101, endpoint, Map.of("reason", "退货", "items", forged, "fileIds", List.of(1L)),
+                    "bad-submit-line"), field, "RETURN_ITEM_FIELD_INVALID", "71000227");
         }
         for (Object quantity : List.of("1", 1.1, 0, -1, 2147483648L)) {
             var invalid = List.of(Map.of("receiptId", "45401", "quantity", quantity));
@@ -103,6 +140,16 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
         }
         assertThat(mini(45101, endpoint, Map.of("reason", "退货", "items", items, "fileIds", List.of(14)),
                 "other-photo").statusCode()).isEqualTo(404);
+        // 两个相邻文件号超过 JavaScript 安全整数范围，必须原样传到文件服务，不能合并或截断。
+        long largeFile = 9_007_199_254_740_993L;
+        for (long id : List.of(largeFile - 1, largeFile)) {
+            when(files.metadata(owner, id)).thenReturn(new FileStorage.Metadata(id, FileStorage.Bucket.PRIVATE,
+                    "photo-" + id + ".jpg", "photo.jpg", "image/jpeg", 100, "test", FileStorage.Uploader.CUSTOMER,
+                    45102, Instant.now()));
+            assertThat(mini(45101, endpoint, Map.of("reason", "退货", "items", items,
+                    "fileIds", List.of(Long.toString(id))), "large-photo-" + id).statusCode()).isEqualTo(404);
+            org.mockito.Mockito.verify(files).metadata(owner, id);
+        }
         var body = Map.of("reason", "退货", "items", items, "fileIds", List.of(1));
         var common = "orders/" + order + "/after-sales";
         var form = new Apply(Type.RETURN_REFUND, "退货", null, items, List.of(1L));
@@ -248,6 +295,7 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn", Long.class)).isOne();
         assertThat(jdbc.queryForObject("SELECT amount FROM finance_return_line", BigDecimal.class)).isEqualByComparingTo("80");
         assertThat(jdbc.queryForObject("SELECT received_amount FROM finance_receivable", BigDecimal.class)).isEqualByComparingTo("240");
+        verifyPostedRefundAfterClockRegression();
         // 两份历史回执即使时间相同，也不能接受尚未发生的成功。
         transactions.executeWithoutResult(tx -> {
             var future = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6) + INTERVAL 1 DAY", java.time.LocalDateTime.class);
@@ -389,6 +437,7 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
                 .isInstanceOf(BizException.class).hasMessageContaining("晚于系统当前时间");
         progress("PENDING", 240, 0, version + 1);
         refunds.processing(original, accepted);
+        verifyProcessingClock("PROCESSING");
         refunds.processing(original, accepted);
         assertThat(buyer.progress(45101, order).getFirst().settlementStatus()).isEqualTo("PROCESSING");
         progress("PENDING", 240, 0, version + 2);
@@ -397,7 +446,9 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
                 .isInstanceOf(BizException.class).hasMessageContaining("早于上次退款回执时间");
         var failed = receiptTime(databaseNow());
         refunds.fail(original, "REJECTED", failed);
+        verifyProcessingClock("FAILED");
         refunds.fail(original, "REJECTED", failed);
+        verifyProcessingClock("FAILED");
         assertThatThrownBy(() -> refunds.fail(original, "OTHER", failed)).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> refunds.confirm(original, "WX-OLD", failed)).isInstanceOf(BizException.class);
         assertThat(refunds.settle(order, no).status()).isEqualTo("FAILED");
@@ -441,6 +492,16 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
                   AND paid_at IS NOT NULL AND payable_amount=240 AND goods_amount=300 AND discount_amount=60
                   AND refund_status=? AND refunding_amount=? AND refunded_amount=? AND version=?
                 """, Long.class, order, status, pending, refunded, version)).as(status).isOne();
+    }
+
+    private void assertFieldError(HttpResponse<String> response, String field, String reason, String reasonCode) throws Exception {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+        var problem = json.readTree(response.body());
+        assertThat(problem.path("code").asString()).isEqualTo("INVALID_PARAMETER");
+        assertThat(problem.path("reason").asString()).isEqualTo(reason);
+        assertThat(problem.path("reasonCode").asString()).isEqualTo(reasonCode);
+        assertThat(problem.at("/errors/0/field").asString()).isEqualTo(field);
+        assertThat(problem.path("traceId").asString()).isNotBlank().isEqualTo(response.headers().firstValue("X-Trace-Id").orElseThrow());
     }
 
     private HttpResponse<String> mini(long user, String path, Object body, String key) throws Exception {

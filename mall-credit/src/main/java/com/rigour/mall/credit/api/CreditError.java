@@ -29,7 +29,7 @@ public enum CreditError implements BusinessError {
     DEFAULT_TERM_REQUIRED("75000021", ErrorCode.INVALID_PARAMETER, "请选择启用中的默认支付方式"),
     BASIC_TERM_REQUIRED("75000022", ErrorCode.INVALID_PARAMETER, "现金和货到付款为基础支付方式，不能删除"),
     DISCOUNT_SWITCH_REQUIRED("75000023", ErrorCode.INVALID_PARAMETER, "请选择是否启用基础现金折扣"),
-    CASH_DISCOUNT_INVALID("75000024", ErrorCode.INVALID_PARAMETER, "基础现金折扣须为 0.01 至 10 折，最多两位小数"),
+    CASH_DISCOUNT_INVALID("75000024", ErrorCode.INVALID_PARAMETER, "基础现金折扣须为 1 至 10 折，按 0.1 折递增"),
     REMINDER_DAYS_INVALID("75000025", ErrorCode.INVALID_PARAMETER, "到期提醒须为 0 至 30 的整数天数"),
     CREDIT_LIMIT_INVALID("75000026", ErrorCode.INVALID_PARAMETER, "授信额度须为非负金额，最多16位整数和两位小数"),
     SETTINGS_STALE("75000027", ErrorCode.STATE_CONFLICT, "支付与风控设置已更新，请重新打开后再操作"),

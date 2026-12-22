@@ -1,6 +1,28 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.finance.internal.OrderReturnsMapper">
+    <!-- 成功回执写入和 processed_at 同一条条件更新。只有当前轮次、退款、清算均吻合时，
+         才允许用入账时刻证明这笔退款已发生，避免读库时钟回拨让已退金额消失。 -->
+    <sql id="postedRefundProof">
+        a.status='COMPLETED' AND a.adjust_type IN ('REFUND_CASH','CANCEL_REFUND')
+        AND a.amount=f.refund_amount AND f.status='SUCCEEDED'
+        AND f.channel='WECHAT' AND f.currency='CNY' AND NULLIF(TRIM(f.channel_refund_no),'') IS NOT NULL
+        AND t.status='SUCCEEDED' AND t.failure_code IS NULL AND t.notified_at=f.refunded_at
+        AND t.attempt_no > 0 AND t.notified_at >= t.created_at
+        AND f.refunded_at BETWEEN f.created_at AND a.processed_at
+    </sql>
+    <!-- 读库时钟回拨时，轮次和退款主单的状态及金额必须一致，且两份写入记录均不早于
+         回执，才保留已受理或明确失败的轮次。不据此认定成功，重试仍在建轮时核实库时。 -->
+    <sql id="pendingAdjustmentProof">
+        a.status='PENDING' AND a.adjust_type IN ('REFUND_CASH','CANCEL_REFUND')
+        AND a.amount=f.refund_amount AND a.processed_at IS NULL
+        AND f.status=t.status AND f.channel_refund_no IS NULL AND f.refunded_at IS NULL
+        AND ((t.status='PROCESSING' AND t.failure_code IS NULL)
+          OR (t.status='FAILED' AND NULLIF(TRIM(t.failure_code),'') IS NOT NULL))
+        AND t.attempt_no > 0
+        AND t.version > 1 AND f.version > 1 AND t.created_at >= f.created_at
+        AND t.notified_at BETWEEN t.created_at AND LEAST(t.updated_at,f.updated_at)
+    </sql>
     <select id="entries" resultType="com.rigour.mall.finance.api.OrderReturns$Entry">
         SELECT a.id,a.order_no,a.aftersale_no,a.receivable_no,a.adjust_type,a.amount,a.status,a.refund_no,
                f.payment_txn_no,f.channel_refund_no,f.status AS refund_status,f.refund_amount,f.refunded_at,
@@ -9,8 +31,10 @@
         LEFT JOIN finance_refund_txn f ON f.refund_no=a.refund_no AND f.order_no=a.order_no
             AND f.aftersale_no &lt;=> a.aftersale_no AND f.deleted=0 AND f.channel='WECHAT' AND f.currency='CNY'
         LEFT JOIN finance_order_refund_attempt t ON t.refund_no=f.refund_no AND t.deleted=0
-            AND (f.refunded_at IS NULL OR f.refunded_at BETWEEN f.created_at AND UTC_TIMESTAMP(6))
-            AND (t.notified_at IS NULL OR t.notified_at BETWEEN t.created_at AND UTC_TIMESTAMP(6))
+            AND (((f.refunded_at IS NULL OR f.refunded_at BETWEEN f.created_at AND UTC_TIMESTAMP(6))
+                AND (t.notified_at IS NULL OR t.notified_at BETWEEN t.created_at AND UTC_TIMESTAMP(6)))
+                OR (<include refid="pendingAdjustmentProof"/>)
+                OR (<include refid="postedRefundProof"/>))
             AND t.attempt_no=(SELECT MAX(x.attempt_no) FROM finance_order_refund_attempt x WHERE x.refund_no=f.refund_no)
         WHERE a.order_no=#{orderNo} AND a.deleted=0 ORDER BY a.id
     </select>
@@ -69,10 +93,16 @@
     </update>
     <insert id="startAttempt">
         INSERT INTO finance_order_refund_attempt (id, refund_no, attempt_no, status, created_at)
-        SELECT #{id}, refund_no, #{attemptNo}, 'PENDING', IF(#{attemptNo}=1,created_at,UTC_TIMESTAMP(6))
-        FROM finance_refund_txn
-        WHERE refund_no=#{refundNo} AND status='PENDING' AND deleted=0 AND channel='WECHAT' AND currency='CNY'
-          AND channel_refund_no IS NULL AND refunded_at IS NULL
+        SELECT #{id}, f.refund_no, #{attemptNo}, 'PENDING', IF(#{attemptNo}=1,f.created_at,UTC_TIMESTAMP(6))
+        FROM finance_refund_txn f
+        <if test="attemptNo > 1">
+            JOIN finance_order_refund_attempt previous_attempt ON previous_attempt.refund_no=f.refund_no
+                AND previous_attempt.attempt_no=#{attemptNo}-1 AND previous_attempt.deleted=0
+                AND previous_attempt.status='FAILED'
+                AND previous_attempt.notified_at BETWEEN previous_attempt.created_at AND UTC_TIMESTAMP(6)
+        </if>
+        WHERE f.refund_no=#{refundNo} AND f.status='PENDING' AND f.deleted=0 AND f.channel='WECHAT' AND f.currency='CNY'
+          AND f.channel_refund_no IS NULL AND f.refunded_at IS NULL
     </insert>
     <select id="receiptWindow" resultType="com.rigour.mall.finance.api.OrderReturns$ReceiptWindow" useCache="false">
         SELECT created_at AS started_at, notified_at, UTC_TIMESTAMP(6) AS database_now
@@ -108,6 +138,10 @@
           AND f.created_at &lt;= #{refundedAt} AND #{refundedAt} &lt;= UTC_TIMESTAMP(6)
           AND f.channel_refund_no IS NULL AND f.refunded_at IS NULL
     </update>
+    <select id="postingExists" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM finance_return_posting
+                       WHERE aftersale_no=#{no} AND order_no=#{orderNo} AND deleted=0)
+    </select>
     <insert id="enqueue">
         INSERT INTO finance_return_posting(id,order_no,aftersale_no,next_at)
         VALUES(#{id},#{orderNo},#{no},UTC_TIMESTAMP(6) + INTERVAL 1 MINUTE)

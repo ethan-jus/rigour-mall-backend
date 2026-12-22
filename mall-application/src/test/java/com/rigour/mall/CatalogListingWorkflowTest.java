@@ -8,8 +8,12 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 
+import com.rigour.mall.catalog.api.CategoryDirectory;
+import com.rigour.mall.catalog.api.CategoryDirectory.CategorySaveCommand;
+import com.rigour.mall.catalog.api.CategoryDirectory.CategoryStatus;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.integration.cos.CosObjectStorage;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -25,7 +29,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -33,6 +40,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -45,8 +53,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Testcontainers
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @ExtendWith(OutputCaptureExtension.class)
 @ActiveProfiles("local")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class CatalogListingWorkflowTest {
     @Container
@@ -120,7 +130,10 @@ class CatalogListingWorkflowTest {
         for (String field : List.of("saleProductNo", "id")) {
             var assigned = new HashMap<String, Object>(draft);
             assigned.put(field, "ZS17");
-            response(400, send("POST", LISTINGS, assigned, token, "reject-" + field));
+            var issue = response(400, send("POST", LISTINGS, assigned, token, "reject-" + field));
+            assertThat(issue.path("reasonCode").asString()).isEqualTo("73000136");
+            assertThat(issue.path("reason").asString()).isEqualTo("LISTING_NUMBER_ASSIGNED");
+            assertThat(issue.at("/errors/0/field").asString()).isEqualTo(field);
         }
         var mismatched = new HashMap<>(draft);
         mismatched.put("productCode", "QA-PRODUCT-HIDDEN");
@@ -193,7 +206,12 @@ class CatalogListingWorkflowTest {
         seedOperations(number);
         // 历史单据可能在货架首次发布时间缺失时已有成交。列表、详情、包括旧编号的删除接口共同保护原单。
         var linked = response(200, send("GET", previousDetailPath, null, token, null));
-        assertThat(linked.get("allowedActions").toString()).doesNotContain("DELETE");
+        assertThat(linked.get("allowedActions").toString()).doesNotContain("DELETE", "CHANGE_SKU");
+        var linkedEdit = new HashMap<String, Object>(draft);
+        linkedEdit.put("skuCode", "QA-SKU-RED");
+        linkedEdit.put("version", 1);
+        assertThat(response(409, send("PUT", legacyDetailPath, linkedEdit, token, "linked-draft-edit"))
+                .get("reasonCode").asString()).isEqualTo("73000005");
         var rejected = response(409, send("DELETE", legacyDetailPath + "?version=1", null, token, "linked-draft"));
         assertThat(rejected.get("detail").asString()).contains("订单引用");
         JsonNode optionsAfterSave = response(200, send("GET", SALEABLE, null, token, null));
@@ -693,6 +711,236 @@ class CatalogListingWorkflowTest {
             }
         }
         throw new AssertionError("候选列表缺少商品 " + code);
+    }
+
+    @Test
+    @Order(Integer.MAX_VALUE - 1)
+    void promotionButtonIsIndependentOfListingActions(
+            @Autowired CategoryDirectory categories, @Autowired StaffPlatform operators) throws Exception {
+        String admin = response(200, send("POST", "/api/admin/v1/auth/login",
+                Map.of("username", "catalog-tester", "password", PASSWORD), null, null)).get("accessToken").asString();
+        var category = categories.create(new CategorySaveCommand(null, "促销权限品类", "促销", "促销",
+                "images/cloth.jpg", "买赠权限", null, 0, null, null, CategoryStatus.ENABLED, false),
+                operators.access("catalog-tester").id());
+        setCategoryPublished(admin, category.id(), 1, true);
+        var item = draftProduct(admin, category.id(), "买赠权限", 8, "15.80", "catalog/item.png");
+        String promo = draftUser(admin, "PROMO_ONLY", "onSale.promotions");
+        String listing = draftUser(admin, "SHELF_ONLY", "onSale.create", "onSale.edit", "onSale.status", "onSale.delete");
+        for (String picker : List.of(SALEABLE, ADMIN + "/products/options")) {
+            response(200, send("GET", picker + "?scene=PROMOTION", null, promo, null));
+            response(403, send("GET", picker + "?scene=PROMOTION", null, listing, null));
+            response(403, send("GET", picker + "?scene=LISTING", null, promo, null));
+            response(200, send("GET", picker + "?scene=LISTING", null, listing, null));
+        }
+        response(403, send("POST", LISTINGS, item, promo, "promo-no-create"));
+        var created = response(201, send("POST", LISTINGS, item, listing, "shelf-create"));
+        String path = LISTINGS + "/" + created.get("saleProductNo").asString();
+        var draft = new HashMap<>(item);
+        draft.put("version", 1);
+        response(403, send("PUT", path, draft, promo, "promo-no-edit"));
+        response(403, send("PATCH", path + "/status", Map.of("status", "ON_SALE", "version", 1), promo, "promo-no-publish"));
+        response(403, send("DELETE", path + "?version=1", null, promo, "promo-no-delete"));
+        assertThat(response(200, send("GET", path, null, promo, null)).get("allowedActions").toString())
+                .isEqualTo("[\"VIEW\"]");
+        assertThat(send("DELETE", path + "?version=1", null, listing, "shelf-delete").statusCode()).isEqualTo(204);
+
+        String rules = "/api/admin/v1/promotions/rules";
+        String defaults = "/api/admin/v1/promotions/default";
+        var condition = Map.of("skuCode", item.get("skuCode"), "quantity", 2, "unitMode", "SINGLE");
+        var gift = Map.of("skuCode", item.get("skuCode"), "quantity", 1, "unitMode", "SINGLE");
+        var rule = Map.of("name", "同规格买二送一", "condition", condition, "gift", gift, "minOrderAmount", 100);
+        response(403, send("GET", rules, null, listing, null));
+        response(403, send("POST", rules, rule, listing, "shelf-no-create"));
+        var saved = response(201, send("POST", rules, rule, promo, "promo-create"));
+        String rulePath = rules + "/" + saved.get("ruleNo").asString();
+        var details = response(200, send("GET", rulePath, null, promo, null));
+        assertThat(details.get("allowedActions").toString()).contains("EDIT", "ACTIVATE", "DELETE");
+        var enable = Map.of("active", true, "version", 1);
+        response(403, send("GET", rulePath, null, listing, null));
+        response(403, send("DELETE", rulePath + "?version=1", null, listing, "shelf-no-delete"));
+        response(403, send("PATCH", rulePath + "/status", enable, listing, "shelf-no-status"));
+        var active = response(200, send("PATCH", rulePath + "/status", enable, promo, "promo-activate"));
+        assertThat(active.get("allowedActions").toString()).contains("EDIT", "DEACTIVATE").doesNotContain("DELETE");
+        var change = new HashMap<String, Object>(rule);
+        change.put("version", 2);
+        change.put("minOrderAmount", 150);
+        response(403, send("PUT", rulePath, change, listing, "shelf-no-edit"));
+        response(200, send("PUT", rulePath, change, promo, "promo-live"));
+        var configured = response(200, send("GET", rulePath, null, promo, null));
+        assertThat(configured.get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(configured.get("minOrderAmount").decimalValue()).isEqualByComparingTo("150");
+        response(409, send("PUT", rulePath, change, promo, "promo-stale"));
+        response(200, send("PATCH", rulePath + "/status", Map.of("active", false, "version", 3), promo, "promo-pause"));
+        response(409, send("DELETE", rulePath + "?version=4", null, promo, "promo-no-history-delete"));
+        String other = response(201, send("POST", rules, rule, promo, "promo-other")).get("ruleNo").asString();
+        assertThat(send("DELETE", rules + "/" + other + "?version=1", null, promo, "promo-delete").statusCode())
+                .isEqualTo(204);
+
+        var config = Map.of("enabled", true, "minOrderAmount", 200, "gift", gift, "version", 0);
+        response(403, send("PUT", defaults, config, listing, "shelf-no-default"));
+        var initial = response(200, send("PUT", defaults, config, promo, "promo-default"));
+        String defaultPath = rules + "/" + initial.get("ruleNo").asString();
+        response(200, send("PATCH", defaultPath + "/status", enable, promo, "promo-default-live"));
+        response(200, send("PUT", defaults, Map.of("enabled", false, "version", 2), promo, "promo-disable"));
+        var disabled = response(200, send("GET", rules, null, promo, null)).get("defaultPromotion");
+        assertThat(disabled.get("status").asString()).isEqualTo("DISABLED");
+        assertThat(disabled.get("allowedActions").toString()).isEqualTo("[\"ENABLE_DEFAULT\"]");
+        response(200, send("PUT", defaults, Map.of("enabled", true, "version", 3), promo, "promo-enable"));
+        assertThat(response(200, send("GET", defaultPath, null, promo, null)).get("status").asString()).isEqualTo("DRAFT");
+    }
+
+    /** 原有接口用例统计全部在售主档，因此本用例的独立接口样本排在其后创建。 */
+    @Test
+    @Order(Integer.MAX_VALUE)
+    void onlyUnreferencedNeverPublishedDraftCanChangeSku(
+            @Autowired CategoryDirectory categories, @Autowired StaffPlatform operators) throws Exception {
+        String token = response(200, send("POST", "/api/admin/v1/auth/login",
+                Map.of("username", "catalog-tester", "password", PASSWORD), null, null)).get("accessToken").asString();
+        var category = categories.create(new CategorySaveCommand(null, "换规格测试", "换规", "换规格",
+                "images/cloth.jpg", "草稿选品", null, 0, null, null, CategoryStatus.ENABLED, false),
+                operators.access("catalog-tester").id());
+        setCategoryPublished(token, category.id(), 1, true);
+
+        var first = draftProduct(token, category.id(), "原款", 12, "18.50", "catalog/first.png");
+        var second = draftProduct(token, category.id(), "新款", 6, "21.35", "catalog/second.png");
+        var third = draftProduct(token, category.id(), "备用款", 4, "32.10", "catalog/third.png");
+        var saved = response(201, send("POST", LISTINGS, first, token, "draft-create"));
+        String number = saved.get("saleProductNo").asString();
+        String path = LISTINGS + "/" + number;
+        var draft = response(200, send("GET", path, null, token, null));
+        assertThat(draft.get("allowedActions").toString()).contains("CHANGE_SKU");
+        assertThat(draft.path("firstPublishedAt").isNull()).isTrue();
+        var target = new HashMap<>(second);
+        target.put("version", 1);
+        String editor = draftUser(token, "DRAFT_EDITOR", "onSale.edit");
+        String viewer = draftUser(token, "DRAFT_VIEWER");
+        response(200, send("GET", SALEABLE, null, editor, null));
+        response(403, send("GET", SALEABLE + "?scene=PROMOTION", null, editor, null));
+        response(403, send("POST", LISTINGS, second, editor, "no-create"));
+        response(403, send("GET", SALEABLE, null, viewer, null));
+        assertThat(response(200, send("GET", path, null, viewer, null)).get("allowedActions").toString())
+                .doesNotContain("EDIT", "CHANGE_SKU");
+        response(403, send("PUT", path, target, viewer, "no-edit"));
+        var unauthorizedPublish = new HashMap<>(target);
+        unauthorizedPublish.put("status", "ON_SALE");
+        assertThat(response(403, send("PUT", path, unauthorizedPublish, editor, "no-publish"))
+                .get("reasonCode").asString()).isEqualTo("73000003");
+        var incomplete = new HashMap<>(target);
+        incomplete.remove("productCode");
+        assertThat(response(400, send("PUT", path, incomplete, editor, "draft-replace"))
+                .path("reasonCode").asString()).isEqualTo("73000029");
+        var mismatch = new HashMap<>(target);
+        mismatch.put("productCode", first.get("productCode"));
+        assertThat(response(409, send("PUT", path, mismatch, editor, "draft-replace"))
+                .path("reasonCode").asString()).isEqualTo("73000031");
+        var empty = new HashMap<>(target);
+        empty.put("imageFileKeys", List.of());
+        assertThat(response(400, send("PUT", path, empty, editor, "draft-replace"))
+                .path("reasonCode").asString()).isEqualTo("73000004");
+        assertThat(response(200, send("GET", path, null, token, null))).isEqualTo(draft);
+
+        setCategoryPublished(token, category.id(), 2, false);
+        assertThat(response(409, send("PUT", path, unauthorizedPublish, token, "unpublished-category-edit"))
+                .get("reasonCode").asString()).isEqualTo("73000030");
+        // 未发布的品类允许保留草稿，但发布必须重新验证完整的品类链。
+        var updated = response(200, send("PUT", path, target, editor, "draft-replace"));
+        setCategoryPublished(token, category.id(), 3, true);
+        assertThat(updated.get("saleProductNo").asString()).isEqualTo(number);
+        assertThat(updated.get("version").asLong()).isEqualTo(2);
+        assertThat(response(200, send("PUT", path, target, editor, "draft-replace"))).isEqualTo(updated);
+        response(409, send("PUT", path, target, token, "stale-version"));
+        var detail = response(200, send("GET", path, null, token, null));
+        assertThat(detail.get("skuCode").asString()).isEqualTo(second.get("skuCode"));
+        assertThat(detail.get("productCode").asString()).isEqualTo(second.get("productCode"));
+        assertThat(detail.get("casePackQty").asInt()).isEqualTo(6);
+        assertThat(detail.at("/coverImage/file_key").asString()).isEqualTo("catalog/second.png");
+        assertThat(detail.get("description").asString()).isEqualTo("新款");
+        assertThat(detail.get("status").asString()).isEqualTo("PENDING");
+        assertThat(jdbc.queryForMap("""
+                SELECT display_title, sale_price, version FROM catalog_listing WHERE sale_product_no = ?
+                """, number)).containsEntry("display_title", "换规格新款")
+                .containsEntry("sale_price", new BigDecimal("21.35"));
+        JsonNode options = response(200, send("GET", SALEABLE, null, token, null));
+        assertThat(findProduct(options, first.get("productCode").toString()).at("/skus/0/alreadyListed").asBoolean())
+                .isFalse();
+        assertThat(findProduct(options, second.get("productCode").toString()).at("/skus/0/alreadyListed").asBoolean())
+                .isTrue();
+        response(404, send("GET", MINI + "/products/" + number, null, null, null));
+
+        var other = response(201, send("POST", LISTINGS, first, token, "reuse-first"));
+        String otherPath = LISTINGS + "/" + other.get("saleProductNo").asString();
+        assertThat(response(409, send("PUT", otherPath, target, token, "occupied-target"))
+                .path("reasonCode").asString()).isEqualTo("73000002");
+        JsonNode rows = response(200, send("GET", LISTINGS + "?productName=换规格", null, token, null)).get("items");
+        assertThat(rows).hasSize(2);
+        for (var row : rows) {
+            assertThat(row.get("allowedActions").toString()).contains("CHANGE_SKU");
+        }
+
+        // 两个不同货架争用同一未占用目标。仅一笔发布，冲突操作不修改原草稿。
+        var publish = new HashMap<>(third);
+        publish.put("version", 2);
+        publish.put("status", "ON_SALE");
+        var competing = new HashMap<>(publish);
+        competing.put("version", 1);
+        var one = client.sendAsync(request("PUT", path, publish, token, "take-1"), HttpResponse.BodyHandlers.ofString());
+        var two = client.sendAsync(request("PUT", otherPath, competing, token, "take-2"), HttpResponse.BodyHandlers.ofString());
+        assertThat(List.of(one.join().statusCode(), two.join().statusCode())).containsExactlyInAnyOrder(200, 409);
+        boolean won = one.join().statusCode() == 200;
+        assertThat(response(409, won ? two.join() : one.join()).get("reasonCode").asString()).isEqualTo("73000002");
+        String winner = won ? path : otherPath;
+        int version = won ? 3 : 2;
+        var loser = response(200, send("GET", won ? otherPath : path, null, token, null));
+        assertThat(loser.get("version").asInt()).isEqualTo(won ? 1 : 2);
+        assertThat(loser.get("skuCode").asString()).isEqualTo((won ? first : second).get("skuCode"));
+        assertThat(loser.get("status").asString()).isEqualTo("PENDING");
+        var published = response(200, send("GET", winner, null, token, null));
+        assertThat(published.get("skuCode").asString()).isEqualTo(third.get("skuCode"));
+        assertThat(published.get("status").asString()).isEqualTo("ON_SALE");
+        assertThat(published.get("allowedActions").toString()).doesNotContain("CHANGE_SKU");
+        assertThat(published.get("firstPublishedAt").asString()).isNotBlank();
+        response(200, send("PATCH", winner + "/status", Map.of("version", version, "status", "PENDING"),
+                token, "draft-withdraw"));
+        var withdrawn = response(200, send("GET", winner, null, token, null));
+        assertThat(withdrawn.get("allowedActions").toString()).doesNotContain("CHANGE_SKU");
+        var replaceAfterWithdrawal = new HashMap<>(won ? second : first);
+        replaceAfterWithdrawal.put("version", version + 1);
+        assertThat(response(409, send("PUT", winner, replaceAfterWithdrawal, token, "withdrawn-change"))
+                .path("reasonCode").asString()).isEqualTo("73000005");
+        var unchanged = new HashMap<>(third);
+        unchanged.put("version", version + 1);
+        unchanged.put("description", "原规格仍然可编辑");
+        response(200, send("PUT", winner, unchanged, token, "ordinary-edit"));
+        var ordinary = response(200, send("GET", winner, null, token, null));
+        assertThat(ordinary.get("description").asString()).isEqualTo("原规格仍然可编辑");
+        assertThat(ordinary.get("firstPublishedAt")).isEqualTo(published.get("firstPublishedAt"));
+    }
+
+    private String draftUser(String admin, String code, String... actions) throws Exception {
+        var permissions = new ArrayList<>(List.of("onSale"));
+        permissions.addAll(List.of(actions));
+        var grants = permissions.stream().map(action -> Map.of("code", action, "scope", "ALL")).toList();
+        response(201, send("POST", "/api/admin/v1/system/roles",
+                Map.of("code", code, "name", code, "enabled", true, "grants", grants), admin, null));
+        String password = "T8" + UUID.randomUUID().toString().substring(0, 12);
+        response(201, send("POST", "/api/admin/v1/system/accounts", Map.of("username", code, "name", code,
+                "password", password, "roles", List.of(code), "units", List.of(1)), admin, null));
+        return response(200, send("POST", "/api/admin/v1/auth/login",
+                Map.of("username", code, "password", password), null, null)).get("accessToken").asString();
+    }
+
+    private Map<String, Object> draftProduct(String token, long categoryId, String name, int pack, String price,
+                                            String image) throws Exception {
+        var sku = Map.of("specSummary", name, "basePrice", new BigDecimal(price), "piecesPerBox", pack,
+                "saleUom", "PIECE", "minSaleQty", 1, "status", "ENABLED");
+        var product = response(201, send("POST", ADMIN + "/products",
+                Map.of("name", "换规格" + name, "unitName", "件", "categoryId", String.valueOf(categoryId),
+                        "enabled", true, "masterStatus", "ACTIVE", "boxRatio", pack, "description", name,
+                        "imageKey", image, "skus", List.of(sku)), token, "product-" + pack));
+        String code = product.at("/product/code").asString();
+        var option = findProduct(response(200, send("GET", SALEABLE, null, token, null)), code);
+        return Map.of("productCode", code, "skuCode", option.at("/skus/0/skuCode").asString(),
+                "saleUnitMode", "SINGLE", "boxQty", 1, "description", name, "imageFileKeys", List.of(image));
     }
 
     private void seedCatalog() {

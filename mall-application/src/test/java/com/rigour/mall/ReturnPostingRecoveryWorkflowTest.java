@@ -86,9 +86,12 @@ class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
         commands.review(sales, order, no, "approve", new Review(1, true, null));
         commands.register(sales, order, no, "return", new Return(2, ReturnMode.PICKUP, null, null, "已交接", List.of()));
         var items = queries.detail(sales, order, no).items();
-        commands.check(local, order, no, "first", new Check(3, items.getFirst().itemId(), 1, Quality.QUALIFIED, null, List.of()));
+        // 先收赠品不能触发实购清算。明确按行类型定位，避免依赖查询顺序。
+        var giftLine = items.stream().filter(i -> "GIFT".equals(i.goods().itemKind())).findFirst().orElseThrow();
+        var saleLine = items.stream().filter(i -> "SALE".equals(i.goods().itemKind())).findFirst().orElseThrow();
+        commands.check(local, order, no, "first", new Check(3, giftLine.itemId(), 1, Quality.QUALIFIED, null, List.of()));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_return_posting", Long.class)).isZero();
-        var form = new Check(4, items.getLast().itemId(), 1, Quality.QUALIFIED, null, List.of());
+        var form = new Check(4, saleLine.itemId(), 1, Quality.QUALIFIED, null, List.of());
         jdbc.execute("ALTER TABLE finance_refund_txn ADD CONSTRAINT qa_abort CHECK (refund_no IS NULL)");
         try {
             var result = commands.check(local, order, no, "last", form);
@@ -134,6 +137,41 @@ class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
                 .isEqualByComparingTo("80");
         assertThat(jdbc.queryForObject("SELECT status FROM finance_refund_txn", String.class)).isEqualTo("SUCCEEDED");
         commands.close(sales, order, no, "closed", new com.rigour.mall.usecase.aftersale.AfterSaleForms.Closure(5, "结案"));
+
+        // 同订单第二笔退货反向验收。另一实购行先收齐，尚未回收的赠品不能延迟实退。
+        var rest = List.of(new Selection(45402, 1), new Selection(45404, 1));
+        var second = commands.apply(sales, order, "rest",
+                new Apply(Type.RETURN_REFUND, "剩余商品退货", null, rest, List.of())).afterSaleNo();
+        commands.review(sales, order, second, "approve-rest", new Review(1, true, null));
+        commands.register(sales, order, second, "return-rest",
+                new Return(2, ReturnMode.PICKUP, null, null, "已交接", List.of()));
+        var pending = queries.detail(sales, order, second).items();
+        var purchase = pending.stream().filter(i -> "SALE".equals(i.goods().itemKind())).findFirst().orElseThrow();
+        var remainingGift = pending.stream().filter(i -> "GIFT".equals(i.goods().itemKind())).findFirst().orElseThrow();
+        var check = new Check(3, purchase.itemId(), 1, Quality.QUALIFIED, null, List.of());
+        var posted = commands.check(local, order, second, "sale-first", check);
+        assertThat(commands.check(local, order, second, "sale-first", check)).isEqualTo(posted);
+        assertThat(jdbc.queryForObject("SELECT status FROM finance_return_posting WHERE aftersale_no=?",
+                String.class, second)).isEqualTo("POSTED");
+        assertThat(jdbc.queryForObject("SELECT refund_amount FROM finance_refund_txn WHERE aftersale_no=?",
+                BigDecimal.class, second)).isEqualByComparingTo("160");
+        var nextAttempt = salesReturns.settle(order, second).attempt();
+        var paid = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", java.time.LocalDateTime.class)
+                .toInstant(java.time.ZoneOffset.UTC);
+        salesReturns.confirm(nextAttempt, "WX-REST", paid);
+        assertThat(jdbc.queryForObject("SELECT refunded_amount FROM trade_order WHERE order_no=?", BigDecimal.class, order))
+                .isEqualByComparingTo("240");
+        var lateGift = new Check(4, remainingGift.itemId(), 1, Quality.QUALIFIED, null, List.of());
+        var accepted = commands.check(local, order, second, "gift-last", lateGift);
+        assertThat(commands.check(local, order, second, "gift-last", lateGift)).isEqualTo(accepted);
+        commands.close(sales, order, second, "closed-rest",
+                new com.rigour.mall.usecase.aftersale.AfterSaleForms.Closure(5, "结案"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn WHERE order_no=?",
+                Long.class, order)).isEqualTo(2L);
+        assertThat(jdbc.queryForObject("SELECT SUM(amount) FROM finance_return_line WHERE order_no=?",
+                BigDecimal.class, order)).isEqualByComparingTo("240");
+        assertThat(jdbc.queryForObject("SELECT SUM(delta_available) FROM supply_inventory_ledger WHERE biz_type='AFTERSALE_IN' AND biz_no=?",
+                Long.class, second)).isEqualTo(2L);
     }
 
     private void runDue() {

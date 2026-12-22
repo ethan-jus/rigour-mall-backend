@@ -138,15 +138,17 @@ public class AdminCatalogController {
             @RequestHeader(IDEMPOTENCY_KEY) String requestKey,
             @Valid @RequestBody CatalogListingCreateRequest input,
             HttpServletRequest request) {
-        ListingStatus status = input.status() == null ? ListingStatus.PENDING : input.status();
+        input.checkFields(SaleError.LISTING_NUMBER_ASSIGNED);
+        ListingStatus status = input.status == null ? ListingStatus.PENDING : input.status;
         CatalogRequestLogFilter.recordWriteDetails(request, Map.of(
-                "status", status, "saleUnitMode", input.saleUnitMode(), "boxQty", input.boxQty(),
-                "casePackQty", input.casePackQty() == null ? "DEFAULT" : input.casePackQty(), "imageCount", input.imageFileKeys().size()), input.productCode(), input.skuCode());
+                "status", status, "saleUnitMode", input.saleUnitMode, "boxQty", input.boxQty,
+                "casePackQty", input.casePackQty == null ? "DEFAULT" : input.casePackQty, "imageCount", input.imageFileKeys.size()), input.productCode, input.skuCode);
         return manage.create(actor, input.edit(), requestKey);
     }
 
     @Operation(operationId = "catalogAdminUpdateListing", summary = "在售商品资料变更",
-            description = "按当前版本更新售卖单位、箱规、描述和图集，有状态操作权限时可以一并保存目标状态。")
+            description = "按版本更新售卖单位、箱规、描述和图集。有状态权限可同时发布。"
+                    + "仅从未发布且无引用的待发布草稿允许换规格，须同时传入目标 productCode 和 skuCode。")
     @PutMapping("/listings/{saleProductNo}")
     Saved update(
             @RequestAttribute Actor actor,
@@ -156,7 +158,7 @@ public class AdminCatalogController {
             HttpServletRequest request) {
         CatalogRequestLogFilter.recordWriteDetails(request, Map.of(
                 "version", input.version(), "saleUnitMode", input.saleUnitMode(), "boxQty", input.boxQty(),
-                "casePackQty", input.casePackQty() == null ? "UNCHANGED" : input.casePackQty(), "imageCount", input.imageFileKeys().size(), "status", input.status() == null ? "UNCHANGED" : input.status()),
+                "casePackQty", input.casePackQty() == null ? "DEFAULT" : input.casePackQty(), "imageCount", input.imageFileKeys().size(), "status", input.status() == null ? "UNCHANGED" : input.status()),
                 input.productCode(), input.skuCode());
         limit(saleProductNo, 40, "saleProductNo", "在售商品编号");
         return manage.update(actor, saleProductNo, input.version(), input.edit(), requestKey);
@@ -189,11 +191,11 @@ public class AdminCatalogController {
     }
 
     @Operation(operationId = "catalogAdminDownloadListingTemplate", summary = "在售商品导入模板下载",
-            description = "下载原型十列 XLS 模板。示例行不会导入。商品名称列可填写准确的主档名称或 SKU 编码。")
+            description = "在售页的批量导入权限可下载十列 XLS 模板。示例行不会导入。商品名称列可填写准确的主档名称或 SKU 编码。")
     @ApiResponse(responseCode = "200", description = "在售商品-导入模板.xls",
             headers = @Header(name = "Content-Disposition", description = "UTF-8 下载文件名"),
             content = @Content(mediaType = XLS, schema = @Schema(type = "string", format = "binary")))
-    @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.import') and hasAuthority('onSale.create')")
+    @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.import')")
     @GetMapping(path = "/listings/import-template", produces = XLS)
     ResponseEntity<byte[]> importTemplate(@RequestAttribute Actor actor) {
         byte[] file = imports.template(actor);
@@ -209,7 +211,7 @@ public class AdminCatalogController {
                     + "十列模板按商品名称或 SKU 匹配，新增只建待发布草稿。已有货架仅更新显式填写的单个/整箱和商品或发布状态。"
                     + "变更状态需 onSale.status，发布须满足主档、品类及图文要求。其他列不写入，无变更跳过，状态冲突或版本变化按行失败。"
                     + "原 SKU 模板覆盖仍须提供当前版本。")
-    @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.import') and hasAuthority('onSale.create')")
+    @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.import')")
     @PostMapping(path = "/listings/imports", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     CatalogListingImportResponse importListings(
             @RequestAttribute Actor actor, @RequestPart("file") MultipartFile file,
@@ -259,7 +261,8 @@ public class AdminCatalogController {
     }
 
     @Operation(operationId = "catalogAdminListListingCandidates", summary = "上架候选商品规格查询",
-            description = "查询有效商品 SKU。LISTING 排除其他货架已使用的 SKU；PROMOTION 允许选择已上架或未上架的有效 SKU。")
+            description = "需要全局 onSale。LISTING 另需全局 onSale.create，排除其他货架已使用的 SKU。"
+                    + "PROMOTION 另需全局 onSale.promotions，允许选择已上架或未上架的有效 SKU。")
     @GetMapping("/products/options")
     PageResponse<CatalogSkuOptionResponse> options(
             @RequestAttribute Actor actor,

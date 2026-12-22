@@ -102,7 +102,13 @@ public class RefundReconciliation {
     }
 
     private static boolean matches(Attempt attempt, Receipt receipt) {
-        if (receipt != null && receipt.state() != null && attempt.equals(receipt.attempt())) return true;
+        // 渠道可能把 90.00 返回为 90。仍须精确到分，保留原任务的订单、支付、退款及轮次校验。
+        var actual = receipt == null ? null : receipt.attempt();
+        if (actual != null && receipt.state() != null && attempt.attemptNo() == actual.attemptNo()
+                && attempt.orderNo().equals(actual.orderNo()) && attempt.refundNo().equals(actual.refundNo())
+                && attempt.paymentNo().equals(actual.paymentNo()) && actual.amount() != null
+                && actual.amount().scale() <= 2 && actual.amount().signum() > 0
+                && attempt.amount().compareTo(actual.amount()) == 0) return true;
         LOG.error("退款渠道回执缺失或关联不一致，退款单号 {}", attempt.refundNo());
         return false;
     }

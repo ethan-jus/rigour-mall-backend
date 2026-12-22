@@ -151,16 +151,15 @@ public class AdminProductController {
     }
 
     @Operation(operationId = "catalogAdminSaleableProducts", summary = "在售与促销选品目录",
-            description = "需要全局 onSale，另需 onSale.create 或同时具备 onSale.promotions、onSale.edit 全局权限。"
-                    + "不分页。默认 LISTING 按可售且启用主档返回启用规格，新增时排除 alreadyListed 的规格。"
-                    + "PROMOTION 另需全局 onSale.promotions，返回完整品类链已发布的有效规格，含已录入及未录入规格。"
+            description = "需要全局 onSale。LISTING 另需全局 onSale.create 或 onSale.edit。"
+                    + "不分页。默认 LISTING 按可售且启用主档返回启用规格，新增或换规格时排除其他货架占用的规格。"
+                    + "PROMOTION 只另需全局 onSale.promotions，返回完整品类链已发布的有效规格，含已录入及未录入规格。"
                     + "促销场景的 defaultPackQty 按在售箱规或主档箱规返回，不提供主图、描述和供应商资料。")
     @GetMapping("/saleable-options")
-    @PreAuthorize("hasAuthority('onSale') and (hasAuthority('onSale.create') or "
-            + "(hasAuthority('onSale.promotions') and hasAuthority('onSale.edit')))")
+    @PreAuthorize("hasAuthority('onSale') and hasAnyAuthority('onSale.create','onSale.edit','onSale.promotions')")
     public List<SaleableProductResponse> saleableOptions(
             @Parameter(hidden = true) @RequestAttribute Actor actor,
-            @Parameter(description = "选品场景，LISTING 新增在售，PROMOTION 促销规则",
+            @Parameter(description = "选品场景，LISTING 新增在售或更换草稿规格，PROMOTION 促销规则",
                     schema = @Schema(allowableValues = {"LISTING", "PROMOTION"}))
             @RequestParam(defaultValue = "LISTING") String scene) {
         if ("PROMOTION".equals(scene)) {

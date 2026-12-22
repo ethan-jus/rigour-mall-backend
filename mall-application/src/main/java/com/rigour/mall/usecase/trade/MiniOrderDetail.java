@@ -12,6 +12,8 @@ import java.util.List;
  * @param order 订单摘要。
  * @param goodsAmount 折前商品金额，元。
  * @param discountAmount 成交优惠，元。
+ * @param discountRate 当前成交版本的折扣系数，1 表示原价。
+ * @param buyerNote 本人的下单留言，门店代查返回空。
  * @param freightAmount 运费，元。
  * @param address 收货地址快照，手机号脱敏，代查门店订单时省略。
  * @param items 实购及赠品明细。
@@ -28,7 +30,10 @@ import java.util.List;
  * @param refundedAmount 成功退款合计，元。不含应收冲减。
  */
 public record MiniOrderDetail(MiniOrderSummary order, BigDecimal goodsAmount, BigDecimal discountAmount,
-        BigDecimal freightAmount, OrderAddress address, List<Item> items, List<Shipment> logistics,
+        BigDecimal freightAmount,
+        @Schema(description = "本单成交版本的折扣系数，0.8 表示 8 折。历史未记录时为空。") BigDecimal discountRate,
+        @Schema(description = "下单人自己的买家留言，代查不返回。") String buyerNote,
+        OrderAddress address, List<Item> items, List<Shipment> logistics,
         boolean financeConfirmed, String invoiceRequestNo, boolean canApplyInvoice,
         @Schema(description = "本人当前可开票净额，元，门店代查不返回") BigDecimal availableInvoiceAmount,
         @Schema(description = "开票拦截原因，仅本人不可开票时返回") String invoiceBlockReason,

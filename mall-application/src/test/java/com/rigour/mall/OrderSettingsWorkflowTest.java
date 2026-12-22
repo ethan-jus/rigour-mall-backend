@@ -1,5 +1,6 @@
 package com.rigour.mall;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -8,6 +9,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 /** 通过真实 MySQL、Redis 和 HTTP 校验订单运营配置的授权、版本保护及回滚。 */
 class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
@@ -125,6 +127,15 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         client.write("POST", versions + "/" + future.at("/candidate/versionId").asString() + "/publication",
                 Map.of("version", 6), 400);
         assertThat(client.read(template).at("/active/versionNo").asInt()).isEqualTo(2);
+        String reference = "trade/orders/DD404/contract/template-reference";
+        var viewer = new Browser();
+        viewer.write("GET", reference, null, 401);
+        client.write("POST", "system/roles", Map.of("code", "ORDER_READER", "name", "仅查订单",
+                "enabled", true, "grants", List.of(grant("orders", "ALL"))), 201);
+        client.write("POST", "system/accounts", account("order-reader", 1, "ORDER_READER"), 201);
+        viewer.login("order-reader", EMPLOYEE_PASSWORD, 200);
+        viewer.write("GET", reference, null, 403);
+        assertThat(client.get(reference).statusCode()).isEqualTo(404);
         assertThat(client.get("trade/orders/DD404/contract").statusCode()).isEqualTo(404);
         for (String code : List.of("CT-COD", "CT-30")) {
             String create = TEMPLATES + "/" + code + "/versions";
@@ -132,6 +143,13 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
             client.write("POST", create + "/" + candidate.at("/candidate/versionId").asString() + "/publication",
                     Map.of("version", 2), 200);
         }
+        // 隔离数据库时钟回拨时，先核实三个已发布版本都到了生效时刻，再对配置接口做一次断言。
+        await().pollDelay(Duration.ZERO).atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+                assertThat(jdbc.queryForList("""
+                        SELECT template_code FROM contract_template_version
+                        WHERE template_code IN ('CT-15','CT-COD','CT-30') AND status='ACTIVE'
+                          AND deleted=0 AND activated_at <= UTC_TIMESTAMP(6)
+                        """, String.class)).containsExactlyInAnyOrder("CT-15", "CT-COD", "CT-30"));
         var configured = client.read(SETTINGS);
         assertThat(configured.get("contractReadyTerms").valueStream().map(v -> v.asString()).toList())
                 .contains("COD", "NET15", "NET30");

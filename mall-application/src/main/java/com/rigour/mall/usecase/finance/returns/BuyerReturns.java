@@ -49,7 +49,8 @@ public class BuyerReturns {
 
     /** 售后与资金状态独立，尚未核定时金额为空，不回传微信或银行凭据。 */
     @Schema(name = "OrderRefundProgress")
-    public record Progress(String afterSaleNo, String afterSaleStatus, String settlementStatus,
+    public record Progress(String afterSaleNo, String afterSaleStatus,
+                           @Schema(description = "待财务核实时为 REVIEW，退款单号和两项金额均为空。") String settlementStatus,
                            String refundNo, BigDecimal refundAmount, BigDecimal adjustmentAmount) {}
 
     /** 同一成交行的多次签收先按实签行验量，再合并计算，避免重复分摊尾差。 */
@@ -80,16 +81,18 @@ public class BuyerReturns {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AfterSaleForms.Result apply(long buyerId, String no, String key, AfterSaleForms.Apply form) {
         var access = AfterSaleAccess.buyer(buyerId);
-        var real = sales.options(access, no).items().stream().filter(g -> "SALE".equals(g.itemKind()))
-                .map(AfterSaleView.Goods::receiptId).collect(Collectors.toSet());
-        if (form.type() != AfterSaleForms.Type.RETURN_REFUND
-                || form.items().stream().noneMatch(item -> real.contains(item.receiptId()))) {
+        if (form.type() != AfterSaleForms.Type.RETURN_REFUND) {
             throw FinanceError.RETURN_ITEMS_REQUIRED.field("items");
         }
+        // 先由公共售后锁单，再读取实签占用。锁前调用 options 会缓存旧余量，并发退换可能重复占量。
         var result = commands.apply(access, no, key, form);
         // 公共售后持有订单锁并完成幂等判定后，复核本次实际占用的行。已审核的重试不再重新申请。
         var items = cases.items(List.of(no)).stream().filter(i -> result.afterSaleNo().equals(i.no())).toList();
         if (items.isEmpty()) throw FinanceError.RETURN_LINES_MISSING.exception();
+        // 只认本次申请绑定的实购行。纯赠品及财务校验失败时，申请、凭证和占量随同一事务回滚。
+        if (items.stream().noneMatch(item -> "SALE".equals(item.kind()))) {
+            throw FinanceError.RETURN_ITEMS_REQUIRED.field("items");
+        }
         if ("PENDING_REVIEW".equals(items.getFirst().status())) {
             var selected = new HashMap<Long, Integer>();
             items.stream().filter(item -> "SALE".equals(item.kind()))
@@ -103,11 +106,15 @@ public class BuyerReturns {
     @Transactional(readOnly = true)
     public List<Progress> progress(long buyerId, String orderNo) {
         sales.options(AfterSaleAccess.buyer(buyerId), orderNo);
-        Map<String, OrderReturns.Entry> posted = returns.entries(orderNo).stream().filter(e -> e.afterSaleNo() != null)
-                .collect(Collectors.toMap(OrderReturns.Entry::afterSaleNo, Function.identity()));
+        var posted = returns.entries(orderNo).stream().filter(e -> e.afterSaleNo() != null)
+                .collect(Collectors.groupingBy(OrderReturns.Entry::afterSaleNo));
         return cases.heads(orderNo).stream().filter(h -> "RETURN_REFUND".equals(h.type())).map(h -> {
-            var entry = posted.get(h.no());
-            if (entry == null) return new Progress(h.no(), h.status(), "NOT_POSTED", null, null, null);
+            var entries = posted.get(h.no());
+            if (entries == null) return new Progress(h.no(), h.status(), "NOT_POSTED", null, null, null);
+            if (entries.size() != 1 || AfterSaleSettlement.requiresReview(orderNo, entries.getFirst())) {
+                return new Progress(h.no(), h.status(), "REVIEW", null, null, null);
+            }
+            var entry = entries.getFirst();
             boolean refund = entry.refundNo() != null;
             return new Progress(h.no(), h.status(), refund ? entry.refundStatus() : entry.status(), entry.refundNo(),
                     refund ? entry.amount() : BigDecimal.ZERO, refund ? BigDecimal.ZERO : entry.amount());

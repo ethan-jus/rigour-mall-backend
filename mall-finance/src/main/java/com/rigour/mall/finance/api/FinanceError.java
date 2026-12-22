@@ -289,7 +289,10 @@ public enum FinanceError implements BusinessError {
     PAYMENT_CHANNEL_TXN_CONFLICT(ErrorCode.STATE_CONFLICT, "72000263", "渠道交易号已被其他支付流水占用，请核对支付记录"),
     PAYMENT_AMOUNT_MISMATCH(ErrorCode.STATE_CONFLICT, "72000264", "支付金额或币种与订单不一致，请核对支付记录"),
     PAYMENT_TXN_NOT_FOUND(ErrorCode.NOT_FOUND, "72000265", "支付流水不存在或与订单不符"),
-    REFUND_ORIGINAL_PAYMENT_MISSING(ErrorCode.STATE_CONFLICT, "72000266", "未找到有效的原支付流水，无法发起退款");
+    REFUND_ORIGINAL_PAYMENT_MISSING(ErrorCode.STATE_CONFLICT, "72000266", "未找到有效的原支付流水，无法发起退款"),
+    INVOICE_SINGLE_ORDER_REQUIRED(ErrorCode.INVALID_PARAMETER, "72000267", "每张发票只能关联一个订单，请分开申请"),
+    INVOICE_ORDER_LINK_INVALID(ErrorCode.STATE_CONFLICT, "72000268", "发票未关联唯一订单，请核对原申请"),
+    REFUND_PAYMENT_CLOCK_SKEW(ErrorCode.STATE_CONFLICT, "72000269", "系统时间早于原付款时间，订单未取消，请稍后重试");
 
     private final ErrorCode code;
     private final String number;

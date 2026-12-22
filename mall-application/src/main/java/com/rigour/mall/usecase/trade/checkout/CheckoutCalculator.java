@@ -46,7 +46,8 @@ public final class CheckoutCalculator {
                 .stream().collect(Collectors.toMap(CheckoutOffer::offerId, Function.identity()));
         var lines = requested.stream().map(item -> price(item, offers.get(item.offerId()), lock)).toList();
         BigDecimal goods = lines.stream().map(OfferAmount::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (goods.precision() > 18 || goods.signum() <= 0) {
+        if (invalidGoodsAmount(goods)) {
+            if (lock) throw TradeError.QUOTE_CHANGED.exception();
             throw TradeError.GOODS_AMOUNT_INVALID.field("items");
         }
         BigDecimal rate = intent.settlementMode() == OrderSettlementMode.CASH
@@ -108,7 +109,23 @@ public final class CheckoutCalculator {
             throw unavailable(lock, TradeError.UNIT_QUANTITY_OVERFLOW);
         }
         BigDecimal price = money(offer.baseUnitPrice().multiply(BigDecimal.valueOf(offer.packQty())));
-        return new OfferAmount(offer, line.quantity(), (int) units, price, price.multiply(BigDecimal.valueOf(line.quantity())));
+        BigDecimal amount = price.multiply(BigDecimal.valueOf(line.quantity()));
+        if (invalidGoodsAmount(amount)) {
+            if (lock) throw TradeError.QUOTE_CHANGED.exception();
+            throw TradeError.GOODS_AMOUNT_INVALID.field("items");
+        }
+        return new OfferAmount(offer, line.quantity(), (int) units, price, amount);
+    }
+
+    /** 行金额与订单合计均以两位小数落库，不能把超出 DECIMAL(18,2) 的金额当成可结算金额。 */
+    static boolean invalidGoodsAmount(BigDecimal amount) {
+        return amount.precision() > 18 || amount.signum() <= 0;
+    }
+
+    /** 公开商品和已勾选购物车都按本次总额判断。参考单价舍入为零时，多件合计仍可能满足结算条件。 */
+    public static String cashEstimateWarning(BigDecimal goods, BigDecimal payable) {
+        if (invalidGoodsAmount(goods)) return TradeError.GOODS_AMOUNT_INVALID.detail();
+        return payable.signum() <= 0 ? TradeError.PAYABLE_BELOW_CENT.detail() : null;
     }
 
     /** 现金单仅在已启用的基础折扣和有效俱乐部等级折扣中择优。销售授权区间只用于主动改价。 */
@@ -207,8 +224,11 @@ public final class CheckoutCalculator {
     }
 
     private static BizException unavailable(boolean lock, TradeError reason) {
-        return lock ? TradeError.QUOTED_OFFER_CHANGED.exception(
-                TradeError.QUOTED_OFFER_CHANGED.detail().formatted(reason.detail()))
-                : reason.exception();
+        if (!lock) return reason.exception();
+        // 原因模板自带操作指引。提交旧报价时只保留原因，由报价异常给出统一的下一步。
+        String detail = reason.detail();
+        int action = detail.indexOf("，请");
+        String cause = action < 0 ? detail : detail.substring(0, action);
+        return TradeError.QUOTED_OFFER_CHANGED.exception(TradeError.QUOTED_OFFER_CHANGED.detail().formatted(cause));
     }
 }

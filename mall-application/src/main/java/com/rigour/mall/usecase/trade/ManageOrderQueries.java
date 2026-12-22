@@ -431,7 +431,8 @@ public class ManageOrderQueries {
                 receivable.receivableAmount(), receivable.receivedAmount(),
                 receivable.receivableAmount().subtract(receivable.adjustedAmount()).subtract(receivable.receivedAmount()).max(BigDecimal.ZERO),
                 receivable.dueDate() == null ? null : receivable.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant());
-        var summary = new OrderOverview(order.orderNo(), utc(order.createdAt()), null, order.orderType(),
+        String sourceName = events.stream().anyMatch(OrderReadEvent::miniCheckout) ? "瑞盖体育商城小程序" : null;
+        var summary = new OrderOverview(order.orderNo(), utc(order.createdAt()), sourceName, order.orderType(),
                 display.label("trade_order_type", order.orderType()), status,
                 order.settlementMode().name(), order.termCode(), order.creditDays(),
                 operations.actions(actor, order, related, discount), order.version(),

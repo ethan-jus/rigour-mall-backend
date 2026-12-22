@@ -91,10 +91,9 @@ class CatalogListingService implements ListingCatalog {
                 clean(filters.supplierCode()), filters.supplierMissing(), filters.page(), filters.size());
         List<ListingRow> rows = mapper.list(query, offset(query.page(), query.size()));
         Map<String, List<ImageRow>> images = imagesFor(rows);
-        var ordered = orderedDrafts(rows, actions);
+        var usage = draftUsage(rows, actions);
         List<Listing> listings = rows.stream()
-                .map(row -> listingView(row, images.getOrDefault(row.saleProductNo(), List.of()), actions,
-                        ordered.contains(row.saleProductNo())))
+                .map(row -> listingView(row, images.getOrDefault(row.saleProductNo(), List.of()), actions, usage))
                 .toList();
         return new ListingPage(listings, mapper.count(query), query.page(), query.size(), mapper.stats());
     }
@@ -104,7 +103,7 @@ class CatalogListingService implements ListingCatalog {
     public Listing detail(String saleProductNo, Actions actions) {
         ListingRow row = requireListing(mapper.detail(saleProductNo));
         return listingView(row, mapper.images(List.of(row.saleProductNo())), actions,
-                !orderedDrafts(List.of(row), actions).isEmpty());
+                draftUsage(List.of(row), actions));
     }
 
     @Override
@@ -163,10 +162,11 @@ class CatalogListingService implements ListingCatalog {
         }
         ListingRow row = requireVersion(saleProductNo, version);
         ListingStatus target = edit.status() != row.status() ? edit.status() : null;
-        if (target != null) {
-            if (!mayChangeStatus) {
-                throw SaleError.LISTING_STATUS_FORBIDDEN.exception();
-            }
+        if (target != null && !mayChangeStatus) {
+            throw SaleError.LISTING_STATUS_FORBIDDEN.exception();
+        }
+        SkuRow replacement = replacementSku(row, edit, target);
+        if (target != null && replacement == null) {
             checkTransition(row, target, true);
         }
         var currentImageKeys = mapper.images(List.of(row.saleProductNo())).stream()
@@ -174,11 +174,11 @@ class CatalogListingService implements ListingCatalog {
         if (edit.imageFileKeys().isEmpty()) {
             validateEmptyImages(row, target, !currentImageKeys.isEmpty());
         }
-        // 编辑并发布也要复核原图。普通编辑保留既有图片时不依赖上传服务。
+        // 换规格或发布须核对最终图集，普通编辑保留既有图片时不依赖上传服务。
         edit.imageFileKeys().stream()
-                .filter(key -> target == ListingStatus.ON_SALE || !currentImageKeys.contains(key))
+                .filter(key -> replacement != null || target == ListingStatus.ON_SALE || !currentImageKeys.contains(key))
                 .forEach(verifyNewImageKey);
-        row = updateListing(staffId, row, edit, target);
+        row = updateListing(staffId, row, edit, target, replacement);
         complete(staffId, "UPDATE", requestKey, row);
         return new Mutation<>(new Saved(row.saleProductNo(), row.version()), false);
     }
@@ -192,20 +192,53 @@ class CatalogListingService implements ListingCatalog {
         }
     }
 
-    private ListingRow updateListing(long staffId, ListingRow row, Edit edit, ListingStatus target) {
-        if ((edit.productCode() != null && !edit.productCode().equals(row.productCode()))
-                || (edit.skuCode() != null && !edit.skuCode().equals(row.skuCode()))) {
+    /** 已持有货架行锁。只校验新目标的有效性，失效主档上的未发布草稿也可重新选品。 */
+    private SkuRow replacementSku(ListingRow row, Edit edit, ListingStatus target) {
+        if (!changesSku(row, edit)) {
+            return null;
+        }
+        if (edit.productCode() == null || edit.skuCode() == null) {
+            throw SaleError.LISTING_PRODUCT_REQUIRED.exception();
+        }
+        var numbers = List.of(row.saleProductNo());
+        if (!neverPublished(row) || !references.orderedListings(numbers).isEmpty()
+                || !references.linkedListings(numbers).isEmpty()) {
             throw SaleError.LISTING_SKU_IMMUTABLE.exception();
         }
-        // 页面编辑和旧模板覆盖都可能发生在商品主档变化之后。取消发布、停售仍允许清退失效商品。
-        if (target == null) {
+        if (target != null && target != ListingStatus.ON_SALE) {
+            throw SaleError.LISTING_OFF_SALE_INVALID.exception();
+        }
+        // 拒绝两条草稿互换时交叉等待对方 SKU 锁，并发抢占另由渠道唯一键兜底。
+        if (!row.skuCode().equals(edit.skuCode()) && mapper.listingBySku(edit.skuCode()) != null) {
+            throw SaleError.LISTING_SKU_DUPLICATE.exception();
+        }
+        return requireSku(edit.productCode(), edit.skuCode(), target == ListingStatus.ON_SALE);
+    }
+
+    private static boolean changesSku(ListingRow row, Edit edit) {
+        return (edit.productCode() != null && !edit.productCode().equals(row.productCode()))
+                || (edit.skuCode() != null && !edit.skuCode().equals(row.skuCode()));
+    }
+
+    private ListingRow updateListing(long staffId, ListingRow row, Edit edit, ListingStatus target, SkuRow replacement) {
+        // 导入覆盖不换规格。匹配后若被并发改绑，必须拒绝旧模板。
+        if (replacement == null && changesSku(row, edit)) {
+            throw changed();
+        }
+        if (replacement == null && target == null) {
             requireSku(row.productCode(), row.skuCode(), row.status() == ListingStatus.ON_SALE);
         }
-        checkPack(row.skuCode(), row.status(), target == null ? row.status() : target, edit.saleUnitMode(),
-                casePackQty(edit, row.casePackQty()), row.defaultPackQty());
-        if (mapper.updateContent(row.id(), row.version(), edit.saleUnitMode(), edit.boxQty(),
-                casePackQty(edit, row.casePackQty()), edit.description(), target, staffId) != 1) {
-            throw changed();
+        int masterPack = replacement == null ? row.defaultPackQty() : replacement.defaultPackQty();
+        int casePack = casePackQty(edit, replacement == null ? row.casePackQty() : masterPack);
+        checkPack(replacement == null ? row.skuCode() : replacement.skuCode(), row.status(),
+                target == null ? row.status() : target, edit.saleUnitMode(), casePack, masterPack);
+        try {
+            if (mapper.updateContent(row.id(), row.version(), edit.saleUnitMode(), edit.boxQty(),
+                    casePack, edit.description(), replacement, target, staffId) != 1) {
+                throw changed();
+            }
+        } catch (DuplicateKeyException duplicate) {
+            throw SaleError.LISTING_SKU_DUPLICATE.exception();
         }
         replaceImages(row.saleProductNo(), staffId, edit.imageFileKeys());
         return requireListing(mapper.detail(row.saleProductNo()));
@@ -219,7 +252,7 @@ class CatalogListingService implements ListingCatalog {
                 number -> digest(List.of(number, Long.toString(version), target.name())));
         if (request.saleProductNo() != null) {
             return new Mutation<>(new StatusChange(request.saleProductNo(), request.resultStatus(),
-                    request.resultVersion(), allowedActions(request.resultStatus(), actions, false),
+                    request.resultVersion(), allowedActions(request.resultStatus(), actions, false, false),
                     instant(request.changedAt())), true);
         }
 
@@ -234,7 +267,7 @@ class CatalogListingService implements ListingCatalog {
         }
         complete(staffId, "STATUS", requestKey, row);
         return new Mutation<>(new StatusChange(row.saleProductNo(), row.status(), row.version(),
-                allowedActions(row.status(), actions, false), instant(row.updatedAt())), false);
+                allowedActions(row.status(), actions, false, false), instant(row.updatedAt())), false);
     }
 
     @Override
@@ -317,7 +350,7 @@ class CatalogListingService implements ListingCatalog {
             }
             updateListing(staffId, locked,
                     new Edit(null, existing.skuCode(), edit.saleUnitMode(), edit.boxQty(), edit.casePackQty(), edit.status(),
-                            edit.description(), edit.imageFileKeys()), null);
+                            edit.description(), edit.imageFileKeys()), null, null);
             return ListingImportRowAction.UPDATED;
         }
 
@@ -598,13 +631,20 @@ class CatalogListingService implements ListingCatalog {
                 .or(() -> rows.stream().findFirst()).map(CatalogListingService::image).orElse(null);
     }
 
-    private Set<String> orderedDrafts(List<ListingRow> rows, Actions actions) {
-        if (!actions.delete()) return Set.of();
+    private record DraftUsage(Set<String> ordered, Set<String> linked) {}
+
+    private DraftUsage draftUsage(List<ListingRow> rows, Actions actions) {
+        if (!actions.delete() && !actions.edit()) {
+            return new DraftUsage(Set.of(), Set.of());
+        }
         var drafts = rows.stream().filter(CatalogListingService::deletable).map(ListingRow::saleProductNo).toList();
-        return drafts.isEmpty() ? Set.of() : references.orderedListings(drafts);
+        return new DraftUsage(drafts.isEmpty() ? Set.of() : references.orderedListings(drafts),
+                drafts.isEmpty() || !actions.edit() ? Set.of() : references.linkedListings(drafts));
     }
 
-    private static Listing listingView(ListingRow row, List<ImageRow> images, Actions actions, boolean ordered) {
+    private static Listing listingView(ListingRow row, List<ImageRow> images, Actions actions, DraftUsage usage) {
+        boolean canDelete = deletable(row) && !usage.ordered().contains(row.saleProductNo());
+        boolean canChangeSku = canDelete && neverPublished(row) && !usage.linked().contains(row.saleProductNo());
         return new Listing(row.saleProductNo(), row.productCode(), row.skuCode(), row.productName(),
                 row.categoryCode(), row.categoryName(), row.spec(), row.baseUnit(), row.baseSalePrice(),
                 row.saleUnitMode(), row.boxQty(), row.casePackQty(), row.defaultPackQty(), row.minSaleQty(),
@@ -612,19 +652,26 @@ class CatalogListingService implements ListingCatalog {
                 cover(images),
                 images.stream().map(CatalogListingService::image).toList(), row.version(),
                 instant(row.firstPublishedAt()), instant(row.publishedAt()), instant(row.offShelfAt()),
-                allowedActions(row.status(), actions, deletable(row) && !ordered));
+                allowedActions(row.status(), actions, canDelete, canChangeSku));
     }
 
     private static boolean deletable(ListingRow row) {
         return row.status() == ListingStatus.PENDING && row.firstPublishedAt() == null;
     }
 
+    private static boolean neverPublished(ListingRow row) {
+        return deletable(row) && row.publishedAt() == null && row.offShelfAt() == null;
+    }
+
     private static List<ListingAction> allowedActions(
-            ListingStatus status, Actions permissions, boolean deletable) {
+            ListingStatus status, Actions permissions, boolean deletable, boolean canChangeSku) {
         var actions = new ArrayList<ListingAction>(5);
         actions.add(ListingAction.VIEW);
         if (permissions.edit()) {
             actions.add(ListingAction.EDIT);
+            if (canChangeSku) {
+                actions.add(ListingAction.CHANGE_SKU);
+            }
         }
         if (permissions.changeStatus()) {
             if (status == ListingStatus.ON_SALE) {

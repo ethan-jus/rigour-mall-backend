@@ -36,7 +36,7 @@ public class OrderExports {
     private static final int MAX_SHEET_ROW = SpreadsheetVersion.EXCEL2007.getLastRowIndex();
     private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
     private static final List<String> ORDER_HEADERS = List.of("订单编号", "下单俱乐部", "下单用户", "商品明细",
-            "订单金额", "支付方式", "账期预警", "折扣", "应付金额", "发货仓", "订单状态", "发票");
+            "订单金额", "折扣", "应付金额", "发货仓", "订单状态", "支付方式", "支付状态", "发票", "账期预警");
     private static final List<String> ITEM_HEADERS = List.of("订单编号", "商品名称", "商品编码", "SKU", "规格",
             "品类", "供应商", "单价", "数量", "折扣", "小计", "发货仓");
 
@@ -97,15 +97,14 @@ public class OrderExports {
                 text(row, 2, item.buyerName());
                 text(row, 3, goodsLabel(item.goods()));
                 amount(row, 4, item.goodsAmount(), styles.money);
-                text(row, 5, "COD".equals(item.termCode()) && "CREDIT".equals(item.settlementMode())
-                        ? label(labels, "trade_credit_rule_type", "COD")
-                        : label(labels, "trade_order_pay_mode", item.settlementMode()));
-                text(row, 6, warning(item, today, policy.risk(), policy.remindDays(), labels));
-                discount(row, 7, item.discountRateBps(), styles, labels);
-                amount(row, 8, item.payableAmount(), styles.money);
-                text(row, 9, warehouses(item.warehouseNames()));
-                text(row, 10, label(labels, "trade_order_status", item.displayStatus()));
+                discount(row, 5, item.discountRateBps(), styles, labels);
+                amount(row, 6, item.payableAmount(), styles.money);
+                text(row, 7, warehouses(item.warehouseNames()));
+                text(row, 8, label(labels, "trade_order_status", item.displayStatus()));
+                text(row, 9, label(labels, "trade_order_pay_mode", item.settlementMode()));
+                text(row, 10, label(labels, "trade_order_payment_status", item.paymentStatus()));
                 text(row, 11, label(labels, "finance_invoice_status", item.invoiceStatus().name()));
+                text(row, 12, warning(item, today, policy.risk(), policy.remindDays(), labels));
                 total++;
             }
         } while (batch.hasMore());

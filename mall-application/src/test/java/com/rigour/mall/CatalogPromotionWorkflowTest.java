@@ -17,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -29,6 +30,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Testcontainers
 @ActiveProfiles("local")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class CatalogPromotionWorkflowTest {
     @Container
@@ -89,9 +91,14 @@ class CatalogPromotionWorkflowTest {
         var invalidKeyword = send(400, "GET", RULES + "?keyword=" + "a".repeat(101), null, token, null);
         assertThat(invalidKeyword.at("/errors/0/field").asString()).isEqualTo("keyword");
         assertThat(invalidKeyword.get("detail").asString()).contains("关键词", "100");
-        var assigned = new LinkedHashMap<String, Object>(create);
-        assigned.put("ruleNo", "MZ17");
-        send(400, "POST", RULES, assigned, token, "reject-number");
+        for (String field : List.of("ruleNo", "id")) {
+            var assigned = new LinkedHashMap<String, Object>(create);
+            assigned.put(field, "MZ17");
+            var issue = send(400, "POST", RULES, assigned, token, "reject-" + field);
+            assertThat(issue.path("reasonCode").asString()).isEqualTo("73000137");
+            assertThat(issue.path("reason").asString()).isEqualTo("PROMOTION_NUMBER_ASSIGNED");
+            assertThat(issue.at("/errors/0/field").asString()).isEqualTo(field);
+        }
         var saved = send(201, "POST", RULES, create, token, "create-rule");
         assertThat(saved.get("version").asLong()).isEqualTo(1);
         assertThat(send(201, "POST", RULES, create, token, "create-rule")).isEqualTo(saved);
@@ -133,12 +140,10 @@ class CatalogPromotionWorkflowTest {
         assertThat(filtered.get("activeCount").asLong()).isEqualTo(1);
         assertThat(filtered.get("items").get(0).get("ruleNo").asString()).isEqualTo(ruleNo);
 
-        // 编辑生效中的规则会直接改变赠品，不能只靠编辑权限绕开状态授权。
-        edit.put("version", 3);
-        var restricted = send(200, "GET", rulePath, null, editor, null);
-        assertThat(restricted.get("allowedActions").toString()).doesNotContain("EDIT");
-        send(403, "PUT", rulePath, edit, editor, "deny-live-edit");
-        var paused = send(200, "PATCH", rulePath + "/status", Map.of("active", false, "version", 3), token, "pause-rule");
+        // 仅有管理买赠权限的员工可以维护已生效规则，不能删除有生效历史的规则。
+        var live = send(200, "GET", rulePath, null, editor, null);
+        assertThat(live.get("allowedActions").toString()).contains("EDIT", "DEACTIVATE").doesNotContain("DELETE");
+        var paused = send(200, "PATCH", rulePath + "/status", Map.of("active", false, "version", 3), editor, "pause-rule");
         assertThat(paused.get("status").asString()).isEqualTo("DRAFT");
         assertThat(paused.get("activatedAt").asString()).isEqualTo(active.get("activatedAt").asString());
         assertThat(send(409, "DELETE", rulePath + "?version=4", null, token, "delete-history").get("code").asString())
@@ -175,6 +180,14 @@ class CatalogPromotionWorkflowTest {
         send(204, "PUT", DEFAULT, absent, token, "close-before-config");
         var defaultInput = Map.of("enabled", true, "minOrderAmount", new BigDecimal("300.5000"),
                 "gift", GIFT, "version", 0);
+        for (String field : List.of("ruleNo", "id")) {
+            var assigned = new LinkedHashMap<String, Object>(defaultInput);
+            assigned.put(field, "MZ17");
+            var issue = send(400, "PUT", DEFAULT, assigned, token, "reject-default-" + field);
+            assertThat(issue.path("reasonCode").asString()).isEqualTo("73000138");
+            assertThat(issue.path("reason").asString()).isEqualTo("PROMOTION_DEFAULT_NUMBER_ASSIGNED");
+            assertThat(issue.at("/errors/0/field").asString()).isEqualTo(field);
+        }
         String defaultNo = send(200, "PUT", DEFAULT, defaultInput, token, "set-default").get("ruleNo").asString();
         assertThat(defaultNo).isEqualTo("PR-DEFAULT-MINI_PROGRAM");
         String defaultPath = RULES + "/" + defaultNo;
@@ -186,12 +199,9 @@ class CatalogPromotionWorkflowTest {
         send(409, "PUT", DEFAULT, defaultInput, token, "duplicate-default");
 
         send(200, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 1), token, "activate-default");
-        var restrictedDefault = send(200, "GET", defaultPath, null, editor, null);
-        assertThat(restrictedDefault.get("allowedActions").toString()).doesNotContain("DISABLE_DEFAULT", "EDIT");
-        for (boolean enabled : List.of(false, true)) {
-            send(403, "PUT", DEFAULT, Map.of("enabled", enabled, "version", 2), editor, "deny-live-default-" + enabled);
-        }
-        var closed = send(200, "PUT", DEFAULT, Map.of("enabled", false, "version", 2), token, "close-default");
+        var activeDefault = send(200, "GET", defaultPath, null, editor, null);
+        assertThat(activeDefault.get("allowedActions").toString()).contains("DISABLE_DEFAULT", "EDIT");
+        var closed = send(200, "PUT", DEFAULT, Map.of("enabled", false, "version", 2), editor, "close-default");
         assertThat(closed.get("ruleNo").asString()).isEqualTo(defaultNo);
         var closedConfig = send(200, "GET", defaultPath, null, token, null);
         assertThat(closedConfig.get("status").asString()).isEqualTo("DISABLED");
@@ -231,16 +241,16 @@ class CatalogPromotionWorkflowTest {
         var options = send(200, "GET", SALEABLE, null, creator, null);
         assertThat(options).hasSize(2);
         assertThat(send(200, "GET", SALEABLE, null, editor, null)).isEqualTo(options);
-        String viewer = pickerUser(admin, "PICK_VIEW", "onSale.promotions");
-        send(403, "GET", SALEABLE, null, viewer, null);
+        String promoter = pickerUser(admin, "PICK_PROMO_ONLY", "onSale.promotions");
+        send(403, "GET", SALEABLE, null, promoter, null);
         String promotionPicker = SALEABLE + "?scene=PROMOTION";
-        send(403, "GET", promotionPicker, null, viewer, null);
+        send(200, "GET", promotionPicker, null, promoter, null);
         send(403, "GET", promotionPicker, null, creator, null);
         assertThat(send(200, "GET", promotionPicker, null, editor, null)).hasSize(2);
         send(400, "GET", SALEABLE + "?scene=UNKNOWN", null, editor, null);
         String oldPicker = "/api/admin/v1/catalog/products/options?scene=";
-        send(403, "GET", oldPicker + "LISTING", null, viewer, null);
-        send(403, "GET", oldPicker + "PROMOTION", null, viewer, null);
+        send(403, "GET", oldPicker + "LISTING", null, promoter, null);
+        send(200, "GET", oldPicker + "PROMOTION", null, promoter, null);
         send(403, "GET", oldPicker + "PROMOTION", null, creator, null);
         send(403, "GET", oldPicker + "LISTING", null, editor, null);
         send(200, "GET", oldPicker + "PROMOTION", null, editor, null);
@@ -250,16 +260,19 @@ class CatalogPromotionWorkflowTest {
         send(403, "GET", rulePath, null, creator, null);
         send(403, "POST", RULES, Map.of("condition", CONDITION, "gift", GIFT, "minOrderAmount", 100),
                 creator, "deny-promotion-entry");
-        send(200, "GET", RULES, null, viewer, null);
-        send(200, "GET", rulePath, null, viewer, null);
-        send(403, "GET", SALEABLE, null, pickerUser(admin, "PICK_LISTING", "onSale.edit"), null);
-        // 促销编辑账号能读取赠品，但没有新增货架或新增买赠规则权限。
+        send(200, "GET", RULES, null, promoter, null);
+        send(200, "GET", rulePath, null, promoter, null);
+        // 编辑草稿可读取在售选品，不随之获得买赠选品权限。
+        String draftEditor = pickerUser(admin, "PICK_LISTING", "onSale.edit");
+        send(200, "GET", SALEABLE, null, draftEditor, null);
+        send(403, "GET", promotionPicker, null, draftEditor, null);
+        // 促销按钮不授予新增货架权限，单独编辑货架也不授予管理促销权限。
         send(403, "POST", "/api/admin/v1/catalog/listings", Map.of(
                 "productCode", "PROMO-MASTER-GIFT", "skuCode", "PROMO-SKU-GIFT", "saleUnitMode", "SINGLE",
-                "boxQty", 1, "description", "赠品", "imageFileKeys", List.of("catalog/gift.png")), editor, "deny-listing");
+                "boxQty", 1, "description", "赠品", "imageFileKeys", List.of("catalog/gift.png")), promoter, "deny-listing");
         send(403, "POST", RULES, Map.of("condition", CONDITION, "gift", GIFT, "minOrderAmount", 100),
-                editor, "deny-promotion");
-        return editor;
+                draftEditor, "deny-promotion");
+        return promoter;
     }
 
     private String pickerUser(String admin, String code, String... actions) throws Exception {

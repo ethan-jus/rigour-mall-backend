@@ -97,11 +97,14 @@
           AND v.buyer_no = #{userNo} AND v.club_code = #{clubCode} AND v.target_phone = #{ownerPhone}
           AND v.order_no IS NULL AND v.status = 'VERIFIED' AND v.deleted = 0 AND o.deleted = 0
           AND v.verified_at &lt;= UTC_TIMESTAMP(6) AND v.expires_at &gt; UTC_TIMESTAMP(6)
+          AND v.expires_at &gt; #{applicationNow}
     </update>
 
     <sql id="cartKeys">
         <foreach collection="items" item="item" open="(" close=")" separator=" UNION ALL ">
-            SELECT #{item.skuCode} AS sku_code, #{item.saleProductNo} AS sale_product_no, #{item.quantity} AS ordered_qty
+            SELECT #{item.skuCode} AS sku_code, #{item.saleProductNo} AS sale_product_no,
+                   #{item.quantity} AS ordered_qty, #{item.packQuantity} AS pack_qty,
+                   CAST(#{item.unitPrice} AS DECIMAL(18,2)) AS sale_unit_price
         </foreach>
     </sql>
 
@@ -114,15 +117,21 @@
         cart.user_no = #{userNo} AND cart.club_code = #{clubCode} AND cart.selected = 1 AND cart.deleted = 0
     </sql>
 
+    <!-- 部分结算也要按当前货架箱规校验整行，不能从失效行中扣出一部分后留下无法换算的余量。 -->
     <sql id="eligibleCartRows">
         <include refid="selectedCartScope"/> AND cart.quantity &gt;= ordered.ordered_qty
+        AND MOD(cart.quantity, NULLIF(ordered.pack_qty, 0)) = 0
+        AND (cart.quantity DIV NULLIF(ordered.pack_qty, 0)) BETWEEN 1 AND 1000000
+        AND ordered.sale_unit_price * (cart.quantity DIV NULLIF(ordered.pack_qty, 0)) &lt; 10000000000000000
     </sql>
 
-    <select id="countEligibleCartRows" resultType="int">
-        SELECT COUNT(*)
+    <select id="eligibleCartLines" resultType="com.rigour.mall.trade.api.CartLine">
+        SELECT cart.id, cart.sale_product_no AS offer_id, cart.sku_code,
+               cart.quantity AS base_quantity, cart.selected, cart.version
         FROM trade_cart_item AS cart
         <include refid="cartJoin"/>
         WHERE <include refid="eligibleCartRows"/>
+        ORDER BY cart.id DESC
     </select>
 
     <update id="deductCart">

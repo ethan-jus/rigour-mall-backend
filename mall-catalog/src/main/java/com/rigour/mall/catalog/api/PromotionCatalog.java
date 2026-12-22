@@ -19,7 +19,7 @@ public interface PromotionCatalog {
     /** 保存一条尚未生效的普通商品买赠规则。 */
     Mutation<PromotionSaved> create(long staffId, PromotionEdit edit, String requestKey);
 
-    /** 按乐观锁版本保存普通买赠规则。改动已生效的规则会直接影响订单，另需生效权限。 */
+    /** 按乐观锁版本保存普通买赠规则。改动已生效规则的授权取自全局管理在售促销规则按钮。 */
     Mutation<PromotionSaved> update(long staffId, String ruleNo, long version, PromotionEdit edit,
                                     boolean mayChangeStatus, String requestKey);
 
