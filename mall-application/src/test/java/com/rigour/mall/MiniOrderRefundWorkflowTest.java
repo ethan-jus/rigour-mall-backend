@@ -135,8 +135,11 @@ class MiniOrderRefundWorkflowTest extends PaidReturnFixture {
                     id == 14 ? 45102 : 45101, Instant.now()));
         }
         for (var invalid : List.of(List.of(), List.of(1, 1), List.of(1,2,3,4,5,6,7,8,9,10,11))) {
-            assertThat(mini(45101, endpoint, Map.of("reason", "退货", "items", items, "fileIds", invalid),
-                    "bad-photos").statusCode()).isEqualTo(400);
+            var rejectedPhotos = mini(45101, endpoint, Map.of("reason", "退货", "items", items, "fileIds", invalid),
+                    "bad-photos");
+            assertThat(rejectedPhotos.statusCode()).isEqualTo(400);
+            assertThat(json.readTree(rejectedPhotos.body()).get("detail").asString())
+                    .isEqualTo(invalid.size() == 2 ? "请勿重复选择同一张售后照片" : "请上传 1 至 10 张不同的退货凭证照片");
         }
         assertThat(mini(45101, endpoint, Map.of("reason", "退货", "items", items, "fileIds", List.of(14)),
                 "other-photo").statusCode()).isEqualTo(404);

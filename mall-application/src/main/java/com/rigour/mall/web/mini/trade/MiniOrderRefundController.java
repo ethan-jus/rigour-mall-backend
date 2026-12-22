@@ -40,20 +40,24 @@ class MiniOrderRefundController {
 
     @Schema(additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
     static final class RefundEstimateRequest extends BusinessForm {
-        @NotNull @Size(min = 1, max = 100)
-        public List<@NotNull @Valid RefundSelection> items;
+        @NotNull(message = "请选择需要退货的商品")
+        @Size(min = 1, max = 100, message = "每次请选择 1 至 100 条退货明细")
+        public List<@NotNull(message = "退货明细不能为空") @Valid RefundSelection> items;
     }
 
     @Schema(additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
     static final class RefundRequest extends BusinessForm {
-        @NotBlank @Size(max = 32)
+        @NotBlank(message = "请填写退货原因") @Size(max = 32, message = "退货原因不能超过 32 个字符")
         public String reason;
-        @Size(max = 500)
+        @Size(max = 500, message = "退货说明不能超过 500 个字符")
         public String description;
-        @NotNull @Size(min = 1, max = 100)
-        public List<@NotNull @Valid RefundSelection> items;
-        @NotNull @Size(min = 1, max = 10)
-        public List<@NotNull @Positive Long> fileIds;
+        @NotNull(message = "请选择需要退货的商品")
+        @Size(min = 1, max = 100, message = "每次请选择 1 至 100 条退货明细")
+        public List<@NotNull(message = "退货明细不能为空") @Valid RefundSelection> items;
+        @NotNull(message = "请上传退货凭证照片")
+        @Size(min = 1, max = 10, message = "请上传 1 至 10 张不同的退货凭证照片")
+        public List<@NotNull(message = "退货凭证照片编号不能为空")
+                @Positive(message = "退货凭证照片编号无效，请重新上传") Long> fileIds;
     }
 
     @PostMapping("/estimate")
