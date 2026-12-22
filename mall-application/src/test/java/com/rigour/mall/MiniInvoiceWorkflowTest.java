@@ -126,6 +126,10 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         // 同一人、同一家俱乐部、同金额且均满足开票条件，仍须逐单申请。重复订单号不能去重后受理。
         var pair = List.of("DD3922", "DD3923");
         var key = UUID.randomUUID().toString();
+        assertThat(apply(member, List.of(), 400, key)).isEqualTo("请选择需要开票的订单");
+        for (var malformed : List.of("DD3922!", "DD3922,DD3923", "D".repeat(33))) {
+            assertThat(apply(member, List.of(malformed), 400, key)).isEqualTo("请选择一笔有效订单");
+        }
         for (var invalid : List.of(pair, List.of("DD3922", "DD3922"))) {
             assertThat(apply(member, invalid, 400, key)).isEqualTo("每张发票只能关联一个订单，请分开申请");
             assertThat(get(member, "", 200).path("total").asInt()).isZero();
@@ -609,8 +613,11 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         }
         if (expected == 400) {
             assertThat(payload.path("code").asString()).isEqualTo("INVALID_PARAMETER");
-            assertThat(payload.path("reason").asString()).isEqualTo("INVOICE_SINGLE_ORDER_REQUIRED");
-            assertThat(payload.path("reasonCode").asString()).isEqualTo("72000267");
+            switch (orders.size()) {
+                case 0 -> assertOrderError(payload, "INVOICE_ORDER_REQUIRED", "72000032");
+                case 1 -> assertOrderError(payload, "INVOICE_ORDERS_INVALID", "72000049");
+                default -> assertOrderError(payload, "INVOICE_SINGLE_ORDER_REQUIRED", "72000267");
+            }
             assertThat(payload.at("/errors/0/field").asString()).isEqualTo("orderNos");
         } else {
             assertThat(payload.path("code").asString()).isEqualTo("STATE_CONFLICT");
@@ -621,6 +628,11 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(payload.path("status").asInt()).isEqualTo(expected);
         assertThat(payload.path("traceId").asString()).isNotBlank().isEqualTo(result.headers().firstValue("X-Trace-Id").orElseThrow());
         return payload.path("detail").asString();
+    }
+
+    private void assertOrderError(JsonNode payload, String reason, String number) {
+        assertThat(payload.path("reason").asString()).isEqualTo(reason);
+        assertThat(payload.path("reasonCode").asString()).isEqualTo(number);
     }
 
     private URI endpoint(String suffix) {
