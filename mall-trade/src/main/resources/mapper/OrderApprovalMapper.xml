@@ -44,4 +44,15 @@
           AND approval_token_hash = #{approval} AND status = 'VERIFIED'
           AND verified_at &lt;= UTC_TIMESTAMP(6) AND expires_at &gt; UTC_TIMESTAMP(6)
     </select>
+
+    <!-- 仅在核验或绑定失败后诊断库时回拨。不能据此授权，也不改变原核验时间与到期时间。 -->
+    <select id="verificationAhead" resultType="boolean" useCache="false">
+        SELECT EXISTS (
+            SELECT 1 FROM trade_club_order_verification
+            WHERE <include refid="scope"/>
+              AND approval_token_hash = #{approval} AND status = 'VERIFIED'
+              AND verified_at &gt; UTC_TIMESTAMP(6) AND verified_at &lt; expires_at
+              AND expires_at &gt; #{now}
+        )
+    </select>
 </mapper>

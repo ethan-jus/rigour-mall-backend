@@ -7,6 +7,9 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 interface OrderApprovalMapper {
+    boolean verificationAhead(@Param("scope") Scope scope, @Param("approval") String approval,
+                              @Param("now") LocalDateTime now);
+
     int expire(@Param("scope") Scope scope);
 
     int insertChallenge(@Param("id") long id, @Param("scope") Scope scope, @Param("challenge") String challenge,

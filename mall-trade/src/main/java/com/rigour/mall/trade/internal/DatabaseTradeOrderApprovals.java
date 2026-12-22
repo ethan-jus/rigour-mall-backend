@@ -48,6 +48,7 @@ class DatabaseTradeOrderApprovals implements TradeOrderApprovals {
         mapper.approve(scope, challengeNo, codeHash, approvalTokenHash);
         var expiry = mapper.verifiedUntil(scope, approvalTokenHash);
         if (expiry == null) {
+            checkClock(mapper, scope, approvalTokenHash);
             throw TradeError.APPROVAL_CODE_INVALID.exception();
         }
         // 在原核验事务内复核，应用侧期限已过时回滚本次核验，不能因数据库慢钟延长授权。
@@ -55,6 +56,12 @@ class DatabaseTradeOrderApprovals implements TradeOrderApprovals {
             throw TradeError.APPROVAL_EXPIRED.exception();
         }
         return expiry;
+    }
+
+    static void checkClock(OrderApprovalMapper mapper, Scope scope, String hash) {
+        if (mapper.verificationAhead(scope, hash, LocalDateTime.now(ZoneOffset.UTC))) {
+            throw TradeError.APPROVAL_TIME_PENDING.exception();
+        }
     }
 
     private static boolean expired(LocalDateTime expiry) {
@@ -65,6 +72,7 @@ class DatabaseTradeOrderApprovals implements TradeOrderApprovals {
     public void requireVerified(String userNo, String clubCode, String ownerPhone, String quoteTokenHash, String approvalTokenHash) {
         var scope = new Scope(userNo, clubCode, ownerPhone, quoteTokenHash);
         if (expired(mapper.verifiedUntil(scope, approvalTokenHash))) {
+            checkClock(mapper, scope, approvalTokenHash);
             throw TradeError.APPROVAL_SCOPE_MISMATCH.exception();
         }
     }

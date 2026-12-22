@@ -251,6 +251,36 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
         assertThat(messages).hasSize(2);
     }
 
+    @Test
+    void clockRollbackKeepsTheOriginalGrantButNeverAuthorizesBeforeItsVerification() throws Exception {
+        stub("QA-ROLLBACK", "13800000083");
+        String ticket = UUID.randomUUID().toString();
+        var sent = service.send(CASH, ticket);
+        String code = messages.get(sent.challengeNo());
+        var grant = service.verify(CASH, ticket, sent.challengeNo(), code);
+        String hash = digest(grant.approvalToken());
+        String ticketHash = digest(ticket);
+        long verified = jdbc.queryForObject("""
+                SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', verified_at)
+                FROM trade_club_order_verification WHERE approval_token_hash = ?
+                """, Long.class, hash);
+        Runnable check = () -> approvals.requireVerified("QA-ROLLBACK", "QA-CLUB", "13800000083", ticketHash, hash);
+        atDatabaseMicros(verified - 1_361_280, () -> {
+            assertThatThrownBy(check::run).isInstanceOfSatisfying(BizException.class, e -> {
+                assertThat(e.httpStatus()).isEqualTo(409);
+                assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_TIME_PENDING);
+            });
+            assertThatThrownBy(() -> approvals.requireVerified("QA-ROLLBACK", "QA-CLUB", "13800000084",
+                    ticketHash, hash)).isInstanceOfSatisfying(BizException.class,
+                            e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_SCOPE_MISMATCH));
+        });
+        atDatabaseMicros(verified, check);
+        atDatabaseMicros(ChronoUnit.MICROS.between(Instant.EPOCH, grant.expiresAt()), () ->
+                assertThatThrownBy(check::run).isInstanceOfSatisfying(BizException.class,
+                        e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_SCOPE_MISMATCH)));
+        assertThat(messages).hasSize(1);
+    }
+
     private void atDatabaseMicros(long micros, Runnable assertions) {
         new TransactionTemplate(transactions).executeWithoutResult(status -> {
             status.setRollbackOnly();
