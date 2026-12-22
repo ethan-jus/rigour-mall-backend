@@ -147,28 +147,23 @@ public class SecurityConfiguration {
 
     @Bean
     @Order(4)
-    SecurityFilterChain platformSecurityChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain platformSecurityChain(HttpSecurity http, Environment env) throws Exception {
         return http.csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .requestCache(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(
-                        auth -> auth.dispatcherTypeMatchers(DispatcherType.ERROR)
-                                .permitAll()
-                                .requestMatchers(
-                                        HttpMethod.GET,
-                                        "/actuator/health",
-                                        "/actuator/health/liveness",
-                                        "/actuator/health/readiness")
-                                .permitAll()
-                                .requestMatchers(
-                                        "/v3/api-docs/**",
-                                        "/swagger-ui/**",
-                                        "/swagger-ui.html")
-                                .permitAll()
-                                .anyRequest()
-                                .denyAll())
+                .authorizeHttpRequests(auth -> {
+                    auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                            .requestMatchers(HttpMethod.GET, "/actuator/health",
+                                    "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
+                            .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
+                    if (env.matchesProfiles("(local | dev) & !prod & !production")) {
+                        auth.requestMatchers(HttpMethod.GET, "/doc.html", "/webjars/knife4j/**").permitAll()
+                                .requestMatchers(HttpMethod.HEAD, "/doc.html", "/webjars/knife4j/**").permitAll();
+                    }
+                    auth.anyRequest().denyAll();
+                })
                 .build();
     }
 }
