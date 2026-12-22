@@ -173,7 +173,7 @@ public enum TradeError implements BusinessError {
     CART_REQUEST_KEY_INVALID("71000161", ErrorCode.INVALID_PARAMETER, "加购请求号无效，请刷新后重试"),
     CART_ADD_QUANTITY_INVALID("71000162", ErrorCode.INVALID_PARAMETER, "加购数量须在 1 至 1000000 之间"),
     CART_OFFER_CHANGED("71000163", ErrorCode.STATE_CONFLICT, "该规格在售编号已变化，请移除旧商品后重新加购"),
-    CART_ADD_REPLAY("71000164", ErrorCode.DUPLICATE_RESOURCE, "本次加购请求已处理，请刷新购物车"),
+    CART_ADD_REPLAY("71000164", ErrorCode.DUPLICATE_RESOURCE, "请勿重复加购，请刷新购物车确认数量"),
     CART_ADD_EXPIRED("71000165", ErrorCode.STATE_CONFLICT, "加购请求已失效，本次未加购，请刷新购物车后重试"),
     CART_BATCH_SIZE_INVALID("71000166", ErrorCode.INVALID_PARAMETER, "一次可修改 1 至 100 条购物车明细"),
     CART_LINE_DUPLICATE("71000167", ErrorCode.INVALID_PARAMETER, "同一购物车明细不可重复提交"),

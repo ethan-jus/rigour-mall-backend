@@ -97,6 +97,7 @@
           AND v.buyer_no = #{userNo} AND v.club_code = #{clubCode} AND v.target_phone = #{ownerPhone}
           AND v.order_no IS NULL AND v.status = 'VERIFIED' AND v.deleted = 0 AND o.deleted = 0
           AND v.verified_at &lt;= UTC_TIMESTAMP(6) AND v.expires_at &gt; UTC_TIMESTAMP(6)
+          AND v.expires_at &gt; #{applicationNow}
     </update>
 
     <sql id="cartKeys">
