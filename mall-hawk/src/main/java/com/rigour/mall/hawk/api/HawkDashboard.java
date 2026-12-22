@@ -29,12 +29,18 @@ public interface HawkDashboard {
     record HawkUserSummary(long userCount, long todayUsers, long yesterdayUsers, long last30Users) {}
 
     record User(String userId, String userName, String maskedPhone, OffsetDateTime latestActivityAt,
-                String latestClubName, long aiCount, long manualCount, long challengeCount,
+                String latestClubName, String latestDeviceName, String latestDeviceSn,
+                long aiCount, long manualCount, long challengeCount,
                 long endgameCount, long arenaCount, long trainingCount, long gradingCount) {}
 
+    /** 已结束活动；模式明细字段仅在该模式有来源时返回，其余为空。 */
     record Activity(String recordId, Mode mode, String userId, String userName, String clubId,
-                    String clubName, String deviceId, OffsetDateTime startedAt, OffsetDateTime endedAt,
-                    Long durationSeconds, String result) {}
+                    String clubName, String deviceId, String deviceName, String deviceSn,
+                    OffsetDateTime startedAt, OffsetDateTime endedAt, Long durationSeconds, String result,
+                    String ballType, Integer gameScore, Boolean gameWin, Integer totalFrames,
+                    Integer totalFouls, Integer totalShot, Integer potSuccessRate, String questionName,
+                    Integer challengeGrade, Integer challengeStage, String questionId, Integer shotCount,
+                    String totalScore, String maxScore, Integer examLevel, Integer questionCount) {}
 
     /** 按店名取全量范围内的俱乐部及筛选汇总。导出另需按钮权限，超限拒绝。 */
     Page<Club, HawkClubSummary> clubs(long actorId, String keyword, int page, int size, boolean export);

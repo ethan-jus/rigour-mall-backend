@@ -76,10 +76,15 @@ class HawkClientTest {
 
         reply = detail("""
                 {"recordId":"1","userId":"u-1","clubId":"10","deviceId":"101","mode":"TRAINING",
+                "deviceName":"智训一体机","deviceSn":"S-1","questionName":"自由训练","shotCount":12,
                 "endedAt":"2026-12-16T12:00:00+08:00"}
                 """);
         var activity = client.activities(42, null, "10", "101", Mode.TRAINING, 1, 20);
         assertThat(activity.items().getFirst().durationSeconds()).isNull();
+        assertThat(activity.items().getFirst().deviceName()).isEqualTo("智训一体机");
+        assertThat(activity.items().getFirst().deviceSn()).isEqualTo("S-1");
+        assertThat(activity.items().getFirst().questionName()).isEqualTo("自由训练");
+        assertThat(activity.items().getFirst().shotCount()).isEqualTo(12);
         verifySignature("activities", personal);
         assertThat(headers.getFirst("X-Hawk-Nonce")).isNotEqualTo(nonce);
         assertThat(json.readTree(body).has("userId")).isFalse();
