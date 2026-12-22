@@ -63,7 +63,19 @@ class OrderPaymentWarningsTest {
     }
 
     private String describe(boolean failed, boolean pending, boolean closed) {
-        var refund = new OrderRefundSummary(1L, BigDecimal.ZERO, pending, failed, closed);
+        return describe(failed, pending, closed, false);
+    }
+
+    @Test
+    void onlyUnsettledReviewShowsQueryOnlyHint() {
+        assertThat(describe(false, true, false, true)).isEqualTo("原退款已有渠道记录，本轮只查单不重发，请联系财务核对");
+        assertThat(describe(false, false, false, true)).isNull();
+        when(order.pricingVersion()).thenReturn(2);
+        assertThat(describe(false, true, false, true)).doesNotContain("只查单");
+    }
+
+    private String describe(boolean failed, boolean pending, boolean closed, boolean queryOnly) {
+        var refund = new OrderRefundSummary(1L, BigDecimal.ZERO, pending, failed, closed, queryOnly);
         return new OrderPaymentWarnings(Map.of(1L, refund), Map.of("DD1", List.of(payment)), Map.of("DD1", receipt))
                 .describe(order, "PAID", null, Map.of());
     }

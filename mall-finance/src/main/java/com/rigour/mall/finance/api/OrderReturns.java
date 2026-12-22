@@ -8,7 +8,12 @@ import java.util.List;
 public interface OrderReturns {
     /** 原路退款当前尝试。渠道回查必须以原商户退款号及当前轮次为准。 */
     record Dispatch(long id, String orderNo, String refundNo, String paymentNo, BigDecimal amount,
-                    String status, int attemptNo) {}
+                    String status, int attemptNo, boolean queryOnly) {
+        public Dispatch(long id, String orderNo, String refundNo, String paymentNo, BigDecimal amount,
+                        String status, int attemptNo) {
+            this(id, orderNo, refundNo, paymentNo, amount, status, attemptNo, false);
+        }
+    }
 
     List<Dispatch> pendingRefunds(long after);
 

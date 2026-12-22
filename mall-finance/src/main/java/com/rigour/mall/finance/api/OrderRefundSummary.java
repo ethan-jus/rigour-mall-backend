@@ -10,10 +10,11 @@ import java.math.BigDecimal;
  * @param pending 是否有尚在途的退款。
  * @param failed 是否有失败、凭据缺失、状态异常或币种不符的退款。
  * @param wechatRefundClosed 是否存在最新轮次有明确关闭凭据的微信退款单。
+ * @param refundQueryOnly 是否有原渠道已留凭据、当前轮次待核对且禁止再次投递的退款。
  */
 public record OrderRefundSummary(long orderId, BigDecimal refundedAmount, boolean pending, boolean failed,
-                                 boolean wechatRefundClosed) {
+                                 boolean wechatRefundClosed, boolean refundQueryOnly) {
     public OrderRefundSummary(long orderId, BigDecimal refundedAmount, boolean pending, boolean failed) {
-        this(orderId, refundedAmount, pending, failed, false);
+        this(orderId, refundedAmount, pending, failed, false, false);
     }
 }
