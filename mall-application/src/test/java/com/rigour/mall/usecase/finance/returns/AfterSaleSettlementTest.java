@@ -373,7 +373,11 @@ class AfterSaleSettlementTest {
         assertThat(retried.attempt()).isEqualTo(second);
         assertThat(sales.retry(first)).isEqualTo(retried);
         verify(returns).startAttempt(anyLong(), anyString(), anyInt());
-        assertThatThrownBy(() -> sales.retry(second)).hasMessageContaining("仅已核实的失败轮次");
+        assertThatThrownBy(() -> sales.retry(second)).isInstanceOfSatisfying(BizException.class, error -> {
+            assertThat(error.httpStatus()).isEqualTo(409);
+            assertThat(error.reason().number()).isEqualTo("72000173");
+            assertThat(error.getMessage()).isEqualTo("仅已核实失败且未出款的退款可重试，请联系财务核对");
+        });
         var at = NOW.toInstant(java.time.ZoneOffset.UTC);
         assertThatThrownBy(() -> sales.confirm(first, "WX-RET", at)).hasMessageContaining("其他轮次");
         when(returns.recordAttempt(pending, 2, "SUCCEEDED", null, NOW)).thenReturn(1);
