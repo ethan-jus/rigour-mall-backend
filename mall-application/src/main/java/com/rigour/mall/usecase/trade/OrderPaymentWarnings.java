@@ -58,11 +58,7 @@ record OrderPaymentWarnings(Map<Long, OrderRefundSummary> refunds, Map<String, L
                 ? LedgerPolicy.matchesAmount(receipt, order)
                     && LedgerPolicy.creditPaymentMatches(order, receipt, channel, refunded || pending)
                 : channel.size() == 1 && matches(order, bill, receipt, channel.getFirst(), refunded, pending);
-        if (pending) {
-            notes.add(refund.refundQueryOnly() && paid && matched && channel.size() == 1
-                    && receipt != null && "WECHAT".equals(receipt.receiptChannel())
-                    ? "原退款已有渠道记录，本轮只查单不重发，请联系财务核对" : "退款处理中");
-        }
+        if (pending) notes.add("退款处理中");
         // 先冲减再收款的账期单以核销实收为准。无唯一原支付或核销不符时，不能用订单原价推断全退。
         boolean verifiedRefund = refunded && paid && matched && (!credit || receipt != null && bill != null
                 && receipt.accountNo().equals(bill.receivableNo()) && "PAID".equals(bill.status())
@@ -73,10 +69,6 @@ record OrderPaymentWarnings(Map<Long, OrderRefundSummary> refunds, Map<String, L
             notes.add(comparison < 0 ? "已部分退款" : comparison == 0 ? "已全额退款" : "退款金额超出实付");
         }
         if (refund != null && (refund.failed() || refunded && !verifiedRefund)) notes.add("退款渠道异常");
-        if (refund != null && refund.failed() && refund.wechatRefundClosed() && paid && matched
-                && channel.size() == 1 && receipt != null && "WECHAT".equals(receipt.receiptChannel())) {
-            notes.add("微信退款单已关闭，请联系财务核对该笔退款");
-        }
         if (channel.isEmpty()) {
             if (paid && (!credit || receipt != null && "WECHAT".equals(receipt.receiptChannel()))) {
                 notes.add("缺少可核验的微信支付流水");

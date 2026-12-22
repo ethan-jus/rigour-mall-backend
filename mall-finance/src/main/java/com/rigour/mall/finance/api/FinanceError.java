@@ -190,7 +190,7 @@ public enum FinanceError implements BusinessError {
 
     REFUND_CHANNEL_INVALID(ErrorCode.STATE_CONFLICT, "72000171", "退款渠道凭据无效"),
     REFUND_FAILURE_INVALID(ErrorCode.STATE_CONFLICT, "72000172", "退款失败凭据无效"),
-    REFUND_RETRY_FORBIDDEN(ErrorCode.STATE_CONFLICT, "72000173", "仅已核实的失败轮次允许重试"),
+    REFUND_RETRY_FORBIDDEN(ErrorCode.STATE_CONFLICT, "72000173", "仅已核实失败且未出款的退款可重试，请联系财务核对"),
     REFUND_RETRY_CHANGED(ErrorCode.STATE_CONFLICT, "72000174", "退款重试状态已改变"),
     REFUND_DISPATCH_CONFLICT(ErrorCode.STATE_CONFLICT, "72000175", "当前退款已处理或轮次发生变化"),
     REFUND_PAYMENT_CHANGED(ErrorCode.STATE_CONFLICT, "72000176", "发起退款的支付凭据已变更"),

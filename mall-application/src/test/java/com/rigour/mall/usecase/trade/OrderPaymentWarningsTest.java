@@ -17,7 +17,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class OrderPaymentWarningsTest {
-    private static final String CLOSED = "微信退款单已关闭，请联系财务核对该笔退款";
     private static final BigDecimal AMOUNT = new BigDecimal("221.62");
     private final OrderHead order = mock(OrderHead.class);
     private final LedgerBalance receipt = mock(LedgerBalance.class);
@@ -46,36 +45,23 @@ class OrderPaymentWarningsTest {
     }
 
     @Test
-    void onlyConfirmedClosedRefundAddsFinancialReviewToGenericWarning() {
-        assertThat(describe(true, false, true)).isEqualTo("退款渠道异常；" + CLOSED);
-        assertThat(describe(true, false, false)).isEqualTo("退款渠道异常");
-        assertThat(describe(false, true, false)).isEqualTo("退款处理中");
-        assertThat(describe(false, false, false)).isNull();
+    void listAndDetailsRetainOnlyTheExistingBusinessStatus() {
+        assertThat(describe(true, false, BigDecimal.ZERO)).isEqualTo("退款渠道异常");
+        assertThat(describe(false, true, BigDecimal.ZERO)).isEqualTo("退款处理中");
+        assertThat(describe(false, false, BigDecimal.ZERO)).isNull();
+        assertThat(describe(false, false, AMOUNT)).isEqualTo("已全额退款");
+        assertThat(describe(true, false, AMOUNT.movePointLeft(1))).isEqualTo("已部分退款；退款渠道异常");
     }
 
     @Test
-    void unverifiedOriginalPaymentCannotSupportClosedWarning() {
+    void mismatchedPaymentDoesNotExposeChannelReconciliationInstructions() {
         when(order.pricingVersion()).thenReturn(2);
-        assertThat(describe(true, false, true)).contains("退款渠道异常", "支付渠道流水异常").doesNotContain(CLOSED);
-        when(order.pricingVersion()).thenReturn(1);
-        when(receipt.receiptTransactionNo()).thenReturn("WX2");
-        assertThat(describe(true, false, true)).contains("退款渠道异常", "支付渠道流水异常").doesNotContain(CLOSED);
+        assertThat(describe(true, false, BigDecimal.ZERO))
+                .contains("退款渠道异常", "支付渠道流水异常").doesNotContain("只查单", "重发", "联系财务", "微信退款单已关闭");
     }
 
-    private String describe(boolean failed, boolean pending, boolean closed) {
-        return describe(failed, pending, closed, false);
-    }
-
-    @Test
-    void onlyUnsettledReviewShowsQueryOnlyHint() {
-        assertThat(describe(false, true, false, true)).isEqualTo("原退款已有渠道记录，本轮只查单不重发，请联系财务核对");
-        assertThat(describe(false, false, false, true)).isNull();
-        when(order.pricingVersion()).thenReturn(2);
-        assertThat(describe(false, true, false, true)).doesNotContain("只查单");
-    }
-
-    private String describe(boolean failed, boolean pending, boolean closed, boolean queryOnly) {
-        var refund = new OrderRefundSummary(1L, BigDecimal.ZERO, pending, failed, closed, queryOnly);
+    private String describe(boolean failed, boolean pending, BigDecimal refunded) {
+        var refund = new OrderRefundSummary(1L, refunded, pending, failed);
         return new OrderPaymentWarnings(Map.of(1L, refund), Map.of("DD1", List.of(payment)), Map.of("DD1", receipt))
                 .describe(order, "PAID", null, Map.of());
     }
