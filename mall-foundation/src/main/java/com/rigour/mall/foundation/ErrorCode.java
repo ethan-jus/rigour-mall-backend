@@ -41,7 +41,11 @@ public enum ErrorCode {
     /** 商城已尝试调用对象存储，上游未成功完成操作。 */
     OBJECT_STORAGE_UPSTREAM_FAILURE(502),
     /** 所需存储桶未启用或配置缺失。 */
-    OBJECT_STORAGE_UNAVAILABLE(503);
+    OBJECT_STORAGE_UNAVAILABLE(503),
+    /** 微信渠道上游调用失败或返回异常。 */
+    WECHAT_UPSTREAM_FAILURE(502),
+    /** 微信渠道未启用或凭证尚未配置。 */
+    WECHAT_UNAVAILABLE(503);
 
     private final int httpStatus;
 
