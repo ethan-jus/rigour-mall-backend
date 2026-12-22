@@ -232,7 +232,8 @@ erDiagram
 
     trade_delivery_acceptance_item {
         bigint id PK
-        bigint acceptance_id FK "所属签收记录"
+        bigint acceptance_id FK "兼容旧版签收记录"
+        varchar(64) acceptance_no "签收回执编号"
         varchar(8) item_kind "来源类型 SALE 实购或 GIFT 赠品"
         bigint order_item_id "对应实购或赠品成交行 ID"
         int accepted_qty "本批实签件数"
@@ -357,7 +358,7 @@ erDiagram
 | `trade_order_status_log` | `order_no` → `trade_order.order_no` | `idx_order_log_order (order_no, id)`<br>`idx_trade_order_status_log_order_no (order_no)` |
 | `trade_club_order_verification` | `order_no` → `trade_order.order_no`<br>`club_code` → `customer_club.club_code`<br>`buyer_no` → `identity_user.user_no` | 唯一 `uk_trade_club_order_verification_challenge_no (challenge_no)`<br>唯一 `uk_trade_club_verification_approval_token_hash (approval_token_hash)`<br>`idx_club_verify_club (club_code, status)`<br>`idx_trade_club_order_verification_buyer_no (buyer_no)`<br>`idx_trade_club_order_verification_club_code (club_code)`<br>`idx_trade_club_order_verification_order_no (order_no)` |
 | `trade_delivery_acceptance` | `order_no` → `trade_order.order_no`<br>`shipment_no` → `supply_shipment.shipment_no` | 唯一 `uk_trade_delivery_acceptance_shipment_no (shipment_no)`<br>`idx_trade_delivery_acceptance_order_no (order_no)`<br>唯一 `uk_trade_acceptance_no (acceptance_no)` |
-| `trade_delivery_acceptance_item` | `acceptance_id` → 签收记录，`item_kind + order_item_id` → 成交行 | `idx_acceptance_source (item_kind, order_item_id, acceptance_id)` |
+| `trade_delivery_acceptance_item` | `acceptance_no` → 签收回执编号（`idx_acceptance_item_no`），`acceptance_id` 兼容旧版，`item_kind + order_item_id` → 成交行 | `idx_acceptance_source (item_kind, order_item_id, acceptance_id)` |
 | `aftersale_request` | `order_no` → `trade_order.order_no`<br>`user_no` → `identity_user.user_no`<br>`club_code` → `customer_club.club_code` | 唯一 `uk_aftersale_request_aftersale_no (aftersale_no)`<br>`idx_aftersale_order (order_no, status, id)`<br>`idx_aftersale_request_club_code (club_code)`<br>`idx_aftersale_request_order_no (order_no)`<br>`idx_aftersale_request_user_no (user_no)`<br>`idx_aftersale_status (status, updated_at, id)`<br>`idx_aftersale_user (user_no, status, id)` |
 | `aftersale_request_item` | `aftersale_no` → `aftersale_request.aftersale_no`<br>`shipment_no` → `supply_shipment.shipment_no`<br>`sku_code` → `catalog_sku.sku_code` | `idx_aftersale_request_item_aftersale_no (aftersale_no)`<br>`idx_aftersale_request_item_shipment_no (shipment_no)`<br>`idx_aftersale_request_item_sku_code (sku_code)` |
 | `aftersale_event` | `aftersale_no` → `aftersale_request.aftersale_no` | `idx_afs_event_req (aftersale_no, id)`<br>`idx_aftersale_event_aftersale_no (aftersale_no)` |

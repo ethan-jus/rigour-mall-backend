@@ -45,7 +45,8 @@ class OrderExportsTest {
     private static final Map<String, Map<String, String>> LABELS = Map.of(
             "trade_order_discount_source", Map.of("NONE", "无折扣"),
             "trade_order_item_kind", Map.of("GIFT", "随单赠品"),
-            "trade_credit_rule_type", Map.of("COD", "货到付款"),
+            "trade_order_pay_mode", Map.of("CREDIT", "账期支付"),
+            "trade_order_payment_status", Map.of("PAID", "已支付"),
             "finance_invoice_status", Map.of("ISSUED", "已开票"),
             "trade_credit_due_status", Map.of("NOT_DUE", "未到期", "SETTLED", "已结清", "OVERDUE", "已逾期",
                     "FOLLOW_UP", "跟进", "CONTROL", "管控", "LEGAL_REVIEW", "人工评估"));
@@ -111,15 +112,16 @@ class OrderExportsTest {
         try (var file = service.prepare(STAFF, criteria, null); var workbook = read(file)) {
             assertThat(file.rowCount()).isEqualTo(101);
             var first = workbook.getSheetAt(0).getRow(1);
-            assertThat(first.getCell(6).getStringCellValue()).isEqualTo("—");
+            assertThat(first.getCell(12).getStringCellValue()).isEqualTo("—");
             var last = workbook.getSheetAt(0).getRow(101);
             assertThat(first.getLastCellNum()).isEqualTo(last.getLastCellNum());
             assertThat(last.getCell(0).getStringCellValue()).isEqualTo(NUMBER);
             assertThat(last.getCell(3).getStringCellValue()).isEqualTo("=测试商品");
-            assertThat(last.getCell(5).getStringCellValue()).isEqualTo("货到付款");
-            assertThat(last.getCell(6).getStringCellValue()).contains("2026-05-08", "已结清");
-            assertThat(last.getCell(7).getStringCellValue()).isEqualTo("无折扣");
-            assertThat(last.getCell(9).getStringCellValue()).isEqualTo("甲仓、乙仓");
+            assertThat(last.getCell(9).getStringCellValue()).isEqualTo("账期支付");
+            assertThat(last.getCell(10).getStringCellValue()).isEqualTo("已支付");
+            assertThat(last.getCell(12).getStringCellValue()).contains("2026-05-08", "已结清");
+            assertThat(last.getCell(5).getStringCellValue()).isEqualTo("无折扣");
+            assertThat(last.getCell(7).getStringCellValue()).isEqualTo("甲仓、乙仓");
             assertThat(last.getCell(11).getStringCellValue()).isEqualTo("已开票");
         }
         verify(terms).read();

@@ -17,11 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 校验后台渠道权限并记录需要留存的促销操作审计。 */
 @Service
 public class ManagePromotions {
-    public static final String EDIT = "onSale.edit";
-    public static final String STATUS = "onSale.status";
-    public static final String DELETE = "onSale.delete";
     private static final String PROMOTIONS = "onSale.promotions";
-    private static final String CREATE = "onSale.create";
     private static final String MODULE = "买赠促销";
 
     private final PromotionCatalog catalog;
@@ -44,7 +40,7 @@ public class ManagePromotions {
 
     @Transactional
     public PromotionSaved create(Actor actor, PromotionEdit edit, String key) {
-        authorize(actor, CREATE);
+        requirePromotionAccess(actor);
         var result = catalog.create(actor.access().id(), edit, key);
         if (!result.replayed()) {
             staff.record(actor, MODULE, "新增买赠规则", result.result().ruleNo(), true);
@@ -54,7 +50,7 @@ public class ManagePromotions {
 
     @Transactional
     public PromotionSaved update(Actor actor, String ruleNo, long version, PromotionEdit edit, String key) {
-        authorize(actor, EDIT);
+        requirePromotionAccess(actor);
         var result = catalog.update(actor.access().id(), ruleNo, version, edit, mayChangeStatus(actor), key);
         if (!result.replayed()) {
             staff.record(actor, MODULE, "编辑买赠规则", result.result().ruleNo(), true);
@@ -64,7 +60,7 @@ public class ManagePromotions {
 
     @Transactional
     public void delete(Actor actor, String ruleNo, long version, String key) {
-        authorize(actor, DELETE);
+        requirePromotionAccess(actor);
         var result = catalog.delete(actor.access().id(), ruleNo, version, key);
         if (!result.replayed()) {
             staff.record(actor, MODULE, "删除买赠规则", result.result().ruleNo(), true);
@@ -73,7 +69,7 @@ public class ManagePromotions {
 
     @Transactional
     public PromotionSaved saveDefault(Actor actor, long version, PromotionDefaultEdit edit, String key) {
-        authorize(actor, EDIT);
+        requirePromotionAccess(actor);
         var result = catalog.saveDefault(actor.access().id(), version, edit, mayChangeStatus(actor), key);
         if (!result.replayed() && result.result() != null) {
             staff.record(actor, MODULE, edit.enabled() ? "保存默认满额赠" : "关闭默认满额赠",
@@ -84,7 +80,7 @@ public class ManagePromotions {
 
     @Transactional
     public PromotionRule changeStatus(Actor actor, String ruleNo, long version, boolean active, String key) {
-        authorize(actor, STATUS);
+        requirePromotionAccess(actor);
         var result = catalog.changeStatus(actor.access().id(), ruleNo, version, active, key);
         if (!result.replayed()) {
             staff.record(actor, MODULE, active ? "生效买赠规则" : "取消生效买赠规则", result.result().ruleNo(), true);
@@ -92,23 +88,14 @@ public class ManagePromotions {
         return result.result();
     }
 
+    /** 生效权限来自促销按钮，不能借用货架上下架权限。 */
     private static boolean mayChangeStatus(Actor actor) {
-        return actor.access().permissions().get(STATUS) == Scope.ALL;
+        return actor.access().permissions().get(PROMOTIONS) == Scope.ALL;
     }
 
-    private static void authorize(Actor actor, String operation) {
-        requirePromotionAccess(actor);
-        requireAll(actor, operation);
-    }
-
-    /** 查看或维护买赠都必须拥有全局在售页面和买赠入口权限，写入另查具体动作。 */
-    private static void requirePromotionAccess(Actor actor) {
-        requireAll(actor, ManageListings.PAGE);
-        requireAll(actor, PROMOTIONS);
-    }
-
-    private static void requireAll(Actor actor, String permission) {
-        if (actor.access().permissions().get(permission) != Scope.ALL) {
+    /** 管理在售促销规则是独立按钮。页面与按钮均需全局范围，不授予任何货架操作。 */
+    static void requirePromotionAccess(Actor actor) {
+        if (actor.access().permissions().get(ManageListings.PAGE) != Scope.ALL || !mayChangeStatus(actor)) {
             throw SaleError.PROMOTION_SCOPE_FORBIDDEN.exception();
         }
     }

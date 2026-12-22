@@ -257,7 +257,8 @@ public class LedgerQueries {
             boolean originalReceipt = row.receiptNo() != null && matches.size() == 1 && matches.getFirst().originalReceipt()
                     && LedgerPolicy.cashEvidence(row, order, matches)
                     && Objects.equals(row.receiptTransactionNo(), matches.getFirst().transactionNo());
-            var payment = (matched || originalReceipt) && matches.size() == 1 ? matches.getFirst() : null;
+            boolean cancelledReceipt = LedgerPolicy.cancelledCashReceipt(row, order, matches);
+            var payment = (matched || originalReceipt || cancelledReceipt) && matches.size() == 1 ? matches.getFirst() : null;
             // 已结清的账期单不再可收款，展示已入账流水不改变任何确认条件。
             String transactionNo = payment == null ? null : payment.transactionNo();
             var transactionAmount = payment == null ? null : payment.amount();
@@ -266,6 +267,7 @@ public class LedgerQueries {
                 transactionAmount = row.paidAmount();
             }
             String warning = originalReceipt ? "原收款涉及退款，请核对退款进度与净收金额" : contractWarning;
+            if (cancelledReceipt) warning = "订单已取消，展示原收款流水，请核对退款进度与净收金额";
             if (multiple) warning = "另有支付记录，请核对原收款及其他交易";
             if ("CASH".equals(mode) && row.paidAmount().signum() == 0 && payment == null
                     && (order.paidAt() != null || order.paymentStage() == OrderPaymentStage.RELEASED)) {
@@ -320,7 +322,7 @@ public class LedgerQueries {
                     .map(item -> item.productName() + " × " + item.quantity()).collect(Collectors.joining("、"));
             return new PayableRow(row.accountNo(), row.purchaseNo(), row.supplierCode(), supplier == null ? null : supplier.name(),
                     supplier == null ? null : supplier.shortName(), names, mode, tax, type,
-                    row.invoiceNo() == null ? InvoiceStatus.PENDING : InvoiceStatus.ISSUED, row.accountNo(),
+                    row.invoiceStatus(), row.invoiceStatus() == InvoiceStatus.NOT_APPLIED ? null : row.accountNo(),
                     row.printedNo(), utc(row.invoiceIssuedAt()),
                     LedgerPolicy.granted(actor, "payables.supplement") && LedgerPolicy.supplementable(row),
                     row.amount(), row.paidAmount(), LedgerPolicy.unpaid(row), row.dueDate(), row.status(), utc(row.confirmedAt()),

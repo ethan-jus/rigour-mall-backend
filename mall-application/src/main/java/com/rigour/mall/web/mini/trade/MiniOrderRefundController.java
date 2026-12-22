@@ -1,10 +1,10 @@
 package com.rigour.mall.web.mini.trade;
 
-import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.aftersale.AfterSaleForms;
 import com.rigour.mall.usecase.finance.returns.BuyerReturns;
+import com.rigour.mall.web.BusinessForm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -39,29 +39,33 @@ class MiniOrderRefundController {
     }
 
     @Schema(additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
-    record RefundEstimateRequest(@NotNull @Size(min = 1, max = 100)
-                                 List<@NotNull @Valid RefundSelection> items) {
-        @JsonAnySetter
-        void unknown(String name, Object value) {
-            throw TradeError.RETURN_LINES_ONLY.field(name);
-        }
+    static final class RefundEstimateRequest extends BusinessForm {
+        @NotNull(message = "请选择需要退货的商品")
+        @Size(min = 1, max = 100, message = "每次请选择 1 至 100 条退货明细")
+        public List<@NotNull(message = "退货明细不能为空") @Valid RefundSelection> items;
     }
 
     @Schema(additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
-    record RefundRequest(@NotBlank @Size(max = 32) String reason, @Size(max = 500) String description,
-                         @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid RefundSelection> items,
-                         @NotNull @Size(min = 1, max = 10) List<@NotNull @Positive Long> fileIds) {
-        @JsonAnySetter
-        void unknown(String name, Object value) {
-            throw TradeError.RETURN_READ_ONLY_FIELDS.field(name);
-        }
+    static final class RefundRequest extends BusinessForm {
+        @NotBlank(message = "请填写退货原因") @Size(max = 32, message = "退货原因不能超过 32 个字符")
+        public String reason;
+        @Size(max = 500, message = "退货说明不能超过 500 个字符")
+        public String description;
+        @NotNull(message = "请选择需要退货的商品")
+        @Size(min = 1, max = 100, message = "每次请选择 1 至 100 条退货明细")
+        public List<@NotNull(message = "退货明细不能为空") @Valid RefundSelection> items;
+        @NotNull(message = "请上传退货凭证照片")
+        @Size(min = 1, max = 10, message = "请上传 1 至 10 张不同的退货凭证照片")
+        public List<@NotNull(message = "退货凭证照片编号不能为空")
+                @Positive(message = "退货凭证照片编号无效，请重新上传") Long> fileIds;
     }
 
     @PostMapping("/estimate")
     @Operation(summary = "试算订单退款金额（申请退款页）", operationId = "estimateOrderRefund")
     BuyerReturns.Quote estimate(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
                                 @Valid @RequestBody RefundEstimateRequest body) {
-        return returns.estimate(buyer.userId(), orderNo, body.items().stream().map(RefundSelection::selection).toList());
+        body.checkFields(TradeError.RETURN_LINES_ONLY);
+        return returns.estimate(buyer.userId(), orderNo, body.items.stream().map(RefundSelection::selection).toList());
     }
 
     @PostMapping
@@ -69,11 +73,12 @@ class MiniOrderRefundController {
     @Operation(summary = "提交订单退货退款申请", operationId = "applyOrderRefund")
     AfterSaleForms.Result apply(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,
             @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 64) String key, @Valid @RequestBody RefundRequest body) {
-        if (body.fileIds().stream().distinct().count() != body.fileIds().size()) {
+        body.checkFields(TradeError.RETURN_READ_ONLY_FIELDS);
+        if (body.fileIds.stream().distinct().count() != body.fileIds.size()) {
             throw TradeError.RETURN_PHOTO_DUPLICATE.field("fileIds");
         }
         return returns.apply(buyer.userId(), orderNo, key, new AfterSaleForms.Apply(AfterSaleForms.Type.RETURN_REFUND,
-                body.reason(), body.description(), body.items().stream().map(RefundSelection::selection).toList(), body.fileIds()));
+                body.reason, body.description, body.items.stream().map(RefundSelection::selection).toList(), body.fileIds));
     }
 
     @GetMapping

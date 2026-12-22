@@ -13,8 +13,8 @@ import java.util.List;
 /**
  * 管理端编辑货架资料的请求。
  *
- * @param productCode 原商品主档编码，省略时保留当前绑定，传入时须与当前值相同。
- * @param skuCode 原 SKU 编码，省略时保留当前绑定，传入时须与当前值相同。
+ * @param productCode 目标商品主档编码。换规格时与目标 SKU 一并提交，普通编辑可省略。
+ * @param skuCode 目标 SKU 编码。仅从未发布且未被引用的待发布草稿可以换规格。
  * @param saleUnitMode 更新后的卖单个或卖整箱配置。
  * @param boxQty 更新后的每售卖单位基础件数，按单个销售时须为 1。
  * @param casePackQty 整箱实际包含的基础件数。可省略，按箱销售时与 boxQty 一致。
@@ -25,8 +25,8 @@ import java.util.List;
  */
 public record CatalogListingUpdateRequest(
         @Size(max = 64, message = "商品编码不能超过 64 个字符")
-        @Schema(description = "原商品主档编码，省略时沿用现值") String productCode,
-        @Size(max = 64, message = "规格编码不能超过 64 个字符") @Schema(description = "原 SKU 编码，省略时沿用现值") String skuCode,
+        @Schema(description = "商品主档编码，换规格时与目标 SKU 一并提交") String productCode,
+        @Size(max = 64, message = "规格编码不能超过 64 个字符") @Schema(description = "SKU 编码，仅支持 CHANGE_SKU 的草稿可换规格") String skuCode,
         @NotNull(message = "请选择售卖方式")
         @Schema(description = "售卖方式，SINGLE 按件、CASE 按箱") SaleUnitMode saleUnitMode,
         @NotNull(message = "请填写每个售卖单位的基础件数") @Min(value = 1, message = "每个售卖单位至少包含 1 件商品")

@@ -1,6 +1,7 @@
 package com.rigour.mall.trade.internal;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.rigour.mall.trade.api.CartLine;
 import com.rigour.mall.trade.api.OrderSubmissionAddress;
 import com.rigour.mall.trade.api.OrderSubmissionItem;
 import com.rigour.mall.trade.api.TradePaymentPolicy;
@@ -48,8 +49,8 @@ interface TradeCheckoutOrderMapper extends BaseMapper<CheckoutOrderInsert> {
                      @Param("ownerPhone") String ownerPhone, @Param("quoteTokenHash") String quoteTokenHash,
                      @Param("approvalTokenHash") String approvalTokenHash, @Param("applicationNow") LocalDateTime applicationNow);
 
-    int countEligibleCartRows(@Param("userNo") String userNo, @Param("clubCode") String clubCode,
-                              @Param("items") List<OrderSubmissionItem> items);
+    List<CartLine> eligibleCartLines(@Param("userNo") String userNo, @Param("clubCode") String clubCode,
+                                     @Param("items") List<OrderSubmissionItem> items);
 
     int deductCart(@Param("userNo") String userNo, @Param("clubCode") String clubCode,
                    @Param("items") List<OrderSubmissionItem> items);

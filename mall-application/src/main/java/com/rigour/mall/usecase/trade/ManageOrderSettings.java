@@ -3,10 +3,12 @@ package com.rigour.mall.usecase.trade;
 import com.rigour.mall.contract.api.TemplateManagement;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
+import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
 import com.rigour.mall.usecase.trade.view.OrderContractDetail;
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +36,22 @@ public class ManageOrderSettings {
             throw TradeError.ORDER_OPERATION_FORBIDDEN.exception();
         }
         return actor.access().id();
+    }
+
+    /** 仅定位当前参考模板，不携带历史合同正文、签署凭据或文件地址。 */
+    public record OrderTemplateReference(
+            @Schema(description = "账期订单编号") String orderNo,
+            @Schema(description = "下单时关联的模板编码，仅用于查看当前模板参考") String templateCode) {}
+
+    @Transactional(readOnly = true)
+    public OrderTemplateReference templateReference(Actor actor, String orderNo) {
+        require(actor, "orders.contractTemplates");
+        ManageOrderOperations.requireOrderNumber(orderNo);
+        var order = trade.find(orderNo);
+        if (order == null || order.settlementMode() != OrderSettlementMode.CREDIT) {
+            throw TradeError.CONTRACT_INVISIBLE.exception();
+        }
+        return new OrderTemplateReference(order.orderNo(), contracts.referenceTemplateCode(order.orderNo()));
     }
 
     /** 通过已授权订单查合同快照，尚未生成合同或订单不存在时返回 404。 */

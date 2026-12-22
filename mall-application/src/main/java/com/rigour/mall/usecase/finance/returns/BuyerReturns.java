@@ -49,7 +49,8 @@ public class BuyerReturns {
 
     /** 售后与资金状态独立，尚未核定时金额为空，不回传微信或银行凭据。 */
     @Schema(name = "OrderRefundProgress")
-    public record Progress(String afterSaleNo, String afterSaleStatus, String settlementStatus,
+    public record Progress(String afterSaleNo, String afterSaleStatus,
+                           @Schema(description = "待财务核实时为 REVIEW，退款单号和两项金额均为空。") String settlementStatus,
                            String refundNo, BigDecimal refundAmount, BigDecimal adjustmentAmount) {}
 
     /** 同一成交行的多次签收先按实签行验量，再合并计算，避免重复分摊尾差。 */
@@ -105,11 +106,21 @@ public class BuyerReturns {
     @Transactional(readOnly = true)
     public List<Progress> progress(long buyerId, String orderNo) {
         sales.options(AfterSaleAccess.buyer(buyerId), orderNo);
-        Map<String, OrderReturns.Entry> posted = returns.entries(orderNo).stream().filter(e -> e.afterSaleNo() != null)
-                .collect(Collectors.toMap(OrderReturns.Entry::afterSaleNo, Function.identity()));
-        return cases.heads(orderNo).stream().filter(h -> "RETURN_REFUND".equals(h.type())).map(h -> {
-            var entry = posted.get(h.no());
-            if (entry == null) return new Progress(h.no(), h.status(), "NOT_POSTED", null, null, null);
+        var posted = returns.entries(orderNo).stream().filter(e -> e.afterSaleNo() != null)
+                .collect(Collectors.groupingBy(OrderReturns.Entry::afterSaleNo));
+        var heads = cases.heads(orderNo).stream()
+                .filter(h -> orderNo.equals(h.orderNo()) && "RETURN_REFUND".equals(h.type())).toList();
+        var reviews = AfterSaleSettlement.reviews(returns, orderNo, heads, posted.keySet());
+        return heads.stream().map(h -> {
+            var entries = posted.get(h.no());
+            if (entries == null) {
+                return new Progress(h.no(), h.status(), reviews.contains(h.no()) ? "REVIEW" : "NOT_POSTED",
+                        null, null, null);
+            }
+            if (entries.size() != 1 || AfterSaleSettlement.requiresReview(orderNo, entries.getFirst())) {
+                return new Progress(h.no(), h.status(), "REVIEW", null, null, null);
+            }
+            var entry = entries.getFirst();
             boolean refund = entry.refundNo() != null;
             return new Progress(h.no(), h.status(), refund ? entry.refundStatus() : entry.status(), entry.refundNo(),
                     refund ? entry.amount() : BigDecimal.ZERO, refund ? BigDecimal.ZERO : entry.amount());

@@ -38,7 +38,8 @@
                   AND (r.status = 'OPEN' OR (c.club_code &lt;=> r.club_code
                        AND a.allocated_amount > 0 AND a.allocated_amount &lt;= c.amount - c.unallocated_amount))) AS confirmed_at,
                settled.bank_serial_no AS receipt_transaction_no, settled.receipt_no, settled.pay_channel AS receipt_channel,
-               NULL AS last_payment_no, NULL AS invoice_no, NULL AS printed_no, NULL AS invoice_issued_at, TRUE AS payment_consistent
+               NULL AS last_payment_no, NULL AS invoice_no, NULL AS printed_no, NULL AS invoice_issued_at,
+               TRUE AS payment_consistent, FALSE AS invoice_pending
         FROM finance_receivable r
         <!-- 从同一张有效全额收款单取流水和渠道。个人单允许双方均无俱乐部，跨主体、多笔或冲回的分摊不得推断。 -->
         LEFT JOIN finance_receipt settled ON settled.id = CASE
@@ -65,12 +66,20 @@
         i.payable_no = p.payable_no AND i.supplier_code = p.supplier_code
         AND i.deleted = 0 AND i.status IN ('ISSUED', 'UPLOADED', 'VERIFIED')
     </sql>
-    <!-- 汇总与明细取同一进项票范围，用 EXISTS 避免多份票据重复累计应付金额。 -->
+    <!-- 应付汇总、账款筛选和待开票列表共用。未标记且缺票的应付只在不限状态时展示。 -->
+    <sql id="hasSupplierInvoice">
+        EXISTS (SELECT 1 FROM finance_supplier_invoice i
+                WHERE <include refid="com.rigour.mall.finance.internal.ledger.LedgerMapper.validSupplierInvoice"/>)
+    </sql>
+    <sql id="pendingSupplierInvoice">
+        p.invoice_pending = 1 AND NOT <include refid="com.rigour.mall.finance.internal.ledger.LedgerMapper.hasSupplierInvoice"/>
+    </sql>
     <sql id="supplierInvoiceFilter">
         <if test="pendingInvoice != null">
-            AND <if test="pendingInvoice">NOT</if> EXISTS (
-                SELECT 1 FROM finance_supplier_invoice i WHERE <include refid="validSupplierInvoice"/>
-            )
+            AND <choose>
+                <when test="pendingInvoice"><include refid="pendingSupplierInvoice"/></when>
+                <otherwise><include refid="hasSupplierInvoice"/></otherwise>
+            </choose>
         </if>
     </sql>
     <select id="groups" resultType="com.rigour.mall.finance.api.ledger.LedgerGroup">
@@ -84,8 +93,7 @@
                 SELECT p.status, COUNT(*) AS count, SUM(p.payable_amount) AS amount, SUM(p.paid_amount) AS paid,
                        <choose>
                            <when test="pendingInvoice == null">
-                               SUM(NOT EXISTS (SELECT 1 FROM finance_supplier_invoice i
-                                               WHERE <include refid="validSupplierInvoice"/>))
+                               SUM(<include refid="pendingSupplierInvoice"/>)
                            </when>
                            <when test="pendingInvoice">COUNT(*)</when>
                            <otherwise>0</otherwise>
@@ -135,7 +143,8 @@
                             AND COUNT(*)=COUNT(CASE WHEN s.supplier_code=p.supplier_code AND s.amount>0
                                 AND s.paid_at IS NOT NULL AND TRIM(s.bank_serial_no)!='' THEN 1 END)
                      FROM finance_supplier_payment s
-                     WHERE s.payable_no=p.payable_no AND s.deleted=0)) AS payment_consistent
+                     WHERE s.payable_no=p.payable_no AND s.deleted=0)) AS payment_consistent,
+               p.invoice_pending = 1 AND inv.id IS NULL AS invoice_pending
         FROM finance_supplier_payable p
         LEFT JOIN finance_supplier_invoice inv ON inv.id = (
             SELECT i.id FROM finance_supplier_invoice i
@@ -166,6 +175,13 @@
         <foreach collection="numbers" item="no" open="(" close=")" separator=",">#{no}</foreach>
         <if test="lock">FOR UPDATE</if>
     </select>
+    <update id="markInvoicePending">
+        UPDATE finance_supplier_payable p
+        SET invoice_pending = 1, version = version + 1, updated_by = #{actor}, updated_at = UTC_TIMESTAMP(6)
+        WHERE p.payable_no = #{number} AND p.supplier_code = #{supplier} AND p.version = #{version}
+          AND p.deleted = 0 AND p.status != 'CLOSED' AND p.invoice_pending = 0
+          AND NOT <include refid="hasSupplierInvoice"/>
+    </update>
     <update id="captureTerms">
         UPDATE finance_supplier_payable
         SET settlement_mode_snapshot = #{terms.settlementMode}, tax_rate_snapshot = #{terms.taxRate},

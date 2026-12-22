@@ -4,6 +4,7 @@ import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.OrderPaymentStatus;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -43,11 +44,33 @@ import java.util.List;
 public record MiniOrderSummary(String orderNo, long version, String clubCode, boolean mine, Instant createdAt,
         OrderSettlementMode settlementMode, OrderPaymentStatus paymentStatus, OrderFulfillmentStatus orderStatus,
         InvoiceStatus invoiceStatus, BigDecimal payableAmount, LocalDate dueDate, Instant paymentDeadlineAt,
-        String productName, long quantity, long lineCount, String termCode, Integer creditDays,
+        @Schema(description = "首个实购商品的成交名称") String productName,
+        @Schema(description = "全部实购行的基础件数之和，不含赠品") long quantity,
+        @Schema(description = "实购明细行数，不含赠品") long lineCount,
+        String termCode, Integer creditDays,
         Boolean creditReleased, BigDecimal outstandingAmount, Instant settledAt, Integer remindDays,
         LocalDate remindDate, boolean reminderDue, Integer pricingVersion, String discountSource,
-        BigDecimal receivedAmount, BigDecimal adjustedAmount, List<PreviewItem> previewItems) {
+        @Schema(description = "账期有效应收的实际已核销金额，元，不含退货冲减。其他情况为空。") BigDecimal receivedAmount,
+        @Schema(description = "账期有效应收的累计冲减额，元，不计为实收。其他情况为空。") BigDecimal adjustedAmount,
+        @Schema(description = "最多前三条实购行的成交快照，不含赠品。完整商品以订单详情为准。") List<PreviewItem> previewItems,
+        @Schema(description = "订单是否已取消或已关闭。支付已取消、账期全额冲减均不能单独作为判断依据。")
+        boolean closed,
+        @Schema(description = "订单取消或关闭时间，UTC。未关闭或历史缺失时为空。")
+        Instant closedAt,
+        @Schema(description = "标准关闭原因，不包含操作者输入的备注。未关闭时为空。")
+        String closeReason,
+        @Schema(description = "订单实际记录的支付时间，UTC。未记录时为空，不表示账期已核销。")
+        Instant paidAt,
+        @Schema(description = "订单履约完成时间，UTC。未完成或历史缺失时为空。")
+        Instant completedAt) {
     /** 商品成交行。基础件数与所购销售单位数量分列，历史单未留存的规格及单位保持空值。 */
-    public record PreviewItem(String skuCode, String productName, String skuSpec, String imageUrl,
-                              int quantity, String baseUnit, Integer saleQuantity, String saleUnit) {}
+    public record PreviewItem(
+            @Schema(description = "规格编码") String skuCode,
+            @Schema(description = "成交商品名") String productName,
+            @Schema(description = "成交规格说明") String skuSpec,
+            @Schema(description = "商品首图") String imageUrl,
+            @Schema(description = "基础单位件数") int quantity,
+            @Schema(description = "基础单位") String baseUnit,
+            @Schema(description = "按销售单位计量的购买数量") Integer saleQuantity,
+            @Schema(description = "成交销售单位") String saleUnit) {}
 }

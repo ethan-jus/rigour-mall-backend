@@ -102,8 +102,9 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         if (change.modes() == null || change.modes().size() < 2 || change.modes().size() > 32) {
             throw CreditError.TERM_COUNT_INVALID.field("modes");
         }
-        validatePolicy(change);
-        if (policy(true).version() != change.version()) throw conflict();
+        var storedPolicy = policy(true);
+        if (storedPolicy.version() != change.version()) throw conflict();
+        validatePolicy(change, storedPolicy.cashDiscount());
         var remaining = new LinkedHashMap<String, Mode>();
         for (var m : mapper.modes()) remaining.put(m.termCode(), m);
         var days = new HashSet<Integer>();
@@ -169,7 +170,7 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         return newRows.stream().map(AccountRuleMapper.NewTerm::value).toList();
     }
 
-    private static void validatePolicy(Change change) {
+    private static void validatePolicy(Change change, BigDecimal previousRate) {
         // 兼容仅保存档位的旧客户端，不触碰其未提交的运营参数。
         var rate = change.cashDiscount();
         var days = change.remindDays();
@@ -179,8 +180,10 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         if (change.cashDiscountEnabled() == null) {
             throw CreditError.DISCOUNT_SWITCH_REQUIRED.field("cashDiscountEnabled");
         }
-        if (rate == null || rate.signum() <= 0 || rate.compareTo(BigDecimal.TEN) > 0
-                || rate.stripTrailingZeros().scale() > 2) {
+        // 旧版允许两位折数。仅原样保留已锁定的旧值，不把历史折扣改写到相邻档位。
+        boolean unchanged = rate != null && previousRate != null && rate.compareTo(previousRate) == 0;
+        if (!unchanged && (rate == null || rate.compareTo(BigDecimal.ONE) < 0
+                || rate.compareTo(BigDecimal.TEN) > 0 || rate.stripTrailingZeros().scale() > 1)) {
             throw CreditError.CASH_DISCOUNT_INVALID.field("cashDiscount");
         }
         validateLimit(change.accountLimit());

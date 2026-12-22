@@ -6,6 +6,9 @@ import java.util.List;
 public interface FinanceInvoices {
     List<InvoiceRow> page(InvoiceQuery query, long offset, int size);
     List<InvoiceGroup> groups(InvoiceQuery query);
+    /** 按主键倒序查询明确标记待开且无有效进项票的应付单。find 仍只返回真实申请或已登记进项票。 */
+    List<PendingSupplierInvoice> pendingSuppliers(String payableNo, Long before, long offset, int limit);
+    List<PendingSupplierGroup> pendingSupplierGroups();
     InvoiceRow find(String no);
     List<InvoiceAllocation> allocations(List<String> requests);
     List<InvoiceAttachment> files(String invoiceNo);
@@ -15,6 +18,8 @@ public interface FinanceInvoices {
     void revise(InvoiceRow row, InvoiceProfile profile, long actor);
     void cancel(InvoiceRow row, long actor);
     void issue(InvoiceRow row, List<InvoiceAllocation> items, InvoiceSource source, long actor);
+    /** 已锁定的销项票换件前校验原申请、蓝票和订单仍一一对应，金额须一致。 */
+    void verifyDocumentOrder(InvoiceRow row, String orderNo);
     void replace(InvoiceRow row, InvoiceSource source, long actor);
     void supplier(String payableNo, long version, InvoiceProfile profile, InvoiceSource source, long actor);
 }

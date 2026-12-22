@@ -29,6 +29,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -42,6 +43,7 @@ import tools.jackson.databind.ObjectMapper;
 @Testcontainers
 @ExtendWith(OutputCaptureExtension.class)
 @ActiveProfiles("local")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AdminOrderReadWorkflowTest {
     @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
@@ -107,6 +109,7 @@ class AdminOrderReadWorkflowTest {
         assertOrderNumber(personal.at("/items/0/orderNo"), HISTORICAL_ORDER_NO);
         var historicalOrder = body(200, get(ORDERS + "/" + HISTORICAL_ORDER_NO, token));
         assertOrderNumber(historicalOrder.at("/order/orderNo"), HISTORICAL_ORDER_NO);
+        assertThat(historicalOrder.at("/order/sourceName").isNull()).isTrue();
         // 已接入真实仓储服务，历史关闭单无履约任务。未接入的降级场景另见 OrderFulfillmentQueryTest。
         assertThat(historicalOrder.at("/fulfillment/stage").asString()).isEqualTo("NOT_STARTED");
         assertThat(historicalOrder.at("/fulfillment/lines").size()).isZero();
@@ -257,6 +260,17 @@ class AdminOrderReadWorkflowTest {
         assertThat(canceledUnpaid.get("total").asLong()).isEqualTo(1);
         assertOrderNumber(canceledUnpaid.at("/items/0/orderNo"), "DD36204");
         assertThat(canceledUnpaid.at("/items/0/orderStatus").isNull()).isTrue();
+        var canceledFile = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + ORDERS
+                + "/export?paymentStatus=CANCELED")).header("Authorization", "Bearer " + token).GET().build();
+        var canceledRows = client.send(canceledFile, HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(canceledRows.statusCode()).isEqualTo(200);
+        try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(canceledRows.body()))) {
+            var sheet = workbook.getSheetAt(0);
+            assertThat(sheet.getLastRowNum()).isOne();
+            assertThat(sheet.getRow(1).getCell(0).getStringCellValue()).isEqualTo("DD36204");
+            assertThat(sheet.getRow(1).getCell(8).getStringCellValue()).isEqualTo("—");
+            assertThat(sheet.getRow(1).getCell(10).getStringCellValue()).isEqualTo("已取消");
+        }
 
         // 仓配赠品行未绑定实购明细，不能根据已发数量或同主键的退货记录推断状态。
         jdbc.update("""
@@ -354,6 +368,7 @@ class AdminOrderReadWorkflowTest {
             var sheet = book.getSheetAt(0);
             assertThat(sheet.getLastRowNum()).isOne();
             assertThat(sheet.getRow(1).getCell(0).getStringCellValue()).isEqualTo("DD37001");
+            assertThat(sheet.getRow(1).getCell(10).getStringCellValue()).isEqualTo("已支付");
         }
         jdbc.update("""
                 INSERT INTO finance_refund_txn

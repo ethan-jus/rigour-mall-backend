@@ -88,6 +88,7 @@ class AdminCashOrderRuleController {
     @ResponseStatus(HttpStatus.CREATED)
     CashOrderRule create(@RequestAttribute Actor actor, @RequestHeader("Idempotency-Key") String key,
                          @Valid @RequestBody CashOrderRuleRequest body, HttpServletRequest request) {
+        body.checkFields(TradeError.CASH_RULE_FIELD_FORBIDDEN);
         recordInput(body);
         return record(request, manage.create(actor, key, body.draft()));
     }
@@ -96,11 +97,12 @@ class AdminCashOrderRuleController {
     @PutMapping("/{ruleId}")
     CashOrderRule update(@RequestAttribute Actor actor, @PathVariable long ruleId, @RequestHeader("Idempotency-Key") String key,
                          @Valid @RequestBody CashOrderRuleRequest body, HttpServletRequest request) {
-        if (body.version() == null) {
+        body.checkFields(TradeError.CASH_RULE_FIELD_FORBIDDEN);
+        if (body.version == null) {
             throw TradeError.CASH_RULE_VERSION_REQUIRED.field("version");
         }
         recordInput(body);
-        return record(request, manage.update(actor, checkPositive(ruleId, "ruleId"), body.version(), key, body.draft()));
+        return record(request, manage.update(actor, checkPositive(ruleId, "ruleId"), body.version, key, body.draft()));
     }
 
     @Operation(operationId = "orderCashRuleTransition", summary = "现金折扣周期规则启停")
@@ -125,9 +127,9 @@ class AdminCashOrderRuleController {
     private static void recordInput(CashOrderRuleRequest body) {
         LOG.info("现金规则入参 traceId={} version={} enabled={} provinceCount={} cityCount={}"
                         + " salesMinRateBps={} salesMaxRateBps={} minOrderAmount={} validFrom={} validTo={}",
-                MDC.get("orderTraceId"), body.version(), body.enabled(), body.provinceCodes() == null ? 0 : body.provinceCodes().size(),
-                body.cityCodes() == null ? 0 : body.cityCodes().size(),
-                body.salesMinRateBps(), body.salesMaxRateBps(), body.minOrderAmount(), body.validFrom(), body.validTo());
+                MDC.get("orderTraceId"), body.version, body.enabled, body.provinceCodes == null ? 0 : body.provinceCodes.size(),
+                body.cityCodes == null ? 0 : body.cityCodes.size(),
+                body.salesMinRateBps, body.salesMaxRateBps, body.minOrderAmount, body.validFrom, body.validTo);
     }
 
     private static CashOrderRule record(HttpServletRequest request, CashOrderRule response) {

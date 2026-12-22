@@ -68,7 +68,9 @@ public class AdminInvoiceController {
     @GetMapping
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeInvoices", summary = "进销项发票列表")
-    public InvoicePage list(@Parameter(hidden = true) @RequestAttribute Actor actor, @RequestParam InvoiceStatus status,
+    public InvoicePage list(@Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "待开票或已开票。", schema = @Schema(implementation = String.class, allowableValues = {"PENDING", "ISSUED"}))
+            @RequestParam InvoiceStatus status,
                             @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
                             @RequestParam(required = false) String invoiceType, @RequestParam(defaultValue = "1") int page,
                             @RequestParam(defaultValue = "20") int size) {
@@ -103,7 +105,9 @@ public class AdminInvoiceController {
     @ApiResponse(responseCode = "200", description = "下载成功",
             content = @Content(mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", schema = @Schema(type = "string", format = "binary")))
     @Operation(operationId = "financeInvoiceExport", summary = "进销项发票台账导出")
-    public void export(@Parameter(hidden = true) @RequestAttribute Actor actor, @RequestParam InvoiceStatus status,
+    public void export(@Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "待开票或已开票。", schema = @Schema(implementation = String.class, allowableValues = {"PENDING", "ISSUED"}))
+            @RequestParam InvoiceStatus status,
                        @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
                        @RequestParam(required = false) String invoiceType, HttpServletResponse response) throws IOException {
         var query = queries.exportQuery(actor, status, keyword, businessType, invoiceType);
@@ -159,8 +163,8 @@ public class AdminInvoiceController {
 
     @PostMapping(value = "/{requestNo}/issue", consumes = "multipart/form-data")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "financeInvoiceIssue", summary = "销项发票开具结果登记",
-            description = "由财务线下开票后登记原件。")
+    @Operation(operationId = "financeInvoiceIssue", summary = "待开票原件登记",
+            description = "需待开票菜单及登记开票权限。商户传申请号，供应商传明确待开的应付单号。仅限首次登记，支持单个 PDF 或图片。")
     public InvoiceMutation issue(@Parameter(hidden = true) @RequestAttribute Actor actor, @PathVariable String requestNo,
                                  @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
                                  @RequestParam long version, @RequestParam(required = false) String invoiceNo,

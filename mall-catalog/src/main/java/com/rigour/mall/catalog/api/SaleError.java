@@ -14,7 +14,7 @@ public enum SaleError implements BusinessError {
     LISTING_IMAGE_REQUIRED(ErrorCode.INVALID_PARAMETER, "73000004",
             "发布或编辑已有图片的商品须保留至少一张效果图"),
     LISTING_SKU_IMMUTABLE(ErrorCode.STATE_CONFLICT, "73000005",
-            "该在售商品已绑定规格，其他规格请单独新增"),
+            "只有从未发布且未被引用的待发布草稿可以更换规格"),
     LISTING_DELETE_VERSION_INVALID(ErrorCode.INVALID_PARAMETER, "73000006",
             "商品版本无效，请刷新后再删除"),
     LISTING_NOT_DELETABLE(ErrorCode.LISTING_NOT_DELETABLE, "73000007",
@@ -199,7 +199,7 @@ public enum SaleError implements BusinessError {
     PROMOTION_NOT_FOUND(ErrorCode.NOT_FOUND, "73000095",
             "促销规则不存在或已删除，请刷新列表重新选择"),
     PROMOTION_ACTIVATION_FORBIDDEN(ErrorCode.FORBIDDEN, "73000096",
-            "修改生效中的买赠规则还需要生效权限，请联系管理员授权"),
+            "修改已生效的买赠规则需要管理在售促销规则权限，请联系管理员授权"),
     PROMOTION_DEFAULT_ENTRY_REQUIRED(ErrorCode.STATE_CONFLICT, "73000097",
             "请使用默认满额赠配置入口"),
     PROMOTION_VERSION_CONFLICT(ErrorCode.VERSION_CONFLICT, "73000098",
@@ -279,7 +279,13 @@ public enum SaleError implements BusinessError {
     SALES_DISCOUNT_RATE_RANGE_INVALID(ErrorCode.INVALID_PARAMETER, "73000134",
             "最高折扣不能低于最低折扣"),
     SALES_DISCOUNT_VERSION_CONFLICT(ErrorCode.VERSION_CONFLICT, "73000135",
-            "现金折扣规则已变化，请刷新");
+            "现金折扣规则已变化，请刷新"),
+    LISTING_NUMBER_ASSIGNED(ErrorCode.INVALID_PARAMETER, "73000136",
+            "货架编号由服务端生成，不能自行指定"),
+    PROMOTION_NUMBER_ASSIGNED(ErrorCode.INVALID_PARAMETER, "73000137",
+            "买赠规则编号由服务端生成，不能自行指定"),
+    PROMOTION_DEFAULT_NUMBER_ASSIGNED(ErrorCode.INVALID_PARAMETER, "73000138",
+            "默认买赠规则编号由服务端生成，不能自行指定");
 
     private final ErrorCode code;
     private final String number;

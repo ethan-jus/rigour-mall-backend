@@ -45,5 +45,7 @@ interface TemplateManagementMapper extends BaseMapper<TemplateDraft> {
 
     int activate(@Param("code") String code, @Param("id") long id, @Param("actor") long actor);
 
+    String referenceTemplateCode(@Param("orderNo") String orderNo);
+
     OrderContractView agreement(@Param("orderNo") String orderNo);
 }

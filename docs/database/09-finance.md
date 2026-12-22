@@ -17,7 +17,7 @@
 - `finance_payment_txn` 通过 `biz_type` 区分销售订单和鹰眼续约。销售订单存在报价版本时，用 `order_no` 与 `price_version_no` 共同定位该次报价。渠道流水号唯一防重，旧价扣款、关单后扣款或重复扣款需留痕供财务核对并原路退回。
 - **客户应收与核销**：`finance_receivable` 与 `finance_receivable_part` 记录应收及到期明细，账期单按冲减后的全部剩余应收一次付清；`finance_receipt` + `finance_receipt_allocation` 记录线下/线上收款及逐单核销，支持全额冲回留痕。
 - **补齐供应商应付闭环（1207 原型 16 供应商账款）**：`finance_supplier_payable`（应付主单）+ `finance_supplier_payment`（分批/全额付款）+ `finance_supplier_payment_voucher`（付款凭证）+ `finance_supplier_invoice`（进项发票原件）。
-- **销项发票管理（1207 原型 17/18 待开票/已开票）**：支持同一俱乐部多单合开，逐单锁定可开余额（订单已完成 + 无在办售后 + 财务确认全额收款 + 可开余额充足）。
+- **销项发票管理（1207 原型 17/18 待开票/已开票）**：每张商户销项票只关联一个订单，锁定该订单的可开余额（订单已完成 + 无在办售后 + 财务确认全额收款 + 可开余额充足）。
 
 ## 2. 分域 ER 图（20 张表）
 
@@ -83,7 +83,8 @@ erDiagram
     finance_receivable_part {
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(32) receivable_no "应收单号，逻辑关联 finance_receivable.receivable_no"
-        bigint acceptance_id "BIGINT UNSIGNED，关联客户签收批次ID，可空"
+        bigint acceptance_id "BIGINT UNSIGNED，兼容旧版客户签收批次ID，可空"
+        varchar(64) acceptance_no "同订单签收回执编号，未关联时为空"
         decimal part_amount "DECIMAL(18,2)，本批应收金额"
         decimal paid_amount "DECIMAL(18,2)，本批已付金额"
         date due_date "本批到期日"
@@ -180,6 +181,7 @@ erDiagram
     finance_supplier_payable {
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(32) payable_no UK "应付单号"
+        boolean invoice_pending "进项票待开标记，默认未标记，有效票据优先"
         varchar(64) supplier_code "供应商编码，逻辑关联 supply_supplier.supplier_code"
         varchar(32) purchase_receipt_no "采购验收单号，逻辑关联 supply_purchase_receipt.receipt_no，可空"
         decimal payable_amount "DECIMAL(18,2)，应付总额"
@@ -443,6 +445,46 @@ erDiagram
 ## 发票唯一性、应付历史与退货复核
 
 - V202612211226 对 finance_invoice_document 的有效已开蓝票按 request_no 设条件唯一索引。冲突需核实凭证后处理，不自动去重。finance_invoice_file_version.file_size 存原件实际字节数，旧版未知留空。
-- V202612211227 在 finance_supplier_payable 保存 settlement_mode_snapshot、tax_rate_snapshot、invoice_type_snapshot 和 terms_recorded_at。收到真实确认凭据时记录，不回填未知历史。“待开票”按有效进项票判断，按应付单去重，不创建虚构的销项申请。
-- V202612211320 新增 finance_return_posting。以 aftersale_no 唯一对应核收清算待办，order_no 追溯原单，按 status、deleted、next_at、id 找到期记录，version 防覆盖。WAITING 等待，POSTED 已入账，REVIEW 需核对。已入账不代表已退款。重放仍复核原支付、退货收货和库存依据。
+- V202612211227 在 finance_supplier_payable 保存 settlement_mode_snapshot、tax_rate_snapshot、invoice_type_snapshot 和 terms_recorded_at。收到真实确认凭据时记录，不回填未知历史。“待开票”按显式待开标记并排除有效进项票判断，按应付单去重，不创建虚构的销项申请。
+- V202612211320 新增 finance_return_posting。以 aftersale_no 唯一对应核收清算待办，order_no 追溯原单，按 status、deleted、next_at、id 找到期记录，version 防覆盖。WAITING 等待，POSTED 已入账，REVIEW 需核对。已入账不代表已退款。重放仍复核原支付、退货收货和库存依据。同一售后单的实购行先收齐时建立待办，赠品后到时按原订单号与售后单号复用该待办，不新增清算。读取转人工标记时以订单号和本单待核对的退货售后编号共同过滤，仅查询未删除的 `REVIEW` 待办。空编号列表不返回数据，已有财务调整优先。
+- 查询退款轮次时如遇数据库时间回拨，仅在本次调整金额、退款主单、最新轮次状态及回执写入时间彼此印证时，保留已受理或已明确失败的轮次。处理中、失败和已退款分别核验。回执写入的时间限制不变。建立下一轮前在同一事务内复核上一轮明确失败且其回执时间不晚于当前数据库时间，暂不满足时保留原轮次。
 - 发布顺序先后端再管理端。回退应用时保留增量表、列、索引与已产生业务记录，先核对在途待办和退款，禁止删除待办或重放出款。
+
+
+### 销项票单订单约束
+
+新写入的每个申请号在 `finance_invoice_order` 对应一行，每个销项发票内部编号在 `finance_invoice_document_order` 对应同一个订单的一行。申请和开票都核对唯一关联，金额须等于原申请金额。更正原件不更改订单或冲销账款。历史多关联保留审计和占额，待开申请可按权限撤销后分开重提。不得截断旧记录、按当前主档重算或给订单号新增全局唯一限制。已有历史多关联数据，保留组合索引，通过写入时校验和申请锁控制。供应商进项票仍关联应付账款。
+
+### 进项票待登记查询
+
+V202612221012 为应付增加 invoice_pending，默认 0，约束仅接受 0 或 1，索引 idx_payable_invoice_pending 覆盖标记、删除标志和主键。迁移不推断历史待开记录。上游有明确待开依据时，在原有事务内调用 FinanceLedgers.markInvoicePending，传应付编号、供应商编码、当前版本和经办人。只允许同一供应商且未关闭、未收票的应付，重复标记不重复升版。登记时清除标记并同事务保存进项及文件，失败回滚。未接到明确待开通知的应付可从供应商账款直接登记。
+
+待开票仅取已标记的有效应付，排除同一应付编号、同一供应商已有有效进项票的账款。AP 是关联和首次登记的业务键，没有销项申请或订单关系。保存后重新核对真实进项票和文件版本。原件版本的上传人按创建审计信息批量查询，仅向获授权的详情提供 uploadedByName，旧版查不到时返回空值。
+
+### 签收明细及应收分期的签收编号
+
+[V202612221010](../../mall-application/src/main/resources/db/migration/V202612221010__acceptance_business_links.sql) 为 `trade_delivery_acceptance_item` 和 `finance_receivable_part` 增加可空的 `acceptance_no`，分别建立 `idx_acceptance_item_no (acceptance_no, deleted)` 和 `idx_receivable_part_acceptance_no (acceptance_no)`。编号取自 `trade_delivery_acceptance.acceptance_no`。同一签收回执可有多行实购或赠品，也可以没有对应的应收分期。分期未关联签收、原回执未采集编号时不推测编号，不新建分期，不变更应收金额、账期和核销结果。
+
+1. 升级前执行迁移首段校验。出现多行错误时，单独执行 `checked_links` 内的查询，排查孤立签收引用或应收与签收不属于同一订单的历史关联。确认真实关系后再升级，禁止按时间或金额猜测。
+2. 一期保留旧列供滚动部署和售后读取，交易新签收在同一事务中写入主单编号及兼容键。重放先核对签收号与批次号，再核对明细。关联始终使用相同的物理主从关系，已记录的编号必须与主单逐字节一致。矛盾行不计入赠品签收，异常批次不能用于开票。暂不启用按签收自动拆分应收。
+3. 升级后执行下列只读校验。两项异常数均应为零。可补编号数应在回填后归零，滚动期间仍运行的旧版可能继续写入仅含旧键的明细。旧实例下线后须再核对并用后续迁移补齐。二期需确认售后及其他依赖全部完成编号改造后才可移除兼容键。
+4. 如需回滚，切回上一版应用，保留两列、索引和所有已写业务记录。旧版继续使用原关联，勿删列或修改 Flyway 历史。
+
+```sql
+SELECT 'trade_delivery_acceptance_item' AS source_table,
+       COUNT(CASE WHEN a.id IS NULL OR (i.acceptance_no IS NOT NULL AND
+             NOT (BINARY i.acceptance_no <=> BINARY a.acceptance_no)) THEN 1 END) AS invalid_count,
+       COUNT(CASE WHEN i.acceptance_no IS NULL AND TRIM(a.acceptance_no) <> '' THEN 1 END) AS missing_count
+FROM trade_delivery_acceptance_item i
+LEFT JOIN trade_delivery_acceptance a ON a.id = i.acceptance_id
+UNION ALL
+SELECT 'finance_receivable_part',
+       COUNT(CASE WHEN a.id IS NULL OR r.id IS NULL OR a.order_no IS NULL OR r.order_no IS NULL
+             OR BINARY a.order_no <> BINARY r.order_no OR (p.acceptance_no IS NOT NULL AND
+             NOT (BINARY p.acceptance_no <=> BINARY a.acceptance_no)) THEN 1 END),
+       COUNT(CASE WHEN p.acceptance_no IS NULL AND TRIM(a.acceptance_no) <> '' THEN 1 END)
+FROM finance_receivable_part p
+LEFT JOIN finance_receivable r ON r.receivable_no = p.receivable_no
+LEFT JOIN trade_delivery_acceptance a ON a.id = p.acceptance_id
+WHERE p.acceptance_id IS NOT NULL OR p.acceptance_no IS NOT NULL;
+```

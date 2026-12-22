@@ -1,6 +1,5 @@
 package com.rigour.mall.web.mini.trade;
 
-import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.config.OrderRequestLogFilter;
 import com.rigour.mall.foundation.PageResponse;
@@ -14,6 +13,7 @@ import com.rigour.mall.usecase.trade.MiniMemberOrders;
 import com.rigour.mall.usecase.trade.MiniOrderDetail;
 import com.rigour.mall.usecase.trade.MiniOrderSignatures;
 import com.rigour.mall.usecase.trade.MiniOrderSummary;
+import com.rigour.mall.web.BusinessForm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -119,21 +119,28 @@ class MiniMemberOrderController {
     }
 
     @Schema(name = "MiniOrderAcceptanceLine", additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
-    record AcceptanceLine(@NotNull @Pattern(regexp = "SALE|GIFT") String itemKind,
-                          @Schema(type = "string", description = "实购或赠品来源行 ID") @Positive long itemId,
-                          @JsonDeserialize(using = OrderQuantityDeserializer.class) @NotNull @Positive Integer acceptedQty) {
-        @JsonAnySetter
-        void unknown(String name, Object value) {
-            throw TradeError.SIGNATURE_ITEM_FIELD_INVALID.field(name);
+    static final class AcceptanceLine extends BusinessForm {
+        @NotNull @Pattern(regexp = "SALE|GIFT")
+        public String itemKind;
+
+        @Schema(type = "string", description = "实购或赠品来源行 ID", requiredMode = Schema.RequiredMode.REQUIRED)
+        @Positive
+        public long itemId;
+
+        @JsonDeserialize(using = OrderQuantityDeserializer.class)
+        @NotNull @Positive
+        public Integer acceptedQty;
+
+        AcceptedLine toAcceptedLine() {
+            checkFields(TradeError.SIGNATURE_ITEM_FIELD_INVALID);
+            return new AcceptedLine(itemKind, itemId, acceptedQty, 0);
         }
     }
 
     @Schema(name = "MiniOrderAcceptanceRequest", additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
-    record AcceptanceRequest(@NotEmpty List<@NotNull @Valid AcceptanceLine> lines) {
-        @JsonAnySetter
-        void unknown(String name, Object value) {
-            throw TradeError.SIGNATURE_FIELD_INVALID.field(name);
-        }
+    static final class AcceptanceRequest extends BusinessForm {
+        @NotEmpty
+        public List<@NotNull @Valid AcceptanceLine> lines;
     }
 
     @PostMapping("/{orderNo}/shipments/{shipmentNo}/acceptance")
@@ -146,8 +153,8 @@ class MiniMemberOrderController {
                 @PathVariable String shipmentNo, @RequestParam long version,
                 @RequestHeader("Idempotency-Key") String key, @Valid @RequestBody AcceptanceRequest body,
                 HttpServletRequest request) {
-        var lines = body.lines().stream()
-                .map(l -> new AcceptedLine(l.itemKind(), l.itemId(), l.acceptedQty(), 0)).toList();
+        body.checkFields(TradeError.SIGNATURE_FIELD_INVALID);
+        var lines = body.lines.stream().map(AcceptanceLine::toAcceptedLine).toList();
         signatures.accept(buyer.userId(), orderNo, shipmentNo, version, key, lines);
         OrderRequestLogFilter.result(request, Map.of("订单号", orderNo, "配送批次", shipmentNo, "实签行数", lines.size()));
     }

@@ -3,6 +3,7 @@ package com.rigour.mall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rigour.mall.finance.api.OrderReturns;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
@@ -31,8 +32,12 @@ import java.math.BigDecimal;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
+    @Autowired OrderReturns accounts;
+    @Autowired PlatformTransactionManager transactions;
     @Autowired AfterSaleCommands commands;
     @Autowired AfterSaleQueries queries;
     @Autowired StaffPlatform staff;
@@ -86,9 +91,12 @@ class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
         commands.review(sales, order, no, "approve", new Review(1, true, null));
         commands.register(sales, order, no, "return", new Return(2, ReturnMode.PICKUP, null, null, "已交接", List.of()));
         var items = queries.detail(sales, order, no).items();
-        commands.check(local, order, no, "first", new Check(3, items.getFirst().itemId(), 1, Quality.QUALIFIED, null, List.of()));
+        // 先收赠品不能触发实购清算。明确按行类型定位，避免依赖查询顺序。
+        var giftLine = items.stream().filter(i -> "GIFT".equals(i.goods().itemKind())).findFirst().orElseThrow();
+        var saleLine = items.stream().filter(i -> "SALE".equals(i.goods().itemKind())).findFirst().orElseThrow();
+        commands.check(local, order, no, "first", new Check(3, giftLine.itemId(), 1, Quality.QUALIFIED, null, List.of()));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_return_posting", Long.class)).isZero();
-        var form = new Check(4, items.getLast().itemId(), 1, Quality.QUALIFIED, null, List.of());
+        var form = new Check(4, saleLine.itemId(), 1, Quality.QUALIFIED, null, List.of());
         jdbc.execute("ALTER TABLE finance_refund_txn ADD CONSTRAINT qa_abort CHECK (refund_no IS NULL)");
         try {
             var result = commands.check(local, order, no, "last", form);
@@ -134,10 +142,76 @@ class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
                 .isEqualByComparingTo("80");
         assertThat(jdbc.queryForObject("SELECT status FROM finance_refund_txn", String.class)).isEqualTo("SUCCEEDED");
         commands.close(sales, order, no, "closed", new com.rigour.mall.usecase.aftersale.AfterSaleForms.Closure(5, "结案"));
+
+        // 同订单第二笔退货反向验收。另一实购行先收齐，尚未回收的赠品不能延迟实退。
+        var rest = List.of(new Selection(45402, 1), new Selection(45404, 1));
+        var second = commands.apply(sales, order, "rest",
+                new Apply(Type.RETURN_REFUND, "剩余商品退货", null, rest, List.of())).afterSaleNo();
+        commands.review(sales, order, second, "approve-rest", new Review(1, true, null));
+        commands.register(sales, order, second, "return-rest",
+                new Return(2, ReturnMode.PICKUP, null, null, "已交接", List.of()));
+        var pending = queries.detail(sales, order, second).items();
+        var purchase = pending.stream().filter(i -> "SALE".equals(i.goods().itemKind())).findFirst().orElseThrow();
+        var remainingGift = pending.stream().filter(i -> "GIFT".equals(i.goods().itemKind())).findFirst().orElseThrow();
+        var check = new Check(3, purchase.itemId(), 1, Quality.QUALIFIED, null, List.of());
+        var posted = commands.check(local, order, second, "sale-first", check);
+        assertThat(commands.check(local, order, second, "sale-first", check)).isEqualTo(posted);
+        assertThat(jdbc.queryForObject("SELECT status FROM finance_return_posting WHERE aftersale_no=?",
+                String.class, second)).isEqualTo("POSTED");
+        assertThat(jdbc.queryForObject("SELECT refund_amount FROM finance_refund_txn WHERE aftersale_no=?",
+                BigDecimal.class, second)).isEqualByComparingTo("160");
+        var nextAttempt = salesReturns.settle(order, second).attempt();
+        var paid = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", java.time.LocalDateTime.class)
+                .toInstant(java.time.ZoneOffset.UTC);
+        salesReturns.confirm(nextAttempt, "WX-REST", paid);
+        assertThat(jdbc.queryForObject("SELECT refunded_amount FROM trade_order WHERE order_no=?", BigDecimal.class, order))
+                .isEqualByComparingTo("240");
+        var lateGift = new Check(4, remainingGift.itemId(), 1, Quality.QUALIFIED, null, List.of());
+        var accepted = commands.check(local, order, second, "gift-last", lateGift);
+        assertThat(commands.check(local, order, second, "gift-last", lateGift)).isEqualTo(accepted);
+        commands.close(sales, order, second, "closed-rest",
+                new com.rigour.mall.usecase.aftersale.AfterSaleForms.Closure(5, "结案"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_refund_txn WHERE order_no=?",
+                Long.class, order)).isEqualTo(2L);
+        assertThat(jdbc.queryForObject("SELECT SUM(amount) FROM finance_return_line WHERE order_no=?",
+                BigDecimal.class, order)).isEqualByComparingTo("240");
+        assertThat(jdbc.queryForObject("SELECT SUM(delta_available) FROM supply_inventory_ledger WHERE biz_type='AFTERSALE_IN' AND biz_no=?",
+                Long.class, second)).isEqualTo(2L);
     }
 
     private void runDue() {
         jdbc.update("UPDATE finance_return_posting SET next_at=UTC_TIMESTAMP(6) WHERE status='WAITING'");
+        var due = accounts.duePostings();
+        assertThat(due).hasSize(1);
+        if (due.getFirst().retries() == 0) {
+            verifyManualReview(due.getFirst());
+        }
         recovery.run();
+    }
+
+    /** 用真实待办的版本触发转人工分支，再回滚该分支以继续原有故障恢复流程。 */
+    private void verifyManualReview(OrderReturns.Posting task) {
+        String no = task.afterSaleNo();
+        var access = AfterSaleAccess.admin(new Actor(staff.access("developer"), "127.0.0.1"), null);
+        assertThat(buyer.progress(45101, order).getFirst().settlementStatus()).isEqualTo("NOT_POSTED");
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            assertThat(accounts.resolve(task, "REVIEW")).isOne();
+            assertThat(accounts.resolve(task, "WAITING")).isZero();
+            assertThat(accounts.reviewPostings(order, List.of(no, "SH777"))).containsExactly(no);
+            assertThat(accounts.reviewPostings(order, List.of())).isEmpty();
+            assertThat(accounts.reviewPostings(order, List.of("SH777"))).isEmpty();
+            assertThat(accounts.reviewPostings("DD777", List.of(no))).isEmpty();
+            assertThat(buyer.progress(45101, order)).containsExactly(
+                    new BuyerReturns.Progress(no, "INSPECTING", "REVIEW", null, null, null));
+            var detail = queries.detail(access, order, no);
+            assertThat(detail.settlement().message()).contains("已转财务核实");
+            assertThat(detail.settlement().status()).isEqualTo("NOT_POSTED");
+            assertThat(detail.settlement().amount()).isNull();
+            assertThat(detail.settlement().refundNo()).isNull();
+            assertThat(detail.allowedActions()).contains("SETTLE").doesNotContain("CLOSE");
+            assertThatThrownBy(() -> buyer.progress(45102, order)).isInstanceOf(BizException.class);
+            tx.setRollbackOnly();
+        });
+        assertThat(buyer.progress(45101, order).getFirst().settlementStatus()).isEqualTo("NOT_POSTED");
     }
 }

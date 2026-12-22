@@ -1542,6 +1542,7 @@ Table trade_delivery_acceptance [headercolor: #0284c7, note: '客户配送签收
   id "bigint unsigned" [pk, not null, note: '主键ID']
   order_no varchar(32) [not null, note: '销售订单号，逻辑关联 trade_order.order_no']
   shipment_no varchar(32) [not null, note: '发货单号，逻辑关联 supply_shipment.shipment_no']
+  acceptance_no varchar(64) [note: '签收回执唯一业务编号，历史未采集时为空']
   accept_mode varchar(24) [not null, note: '签收方式(BUYER_CONFIRM/STAFF_PROOF/AUTO_TIMEOUT)']
   confirmer_id "bigint unsigned" [note: '确认人ID']
   proof_keys_json json [note: '签收凭证照片Key列表']
@@ -1553,21 +1554,31 @@ Table trade_delivery_acceptance [headercolor: #0284c7, note: '客户配送签收
   updated_at datetime(6) [default: `CURRENT_TIMESTAMP(6)`, note: '更新时间（UTC），未知历史值为空']
   deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   indexes {
+    (acceptance_no) [unique, name: 'uk_trade_acceptance_no']
     (shipment_no) [unique, name: 'uk_trade_delivery_acceptance_shipment_no']
     (order_no) [name: 'idx_trade_delivery_acceptance_order_no']
   }
 }
 
 Table trade_delivery_acceptance_item [headercolor: #0284c7, note: '客户签收逐行实签明细（策略 A）'] {
-  id bigint [pk, note: '主键ID']
-  acceptance_id bigint [not null, note: '签收记录ID']
-  order_item_id bigint [not null, note: '订单商品行ID']
+  id "bigint unsigned" [pk, not null, note: '主键ID']
+  acceptance_id "bigint unsigned" [not null, note: '旧版兼容签收记录ID']
+  acceptance_no varchar(64) [note: '签收回执业务编号，历史未采集或旧版写入时可空']
+  item_kind varchar(8) [not null, note: '签收来源类型（SALE 实购，GIFT 赠品）']
+  order_item_id "bigint unsigned" [not null, note: '对应来源的实购或赠品行主键']
   accepted_qty int [not null, note: '有效实签件数']
   rejected_qty int [not null, note: '拒收件数']
-  created_at datetime [not null, note: '创建时间(UTC)']
-  updated_at datetime [not null, note: '更新时间(UTC)']
+  short_qty int [not null, note: '短收件数']
+  created_at datetime(6) [not null, note: '创建时间(UTC)']
+  updated_at datetime(6) [not null, note: '更新时间(UTC)']
+  version "bigint unsigned" [not null, note: '乐观锁版本号']
+  created_by "bigint unsigned" [note: '创建人员工ID']
+  updated_by "bigint unsigned" [note: '更新人员工ID']
+  deleted tinyint(1) [not null, note: '逻辑删除标志，0有效、1已删除']
   indexes {
     (acceptance_id) [name: 'idx_accept_item_acc']
+    (acceptance_no, deleted) [name: 'idx_acceptance_item_no']
+    (item_kind, order_item_id, acceptance_id) [name: 'idx_acceptance_source']
   }
 }
 
@@ -1743,6 +1754,7 @@ Table credit_account [headercolor: #4f46e5, note: '俱乐部账期授信额度�
 
 Table credit_reservation [headercolor: #4f46e5, note: '订单账期额度占用记录（策略 A）'] {
   id "bigint unsigned" [pk, not null, note: '主键ID']
+  club_code varchar(64) [note: '关联 credit_account.club_code']
   account_id "bigint unsigned" [not null, note: '账期账户ID']
   order_no varchar(32) [not null, note: '销售订单号，逻辑关联 trade_order.order_no']
   reserved_amount decimal(18,2) [not null, note: '当前占用金额']
@@ -1755,6 +1767,7 @@ Table credit_reservation [headercolor: #4f46e5, note: '订单账期额度占用�
   updated_at datetime(6) [not null, default: `CURRENT_TIMESTAMP(6)`, note: '更新时间(UTC)']
   deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   indexes {
+    (club_code) [name: 'idx_credit_reservation_club_code']
     (order_no) [unique, name: 'uk_credit_reservation_order_no']
     (account_id, status) [name: 'idx_credit_res_acc']
   }
@@ -1762,6 +1775,7 @@ Table credit_reservation [headercolor: #4f46e5, note: '订单账期额度占用�
 
 Table credit_movement [headercolor: #4f46e5, note: '账期额度变动流水(只追加)（策略 A）'] {
   id "bigint unsigned" [pk, not null, note: '主键ID']
+  club_code varchar(64) [note: '关联 credit_account.club_code']
   account_id "bigint unsigned" [not null, note: '账期账户ID']
   order_no varchar(32) [note: '销售订单号，逻辑关联 trade_order.order_no']
   biz_type varchar(32) [not null, note: '业务类型(RESERVE/RELEASE/REPAY/LIMIT_ADJUST)']
@@ -1776,6 +1790,7 @@ Table credit_movement [headercolor: #4f46e5, note: '账期额度变动流水(只
   updated_at datetime(6) [default: `CURRENT_TIMESTAMP(6)`, note: '更新时间（UTC），未知历史值为空']
   deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   indexes {
+    (club_code) [name: 'idx_credit_movement_club_code']
     (biz_type, biz_no) [unique, name: 'uk_credit_move_idem']
     (account_id, occurred_at, id) [name: 'idx_credit_move_acc']
     (order_no) [name: 'idx_credit_movement_order_no']
@@ -1957,6 +1972,7 @@ Table finance_receivable [headercolor: #be123c, note: '客户订单应收账款�
 Table finance_receivable_part [headercolor: #be123c, note: '应收分批到期明细（策略 A）'] {
   id "bigint unsigned" [pk, not null, note: '主键ID']
   receivable_no varchar(32) [not null, note: '应收单号，逻辑关联 finance_receivable.receivable_no']
+  acceptance_no varchar(64) [note: '关联 trade_delivery_acceptance.acceptance_no']
   acceptance_id "bigint unsigned" [note: '关联客户签收批次ID']
   part_amount decimal(18,2) [not null, note: '本批应收金额']
   paid_amount decimal(18,2) [not null, default: 0.00, note: '本批已付金额']
@@ -1969,6 +1985,7 @@ Table finance_receivable_part [headercolor: #be123c, note: '应收分批到期�
   updated_by "bigint unsigned" [note: '更新人员工ID，未知或无员工时为空']
   deleted tinyint(1) [not null, default: 0, note: '逻辑删除标志，0有效、1已删除']
   indexes {
+    (acceptance_no) [name: 'idx_receivable_part_acceptance_no']
     (receivable_no) [name: 'idx_finance_receivable_part_receivable_no']
     (receivable_no, due_date) [name: 'idx_recv_part_recv']
   }
@@ -2749,7 +2766,7 @@ Ref: trade_club_order_verification.order_no > trade_order.order_no
 Ref: trade_delivery_acceptance.order_no > trade_order.order_no
 Ref: trade_delivery_acceptance.shipment_no - supply_shipment.shipment_no
 Ref: trade_delivery_acceptance_item.acceptance_id > trade_delivery_acceptance.id
-Ref: trade_delivery_acceptance_item.order_item_id > trade_order_item.id
+// item_kind 决定 order_item_id 引用实购行还是赠品行，不能统一指向实购表。
 Ref: aftersale_request.order_no > trade_order.order_no
 Ref: aftersale_request.user_no > identity_user.user_no
 Ref: aftersale_request_item.aftersale_no > aftersale_request.aftersale_no
@@ -2832,3 +2849,10 @@ Ref: finance_supplier_invoice.supplier_code > supply_supplier.supplier_code
 Ref: finance_invoice_request.user_no > identity_user.user_no
 Ref: finance_invoice_document.red_for_invoice_no > finance_invoice_document.invoice_no
 Ref: operations_user_browse_event.sale_product_no > catalog_listing.sale_product_no
+
+Ref: credit_reservation.club_code > credit_account.club_code
+
+Ref: credit_movement.club_code > credit_account.club_code
+
+Ref: finance_receivable_part.acceptance_no > trade_delivery_acceptance.acceptance_no
+Ref: trade_delivery_acceptance_item.acceptance_no > trade_delivery_acceptance.acceptance_no

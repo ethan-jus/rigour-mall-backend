@@ -1,13 +1,14 @@
 package com.rigour.mall.usecase.finance;
 
 import com.rigour.mall.usecase.media.UploadType;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 
-/** 开票详情记录原申请、各订单开票分摊及办理进度，换件后仅返回当前附件信息。 */
+/** 开票详情记录原申请、关联订单开票金额及办理进度，换件后仅返回当前附件信息。 */
 public record MiniInvoiceDetail(
         @Schema(description = "申请及当前有效蓝票。") MiniInvoiceSummary invoice,
         @Schema(description = "纳税人识别号，可为空。") String taxNo,
@@ -17,7 +18,8 @@ public record MiniInvoiceDetail(
         @Schema(description = "当前原件 MIME 类型，未上传为空。") String contentType,
         @Schema(description = "原件字节数，未上传或旧件未记录时为空。") Integer fileSize,
         @Schema(description = "当前原件上传时间（UTC），未上传为空。") Instant uploadedAt,
-        @Schema(description = "关联订单的开票金额及商品摘要。") List<InvoiceOrder> orders,
+        @ArraySchema(minItems = 1, maxItems = 1, arraySchema = @Schema(description = "唯一关联订单的开票金额及商品摘要。"),
+                schema = @Schema(implementation = InvoiceOrder.class)) List<InvoiceOrder> orders,
         @Schema(description = "按发生时间升序排列的办理进度，不含内部备注及历史原件。") List<Progress> history) {
 
     /** 按订单成交快照提供商品摘要，开票金额沿用申请时该单占用额。 */

@@ -9,6 +9,6 @@ import java.math.BigDecimal;
  * @param count 对应状态的笔数。
  * @param amount 账款净额。
  * @param paid 已收或已付金额。
- * @param pending 应付单中未登记有效进项票的笔数。
+ * @param pending 明确标记待开且未登记有效进项票的应付笔数。
  */
 public record LedgerGroup(LedgerStatus status, long count, BigDecimal amount, BigDecimal paid, long pending) {}

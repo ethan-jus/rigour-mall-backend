@@ -187,11 +187,10 @@ public class MiniCart {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public int clear(long buyerId, Long clubId, String cartRevision) {
-        if (cartRevision != null && !cartRevision.matches("[0-9a-f]{64}")) {
+        if (cartRevision == null || !cartRevision.matches("[0-9a-f]{64}")) {
             throw TradeError.CART_REVISION_INVALID.field("cartRevision");
         }
         var scope = scope(buyerId, clubId, true);
-        if (cartRevision == null) return cart.clear(scope.userNo(), scope.clubCode());
         var rows = cart.items(scope.userNo(), scope.clubCode(), true);
         if (!cartRevision.equals(revision(scope, rows))) {
             throw TradeError.CART_CLEAR_STALE.exception();
@@ -298,8 +297,10 @@ public class MiniCart {
                 options.add(CheckoutCalculator.option(rule, goods, quantities, null, units));
             }
         }
+        // 组合金额异常只提示本次勾选范围，不让空车、单行调整和账期下单受到影响。
+        String warning = selected > 0 ? CheckoutCalculator.cashEstimateWarning(goods, payable) : null;
         return new CartView(scope.clubId(), revision(scope, rows), items, total, selected, goods, goods.subtract(payable),
-                payable, rate, options);
+                payable, rate, options, warning);
     }
 
     private CartItem item(CartLine row, CheckoutOffer offer, ProductUnitLabels units) {

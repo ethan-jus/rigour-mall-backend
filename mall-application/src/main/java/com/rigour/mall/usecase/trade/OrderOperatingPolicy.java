@@ -57,12 +57,12 @@ class OrderOperatingPolicy {
         return activityOrders(orders);
     }
 
-    /** 手动改价、删除和会员取消都要排除已关联的付款、履约、签约及售后数据。 */
+    /** 后台改价或删除时，已核验的下单授权也须保留原交易条件。 */
     Set<Long> activityOrders(Map<Long, String> orders) {
         return activityOrders(orders, true);
     }
 
-    /** 新发起付款及超时关闭均保留客户原始授权。下单前的短信授权不等同于支付、签约或发货。 */
+    /** 发起付款、下单人撤销未付现金单、超时关闭均保留客户原始授权。下单前的短信授权不等同于支付、签约或发货。 */
     boolean hasSettlementActivity(OrderHead head) {
         return !activityOrders(Map.of(head.id(), head.orderNo()), false).isEmpty();
     }
@@ -186,7 +186,7 @@ class OrderOperatingPolicy {
             return "仅待支付的现金订单可以调价，请刷新订单核对支付状态";
         }
         if (related) {
-            return "订单已有付款、履约等关联业务记录，不能调价";
+            return "订单已有关联业务，不能调价，请核对下单授权、支付或履约等记录";
         }
         if (order.payExpireAt() != null && !order.payExpireAt().toInstant(ZoneOffset.UTC).isAfter(now)) {
             return "订单支付期限已过，不能修改成交金额";

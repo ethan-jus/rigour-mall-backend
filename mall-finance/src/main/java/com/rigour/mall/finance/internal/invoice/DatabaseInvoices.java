@@ -12,6 +12,8 @@ import com.rigour.mall.finance.api.invoice.InvoiceQuery;
 import com.rigour.mall.finance.api.invoice.InvoiceReservation;
 import com.rigour.mall.finance.api.invoice.InvoiceRow;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
+import com.rigour.mall.finance.api.invoice.PendingSupplierGroup;
+import com.rigour.mall.finance.api.invoice.PendingSupplierInvoice;
 import com.rigour.mall.finance.internal.FinanceAmounts;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
@@ -45,6 +47,14 @@ public class DatabaseInvoices implements FinanceInvoices {
 
     public List<InvoiceGroup> groups(InvoiceQuery query) {
         return mapper.groups(query);
+    }
+
+    public List<PendingSupplierInvoice> pendingSuppliers(String payableNo, Long before, long offset, int limit) {
+        return mapper.pendingSuppliers(payableNo, before, offset, limit);
+    }
+
+    public List<PendingSupplierGroup> pendingSupplierGroups() {
+        return mapper.pendingSupplierGroups();
     }
 
     public InvoiceRow find(String no) {
@@ -82,6 +92,7 @@ public class DatabaseInvoices implements FinanceInvoices {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void revise(InvoiceRow row, InvoiceProfile profile, long actor) {
+        singleOrder(row, allocations(List.of(row.requestNo())));
         changed(mapper.updateRequest(row, profile, actor, "PENDING"));
         event(row.requestNo(), actor, "RESUBMIT", "核对开票资料");
     }
@@ -96,9 +107,7 @@ public class DatabaseInvoices implements FinanceInvoices {
     public void issue(InvoiceRow row, List<InvoiceAllocation> items, InvoiceSource source, long actor) {
         if (row.status() != InvoiceStatus.PENDING || row.invoiceNo() != null) throw stale();
         checkNumber(source);
-        if (FinanceAmounts.invoiceTotal(row.requestNo(), items).compareTo(row.totalAmount()) != 0) {
-            throw FinanceError.INVOICE_ALLOCATION_MISMATCH.exception();
-        }
+        verifyOrder(row, items);
         changed(mapper.updateRequest(row, null, actor, "ISSUED"));
         changed(documents.insert(new InvoiceDocumentRow(ids.nextId(), row.requestNo(), source.invoiceNo(),
                 row.totalAmount(), source.issuedAt(), actor, actor)));
@@ -108,9 +117,17 @@ public class DatabaseInvoices implements FinanceInvoices {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
+    public void verifyDocumentOrder(InvoiceRow row, String orderNo) {
+        if (!singleOrder(row, mapper.documentOrders(row.invoiceNo())).equals(orderNo)) {
+            throw FinanceError.INVOICE_ORDER_LINK_INVALID.exception();
+        }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
     public void replace(InvoiceRow row, InvoiceSource source, long actor) {
         if (!source.invoiceNo().equals(row.invoiceNo())) throw stale();
         if (row.payableNo() == null) {
+            verifyDocumentOrder(row, singleOrder(row, allocations(List.of(row.requestNo()))));
             changed(mapper.updateRequest(row, null, actor, "ISSUED"));
             changed(mapper.documentDate(source, actor));
             event(row.requestNo(), actor, "ISSUE", "更换原件并保留历史版本");
@@ -127,6 +144,22 @@ public class DatabaseInvoices implements FinanceInvoices {
         changed(mapper.touchPayable(no, version, actor));
         changed(mapper.supplier(no, ids.nextId(), profile, source, actor));
         attach(source, actor);
+    }
+
+    /** 不允许在出票或更正时将订单换成另一笔相同金额的订单。调用方已锁定申请主单。 */
+    private void verifyOrder(InvoiceRow row, List<InvoiceAllocation> items) {
+        String original = singleOrder(row, allocations(List.of(row.requestNo())));
+        if (!original.equals(singleOrder(row, items))) {
+            throw FinanceError.INVOICE_ORDER_LINK_INVALID.exception();
+        }
+    }
+
+    private static String singleOrder(InvoiceRow row, List<InvoiceAllocation> items) {
+        if (items.size() != 1) throw FinanceError.INVOICE_ORDER_LINK_INVALID.exception();
+        if (FinanceAmounts.invoiceTotal(row.requestNo(), items).compareTo(row.totalAmount()) != 0) {
+            throw FinanceError.INVOICE_ALLOCATION_MISMATCH.exception();
+        }
+        return items.getFirst().orderNo();
     }
 
     private void checkNumber(InvoiceSource source) {

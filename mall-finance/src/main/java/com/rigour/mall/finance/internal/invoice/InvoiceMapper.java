@@ -9,6 +9,8 @@ import com.rigour.mall.finance.api.invoice.InvoiceQuery;
 import com.rigour.mall.finance.api.invoice.InvoiceRow;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
 import com.rigour.mall.finance.api.invoice.InvoiceReservation;
+import com.rigour.mall.finance.api.invoice.PendingSupplierGroup;
+import com.rigour.mall.finance.api.invoice.PendingSupplierInvoice;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -18,8 +20,13 @@ import org.apache.ibatis.annotations.Param;
 interface InvoiceMapper extends BaseMapper<InvoiceRequestRow> {
     List<InvoiceRow> rows(@Param("q") InvoiceQuery q, @Param("no") String no,
                           @Param("offset") long offset, @Param("size") int size);
+    List<PendingSupplierInvoice> pendingSuppliers(@Param("payableNo") String payableNo,
+                                                  @Param("before") Long before, @Param("offset") long offset,
+                                                  @Param("limit") int limit);
+    List<PendingSupplierGroup> pendingSupplierGroups();
     List<InvoiceGroup> groups(@Param("q") InvoiceQuery q);
     List<InvoiceAllocation> allocations(@Param("requests") List<String> requests);
+    List<InvoiceAllocation> documentOrders(@Param("invoiceNo") String invoiceNo);
     List<InvoiceAttachment> files(@Param("no") String no);
     List<InvoiceReservation> reserved(@Param("orderNos") List<String> orderNos, @Param("excluding") String excluding);
     Long lock(@Param("no") String no);

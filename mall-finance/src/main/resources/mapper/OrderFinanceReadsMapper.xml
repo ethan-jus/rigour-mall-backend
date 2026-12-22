@@ -38,7 +38,8 @@
             SELECT o.order_id, <include refid="invoiceStatus"/> AS status,
                    r.invoice_type, d.doc_type AS document_type, r.created_at AS applied_at, d.issued_at,
                    d.id AS document_id, r.id AS request_id, r.request_no,
-                   r.user_no AS applicant_user_no, r.club_code AS applicant_club_code,
+                   CASE WHEN <include refid="com.rigour.mall.finance.internal.invoice.MiniInvoiceMapper.memberLink"/>
+                        THEN r.user_no END AS applicant_user_no, r.club_code AS applicant_club_code,
                    EXISTS (SELECT 1 FROM finance_invoice_file_version v WHERE v.invoice_no = d.invoice_no
                            AND v.is_current = 1 AND v.deleted = 0) AS has_file
             FROM authorized o
@@ -58,7 +59,7 @@
         ) ranked WHERE fact_rank = 1
     </select>
     <select id="memberInvoices" resultType="com.rigour.mall.finance.api.MemberInvoiceRead">
-        <!-- 先按档案范围分页，再展开本页申请的关联订单，避免一份合并开票申请占用多条分页名额。 -->
+        <!-- 先按档案范围分页，再展开本页申请的关联订单，避免历史异常明细影响分页数量。 -->
         WITH requests AS (
             SELECT id, request_no, title, total_amount, invoice_type, status, created_at
             FROM finance_invoice_request
@@ -105,11 +106,22 @@
         p.id IS NOT NULL AND p.deleted = 0 AND (p.order_no &lt;=> f.order_no) AND p.biz_type = 'SALES_ORDER'
     </sql>
     <!-- 原交易与渠道回执必须同时成立。异常记录保留用于核对，不显示成功或计入可开票净额。 -->
+    <sql id="refundTimeVerified">
+        (f.refunded_at &lt;= UTC_TIMESTAMP(6) OR EXISTS (
+            SELECT 1 FROM finance_after_sale_adjustment a
+            JOIN finance_order_refund_attempt t ON t.refund_no=a.refund_no AND t.deleted=0
+            WHERE a.refund_no=f.refund_no AND a.order_no=f.order_no AND a.deleted=0
+              AND a.aftersale_no &lt;=> f.aftersale_no
+              AND t.attempt_no=(SELECT MAX(x.attempt_no) FROM finance_order_refund_attempt x WHERE x.refund_no=t.refund_no)
+              AND <include refid="com.rigour.mall.finance.internal.OrderReturnsMapper.postedRefundProof"/>
+        ))
+    </sql>
     <sql id="validRefundReceipt">
         <include refid="linkedSalesPayment"/>
             AND f.status = 'SUCCEEDED' AND f.currency = 'CNY' AND f.refund_amount > 0
             AND p.status='SUCCEEDED' AND p.currency='CNY' AND f.channel=p.channel
-            AND f.refund_amount &lt;= p.amount AND f.refunded_at BETWEEN p.paid_at AND UTC_TIMESTAMP(6)
+            AND f.refund_amount &lt;= p.amount AND f.refunded_at >= p.paid_at
+            AND <include refid="refundTimeVerified"/>
             AND COALESCE(TRIM(f.channel_refund_no), '') != ''
     </sql>
     <sql id="checkedRefundStatus">
@@ -132,7 +144,7 @@
                    OR f.channel != p.channel OR p.status != 'SUCCEEDED' OR p.currency != 'CNY'
                    OR f.refund_amount &lt;= 0 OR f.refund_amount > p.amount
                    OR (f.status = 'SUCCEEDED' AND (p.paid_at IS NULL OR f.refunded_at IS NULL
-                       OR f.refunded_at > UTC_TIMESTAMP(6) OR f.refunded_at &lt; p.paid_at
+                       OR NOT <include refid="refundTimeVerified"/> OR f.refunded_at &lt; p.paid_at
                        OR COALESCE(TRIM(f.channel_refund_no), '') = ''))) AS failed
         FROM authorized o JOIN finance_refund_txn f ON <include refid="matchOrder"/>
         <!-- 明细只展示已核实归属的退款。汇总还须拦截原支付缺失、已删或串单的异常流水，

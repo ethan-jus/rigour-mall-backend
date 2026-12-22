@@ -3,6 +3,7 @@ package com.rigour.mall.finance.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
 import com.rigour.mall.foundation.BizException;
@@ -44,9 +45,12 @@ class FinanceNumberTest {
             assertThatThrownBy(() -> FinanceNumber.INVOICE_REQUEST.requireGenerated(no)).isInstanceOf(BizException.class);
         }
         assertThatThrownBy(() -> FinanceNumber.INVOICE.requireGenerated("KP1")).isInstanceOf(BizException.class);
-        var historical = List.of(new InvoiceAllocation("KP-OLD", "DD1", new BigDecimal("1.20")),
-                new InvoiceAllocation("KP-OLD", "DD2", new BigDecimal("2.05")));
-        assertThat(FinanceAmounts.invoiceTotal("KP-OLD", historical)).isEqualByComparingTo("3.25");
+        var historical = new InvoiceAllocation("KP-OLD", "DD1", new BigDecimal("1.20"));
+        assertThat(FinanceAmounts.invoiceTotal("KP-OLD", List.of(historical))).isEqualByComparingTo("1.20");
+        var second = new InvoiceAllocation("KP-OLD", "DD2", new BigDecimal("2.05"));
+        assertThatThrownBy(() -> FinanceAmounts.invoiceTotal("KP-OLD", List.of(historical, second)))
+                .isInstanceOfSatisfying(BizException.class,
+                        failure -> assertThat(failure.reason()).isEqualTo(FinanceError.INVOICE_ORDER_LINK_INVALID));
     }
 
     @Test
@@ -58,15 +62,18 @@ class FinanceNumberTest {
     }
 
     @Test
-    void rejectsFractionalCentsAndOverflowEvenWhenEachLineFits() {
+    void rejectsFractionalCentsAndOverflowOnSingleOrder() {
         var limit = new BigDecimal("9999999999999999.99");
         FinanceAmounts.requirePositive(limit);
         FinanceAmounts.requirePositive(new BigDecimal("0.010"));
         for (var value : List.of("0", "-1", "0.001", "10000000000000000.00", "1E+16")) {
             assertThatThrownBy(() -> FinanceAmounts.requirePositive(new BigDecimal(value))).isInstanceOf(BizException.class);
         }
-        var lines = List.of(new InvoiceAllocation("KP1", "DD1", limit),
-                new InvoiceAllocation("KP1", "DD2", new BigDecimal("0.01")));
-        assertThatThrownBy(() -> FinanceAmounts.invoiceTotal("KP1", lines)).isInstanceOf(BizException.class);
+        assertThat(FinanceAmounts.invoiceTotal("KP1", List.of(new InvoiceAllocation("KP1", "DD1", limit))))
+                .isEqualByComparingTo(limit);
+        var overflow = new InvoiceAllocation("KP1", "DD1", limit.add(new BigDecimal("0.01")));
+        assertThatThrownBy(() -> FinanceAmounts.invoiceTotal("KP1", List.of(overflow)))
+                .isInstanceOfSatisfying(BizException.class,
+                        failure -> assertThat(failure.reason()).isEqualTo(FinanceError.AMOUNT_INVALID));
     }
 }

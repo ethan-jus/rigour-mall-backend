@@ -48,19 +48,20 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
         if (ORDER.parse(orderNo).isEmpty()) {
             throw CreditError.CREDIT_ORDER_INVALID.exception();
         }
-        if (conditions == null || conditions.accountId() <= 0 || conditions.termCode() == null
+        if (conditions == null || conditions.accountId() <= 0 || conditions.clubCode() == null
+                || conditions.clubCode().isBlank() || conditions.termCode() == null
                 || conditions.termCode().isBlank() || conditions.templateCode() == null || conditions.templateCode().isBlank()) {
             throw CreditError.CREDIT_ACCOUNT_INCOMPLETE.exception();
         }
         if (amount == null || amount.signum() <= 0) {
             throw CreditError.RESERVATION_AMOUNT_INVALID.exception();
         }
-        if (mapper.reserve(conditions.accountId(), amount) != 1) {
+        if (mapper.reserve(conditions.clubCode(), conditions.accountId(), amount) != 1) {
             throw CreditError.CREDIT_UNAVAILABLE.exception();
         }
-        var reservation = new CheckoutCreditReservation(ids.nextId(), conditions.accountId(), orderNo, amount);
+        var reservation = new CheckoutCreditReservation(ids.nextId(), conditions.accountId(), conditions.clubCode(), orderNo, amount);
         if (mapper.insert(reservation) != 1
-                || mapper.insertMovement(ids.nextId(), conditions.accountId(), orderNo, amount) != 1) {
+                || mapper.insertMovement(ids.nextId(), conditions.accountId(), conditions.clubCode(), orderNo, amount) != 1) {
             throw new IllegalStateException("账期预占记录写入不完整");
         }
     }

@@ -59,8 +59,10 @@ public class ReturnGiftReviews {
             for (var item : cases.items(List.of(no))) {
                 if (!handled.contains(item.no()) || !"GIFT".equals(item.kind())) continue;
                 require("RETURN_REFUND".equals(item.type()) && no.equals(item.orderNo())
-                        && "DONE".equals(item.progress()) && item.received() == item.approved() && item.received() > 0
                         && gifts.stream().anyMatch(g -> g.id() == item.sourceId() && Objects.equals(item.skuCode(), g.skuCode())),
+                        FinanceError.GIFT_RETURN_MISMATCH);
+                if ("WAITING".equals(item.progress()) && item.received() == 0 && item.approved() > 0) continue;
+                require("DONE".equals(item.progress()) && item.received() == item.approved() && item.received() > 0,
                         FinanceError.GIFT_RETURN_MISMATCH);
                 received.merge(item.sourceId(), item.received(), Math::addExact);
             }

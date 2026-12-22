@@ -7,7 +7,7 @@ import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 
-/** 已开合并票的逐单核差。只给财务复核金额，不办理红冲、不释放票额。金额均为含税元。 */
+/** 按订单核对已开票金额与退货后差额。只给财务复核金额，不办理红冲、不释放票额。金额均为含税元。 */
 final class ReturnInvoiceReview {
     private ReturnInvoiceReview() {}
 

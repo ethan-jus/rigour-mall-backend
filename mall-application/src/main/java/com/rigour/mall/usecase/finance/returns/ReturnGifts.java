@@ -30,7 +30,12 @@ public final class ReturnGifts {
         require(rule.ruleType() == PromotionRuleType.DEFAULT_GIFT && rule.condition() == null
                 || rule.ruleType() == PromotionRuleType.PRODUCT_GIFT && rule.condition() != null,
                 FinanceError.GIFT_THRESHOLD_INVALID);
-        ReturnSettlement.money(rule.minOrderAmount());
+        // 冻结门槛与活动一致，允许四位小数。按原值比较，不能按实收金额的分精度截断或拒绝。
+        var threshold = rule.minOrderAmount();
+        require(threshold != null && threshold.signum() >= 0 && threshold.scale() <= 4
+                && threshold.precision() - (long) threshold.scale() <= 17
+                && (rule.ruleType() != PromotionRuleType.DEFAULT_GIFT || threshold.signum() > 0),
+                FinanceError.GIFT_THRESHOLD_INVALID);
         if (rule.condition() != null) {
             validate(rule.condition());
         }

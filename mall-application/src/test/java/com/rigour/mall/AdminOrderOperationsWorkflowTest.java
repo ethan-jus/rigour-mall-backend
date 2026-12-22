@@ -24,6 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -37,6 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 /** 通过真实数据库和后台 HTTP 核验受保护的订单编辑、导出、删除及规则维护。 */
 @Testcontainers
 @ActiveProfiles("local")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AdminOrderOperationsWorkflowTest {
     @Container static final MySQLContainer mysql = new MySQLContainer("mysql:8.4.13.1");
@@ -102,8 +104,9 @@ class AdminOrderOperationsWorkflowTest {
         var blocked = body(409, send("POST", BLOCKED + "/price-adjustments", token, "blocked-adjust", apply));
         assertThat(blocked.get("reasonCode").isString()).isTrue();
         assertThat(blocked.get("reasonCode").asString()).isEqualTo("71000079");
-        assertThat(blocked.get("detail").asString()).isNotBlank().isEqualTo(
-                body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/reason").asString());
+        assertThat(blocked.get("detail").asString())
+                .isEqualTo("订单已有关联业务，不能调价，请核对下单授权、支付或履约等记录")
+                .isEqualTo(body(200, send("GET", BLOCKED, token, null, null)).at("/salesDiscount/reason").asString());
         assertThat(send("DELETE", BLOCKED + "?version=1", token, "blocked-delete", null).statusCode()).isEqualTo(409);
 
         body(404, send("POST", SINGLE.replace("/DD", "/dd") + "/price-adjustments", token, "wrong-case", apply));
@@ -134,8 +137,8 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(listedExport.headers().firstValue("X-Export-Count")).contains("1");
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(listedExport.body()))) {
             var sheet = workbook.getSheetAt(0);
-            checkHeader(sheet, "订单编号", "下单俱乐部", "下单用户", "商品明细", "订单金额", "支付方式",
-                    "账期预警", "折扣", "应付金额", "发货仓", "订单状态", "发票");
+            checkHeader(sheet, "订单编号", "下单俱乐部", "下单用户", "商品明细", "订单金额", "折扣",
+                    "应付金额", "发货仓", "订单状态", "支付方式", "支付状态", "发票", "账期预警");
             assertThat(sheet.getLastRowNum()).isEqualTo(1);
             var row = sheet.getRow(1);
             assertThat(row.getCell(0).getStringCellValue()).isEqualTo("DD39511");
@@ -143,12 +146,13 @@ class AdminOrderOperationsWorkflowTest {
             assertThat(row.getCell(2).getStringCellValue()).isEqualTo("验收订单买家");
             assertThat(row.getCell(3).getStringCellValue()).isEqualTo("测试巧粉 等 2 项");
             assertThat(row.getCell(4).getNumericCellValue()).isEqualTo(150);
-            assertThat(row.getCell(5).getStringCellValue()).isEqualTo("现金支付");
-            assertThat(row.getCell(6).getStringCellValue()).isEqualTo("—");
-            assertThat(row.getCell(7).getNumericCellValue()).isEqualTo(9.1);
-            assertThat(row.getCell(8).getNumericCellValue()).isEqualTo(139.50);
-            assertThat(row.getCell(10).getStringCellValue()).isEqualTo("—");
+            assertThat(row.getCell(5).getNumericCellValue()).isEqualTo(9.1);
+            assertThat(row.getCell(6).getNumericCellValue()).isEqualTo(139.50);
+            assertThat(row.getCell(8).getStringCellValue()).isEqualTo("—");
+            assertThat(row.getCell(9).getStringCellValue()).isEqualTo("现金支付");
+            assertThat(row.getCell(10).getStringCellValue()).isEqualTo("待支付");
             assertThat(row.getCell(11).getStringCellValue()).isEqualTo("未申请");
+            assertThat(row.getCell(12).getStringCellValue()).isEqualTo("—");
         }
         var itemExport = send("GET", ORDERS + "/export?orderNo=DD39511", token, null, null);
         assertThat(itemExport.statusCode()).isEqualTo(200);
@@ -251,7 +255,9 @@ class AdminOrderOperationsWorkflowTest {
         ruleDraft.put("enabled", true);
         var obsolete = new LinkedHashMap<>(ruleDraft);
         obsolete.put("discountRateBps", 8000);
-        body(400, send("POST", RULES, token, "cash-auto-create", obsolete));
+        var cashAuto = body(400, send("POST", RULES, token, "cash-auto-create", obsolete));
+        assertThat(cashAuto.path("reasonCode").asString()).isEqualTo("71000222");
+        assertThat(cashAuto.at("/errors/0/field").asString()).isEqualTo("discountRateBps");
         var missing = new LinkedHashMap<>(ruleDraft);
         missing.remove("salesMinRateBps");
         var missingMin = body(400, send("POST", RULES, token, "cash-missing-min", missing));
@@ -312,7 +318,9 @@ class AdminOrderOperationsWorkflowTest {
         editRule.put("ruleName", "验收·洛阳折扣");
         var withAutomatic = new LinkedHashMap<>(editRule);
         withAutomatic.put("discountRateBps", 10000);
-        body(400, send("PUT", RULES + "/" + ruleId, token, "cash-auto-update", withAutomatic));
+        var cashAutoUpdate = body(400, send("PUT", RULES + "/" + ruleId, token, "cash-auto-update", withAutomatic));
+        assertThat(cashAutoUpdate.path("reasonCode").asString()).isEqualTo("71000222");
+        assertThat(cashAutoUpdate.at("/errors/0/field").asString()).isEqualTo("discountRateBps");
         assertThat(body(200, send("GET", RULES + "/" + ruleId, token, null, null))).isEqualTo(firstRule);
         var wrongParent = new LinkedHashMap<>(editRule);
         wrongParent.put("cityCodes", List.of("440100"));

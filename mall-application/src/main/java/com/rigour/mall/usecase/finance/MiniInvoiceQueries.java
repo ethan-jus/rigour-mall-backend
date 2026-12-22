@@ -16,13 +16,10 @@ import com.rigour.mall.trade.api.OrderPaymentCandidate;
 import com.rigour.mall.trade.api.OrderReadFilters;
 import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.trade.api.OrderHead;
-import com.rigour.mall.trade.api.SignedGoods;
 import com.rigour.mall.trade.api.TradeOrderReads;
-import com.rigour.mall.trade.api.TradeOrderReads.DeliveryReceipt;
 import com.rigour.mall.usecase.finance.MiniInvoiceDetail.InvoiceOrder;
 import com.rigour.mall.usecase.finance.MiniInvoiceDetail.Progress;
 import com.rigour.mall.usecase.finance.MiniInvoiceDetail.Product;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -50,14 +47,13 @@ public class MiniInvoiceQueries {
     private static final OrderReadFilters COMPLETED = new OrderReadFilters(null, List.of(), List.of(), null,
             OrderFulfillmentStatus.COMPLETED, null, null, null, null, null);
     private final TradeOrderReads orders;
-    private final SignedGoods signedGoods;
     private final MemberOrders memberOrders;
     private final InvoiceEligibility eligibility;
     private final CosObjectStorage images;
 
     MiniInvoiceQueries(CheckoutBuyerReads buyers, MiniInvoiceReads reads, FinanceInvoices invoices,
                        TradeOrderReads orders, MemberOrders memberOrders, InvoiceEligibility eligibility,
-                       CosObjectStorage images, SignedGoods signedGoods) {
+                       CosObjectStorage images) {
         this.buyers = buyers;
         this.reads = reads;
         this.invoices = invoices;
@@ -65,17 +61,15 @@ public class MiniInvoiceQueries {
         this.memberOrders = memberOrders;
         this.eligibility = eligibility;
         this.images = images;
-        this.signedGoods = signedGoods;
     }
 
-    /** 先按本人和已完成状态取游标批次，再核验账款及占用。仅加载目标页的商品明细。 */
+    /** 先按本人和已完成状态取游标批次，再核验账款及占用。只为目标页组装商品图片。 */
     public PageResponse<MiniInvoiceCandidate> candidates(long buyerId, int page, int size) {
         PageResponse.validate(page, size);
         String userNo = userNo(buyerId);
         long offset = (page - 1L) * size;
         long total = 0;
-        List<OrderHead> selected = new ArrayList<>();
-        Map<String, BigDecimal> amounts = new HashMap<>();
+        List<MiniInvoiceCandidate> selected = new ArrayList<>();
         OrderPaymentCandidate last = null;
         while (true) {
             var rows = memberOrders.candidates(userNo, List.of(), COMPLETED,
@@ -85,60 +79,22 @@ public class MiniInvoiceQueries {
                     .filter(order -> userNo.equals(order.userNo())).toList();
             var decisions = eligibility.previewBatch(heads);
             for (var head : heads) {
-                var decision = decisions.get(head.orderNo());
-                if (decision.reason() != null) continue;
+                var checked = decisions.get(head.orderNo());
+                if (checked.decision().error() != null) {
+                    continue;
+                }
                 if (total >= offset && selected.size() < size) {
-                    selected.add(head);
-                    amounts.put(head.orderNo(), decision.amount());
+                    var proof = checked.evidence();
+                    selected.add(new MiniInvoiceCandidate(head.orderNo(), head.clubCode(), utc(head.createdAt()),
+                            proof.acceptedAt(), head.payableAmount(), checked.decision().amount(), products(proof.items())));
                 }
                 total++;
             }
             if (rows.size() < BATCH) break;
             last = rows.getLast();
         }
-        var items = candidates(selected, amounts);
-        LOG.info("小程序待申请开票 用户={} 页码={} 页长={} 总数={} 返回={}", buyerId, page, size, total, items.size());
-        return PageResponse.of(items, total, page, size);
-    }
-
-    private List<MiniInvoiceCandidate> candidates(List<OrderHead> page, Map<String, BigDecimal> amounts) {
-        if (page.isEmpty()) return List.of();
-        var numbers = page.stream().map(OrderHead::orderNo).toList();
-        var goods = lines(page.stream().map(OrderHead::id).toList());
-        var receipts = orders.deliveryReceipts(numbers).stream().collect(Collectors.groupingBy(DeliveryReceipt::orderNo));
-        var signed = signedGoods.lines(numbers).stream().collect(Collectors.groupingBy(SignedGoods.Line::orderNo));
-        return page.stream().map(head -> {
-            var items = goods.getOrDefault(head.id(), List.of());
-            var accepted = acceptedAt(items, receipts.getOrDefault(head.orderNo(), List.of()),
-                    signed.getOrDefault(head.orderNo(), List.of()));
-            return new MiniInvoiceCandidate(head.orderNo(), head.clubCode(), utc(head.createdAt()), accepted,
-                    head.payableAmount(), amounts.get(head.orderNo()), products(items));
-        }).toList();
-    }
-
-    /** 只展示交易已核实的整单签收时间。异常、缺回执或明细不齐时不以完成时间代替。 */
-    private static Instant acceptedAt(List<OrderReadLine> items, List<DeliveryReceipt> receipts,
-                                      List<SignedGoods.Line> signed) {
-        if (receipts.isEmpty() || items.stream().noneMatch(item -> "SALE".equals(item.itemKind()))) return null;
-        record Key(String kind, long id) {}
-        var quantities = new HashMap<Key, Long>();
-        var batches = new HashMap<String, String>();
-        Instant last = null;
-        for (var line : signed) {
-            if (line.signedQty() != line.dispatched() || line.acceptedAt() == null) return null;
-            quantities.merge(new Key(line.itemKind(), line.sourceId()), (long) line.signedQty(), Long::sum);
-            batches.put(line.shipmentNo(), line.acceptanceNo());
-            if (last == null || line.acceptedAt().isAfter(last)) last = line.acceptedAt();
-        }
-        if (batches.size() != receipts.size() || quantities.size() != items.size()) return null;
-        for (var receipt : receipts) {
-            if (receipt.discrepancy() || !receipt.hasDetails() || receipt.acceptanceNo() == null
-                    || !receipt.acceptanceNo().equals(batches.get(receipt.shipmentNo()))) return null;
-        }
-        for (var item : items) {
-            if (quantities.getOrDefault(new Key(item.itemKind(), item.id()), 0L) != item.quantity()) return null;
-        }
-        return last;
+        LOG.info("小程序待申请开票 用户={} 页码={} 页长={} 总数={} 返回={}", buyerId, page, size, total, selected.size());
+        return PageResponse.of(selected, total, page, size);
     }
 
     public PageResponse<MiniInvoiceSummary> page(long buyerId, InvoiceStatus status, int page, int size) {
@@ -241,7 +197,7 @@ public class MiniInvoiceQueries {
                 .toList();
     }
 
-    /** 大量合开订单分批核验，限制每次向交易模块提交的编号数。 */
+    /** 列表及历史关联订单分批核验，限制每次向交易模块提交的编号数。 */
     private Map<String, OrderHead> heads(List<InvoiceAllocation> items) {
         var numbers = items.stream().map(InvoiceAllocation::orderNo).distinct().toList();
         Map<String, OrderHead> heads = new HashMap<>();
@@ -252,19 +208,15 @@ public class MiniInvoiceQueries {
         return heads;
     }
 
-    /** 合开申请逐张核对申请人、主体、唯一关联和分摊总额，单张异常不影响同页其他申请。 */
+    /** 逐张核对申请人、主体、唯一订单及本单金额，单张异常不影响同页其他申请。 */
     private static boolean authorized(String userNo, MiniInvoiceRecord row, List<InvoiceAllocation> items,
                                       Map<String, OrderHead> heads) {
-        if (items.isEmpty() || items.size() > 50
-                || items.stream().map(InvoiceAllocation::orderNo).distinct().count() != items.size()) return false;
-        BigDecimal amount = BigDecimal.ZERO;
-        for (var item : items) {
-            var head = heads.get(item.orderNo());
-            if (head == null || !userNo.equals(head.userNo()) || !Objects.equals(row.clubCode(), head.clubCode())
-                    || !row.requestNo().equals(item.requestNo()) || item.amount().signum() <= 0) return false;
-            amount = amount.add(item.amount());
-        }
-        return amount.compareTo(row.totalAmount()) == 0;
+        if (items.size() != 1) return false;
+        var item = items.getFirst();
+        var head = heads.get(item.orderNo());
+        return head != null && userNo.equals(head.userNo()) && Objects.equals(row.clubCode(), head.clubCode())
+                && row.requestNo().equals(item.requestNo()) && item.amount() != null && item.amount().signum() > 0
+                && item.amount().compareTo(row.totalAmount()) == 0;
     }
 
     private static MiniInvoiceSummary summary(MiniInvoiceRecord row, List<String> numbers) {

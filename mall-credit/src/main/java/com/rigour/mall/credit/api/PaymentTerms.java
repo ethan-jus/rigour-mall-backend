@@ -30,7 +30,7 @@ public interface PaymentTerms {
     /** @param version 当前主记录版本
      * @param modes 保留和新增的全部模式，移除的信用档位永久退役
      * @param cashDiscountEnabled 基础现金折扣开关，四项配置须一并提交或全部省略
-     * @param cashDiscount 基础现金折数，0.01 至 10，最多两位小数
+     * @param cashDiscount 基础现金折数，新增或调整为 1 至 10，步长 0.1，原样保留历史值时例外
      * @param accountLimit 默认新开额度，元，最多两位小数
      * @param remindDays 提前提醒自然日，0 至 30 的整数，0 表示到期当天 */
     record Change(Long version, List<Draft> modes, Boolean cashDiscountEnabled, BigDecimal cashDiscount,

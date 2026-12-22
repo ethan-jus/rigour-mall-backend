@@ -8,7 +8,7 @@ import java.time.LocalDate;
 import java.math.BigDecimal;
 import java.util.EnumMap;
 
-/** 页签统计忽略当前收付款状态，金额、逾期和未收进项票只汇总全部匹配行，均不受分页影响。 */
+/** 页签统计忽略当前收付款状态，金额、逾期和明确待开的进项票只汇总全部匹配行，均不受分页影响。 */
 final class LedgerTotals {
     private BigDecimal total = BigDecimal.ZERO;
     private BigDecimal paid = BigDecimal.ZERO;

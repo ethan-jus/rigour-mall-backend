@@ -232,7 +232,11 @@
     <select id="lockListing" resultType="com.rigour.mall.catalog.internal.model.ListingRow">
         SELECT <include refid="listingColumns"/>
         <include refid="listingTables"/>
-        WHERE <include refid="listingNumber"/> AND <include refid="liveChannel"/>
+        <!-- 编号兼容查询只解析主键。锁定时按主键精确命中，避免沿状态索引锁住其他草稿和发布区间。 -->
+        WHERE l.id = (
+            SELECT l.id FROM catalog_listing l
+            WHERE <include refid="listingNumber"/> AND <include refid="liveChannel"/>
+        ) AND <include refid="liveChannel"/>
         FOR UPDATE
     </select>
     <select id="listingBySku" resultType="com.rigour.mall.catalog.internal.model.ListingRow">
@@ -315,9 +319,16 @@
         UPDATE catalog_listing
         SET sale_unit_mode = #{saleUnit}, box_qty = #{boxQty}, case_pack_qty = #{casePackQty},
             description = #{description},
+            <if test="replacement != null">
+                product_code = #{replacement.productCode}, sku_code = #{replacement.skuCode},
+                display_title = #{replacement.productName}, sale_price = #{replacement.baseSalePrice},
+            </if>
             <if test="status != null"><include refid="listingStateChanges"/></if>
             version = version + 1, updated_by = #{staffId}
         WHERE id = #{id} AND version = #{version} AND deleted = 0
+        <if test="replacement != null">
+          AND status = 'PENDING' AND first_published_at IS NULL AND published_at IS NULL AND off_shelf_at IS NULL
+        </if>
     </update>
     <sql id="listingStateChanges">
         status = #{status},

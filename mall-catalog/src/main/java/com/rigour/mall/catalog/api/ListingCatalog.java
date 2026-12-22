@@ -38,7 +38,7 @@ public interface ListingCatalog {
     Mutation<Saved> create(long staffId, Edit edit, String requestKey);
 
     /**
-     * 编辑货架及可选目标状态，校验权限、原版本和状态前置条件，保持已绑定的 SKU。
+     * 编辑货架及可选目标状态，校验权限、原版本和状态前置条件，仅从未发布且未被引用的草稿可变更 SKU。
      *
      * @param staffId 当前操作人的员工 ID。
      * @param saleProductNo 要修改的在售商品编号。

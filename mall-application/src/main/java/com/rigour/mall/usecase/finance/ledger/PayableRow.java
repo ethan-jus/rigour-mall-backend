@@ -19,8 +19,8 @@ import java.time.LocalDate;
  * @param settlementMode 供应商结算方式编码。
  * @param taxRate 供应商税率编码。
  * @param invoiceType 进项开票类型编码。
- * @param invoiceStatus 供应商当前发票状态。
- * @param invoiceRequestNo 进项发票关联业务号，即应付编号。
+ * @param invoiceStatus 供应商进项票状态。NOT_APPLIED 尚未上传且没有待开票记录，PENDING 明确待开票，ISSUED 已开票。
+ * @param invoiceRequestNo 进项票关联的应付编号，尚无发票记录时为空。
  * @param invoiceNo 进项票面号码，未登记为空。
  * @param invoiceIssuedAt 进项票面开具时间，未登记为空。
  * @param canSupplement 当前员工是否可在结清后补传图片。
@@ -43,8 +43,8 @@ public record PayableRow(
         @Schema(description = "供应商结算方式编码。") String settlementMode,
         @Schema(description = "供应商税率编码。") String taxRate,
         @Schema(description = "进项开票类型编码。") String invoiceType,
-        @Schema(description = "供应商当前发票状态。") InvoiceStatus invoiceStatus,
-        @Schema(description = "进项发票关联业务号，即应付编号。") String invoiceRequestNo,
+        @Schema(description = "供应商进项票状态。NOT_APPLIED 尚未上传且没有待开票记录，PENDING 明确待开票，ISSUED 已开票。") InvoiceStatus invoiceStatus,
+        @Schema(description = "进项票关联的应付编号，尚无发票记录时为空。") String invoiceRequestNo,
         @Schema(description = "进项票面号码，未登记为空。") String invoiceNo,
         @Schema(description = "进项票面开具时间，未登记为空。") Instant invoiceIssuedAt,
         @Schema(description = "当前员工是否可在结清后补传图片。") boolean canSupplement,

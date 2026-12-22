@@ -7,7 +7,6 @@ import com.rigour.mall.catalog.api.promotion.PromotionRuleStatus;
 import com.rigour.mall.catalog.api.promotion.PromotionRuleType;
 import com.rigour.mall.config.CatalogRequestLogFilter;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
-import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.usecase.catalog.ManagePromotions;
 import com.rigour.mall.web.admin.promotions.dto.PromotionAction;
 import com.rigour.mall.web.admin.promotions.dto.PromotionCreateRequest;
@@ -45,7 +44,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "后台在售商品买赠管理")
+@Tag(name = "后台在售商品买赠管理", description = "统一要求全局 onSale 和 onSale.promotions，不要求货架操作权限。")
 @RestController
 @RequestMapping("/api/admin/v1/promotions")
 @PreAuthorize("hasAuthority('onSale') and hasAuthority('onSale.promotions')")
@@ -70,8 +69,8 @@ public class AdminPromotionController {
             @Parameter(description = "每页 1 至 100 条") @RequestParam(defaultValue = "20") int size) {
         var result = manage.list(actor, new PromotionFilters(keyword, status, page, size));
         return new PromotionPageResponse(
-                result.defaultPromotion() == null ? null : response(actor, result.defaultPromotion()),
-                result.items().stream().map(rule -> response(actor, rule)).toList(),
+                result.defaultPromotion() == null ? null : response(result.defaultPromotion()),
+                result.items().stream().map(AdminPromotionController::response).toList(),
                 result.total(), result.activeCount(), result.page(), result.size());
     }
 
@@ -81,7 +80,8 @@ public class AdminPromotionController {
     @ResponseStatus(HttpStatus.CREATED)
     PromotionSavedResponse create(@RequestAttribute Actor actor, @RequestHeader(IDEMPOTENCY_KEY) String requestKey,
                                   @Valid @RequestBody PromotionCreateRequest input, HttpServletRequest request) {
-        log(request, null, null, input.minOrderAmount(), input.condition(), input.gift());
+        input.checkFields(SaleError.PROMOTION_NUMBER_ASSIGNED);
+        log(request, null, null, input.minOrderAmount, input.condition, input.gift);
         return PromotionSavedResponse.from(manage.create(actor, input.edit(), requestKey));
     }
 
@@ -89,7 +89,7 @@ public class AdminPromotionController {
             description = "按业务编号查询规则、当前版本和当前操作者允许的动作。")
     @GetMapping("/rules/{ruleNo}")
     PromotionRuleResponse detail(@RequestAttribute Actor actor, @PathVariable String ruleNo) {
-        return response(actor, manage.detail(actor, requireNumber(ruleNo)));
+        return response(manage.detail(actor, requireNumber(ruleNo)));
     }
 
     @Operation(operationId = "catalogAdminUpdatePromotionRule", summary = "商品买赠规则变更",
@@ -123,8 +123,9 @@ public class AdminPromotionController {
     ResponseEntity<PromotionSavedResponse> saveDefault(
             @RequestAttribute Actor actor, @RequestHeader(IDEMPOTENCY_KEY) String requestKey,
             @Valid @RequestBody PromotionDefaultRequest input, HttpServletRequest request) {
-        log(request, input.version(), input.enabled(), input.minOrderAmount(), null, input.gift());
-        var saved = manage.saveDefault(actor, input.version(), input.edit(), requestKey);
+        input.checkFields(SaleError.PROMOTION_DEFAULT_NUMBER_ASSIGNED);
+        log(request, input.version, input.enabled, input.minOrderAmount, null, input.gift);
+        var saved = manage.saveDefault(actor, input.version, input.edit(), requestKey);
         return saved == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(PromotionSavedResponse.from(saved));
     }
 
@@ -136,7 +137,7 @@ public class AdminPromotionController {
                                        @Valid @RequestBody PromotionStatusRequest input, HttpServletRequest request) {
         CatalogRequestLogFilter.recordWriteDetails(request, Map.of("active", input.active(), "version", input.version()),
                 null, null);
-        return response(actor, manage.changeStatus(actor, requireNumber(ruleNo), input.version(), input.active(), requestKey));
+        return response(manage.changeStatus(actor, requireNumber(ruleNo), input.version(), input.active(), requestKey));
     }
 
     private static String requireNumber(String ruleNo) {
@@ -146,27 +147,22 @@ public class AdminPromotionController {
         return ruleNo;
     }
 
-    private static PromotionRuleResponse response(Actor actor, PromotionRule rule) {
+    private static PromotionRuleResponse response(PromotionRule rule) {
         boolean isDefault = rule.ruleType() == PromotionRuleType.DEFAULT_GIFT;
         boolean enabled = !isDefault || rule.status() != PromotionRuleStatus.DISABLED;
-        var permissions = actor.access().permissions();
+        // 业务层已核对全局在售页面和管理促销权限。可用动作只取决于规则状态及引用。
         var actions = new ArrayList<PromotionAction>();
-        boolean mayChangeStatus = permissions.get(ManagePromotions.STATUS) == Scope.ALL;
-        if (permissions.get(ManagePromotions.EDIT) == Scope.ALL
-                && (rule.status() != PromotionRuleStatus.ACTIVE || mayChangeStatus)) {
-            if (enabled) {
-                actions.add(PromotionAction.EDIT);
-            }
-            if (isDefault) {
-                actions.add(enabled ? PromotionAction.DISABLE_DEFAULT : PromotionAction.ENABLE_DEFAULT);
-            }
+        if (enabled) {
+            actions.add(PromotionAction.EDIT);
         }
-        if (enabled && mayChangeStatus) {
+        if (isDefault) {
+            actions.add(enabled ? PromotionAction.DISABLE_DEFAULT : PromotionAction.ENABLE_DEFAULT);
+        }
+        if (enabled) {
             actions.add(rule.status() == PromotionRuleStatus.ACTIVE
                     ? PromotionAction.DEACTIVATE : PromotionAction.ACTIVATE);
         }
-        if (!isDefault && rule.activatedAt() == null && !Boolean.TRUE.equals(rule.orderedDraft())
-                && permissions.get(ManagePromotions.DELETE) == Scope.ALL) {
+        if (!isDefault && rule.activatedAt() == null && !Boolean.TRUE.equals(rule.orderedDraft())) {
             actions.add(PromotionAction.DELETE);
         }
         return new PromotionRuleResponse(rule.name(), rule.ruleNo(), rule.condition(), rule.minOrderAmount(), rule.gift(),

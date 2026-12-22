@@ -82,19 +82,18 @@ public class InvoiceCommands {
 
     public InvoiceMutation apply(long buyerId, String key, List<String> orders, InvoiceProfile input) {
         var profile = InvoicePolicy.validate(input);
-        if (orders == null) throw FinanceError.INVOICE_ORDER_REQUIRED.field("orderNos");
-        return tx.execute(status -> retries.run(buyerId, "MINI_INVOICE", key, List.of(orders, profile),
+        String orderNo = InvoiceEligibility.singleOrder(orders);
+        return tx.execute(status -> retries.run(buyerId, "MINI_INVOICE", key, List.of(List.of(orderNo), profile),
                 InvoiceMutation.class, () -> {
                     InvoicePolicy.checkLengths(profile, null);
                     var buyer = buyers.findActiveBuyer(buyerId);
                     if (buyer == null) throw FinanceError.INVOICE_MEMBER_DISABLED.exception();
-                    var heads = eligibility.lock(orders, buyer.userNo());
+                    var head = eligibility.lock(orderNo, buyer.userNo());
                     String no = FinanceNumber.INVOICE_REQUEST.generate(ids.nextId());
-                    var available = eligibility.available(heads, null);
-                    var rows = heads.stream().map(h -> new InvoiceAllocation(no, h.orderNo(),
-                            available.get(h.orderNo()))).toList();
-                    invoices.apply(no, buyer.userNo(), heads.getFirst().clubCode(), profile, rows, buyerId);
-                    LOG.info("提交开票申请 用户={} 订单={} 票种={} 申请号={} 单数={}", buyerId, orders, profile.invoiceType(), no, rows.size());
+                    var amount = eligibility.available(List.of(head), null).get(orderNo);
+                    var allocation = new InvoiceAllocation(no, orderNo, amount);
+                    invoices.apply(no, buyer.userNo(), head.clubCode(), profile, List.of(allocation), buyerId);
+                    LOG.info("提交开票申请 用户={} 订单={} 票种={} 申请号={}", buyerId, orderNo, profile.invoiceType(), no);
                     return new InvoiceMutation(no);
                 }));
     }
@@ -106,6 +105,7 @@ public class InvoiceCommands {
                 .noneMatch(v -> profile.taxRate().equals(v.code()))) throw FinanceError.INVOICE_TAX_RATE_INVALID.field("taxRate");
         return write(actor, no, "INV_EDIT", key, List.of(no, version, profile), () -> {
             var row = pending(no, version);
+            InvoiceEligibility.requireSingleLink(row, invoices.allocations(List.of(no)));
             InvoicePolicy.checkLengths(profile, row);
             invoices.revise(row, profile, actor.access().id());
             return "编辑待开票资料";
@@ -134,6 +134,10 @@ public class InvoiceCommands {
     public InvoiceMutation issue(Actor actor, String no, String key, MultipartFile file, long version,
                                  String number, String dateText) {
         InvoicePolicy.require(actor, "invoicePending.issue");
+        // 从应付事实识别进项，不能信任前端传入的业务类型。重放也必须重新验权。
+        if (ledgers.payable(no, false) != null) {
+            return upload(actor, no, key, "INV_AP_ISSUE", file, version, number, dateText);
+        }
         return upload(actor, no, key, "INV_ISSUE", file, version, number, dateText);
     }
 
@@ -208,9 +212,10 @@ public class InvoiceCommands {
                 return "登记开票";
             };
         }
+        boolean firstReceipt = "INV_AP_ISSUE".equals(action);
         var bill = ledgers.payable(no, true);
         if (bill == null) {
-            if ("INV_SUPPLIER".equals(action)) throw FinanceError.PAYABLE_NOT_FOUND.exception();
+            if (firstReceipt || "INV_SUPPLIER".equals(action)) throw FinanceError.PAYABLE_NOT_FOUND.exception();
             invoices.lock(no, input.version());
         } else if (bill.status() == LedgerStatus.CLOSED) {
             throw FinanceError.PAYABLE_CLOSED.exception();
@@ -218,14 +223,22 @@ public class InvoiceCommands {
             throw FinanceError.PAYABLE_VERSION_CHANGED.exception();
         }
         var existing = invoices.find(no);
+        // 待开票入口只做首次登记。旧页面、并发上传和其他入口抢先登记均不能变成换件。
+        if (firstReceipt && (existing != null || bill.invoiceStatus() != InvoiceStatus.PENDING)) {
+            throw FinanceError.INVOICE_UPDATED.exception();
+        }
         if (existing != null && existing.status() == InvoiceStatus.ISSUED) {
             if (existing.version() != input.version()) throw FinanceError.INVOICE_UPDATED.exception();
+            if (existing.payableNo() == null) {
+                var original = InvoiceEligibility.requireSingleLink(existing, invoices.allocations(List.of(no)));
+                invoices.verifyDocumentOrder(existing, original.orderNo());
+            }
             return ref -> {
                 invoices.replace(existing, source(input, ref, fileSize, existing), user);
                 return "替换发票原件";
             };
         }
-        if (!"INV_SUPPLIER".equals(action) || bill == null) throw FinanceError.INVOICE_ISSUED_NOT_FOUND.exception();
+        if ((!firstReceipt && !"INV_SUPPLIER".equals(action)) || bill == null) throw FinanceError.INVOICE_ISSUED_NOT_FOUND.exception();
         var supplier = supply.suppliers(List.of(bill.supplierCode())).stream().findFirst()
                 .orElseThrow(() -> FinanceError.INVOICE_SUPPLIER_MISSING.exception());
         var terms = ledgers.terms(List.of(bill.accountNo())).get(bill.accountNo());

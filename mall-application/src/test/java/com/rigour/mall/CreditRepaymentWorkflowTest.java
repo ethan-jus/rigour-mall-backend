@@ -76,7 +76,9 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
                 """, Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForList("""
                 SELECT CONCAT(order_no,'/',biz_no,'/',delta_amount,'/',after_used_amount)
-                FROM credit_movement WHERE biz_type='REPAY' AND created_by=updated_by ORDER BY order_no
+                FROM credit_movement m WHERE biz_type='REPAY' AND created_by=updated_by
+                  AND EXISTS (SELECT 1 FROM credit_account a WHERE a.club_code=m.club_code AND a.id=m.account_id)
+                ORDER BY order_no
                 """, String.class)).containsExactly("DD79501/AR79701/-120.00/140.00",
                 "DD79502/AR79702/-90.00/50.00", "DD79504/AR79704/-120.00/0.00");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no LIKE 'DD7950%'", Integer.class)).isEqualTo(3);

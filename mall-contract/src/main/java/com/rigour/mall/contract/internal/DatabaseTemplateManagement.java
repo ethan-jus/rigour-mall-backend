@@ -112,6 +112,15 @@ class DatabaseTemplateManagement implements TemplateManagement {
     }
 
     @Override
+    public String referenceTemplateCode(String orderNo) {
+        String code = mapper.referenceTemplateCode(orderNo);
+        if (code == null || code.isBlank()) {
+            throw ContractError.ORDER_CONTRACT_MISSING.exception();
+        }
+        return code;
+    }
+
+    @Override
     public OrderContractView agreement(String orderNo) {
         var result = mapper.agreement(orderNo);
         if (result == null) {

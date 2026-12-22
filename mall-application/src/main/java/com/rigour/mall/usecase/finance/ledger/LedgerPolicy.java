@@ -134,8 +134,30 @@ public final class LedgerPolicy {
 
     /** 已核销的原支付涉及退款时，用于复核原成交事实。退后开票另验原核销与退款结果，自动收款须使用 cashMatched。 */
     public static boolean cashEvidence(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
-        if (!released(balance, order) || !matchesAmount(balance, order) || order.settlementMode() != OrderSettlementMode.CASH
-                || order.displayStatus() == null || order.createdAt() == null || order.paidAt() == null
+        return released(balance, order) && order.displayStatus() != null && cashFacts(balance, order, payments);
+    }
+
+    /** 财务只读追溯。撤销后不再有放行状态，不能据原收款再次核销或开票。 */
+    static boolean cancelledCashReceipt(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
+        if (order == null || order.workflowStatus() != OrderWorkflowStatus.CANCELLED
+                || order.closedAt() == null || balance.status() != LedgerStatus.PAID
+                || balance.receiptNo() == null || balance.receiptNo().isBlank()
+                || !"WECHAT".equals(balance.receiptChannel())
+                || !Objects.equals(balance.orderNo(), order.orderNo()) || !Objects.equals(balance.clubCode(), order.clubCode())
+                || !cashFacts(balance, order, payments) || balance.amount().compareTo(balance.paidAmount()) != 0) {
+            return false;
+        }
+        var payment = payments.getFirst();
+        return (payment.originalReceipt() || payment.verified())
+                && payment.paymentTxnNo() != null && !payment.paymentTxnNo().isBlank()
+                && Objects.equals(balance.receiptTransactionNo(), payment.transactionNo())
+                && !payment.paidAt().isAfter(order.closedAt()) && !order.paidAt().isAfter(order.closedAt())
+                && !order.closedAt().isAfter(payment.checkedAt());
+    }
+
+    private static boolean cashFacts(LedgerBalance balance, OrderHead order, List<LedgerTransaction> payments) {
+        if (!matchesAmount(balance, order) || order.settlementMode() != OrderSettlementMode.CASH
+                || order.createdAt() == null || order.paidAt() == null
                 || order.paidAt().isBefore(order.createdAt())
                 || balance.amount().signum() <= 0 || balance.amount().compareTo(order.payableAmount()) != 0
                 || payments.size() != 1) {
@@ -147,10 +169,26 @@ public final class LedgerPolicy {
                 && payment.amount().compareTo(balance.amount()) == 0
                 && payment.pricingVersion() != null && payment.pricingVersion().equals(order.pricingVersion())
                 && payment.paidAt() != null && !payment.paidAt().isBefore(order.createdAt())
-                // 支付及放行均按同一次数据库查询的 UTC 时间核验，避免应用与数据库时钟偏差误拒即时回调。
-                && payment.checkedAt() != null && !payment.paidAt().isAfter(payment.checkedAt())
-                && !order.paidAt().isAfter(payment.checkedAt())
+                && cashTimeVerified(balance, order, payment)
                 && (order.payExpireAt() == null || !payment.paidAt().isAfter(order.payExpireAt()));
+    }
+
+    /** 首次核销严格使用查库时间。库时回拨时，只有同一笔已全额核销的原收款能证明到账曾被确认。 */
+    private static boolean cashTimeVerified(LedgerBalance balance, OrderHead order, LedgerTransaction payment) {
+        if (payment.checkedAt() == null) return false;
+        if (!payment.paidAt().isAfter(payment.checkedAt()) && !order.paidAt().isAfter(payment.checkedAt())) {
+            return true;
+        }
+        // confirmedAt 来自未冲回分摊的数据库登记时间，不能用渠道传入的到账时间作为自己的凭据。
+        return balance.status() == LedgerStatus.PAID && balance.confirmedAt() != null
+                && order.paymentStage() == OrderPaymentStage.RELEASED
+                && balance.paidAmount() != null && balance.paidAmount().compareTo(balance.amount()) == 0
+                && balance.receiptNo() != null && !balance.receiptNo().isBlank()
+                && "WECHAT".equals(balance.receiptChannel())
+                && payment.transactionNo().equals(balance.receiptTransactionNo())
+                && payment.paymentTxnNo() != null && !payment.paymentTxnNo().isBlank()
+                && payment.verified() && payment.paidAt().equals(order.paidAt())
+                && !payment.paidAt().isAfter(balance.confirmedAt());
     }
 
     private static boolean released(LedgerBalance balance, OrderHead order) {

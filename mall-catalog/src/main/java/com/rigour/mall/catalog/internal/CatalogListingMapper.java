@@ -55,7 +55,7 @@ interface CatalogListingMapper extends BaseMapper<ListingInsert> {
 
     int updateContent(@Param("id") long id, @Param("version") long version, @Param("saleUnit") SaleUnitMode saleUnit,
                       @Param("boxQty") int boxQty, @Param("casePackQty") int casePackQty,
-                      @Param("description") String description,
+                      @Param("description") String description, @Param("replacement") SkuRow replacement,
                       @Param("status") ListingStatus status,
                       @Param("staffId") long staffId);
 

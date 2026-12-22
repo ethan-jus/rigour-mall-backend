@@ -84,9 +84,9 @@ class ReturnCreditsWorkflowTest extends AdminHttpTestSupport {
                 .isEqualByComparingTo("11");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_reservation WHERE account_id=39601 AND status='RELEASED'",
                 Integer.class)).isEqualTo(2);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE account_id=39601 AND biz_type<>'RELEASE'", Integer.class))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE club_code='CLUB-39601' AND account_id=39601 AND biz_type<>'RELEASE'", Integer.class))
                 .isEqualTo(4);
-        assertThat(jdbc.queryForObject("SELECT SUM(delta_amount) FROM credit_movement WHERE account_id=39601 AND biz_type<>'RELEASE'", BigDecimal.class))
+        assertThat(jdbc.queryForObject("SELECT SUM(delta_amount) FROM credit_movement WHERE club_code='CLUB-39601' AND account_id=39601 AND biz_type<>'RELEASE'", BigDecimal.class))
                 .isEqualByComparingTo("-150");
     }
 

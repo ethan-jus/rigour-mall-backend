@@ -2,6 +2,7 @@ package com.rigour.mall.trade.internal;
 
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PublicImageUrls;
+import com.rigour.mall.trade.api.CartLine;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderSubmissionClaim;
 import com.rigour.mall.trade.api.OrderSubmissionDraft;
@@ -10,6 +11,7 @@ import com.rigour.mall.trade.api.OrderSubmissionReceipt;
 import com.rigour.mall.trade.api.SalesOrderNumber;
 import com.rigour.mall.trade.api.TradeCheckoutOrders;
 import com.rigour.mall.trade.api.TradeError;
+import com.rigour.mall.trade.api.TradeOrderApprovals.Scope;
 import com.rigour.mall.trade.api.TradePaymentPolicy;
 import com.rigour.mall.trade.internal.model.CheckoutOrderGiftRow;
 import com.rigour.mall.trade.internal.model.CheckoutOrderInsert;
@@ -29,12 +31,14 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
     private static final TradePaymentPolicy DEFAULT_POLICY = new TradePaymentPolicy(null, null, 30);
 
     private final TradeCheckoutOrderMapper mapper;
+    private final OrderApprovalMapper approvals;
     private final PublicImageUrls imageUrls;
     private final IdGenerator ids;
     private final SignedCreditVerification signatures;
 
     DatabaseTradeCheckoutOrders(TradeCheckoutOrderMapper mapper, IdGenerator ids, PublicImageUrls imageUrls,
-                                SignedCreditVerification signatures) {
+                                SignedCreditVerification signatures, OrderApprovalMapper approvals) {
+        this.approvals = approvals;
         this.signatures = signatures;
         this.mapper = mapper;
         this.imageUrls = imageUrls;
@@ -73,16 +77,18 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
         // 现金和账期在占用同一份授权时都校验应用与数据库时刻，过期则整个建单事务回滚。
         if (mapper.bindApproval(orderNo, userNo, clubCode, ownerPhone, quoteTokenHash, approvalTokenHash,
                 LocalDateTime.now(ZoneOffset.UTC)) != 1) {
+            DatabaseTradeOrderApprovals.checkClock(approvals,
+                    new Scope(userNo, clubCode, ownerPhone, quoteTokenHash), approvalTokenHash);
             throw TradeError.ORDER_APPROVAL_INVALID.exception();
         }
     }
 
     @Override
-    public void validateCart(String userNo, String clubCode, List<OrderSubmissionItem> items) {
-        String cartClubCode = clubCode == null ? "" : clubCode;
-        if (items.isEmpty() || mapper.countEligibleCartRows(userNo, cartClubCode, items) != items.size()) {
-            throw TradeError.CART_CHANGED.exception();
-        }
+    public List<CartLine> validateCart(String userNo, String clubCode, List<OrderSubmissionItem> items) {
+        if (items.isEmpty()) throw TradeError.CART_CHANGED.exception();
+        var rows = mapper.eligibleCartLines(userNo, clubCode == null ? "" : clubCode, items);
+        if (rows.size() != items.size()) throw TradeError.CART_CHANGED.exception();
+        return rows;
     }
 
     @Override

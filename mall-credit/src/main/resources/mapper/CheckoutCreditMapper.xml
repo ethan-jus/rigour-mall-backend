@@ -3,7 +3,7 @@
 <mapper namespace="com.rigour.mall.credit.internal.CheckoutCreditMapper">
     <!-- 档位列表与报价使用同一账户、额度及启用条件，仅提交时锁定选中档位。 -->
     <sql id="creditConditions">
-        SELECT a.id AS account_id, t.term_code, t.term_name, t.credit_days AS days, t.version AS term_version,
+        SELECT a.id AS account_id, a.club_code, t.term_code, t.term_name, t.credit_days AS days, t.version AS term_version,
                t.contract_template_code AS template_code,
                GREATEST(0.00, a.credit_limit - a.used_amount - a.frozen_amount) AS available_amount, a.credit_limit
         FROM credit_account a
@@ -29,21 +29,22 @@
     <update id="reserve">
         UPDATE credit_account
         SET used_amount = used_amount + #{amount}, version = version + 1
-        WHERE id = #{accountId} AND deleted = 0 AND status = 'ACTIVE'
+        WHERE club_code = #{clubCode} AND id = #{accountId} AND deleted = 0 AND status = 'ACTIVE'
           AND credit_limit - used_amount - frozen_amount &gt;= #{amount}
     </update>
 
     <insert id="insertMovement">
-        INSERT INTO credit_movement (id, account_id, order_no, biz_type, biz_no, delta_amount, after_used_amount)
-        SELECT #{id}, id, #{orderNo}, 'RESERVE', #{orderNo}, #{amount}, used_amount
+        INSERT INTO credit_movement (id, account_id, club_code, order_no, biz_type, biz_no, delta_amount, after_used_amount)
+        SELECT #{id}, id, club_code, #{orderNo}, 'RESERVE', #{orderNo}, #{amount}, used_amount
         FROM credit_account
-        WHERE id = #{accountId} AND deleted = 0
+        WHERE club_code = #{clubCode} AND id = #{accountId} AND deleted = 0
     </insert>
 
     <select id="lockReservation" resultType="long">
         SELECT r.id FROM credit_reservation r JOIN credit_account a ON a.id=r.account_id
         WHERE r.order_no=#{orderNo} AND r.status='RESERVED' AND r.reserved_amount=#{amount}
           AND r.released_amount=0 AND r.deleted=0 AND a.club_code=#{clubCode}
+          AND (r.club_code IS NULL OR r.club_code=a.club_code)
           AND a.status='ACTIVE' AND a.deleted=0 AND a.used_amount &gt;= r.reserved_amount
         FOR UPDATE
     </select>

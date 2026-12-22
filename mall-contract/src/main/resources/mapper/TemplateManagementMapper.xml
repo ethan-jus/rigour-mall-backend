@@ -52,6 +52,13 @@
         SET status='ACTIVE',version=version+1,updated_by=#{actor},activated_at=UTC_TIMESTAMP(6)
         WHERE id=#{id} AND template_code=#{code} AND status='DRAFT' AND deleted=0
     </update>
+    <select id="referenceTemplateCode" resultType="java.lang.String">
+        SELECT MAX(template_code)
+        FROM contract_order_agreement
+        WHERE order_no = #{orderNo} AND status != 'VOID' AND deleted = 0
+        HAVING COUNT(*) = 1
+    </select>
+
     <select id="agreement" resultType="com.rigour.mall.contract.api.OrderContractView">
         SELECT <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.agreementFields"/>,
                IF(a.signed_snapshot IS NULL, v.seal_image->>'$.file_key', a.signed_seal_image->>'$.file_key') AS seal_file_key,

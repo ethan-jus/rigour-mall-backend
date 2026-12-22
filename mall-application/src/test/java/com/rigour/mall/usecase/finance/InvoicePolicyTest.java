@@ -47,6 +47,13 @@ class InvoicePolicyTest {
             var profile = new InvoiceProfile(title, "x".repeat(n), email, "VAT_SPECIAL", null);
             InvoicePolicy.checkLengths(InvoicePolicy.validate(profile), null);
         }
+        InvoicePolicy.checkLengths(InvoicePolicy.validate(new InvoiceProfile("票".repeat(99),
+                "AB123456", email, "VAT_SPECIAL", null)), null);
+        for (String invalid : List.of("A-123456", "A 123456", "A中123456")) {
+            assertThatThrownBy(() -> InvoicePolicy.validate(
+                    new InvoiceProfile(title, invalid, email, "VAT_SPECIAL", null)))
+                    .isInstanceOf(BizException.class);
+        }
         for (int n : List.of(7, 33)) {
             var profile = new InvoiceProfile(title, "x".repeat(n), email, "VAT_SPECIAL", null);
             assertThatThrownBy(() -> InvoicePolicy.validate(profile)).isInstanceOf(BizException.class);

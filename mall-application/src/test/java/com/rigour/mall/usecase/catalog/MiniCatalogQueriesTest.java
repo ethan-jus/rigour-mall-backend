@@ -58,6 +58,24 @@ class MiniCatalogQueriesTest {
     }
 
     @Test
+    void belowCentWarningUsesRoundedTotalInsteadOfRoundedUnitPrice() {
+        var offer = new Offer("ZS1001", "CLOTH", "按卷", "ROLL", SaleUnitMode.SINGLE, 1,
+                1, new BigDecimal("0.01"), "1.1.1.1", true);
+        var stock = new MiniListingStock("ZS1001", null, false, 1, 1, "GREEN", "CLOTH", null);
+        var rate = new BigDecimal("0.4");
+        var one = MiniCatalogQueries.estimate(offer, stock, null, UNITS, rate, null, List.of());
+        assertThat(one.cashAmount()).isZero();
+        assertThat(one.cashEstimateWarning()).contains("不足一分");
+        var two = MiniCatalogQueries.estimate(offer, stock, 2, UNITS, rate, null, List.of());
+        assertThat(two.cashPrice()).isZero();
+        assertThat(two.cashAmount()).isEqualByComparingTo("0.01");
+        assertThat(two.cashEstimateWarning()).isNull();
+        var halfCent = MiniCatalogQueries.estimate(offer, stock, 1, UNITS, new BigDecimal("0.5"), null, List.of());
+        assertThat(halfCent.cashAmount()).isEqualByComparingTo("0.01");
+        assertThat(halfCent.cashEstimateWarning()).isNull();
+    }
+
+    @Test
     void boxMinimumIsRoundedUpAndEligiblePromotionsUseOriginalTotal() {
         var baseRate = new BigDecimal("0.8");
         var trigger = item("CLOTH", 4, SaleUnitMode.CASE, 6);

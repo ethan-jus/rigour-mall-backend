@@ -13,6 +13,12 @@ interface OrderReturnsMapper extends OrderReturns {
     List<Dispatch> pendingRefunds(@Param("after") long after);
 
     @Override
+    boolean postingExists(@Param("orderNo") String orderNo, @Param("no") String afterSaleNo);
+
+    @Override
+    List<String> reviewPostings(@Param("orderNo") String orderNo, @Param("nos") List<String> afterSaleNos);
+
+    @Override
     int enqueue(@Param("id") long id, @Param("orderNo") String orderNo, @Param("no") String afterSaleNo);
 
     @Override

@@ -166,6 +166,7 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         call(member, "DELETE", ITEMS + "/" + pieceId + "?version=2", null, null, 204);
         jdbc.update("UPDATE catalog_category SET published=1 WHERE code='CHECK'");
         clubs(member, other);
+        quotedCartRows(member);
     }
 
     /** 模拟 Redis 占位提前丢失及被替换。数据库回滚，旧事务不能释放别人的占位。 */
@@ -182,7 +183,7 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
                     assertThat(tokens.expire(key, Duration.ofSeconds(30))).isTrue();
                 });
                 assertThat(tokens.getExpire(key)).isBetween(500L, 600L);
-                call(member, "DELETE", CART, null, null, 204);
+                call(member, "DELETE", CART + "?cartRevision=" + get(member).get("cartRevision").asString(), null, null, 204);
                 continue;
             }
             assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
@@ -202,7 +203,7 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
                 assertThat(tokens.getExpire(key)).isBetween(500L, 600L);
                 call(member, "POST", ITEMS, boxes(2), requestKey, 409);
                 assertThat(get(member).at("/items/0/quantity").asInt()).isEqualTo(2);
-                call(member, "DELETE", CART, null, null, 204);
+                call(member, "DELETE", CART + "?cartRevision=" + get(member).get("cartRevision").asString(), null, null, 204);
             }
         }
     }
@@ -219,7 +220,17 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         assertThat(first.at("/items/0/quantity").asInt()).isEqualTo(2);
         String id = first.at("/items/0/itemId").asString();
         String original = first.get("cartRevision").asString();
-        call(member, "DELETE", clear + empty, null, null, 409);
+        var missing = call(member, "DELETE", CART, null, null, 400);
+        assertThat(missing.get("reasonCode").asString()).isEqualTo("71000169");
+        assertThat(missing.at("/errors/0/field").asString()).isEqualTo("cartRevision");
+        assertThat(missing.get("detail").asString()).contains("购物车版本");
+        assertThatThrownBy(() -> cart.clear(39801, null, null))
+                .isInstanceOf(BizException.class).hasMessageContaining("购物车版本");
+        assertThat(get(member).get("cartRevision").asString()).isEqualTo(original);
+        var stale = call(member, "DELETE", clear + empty, null, null, 409);
+        assertThat(stale.get("reasonCode").asString()).isEqualTo("71000170");
+        call(member, "DELETE", clear + get(other).get("cartRevision").asString(), null, null, 409);
+        call(member, "DELETE", clear + original + "&cartRevision=" + original, null, null, 400);
         for (String bad : List.of("", "a".repeat(63), "g".repeat(64), "0".repeat(65))) {
             call(member, "DELETE", clear + bad, null, null, 400);
         }
@@ -236,7 +247,9 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         assertThat(current.at("/items/0/selected").asBoolean()).isFalse();
         money(current, "payableAmount", "0");
         String confirmed = current.get("cartRevision").asString();
-        call(member, "DELETE", clear + confirmed, null, null, 204);
+        var confirmedRequest = request(member, "DELETE", clear + confirmed, null, null);
+        parallel(confirmedRequest, confirmedRequest, 204, 409);
+        assertThat(get(member).get("items").size()).isZero();
         var added = call(member, "POST", ITEMS, boxes(4), "new", 200);
         assertThat(added.get("cartRevision").asString()).isNotEqualTo(confirmed);
         call(member, "DELETE", clear + confirmed, null, null, 409);
@@ -287,6 +300,51 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         call(member, "DELETE", ITEMS + "/" + id + "?version=4", null, null, 409);
     }
 
+    /** 报价绑定本次实购行。替换同款、版本变化会拒绝旧报价，其他行的变化不阻塞成交。 */
+    private void quotedCartRows(String member) throws Exception {
+        assertThat(get(member).get("items").size()).isZero();
+        var initial = call(member, "POST", ITEMS, boxes(4), "quoted-initial", 200).at("/items/0");
+        var purchase = Map.of("source", "CART", "settlementMode", "CASH", "addressId", "39811", "items", List.of(boxes(2)));
+        var original = call(member, "POST", ORDERS + "/quote", purchase, null, 200);
+        call(member, "DELETE", ITEMS + "/" + initial.get("itemId").asString() + "?version=1", null, null, 204);
+        var fresh = call(member, "POST", ITEMS, boxes(4), "quoted-replace", 200).at("/items/0");
+        String id = fresh.get("itemId").asString();
+        assertThat(id).isNotEqualTo(initial.get("itemId").asString());
+        assertThat(fresh.get("version")).isEqualTo(initial.get("version"));
+        var submit = new LinkedHashMap<String, Object>(purchase);
+        submit.put("quoteToken", original.get("quoteToken").asString());
+        staleQuote(member, submit, "replaced");
+        var beforeEdit = call(member, "POST", ORDERS + "/quote", purchase, null, 200);
+        patch(member, List.of(Map.of("itemId", id, "version", "1", "quantity", 5)), 200);
+        submit.put("quoteToken", beforeEdit.get("quoteToken").asString());
+        staleQuote(member, submit, "edited");
+        var beforeToggle = call(member, "POST", ORDERS + "/quote", purchase, null, 200);
+        patch(member, List.of(Map.of("itemId", id, "version", "2", "selected", false)), 200);
+        patch(member, List.of(Map.of("itemId", id, "version", "3", "selected", true)), 200);
+        submit.put("quoteToken", beforeToggle.get("quoteToken").asString());
+        staleQuote(member, submit, "toggled");
+        var current = call(member, "POST", ORDERS + "/quote", purchase, null, 200);
+        submit.put("quoteToken", current.get("quoteToken").asString());
+        call(member, "POST", ITEMS, Map.of("offerId", PIECE, "skuCode", "CHECK-B", "quantity", 1), "unrelated", 200);
+        var result = call(member, "POST", ORDERS, submit, "current-cart", 201);
+        assertThat(call(member, "POST", ORDERS, submit, "current-cart", 200)).isEqualTo(result);
+        var left = get(member);
+        assertThat(left.at("/items/1/itemId").asString()).isEqualTo(id);
+        assertThat(left.at("/items/1/quantity").asInt()).isEqualTo(3);
+        assertThat(left.at("/items/0/quantity").asInt()).isOne();
+        call(member, "DELETE", CART + "?cartRevision=" + left.get("cartRevision").asString(), null, null, 204);
+    }
+
+    private void staleQuote(String member, Map<String, Object> submit, String key) throws Exception {
+        var before = get(member);
+        var count = jdbc.queryForObject("SELECT COUNT(*) FROM finance_receivable", Long.class);
+        var problem = call(member, "POST", ORDERS, submit, key, 409);
+        assertThat(problem.get("reasonCode").asString()).isEqualTo("71000006");
+        assertThat(get(member)).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receivable", Long.class)).isEqualTo(count);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order WHERE user_no='QA-CART-MEMBER'", Integer.class)).isOne();
+    }
+
     private void clubs(String member, String other) throws Exception {
         jdbc.update("""
                 INSERT INTO customer_club(id,club_code,name)
@@ -302,20 +360,27 @@ class MiniCartWorkflowTest extends AdminHttpTestSupport {
         call(member, "DELETE", CART, null, null, 400);
         var first = call(member, "POST", ITEMS + "?clubId=39860", boxes(2), "first", 200);
         assertThat(first.get("clubId").asString()).isEqualTo("39860");
-        call(member, "POST", ITEMS + "?clubId=39861", boxes(3), "second", 200);
+        var second = call(member, "POST", ITEMS + "?clubId=39861", boxes(3), "second", 200);
         assertThat(get(other).get("items").size()).isZero();
         call(other, "POST", ITEMS, boxes(4), "first", 200);
         call(member, "DELETE", CART + "?clubId=39861&cartRevision=" + first.get("cartRevision").asString(),
                 null, null, 409);
-        call(member, "DELETE", CART + "?clubId=39860", null, null, 204);
+        call(member, "DELETE", CART + "?clubId=39860", null, null, 400);
+        call(member, "DELETE", CART + "?clubId=39860&cartRevision=" + first.get("cartRevision").asString(),
+                null, null, 204);
         assertThat(call(member, "GET", CART + "?clubId=39860", null, null, 200).get("items").size()).isZero();
         assertThat(get(other).at("/items/0/quantity").asInt()).isEqualTo(4);
         assertThat(call(member, "GET", CART + "?clubId=39861", null, null, 200)
                 .at("/items/0/quantity").asInt()).isEqualTo(3);
         jdbc.update("UPDATE customer_club_purchase_role SET deleted=1 WHERE user_id=39801");
         assertThat(get(member).at("/items/0/quantity").asInt()).isEqualTo(2);
-        call(member, "DELETE", CART + "?clubId=39861", null, null, 404);
-        call(member, "DELETE", CART, null, null, 204);
+        // 已失去俱乐部资格，旧请求不能清除现在默认显示的个人购物车。
+        String previous = second.get("cartRevision").asString();
+        call(member, "DELETE", CART + "?clubId=39861&cartRevision=" + previous, null, null, 404);
+        call(member, "DELETE", CART + "?cartRevision=" + previous, null, null, 409);
+        call(member, "DELETE", CART, null, null, 400);
+        assertThat(get(member).at("/items/0/quantity").asInt()).isEqualTo(2);
+        call(member, "DELETE", CART + "?cartRevision=" + get(member).get("cartRevision").asString(), null, null, 204);
         assertThat(get(member).get("items").size()).isZero();
     }
 

@@ -82,6 +82,37 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
                 .collect(Collectors.toMap(PayableTerms::payableNo, Function.identity()));
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markInvoicePending(String payableNo, String supplierCode, long version, long actorId) {
+        if (version < 1) {
+            throw FinanceError.LEDGER_VERSION_INVALID.field("version");
+        }
+        if (actorId <= 0 || !valid(payableNo, 32) || !valid(supplierCode, 64)) {
+            throw FinanceError.PAYABLE_EVIDENCE_INVALID.exception();
+        }
+        // 与收票、付款共用应付行锁。先核实归属和当前状态，再判断重复事件，避免已收票退回待开。
+        var bill = payable(payableNo, true);
+        if (bill == null || !payableNo.equals(bill.accountNo())) {
+            throw FinanceError.PAYABLE_NOT_FOUND.exception();
+        }
+        if (!supplierCode.equals(bill.supplierCode())) {
+            throw FinanceError.PAYABLE_ACCEPTANCE_MISMATCH.exception();
+        }
+        if (bill.status() == LedgerStatus.CLOSED) {
+            throw FinanceError.PAYABLE_CLOSED.exception();
+        }
+        if (bill.invoiceNo() != null) {
+            throw FinanceError.INVOICE_UPDATED.exception();
+        }
+        if (bill.invoicePending() && version <= bill.version()) {
+            return;
+        }
+        if (version != bill.version() || ledger.markInvoicePending(payableNo, supplierCode, version, actorId) != 1) {
+            throw FinanceError.PAYABLE_VERSION_CHANGED.exception();
+        }
+    }
+
     /** 仅锁定已有且来源一致的应付。不生成新单，也不让晚到或重复事件覆盖已确认的结算条件。 */
     @EventListener
     @Transactional(propagation = Propagation.MANDATORY)

@@ -26,6 +26,9 @@ public interface TemplateManagement {
     /** 仅允许发布当前主档的待生效版本，原生效版本归档供历史订单使用。 */
     TemplateProfile publish(String code, int version, long id, long actor);
 
+    /** 从订单协议读取原模板编码。即使历史模板版本缺档，也不得从当前账期档位推断。 */
+    String referenceTemplateCode(String orderNo);
+
     /** 根据已授权订单查签约资料，不接受客户端传入的内部主键。 */
     OrderContractView agreement(String orderNo);
 }

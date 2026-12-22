@@ -240,8 +240,21 @@ class WechatPayClientTest {
     void queryMapsTradeStatesAndNotExist() {
         var client = client();
 
-        queryResponses.add(Stub.signed(200, "{\"trade_state\":\"SUCCESS\",\"transaction_id\":\"4200001\","
-                + "\"success_time\":\"2026-12-22T10:30:00+08:00\",\"amount\":{\"total\":12345,\"currency\":\"CNY\"}}"));
+        String response = """
+                {"trade_state":"SUCCESS","transaction_id":"4200001","out_trade_no":"ZF123",
+                "appid":"wx-app","mchid":"1900000109","success_time":"2026-12-22T10:30:00+08:00",
+                "amount":{"total":12345,"currency":"CNY"}}
+                """.strip();
+        for (String invalid : java.util.List.of(response.replace("ZF123", "ZF124"),
+                response.replace("out_trade_no", "absent"), response.replace("wx-app", "another"),
+                response.replace("1900000109", "1900000199"), response.replace("12345", "12345.1"),
+                response.replace("CNY", "USD"), response.replace("12345", "4294979641"))) {
+            queryResponses.add(Stub.signed(200, invalid));
+            assertThatThrownBy(() -> client.query("ZF123")).isInstanceOf(WechatPayException.class)
+                    .satisfies(error -> assertThat(((WechatPayException) error).kind())
+                            .isEqualTo(WechatPayException.Kind.UNKNOWN));
+        }
+        queryResponses.add(Stub.signed(200, response));
         var paid = client.query("ZF123");
         assertThat(lastMethod.get()).isEqualTo("GET");
         assertThat(lastPath.get()).isEqualTo("/v3/pay/transactions/out-trade-no/ZF123?mchid=1900000109");

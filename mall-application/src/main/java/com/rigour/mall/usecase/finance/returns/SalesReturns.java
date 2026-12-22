@@ -232,12 +232,19 @@ public class SalesReturns {
         for (var line : lines) {
             require(skus.put(new Source(line.itemKind(), line.id()), line.skuCode()) == null, FinanceError.REFUND_SOURCE_DUPLICATE);
         }
+        var items = cases.items(List.of(head.orderNo())).stream().filter(i -> head.no().equals(i.no())).toList();
+        // 赠品有差异时保留售后核对，赠品的拒收或短收记录不能用于证明实购核收。
+        var differences = new HashSet<Long>();
+        for (var item : items) {
+            if ("GIFT".equals(item.kind()) && "DIFFERENCE".equals(item.progress())) differences.add(item.id());
+        }
         // 同一事件可验收多行，同一行也可分次验收。重复的事件明细不能凑足核准件数。
         record CheckKey(long eventId, long itemId) {}
         var checked = new HashSet<CheckKey>();
         var checks = new HashMap<Long, Long>();
         for (var event : cases.events(head.no())) {
             if ("WAREHOUSE_CHECK".equals(event.stage())) {
+                if (head.no().equals(event.no()) && differences.contains(event.itemId())) continue;
                 require(head.no().equals(event.no()) && event.itemId() != null && "QUALIFIED".equals(event.quality())
                         && event.quantity() != null && event.quantity() > 0, FinanceError.REFUND_CHECK_MISMATCH);
                 require(checked.add(new CheckKey(event.id(), event.itemId())), FinanceError.REFUND_CHECK_DUPLICATE);
@@ -245,13 +252,17 @@ public class SalesReturns {
             }
         }
         var selected = new HashMap<Long, Integer>();
-        for (var item : cases.items(List.of(head.orderNo()))) {
-            if (!head.no().equals(item.no())) {
-                continue;
-            }
+        for (var item : items) {
             require(head.orderNo().equals(item.orderNo()) && ("SALE".equals(item.kind()) || "GIFT".equals(item.kind()))
                     && item.skuCode() != null && item.skuCode().equals(skus.get(new Source(item.kind(), item.sourceId()))),
                     FinanceError.REFUND_SKU_MISMATCH);
+            if ("GIFT".equals(item.kind()) && !"DONE".equals(item.progress())) {
+                require(item.approved() > 0 && item.applied() == item.approved()
+                        && ("WAITING".equals(item.progress()) && item.received() == 0
+                            || differences.contains(item.id()) && item.received() >= 0 && item.received() <= item.approved()),
+                        FinanceError.REFUND_LINES_UNVERIFIED);
+                continue;
+            }
             require("DONE".equals(item.progress()) && item.approved() > 0
                     && item.received() == item.approved() && item.applied() >= item.approved(), FinanceError.REFUND_LINES_UNVERIFIED);
             require(Objects.equals(checks.remove(item.id()), (long) item.received()), FinanceError.REFUND_CHECK_MISMATCH);
@@ -312,9 +323,14 @@ public class SalesReturns {
                 FinanceError.REFUND_INVOICE_BLOCKED);
         var balance = confirmedBalance(entry);
         var payment = originalPayment(entry.orderNo(), balance);
-        require(returns.changeStatus(entry, "PENDING") == 1
-                && returns.startAttempt(ids.nextId(), entry.refundNo(), Math.addExact(failed.attemptNo(), 1)) == 1,
-                FinanceError.REFUND_RETRY_CHANGED);
+        require(returns.changeStatus(entry, "PENDING") == 1, FinanceError.REFUND_RETRY_CHANGED);
+        if (returns.startAttempt(ids.nextId(), entry.refundNo(), Math.addExact(failed.attemptNo(), 1)) != 1) {
+            var window = returns.receiptWindow(entry.refundNo(), failed.attemptNo());
+            if (window != null && entry.notifiedAt().isAfter(window.databaseNow())) {
+                throw receiptError(entry, failed, FinanceError.REFUND_FUTURE_TIME);
+            }
+            throw receiptError(entry, failed, FinanceError.REFUND_RETRY_CHANGED);
+        }
         saveProgress(entry.orderNo(), payment, balance);
         return new Instruction(entry.orderNo(), entry.afterSaleNo(), entry.refundNo(), entry.paymentNo(),
                 entry.amount(), "PENDING", failed.attemptNo() + 1);
@@ -396,8 +412,11 @@ public class SalesReturns {
         if (time.isBefore(payment.paidAt())) {
             throw receiptError(entry, attempt, FinanceError.REFUND_BEFORE_PAYMENT);
         }
-        // 旧待处理任务仅在收到第一轮真实结果时补记，不回填历史已完成单。
+        // 旧待处理任务仅在收到第一轮真实结果时补记。处理中已不可能补建首轮，凭证缺失需复核。
         if (entry.attemptNo() == null) {
+            if (!"PENDING".equals(entry.refundStatus())) {
+                throw receiptError(entry, attempt, FinanceError.REFUND_NO_ATTEMPT);
+            }
             require(returns.startAttempt(ids.nextId(), entry.refundNo(), 1) == 1, FinanceError.REFUND_TASK_CHANGED);
         }
         if (returns.recordAttempt(entry, attempt.attemptNo(), status, code, time) != 1) {
@@ -443,8 +462,15 @@ public class SalesReturns {
                 || !cases.heads(no).isEmpty() || !returns.entries(no).isEmpty() || returns.unresolved(no)
                 || !finance.refunds(no).isEmpty()) return false;
         var transactions = ledgers.collectionTransactions(List.of(no), lock);
-        return LedgerPolicy.cashMatched(bill, order, transactions)
-                && transactions.getFirst().transactionNo().equals(bill.receiptTransactionNo());
+        if (!LedgerPolicy.cashMatched(bill, order, transactions)
+                || !transactions.getFirst().transactionNo().equals(bill.receiptTransactionNo())) return false;
+        // 原核销凭据能证明已经付款，但不能据此在付款之前关单、停发或发起退款。
+        var payment = transactions.getFirst();
+        if (payment.paidAt().isAfter(payment.checkedAt()) || order.paidAt().isAfter(payment.checkedAt())) {
+            if (lock) throw FinanceError.REFUND_PAYMENT_CLOCK_SKEW.exception();
+            return false;
+        }
+        return true;
     }
 
     /** 调用方已持有原订单锁、确认仓储停发并登记本人撤销，任一步失败均随外层事务回滚。 */
@@ -460,6 +486,8 @@ public class SalesReturns {
         require(balance != null && balance.status() == LedgerStatus.PAID && ledgers.confirmed(balance.accountNo())
                 && balance.paidAmount().compareTo(order.payableAmount()) == 0, FinanceError.REFUND_RECEIPT_CHANGED);
         var payment = originalPayment(no, balance);
+        require(!order.closedAt().isBefore(order.paidAt()) && !order.closedAt().isBefore(payment.paidAt()),
+                FinanceError.REFUND_PAYMENT_CLOCK_SKEW);
         long id = ids.nextId();
         var entry = new Entry(ids.nextId(), no, null, balance.accountNo(), "CANCEL_REFUND", payment.amount(),
                 "PENDING", REFUND.format(id), payment.number(), null, null, null);

@@ -113,9 +113,7 @@ public class MiniCheckout {
         var now = LocalDateTime.now(ZoneOffset.UTC);
         var facts = resolve(intent, buyer, club, choice, now, false, units);
         var pricing = facts.pricing();
-        if (intent.source() == CheckoutSource.CART) {
-            orders.validateCart(buyer.userNo(), club == null ? null : club.clubCode(), pricing.items());
-        }
+        String selectedRevision = selectedRevision(intent, facts);
         var terms = facts.credit();
         var items = quotedItems(pricing, units);
         CreditContractPreview preview = null;
@@ -128,11 +126,11 @@ public class MiniCheckout {
             preview = preview(facts, text, now, orderId, false, units);
         }
         var ticket = tickets.issue(intent, facts, now.toInstant(ZoneOffset.UTC), orderId,
-                preview == null ? null : preview.agreementDigest());
+                preview == null ? null : preview.agreementDigest(), selectedRevision);
         return new OrderQuote(ticket.token(), ticket.expiresAt(), items, pricing.goods(), pricing.discount(),
                 pricing.freight(), pricing.payable(), intent.termCode(), terms == null ? null : terms.termName(),
                 terms == null ? null : terms.days(), facts.club() != null, pricing.options(), List.of(),
-                club == null ? null : Long.toString(club.clubId()), preview);
+                club == null ? null : Long.toString(club.clubId()), preview, intent.settlementMode(), pricing.rate());
     }
 
     private CreditContractPreview preview(CheckoutFacts facts, CheckoutContracts.TemplateText text,
@@ -154,10 +152,25 @@ public class MiniCheckout {
         }
         var now = LocalDateTime.now(ZoneOffset.UTC);
         var facts = resolve(intent, buyer, club, ticket.selectionId(), now, false, ProductUnitLabels.CODES);
-        tickets.verify(ticket, facts);
+        verifyQuote(intent, ticket, facts);
         if (facts.credit() != null) signingPage(facts, ticket, now, false);
-        if (intent.source() == CheckoutSource.CART) orders.validateCart(buyer.userNo(), club.clubCode(), facts.pricing().items());
         return new ApprovalQuote(buyer.userNo(), club.clubCode(), club.ownerPhone(), ticket.expiresAt());
+    }
+
+    private String selectedRevision(OrderIntention intent, CheckoutFacts facts) {
+        if (intent.source() != CheckoutSource.CART) return null;
+        String code = facts.club() == null ? null : facts.club().clubCode();
+        var rows = orders.validateCart(facts.buyer().userNo(), code, facts.pricing().items());
+        return tickets.digest(rows);
+    }
+
+    /** 验证负责人、签约前后与现金成交都复核实购行。成交时已锁定买家，与购物车写操作互斥。 */
+    private void verifyQuote(OrderIntention intent, QuoteTicket ticket, CheckoutFacts facts) {
+        tickets.verify(ticket, facts);
+        if (intent.source() == CheckoutSource.CART
+                && !selectedRevision(intent, facts).equals(ticket.selectedRevision())) {
+            throw TradeError.CART_CHANGED.exception();
+        }
     }
 
     private CheckoutBuyer activeBuyer(long id) {
@@ -263,11 +276,10 @@ public class MiniCheckout {
         }
         var now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
         var facts = resolve(intent, buyer, club, ticket.selectionId(), now, true, ProductUnitLabels.CODES);
-        tickets.verify(ticket, facts);
+        verifyQuote(intent, ticket, facts);
         var prices = facts.pricing();
         if (facts.credit() != null) {
             approvals.requireVerified(buyer.userNo(), club.clubCode(), club.ownerPhone(), tokenHash, approvalHash);
-            if (intent.source() == CheckoutSource.CART) orders.validateCart(buyer.userNo(), club.clubCode(), prices.items());
             var page = signingPage(facts, ticket, now, true);
             if (signature == null || !page.preview().agreementDigest().equals(signature.agreementDigest())) {
                 throw TradeError.CHECKOUT_SIGNATURE_REQUIRED.exception();

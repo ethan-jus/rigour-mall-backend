@@ -11,6 +11,7 @@ import com.rigour.mall.integration.wechatpay.WechatPayErrors;
 import com.rigour.mall.integration.wechatpay.WechatPayException;
 import com.rigour.mall.integration.wechatpay.WechatPayProperties;
 import com.rigour.mall.trade.api.OrderHead;
+import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.trade.CashPaymentPreparation;
@@ -20,6 +21,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -109,6 +111,13 @@ public class WechatPrepayment {
         if (order == null || !orderNo.equals(order.orderNo()) || !buyer.userNo().equals(order.userNo())) {
             throw TradeError.ORDER_INVISIBLE.exception();
         }
+        if (order.settlementMode() != OrderSettlementMode.CASH) {
+            throw TradeError.PAYMENT_NOT_ALLOWED.exception();
+        }
+        if (!Objects.equals(order.pricingVersion(), pricingVersion)
+                || order.payableAmount() == null || order.payableAmount().signum() <= 0) {
+            throw TradeError.PAYMENT_PRICE_CHANGED.exception();
+        }
         String description = description(order);
 
         for (int round = 0; round < MAX_ROUNDS; round++) {
@@ -116,6 +125,7 @@ public class WechatPrepayment {
             if (txns.stream().anyMatch(t -> PaymentTransactions.STATUS_SUCCEEDED.equals(t.status()))) {
                 var succeeded = txns.stream()
                         .filter(t -> PaymentTransactions.STATUS_SUCCEEDED.equals(t.status())).findFirst().orElseThrow();
+                verifyPayment(order, succeeded);
                 if (succeeded.channelTxnNo() != null && succeeded.paidAt() != null) {
                     settlement.confirmPaid(orderNo, succeeded.txnNo(), succeeded.channelTxnNo(), succeeded.paidAt());
                 }
@@ -130,7 +140,9 @@ public class WechatPrepayment {
                     LOG.warn("同一订单存在多个待支付流水，暂停新支付，订单号={}，数量={}", orderNo, pending.size());
                     throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
                 }
-                var outcome = resolvePending(pending.getFirst());
+                var active = pending.getFirst();
+                verifyPayment(order, active);
+                var outcome = resolvePending(active);
                 if (outcome == Outcome.PAID) {
                     throw TradeError.PAYMENT_NOT_ALLOWED.exception();
                 }
@@ -147,7 +159,7 @@ public class WechatPrepayment {
                 return client.prepay(new WechatPayClient.JsapiOrder(created.txnNo(), description,
                         created.amountFen(), created.expireAt(), openId));
             } catch (WechatPayException rejected) {
-                if (retryAfterRejection(created, rejected)) {
+                if (retryAfterRejection(order, created, rejected)) {
                     continue;
                 }
             }
@@ -181,6 +193,18 @@ public class WechatPrepayment {
         });
     }
 
+    /** 订单与流水分次读取。期间若另一端调价并发起付款，旧请求不得查询、关闭或核销新流水。 */
+    private static void verifyPayment(OrderHead order, PaymentTransactions.Txn txn) {
+        if (!order.orderNo().equals(txn.orderNo()) || !PaymentTransactions.CHANNEL_WECHAT.equals(txn.channel())
+                || txn.txnNo() == null || txn.txnNo().isBlank()) {
+            throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
+        }
+        if (!order.pricingVersion().equals(txn.priceVersion())
+                || txn.amount() == null || order.payableAmount().compareTo(txn.amount()) != 0) {
+            throw TradeError.PAYMENT_PRICE_CHANGED.exception();
+        }
+    }
+
     private Outcome resolvePending(PaymentTransactions.Txn txn) {
         WechatPayClient.PaymentStatus status;
         try {
@@ -190,6 +214,9 @@ public class WechatPrepayment {
                 throw FinanceError.WECHAT_PAY_DISABLED.exception();
             }
             LOG.warn("微信支付查单失败，保留待支付流水，流水号={}，错误码={}", txn.txnNo(), error.upstreamCode());
+            return Outcome.WAIT;
+        }
+        if (conflictingAmount(txn, status)) {
             return Outcome.WAIT;
         }
         return switch (status.tradeState()) {
@@ -228,11 +255,24 @@ public class WechatPrepayment {
             LOG.warn("微信支付关单后查单失败，保留待支付流水，流水号={}，错误码={}", txn.txnNo(), error.upstreamCode());
             return Outcome.WAIT;
         }
+        if (conflictingAmount(txn, after)) {
+            return Outcome.WAIT;
+        }
         return switch (after.tradeState()) {
             case "SUCCESS" -> paid(txn, after);
             case "CLOSED", "NOT_EXIST", "REVOKED" -> closeLocal(txn);
             default -> Outcome.WAIT;
         };
+    }
+
+    /** 成功回包在入账前核对并转人工。其他状态若返回了金额，也须核实后才能继续关单或重试。 */
+    private static boolean conflictingAmount(PaymentTransactions.Txn txn, WechatPayClient.PaymentStatus status) {
+        if (!"SUCCESS".equals(status.tradeState()) && (status.totalFen() != null || status.currency() != null)
+                && !WechatPaymentSettlement.matchesAmount(txn, status)) {
+            LOG.warn("微信支付查单金额或币种不一致，保留原流水，订单号={}，流水号={}", txn.orderNo(), txn.txnNo());
+            return true;
+        }
+        return false;
     }
 
     private Outcome paid(PaymentTransactions.Txn txn, WechatPayClient.PaymentStatus status) {
@@ -264,7 +304,7 @@ public class WechatPrepayment {
      * 微信下单失败分类：明确参数拒绝置失败；配置或上游繁忙保留待支付；
      * 其余业务拒绝及未知码一律先查单再决定，禁止直接换单号。
      */
-    private boolean retryAfterRejection(Created created, WechatPayException error) {
+    private boolean retryAfterRejection(OrderHead order, Created created, WechatPayException error) {
         if (error.kind() == WechatPayException.Kind.DISABLED) {
             throw FinanceError.WECHAT_PAY_DISABLED.exception();
         }
@@ -290,6 +330,10 @@ public class WechatPrepayment {
         if (txn == null) {
             throw FinanceError.WECHAT_PAY_UNKNOWN.exception();
         }
+        if (!created.txnNo().equals(txn.txnNo())) {
+            throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
+        }
+        verifyPayment(order, txn);
         var outcome = resolvePending(txn);
         if (outcome == Outcome.PAID) {
             throw TradeError.PAYMENT_NOT_ALLOWED.exception();

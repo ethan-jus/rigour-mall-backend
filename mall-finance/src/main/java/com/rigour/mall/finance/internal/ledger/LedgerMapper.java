@@ -33,6 +33,9 @@ interface LedgerMapper {
 
     List<PayableTerms> terms(@Param("numbers") List<String> numbers, @Param("lock") boolean lock);
 
+    int markInvoicePending(@Param("number") String number, @Param("supplier") String supplier,
+                           @Param("version") long version, @Param("actor") long actor);
+
     int captureTerms(@Param("terms") PayableTerms terms, @Param("actor") long actor, @Param("version") long version);
 
     List<LedgerBalance> confirmedOrders(@Param("orderNos") List<String> orderNos, @Param("lock") boolean lock);

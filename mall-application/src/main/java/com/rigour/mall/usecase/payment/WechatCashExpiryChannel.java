@@ -65,8 +65,13 @@ public class WechatCashExpiryChannel implements CashOrderExpiry.Channel {
         }
         var pending = txns.stream().filter(t -> PaymentTransactions.STATUS_PENDING.equals(t.status())).toList();
         for (var txn : pending) {
-            if (txn.priceVersion() == null || txn.priceVersion() != candidate.pricingVersion()) {
-                LOG.warn("超时订单存在非当前报价版本的待支付流水，保留原状态，订单号={}，流水号={}",
+            if (orderNo == null || !orderNo.equals(txn.orderNo())
+                    || !PaymentTransactions.CHANNEL_WECHAT.equals(txn.channel())
+                    || txn.txnNo() == null || txn.txnNo().isBlank()
+                    || txn.priceVersion() == null || txn.priceVersion() != candidate.pricingVersion()
+                    || candidate.payableAmount() == null || txn.amount() == null
+                    || candidate.payableAmount().compareTo(txn.amount()) != 0) {
+                LOG.warn("超时订单待支付流水归属、版本或金额不符，保留原状态，订单号={}，流水号={}",
                         orderNo, txn.txnNo());
                 return null;
             }
@@ -91,6 +96,9 @@ public class WechatCashExpiryChannel implements CashOrderExpiry.Channel {
             status = client.query(txn.txnNo());
         } catch (WechatPayException error) {
             LOG.warn("微信支付超时查单失败，保留原状态，流水号={}，错误码={}", txn.txnNo(), error.upstreamCode());
+            return false;
+        }
+        if (conflictingAmount(txn, status)) {
             return false;
         }
         return switch (status.tradeState()) {
@@ -126,6 +134,9 @@ public class WechatCashExpiryChannel implements CashOrderExpiry.Channel {
             LOG.warn("微信支付超时关单后查单失败，保留原状态，流水号={}，错误码={}", txn.txnNo(), error.upstreamCode());
             return false;
         }
+        if (conflictingAmount(txn, after)) {
+            return false;
+        }
         return switch (after.tradeState()) {
             case "SUCCESS" -> {
                 settle(txn, after);
@@ -137,6 +148,16 @@ public class WechatCashExpiryChannel implements CashOrderExpiry.Channel {
                 yield false;
             }
         };
+    }
+
+    /** 未支付时渠道可省略金额。若返回金额，首次查单和关单复查均须一致；成功仍按入账规则核验。 */
+    private static boolean conflictingAmount(PaymentTransactions.Txn txn, WechatPayClient.PaymentStatus status) {
+        if (!"SUCCESS".equals(status.tradeState()) && (status.totalFen() != null || status.currency() != null)
+                && !WechatPaymentSettlement.matchesAmount(txn, status)) {
+            LOG.warn("微信支付超时查单金额或币种不一致，保留原流水，订单号={}，流水号={}", txn.orderNo(), txn.txnNo());
+            return true;
+        }
+        return false;
     }
 
     private void settle(PaymentTransactions.Txn txn, WechatPayClient.PaymentStatus status) {

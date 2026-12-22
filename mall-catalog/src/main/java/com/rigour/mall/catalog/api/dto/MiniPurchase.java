@@ -18,8 +18,10 @@ import java.util.List;
  * @param cashAmount 总额应用现金折扣后四舍五入至分，人民币元
  * @param savedAmount 相对于折前总额的优惠金额，人民币元
  * @param promotions 详情中的赠品门槛进度，列表不加载，返回空数组
+ * @param cashEstimateWarning 本次数量的现金估价提示，正常为空，不限制加购或账期
  */
 public record MiniPurchase(Long stockQuantity, boolean stockWarning, Boolean headquartersOnly,
                            String unitName, int casePackQty, int minOrderQuantity, int quantity,
                            BigDecimal cashRate, BigDecimal cashPrice, BigDecimal originalAmount,
-                           BigDecimal cashAmount, BigDecimal savedAmount, List<MiniGiftProgress> promotions) {}
+                           BigDecimal cashAmount, BigDecimal savedAmount, List<MiniGiftProgress> promotions,
+                           String cashEstimateWarning) {}

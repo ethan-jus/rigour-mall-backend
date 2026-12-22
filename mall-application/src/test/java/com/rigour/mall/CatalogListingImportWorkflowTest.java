@@ -32,6 +32,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -44,6 +45,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Testcontainers
 @ActiveProfiles("local")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class CatalogListingImportWorkflowTest {
     @Container
@@ -193,8 +195,12 @@ class CatalogListingImportWorkflowTest {
         assertThat(paths.get(LISTINGS + "/imports").get("post").get("operationId").asString())
                 .isEqualTo("catalogAdminSubmitListingImport");
         assertPrototypeTemplateAndImport(token, template.body());
-        assertCsvImport(token);
-        assertTenColumnOverwrite(token);
+        // 专员有批量导入和覆盖编辑权限，没有单条新增和发布权限。
+        String editor = loginImportEditor();
+        assertThat(client.send(request(LISTINGS + "/import-template", editor).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray()).statusCode()).isEqualTo(200);
+        assertCsvImport(editor);
+        assertTenColumnOverwrite(token, editor);
     }
 
     private void assertCsvImport(String token) throws Exception {
@@ -386,7 +392,7 @@ class CatalogListingImportWorkflowTest {
         assertThat(updatedDraft.get("images").size()).isZero();
     }
 
-    private void assertTenColumnOverwrite(String token) throws Exception {
+    private void assertTenColumnOverwrite(String token, String editor) throws Exception {
         String path = LISTINGS + "/" + number("IMPORT-SKU-B");
         var before = response(200, send("GET", path, null, token, null));
         var snapshot = catalog.resolveImportSkus(List.of("IMPORT-SKU-B")).get("IMPORT-SKU-B");
@@ -404,7 +410,6 @@ class CatalogListingImportWorkflowTest {
                 .get("skippedCount").asInt()).isEqualTo(5);
 
         // 能编辑并导入的员工仍须单独取得发布权限，单位与状态必须同时被拒绝。
-        String editor = loginImportEditor();
         var denied = importCsv(editor, csv("IMPORT-SKU-B,,,,整箱,,,,在售,TRUE"),
                 "CREATE_OR_UPDATE", "OVERWRITE", "ten-denied");
         assertThat(denied.get("failedCount").asInt()).isOne();
@@ -496,7 +501,7 @@ class CatalogListingImportWorkflowTest {
         jdbc.update("""
                 INSERT INTO iam_role_grant(role_id, permission_id, data_scope)
                 SELECT 8922, id, 'ALL' FROM iam_permission
-                WHERE code IN ('onSale','onSale.create','onSale.import','onSale.edit') AND deleted=0
+                WHERE code IN ('onSale','onSale.import','onSale.edit') AND deleted=0
                 """);
         jdbc.update("INSERT INTO iam_account_role(account_id, role_id) VALUES (8921, 8922)");
         return response(200, send("POST", "/api/admin/v1/auth/login",

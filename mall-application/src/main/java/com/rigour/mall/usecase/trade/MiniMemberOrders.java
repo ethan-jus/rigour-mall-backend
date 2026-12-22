@@ -214,6 +214,14 @@ public class MiniMemberOrders {
             remindDate = CreditReminderDelivery.firstDate(head, bill.dueDate(), remindDays);
         }
         boolean reminderDue = remindDate != null && !today.isBefore(remindDate) && !today.isAfter(bill.dueDate());
+        // 支付、退款、履约和订单关闭彼此独立。只映射明确的交易终态，不向会员透出内部备注。
+        String closeReason = switch (head.workflowStatus()) {
+            case CANCELLED -> "订单已取消";
+            case CLOSED -> head.settlementMode() == OrderSettlementMode.CASH && head.payExpireAt() != null
+                    && head.closedAt() != null && !head.closedAt().isBefore(head.payExpireAt())
+                    ? "支付超时" : "订单已关闭";
+            default -> null;
+        };
         return new MiniOrderSummary(head.orderNo(), head.version(), head.clubCode(), buyer.userNo().equals(head.userNo()),
                 utc(head.createdAt()), head.settlementMode(), payment, head.displayStatus(),
                 invoice == null ? InvoiceStatus.NOT_APPLIED : invoice.status(), head.payableAmount(),
@@ -223,7 +231,9 @@ public class MiniMemberOrders {
                 payment == OrderPaymentStatus.PAID && outstanding != null && outstanding.signum() == 0 ? utc(bill.settledAt()) : null,
                 remindDate == null ? null : remindDays, remindDate, reminderDue, head.pricingVersion(),
                 OrderOperatingPolicy.discountSource(head), outstanding == null ? null : bill.receivedAmount(),
-                outstanding == null ? null : bill.adjustedAmount(), preview);
+                outstanding == null ? null : bill.adjustedAmount(), preview,
+                closeReason != null, closeReason == null ? null : utc(head.closedAt()), closeReason,
+                utc(head.paidAt()), utc(head.completedAt()));
     }
 
     /** 历史部分核销只展示剩余金额。状态与余额矛盾时不向会员展示错误的应还数。 */
@@ -273,6 +283,7 @@ public class MiniMemberOrders {
                 warnings.payments().getOrDefault(no, List.of()), signed, warnings.refunds().get(order.id()), bill) : null;
         var refund = progress.find(no);
         return new MiniOrderDetail(summary, order.goodsAmount(), order.discountAmount(), order.freightAmount(),
+                transactionRate(order), summary.mine() ? order.buyerRemark() : null,
                 summary.mine() ? address(order.id()) : null, lines, shipments(order, summary.mine()), confirmed,
                 summary.mine() && invoice != null && order.userNo().equals(invoice.applicantUserNo())
                         && java.util.Objects.equals(order.clubCode(), invoice.applicantClubCode()) ? invoice.requestNo() : null,
@@ -282,6 +293,15 @@ public class MiniMemberOrders {
                 summary.mine() && (cancellable(order) || stoppable(order, false)), summary.mine() && canRemind(order),
                 refund == null ? null : refund.status(), refund == null ? null : refund.refunding(),
                 refund == null ? null : refund.refunded());
+    }
+
+    private static BigDecimal transactionRate(OrderHead order) {
+        // 系统报价按原价成交时约定不存倍率。历史缺版本或有优惠却缺倍率时，不能从金额反推。
+        if (order.discountRate() == null && order.pricingVersion() != null
+                && "SYSTEM_QUOTE".equals(order.discountVersionSource()) && order.discountAmount().signum() == 0) {
+            return BigDecimal.ONE;
+        }
+        return order.discountRate();
     }
 
     private OrderAddress address(long id) {
@@ -328,6 +348,9 @@ public class MiniMemberOrders {
                     var head = orders.find(no);
                     if (head == null || !no.equals(head.orderNo()) || !buyer.userNo().equals(head.userNo())) throw unavailable();
                     if (head.version() != version) throw TradeError.ORDER_STATE_CHANGED.exception();
+                    if (cancel && head.settlementMode() == OrderSettlementMode.CREDIT) {
+                        throw TradeError.CREDIT_CANCELLATION_BLOCKED.exception();
+                    }
                     boolean paidCancel = cancel && head.workflowStatus() == OrderWorkflowStatus.TO_SHIP;
                     if (paidCancel) {
                         if (!paidCancellationEnabled && head.settlementMode() == OrderSettlementMode.CASH) {
@@ -378,7 +401,8 @@ public class MiniMemberOrders {
     private boolean cancellable(OrderHead head) {
         if (head.workflowStatus() != OrderWorkflowStatus.PENDING_PAY || head.paidAt() != null
                 || head.settlementMode() != OrderSettlementMode.CASH) return false;
-        return policy.activityOrders(Map.of(head.id(), head.orderNo())).isEmpty();
+        // 负责人短信验证随俱乐部现金单创建。保留下单授权，只核对支付、履约等后续事实。
+        return !policy.hasSettlementActivity(head);
     }
 
     static boolean canRemind(OrderHead head) {

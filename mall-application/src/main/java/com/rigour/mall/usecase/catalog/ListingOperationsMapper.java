@@ -13,6 +13,9 @@ interface ListingOperationsMapper extends CatalogOrderReferences {
     Set<String> orderedListings(@Param("numbers") List<String> numbers);
 
     @Override
+    Set<String> linkedListings(@Param("numbers") List<String> numbers);
+
+    @Override
     Set<String> orderedPromotions(@Param("numbers") List<String> numbers);
 
     List<ListingSupplierOption> suppliers();

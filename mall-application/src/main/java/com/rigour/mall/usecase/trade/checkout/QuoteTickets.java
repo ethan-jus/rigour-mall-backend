@@ -47,7 +47,8 @@ final class QuoteTickets {
         return expiry.isBefore(midnight) ? expiry : midnight;
     }
 
-    QuoteTicket issue(OrderIntention intent, CheckoutFacts facts, Instant quotedAt, Long orderId, String agreementDigest) {
+    QuoteTicket issue(OrderIntention intent, CheckoutFacts facts, Instant quotedAt, Long orderId,
+                      String agreementDigest, String selectedRevision) {
         String nonce = randomValue();
         String key = randomValue();
         Instant expiry = expiresAt(Instant.now(), quotedAt, facts.credit() != null);
@@ -55,10 +56,12 @@ final class QuoteTickets {
         String terms = terms(facts, false);
         // 只在服务端保存签署编号与正文摘要，随报价一起验签，禁止客户端指定订单编号。
         String bound = orderId == null ? terms : terms + "." + orderId + "." + agreementDigest;
+        // 版本摘要与成交条件一起签名。沿用原顺序解析合同信息，立即购买的凭据格式不变。
+        if (selectedRevision != null) bound = selectedRevision + "~" + bound;
         String state = expiry.getEpochSecond() + ":" + digest(intent) + ":" + bound + ":" + gift;
         String token = nonce + "." + sign(key, nonce, state);
         redis.opsForValue().set(PREFIX + nonce, key + ":" + state, TTL);
-        return new QuoteTicket(token, expiry, gift.isEmpty() ? null : gift, terms, orderId, agreementDigest);
+        return new QuoteTicket(token, expiry, gift.isEmpty() ? null : gift, terms, orderId, agreementDigest, selectedRevision);
     }
 
     QuoteTicket read(String token, OrderIntention intent) {
@@ -83,9 +86,11 @@ final class QuoteTickets {
         if (!digest(intent).equals(parts[1])) {
             throw TradeError.QUOTE_SCOPE_MISMATCH.exception();
         }
-        String[] bound = parts[2].split("[.]", 3);
+        String[] scope = parts[2].split("~", 2);
+        String[] bound = scope[scope.length - 1].split("[.]", 3);
         return new QuoteTicket(token, expiry, parts[3].isEmpty() ? null : parts[3], bound[0],
-                bound.length == 3 ? Long.valueOf(bound[1]) : null, bound.length == 3 ? bound[2] : null);
+                bound.length == 3 ? Long.valueOf(bound[1]) : null, bound.length == 3 ? bound[2] : null,
+                scope.length == 2 ? scope[0] : null);
     }
 
     void verify(QuoteTicket ticket, CheckoutFacts current) {

@@ -355,7 +355,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("""
                 INSERT INTO finance_payment_txn
                     (id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
-                VALUES (39652,'ZF39652','DD39612','WECHAT','WX-QA-002',180,'RECONCILE_NEEDED',UTC_TIMESTAMP(6),1)
+                VALUES (39652,'ZF39652','DD39612','WECHAT','WX-QA-002',180,'RECONCILE_NEEDED',UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE,1)
                 """);
         var blocked = admin.read(path).path("account");
         assertThat(blocked.path("confirmBlockReason").asString()).contains("流水异常");
@@ -484,6 +484,9 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         post(token, confirm, "first", Map.of("version", 1, "transactionNo", "BK-PAY-001",
                 "amount", 60, "fileKeys", List.of(image)), 200);
         assertThat(admin.read(account).at("/account/status").asString()).isEqualTo("PARTIAL_PAID");
+        assertThat(admin.read(account).at("/account/invoiceStatus").asString()).isEqualTo("NOT_APPLIED");
+        transactions.executeWithoutResult(tx ->
+                ledgers.markInvoicePending("AP39642", "SUP-QA", 2, staff.access("developer").id()));
         var partial = admin.read(AP + "?status=PARTIAL_PAID&invoiceStatus=PENDING").path("summary");
         assertThat(partial.path("totalAmount").asInt()).isEqualTo(180);
         assertThat(partial.path("paidAmount").asInt()).isEqualTo(60);
@@ -505,15 +508,15 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
             assertThat(row.getCell(9).getStringCellValue()).isEqualTo("部分付款");
         });
         jdbc.update("UPDATE finance_supplier_payment SET amount=59 WHERE payable_no='AP39642'");
-        post(token, confirm, "wrong-balance", confirmation(2, "BK-PAY-004", 120), 409);
+        post(token, confirm, "wrong-balance", confirmation(3, "BK-PAY-004", 120), 409);
         assertThat(count("finance_supplier_payment")).isOne();
         jdbc.update("UPDATE finance_supplier_payment SET amount=60 WHERE payable_no='AP39642'");
-        post(token, confirm, "repeat-no", confirmation(2, "BK-PAY-001", 120), 409);
-        post(token, confirm, "old-ticket", Map.of("version", 2, "transactionNo", "BK-PAY-002",
+        post(token, confirm, "repeat-no", confirmation(3, "BK-PAY-001", 120), 409);
+        post(token, confirm, "old-ticket", Map.of("version", 3, "transactionNo", "BK-PAY-002",
                 "amount", 120, "fileKeys", List.of(image)), 409);
-        var left = http.sendAsync(request(token, confirm, "left", confirmation(2, "BK-PAY-002", 120)),
+        var left = http.sendAsync(request(token, confirm, "left", confirmation(3, "BK-PAY-002", 120)),
                 HttpResponse.BodyHandlers.ofString());
-        var right = http.sendAsync(request(token, confirm, "right", confirmation(2, "BK-PAY-003", 120)),
+        var right = http.sendAsync(request(token, confirm, "right", confirmation(3, "BK-PAY-003", 120)),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(List.of(left.join().statusCode(), right.join().statusCode())).containsExactlyInAnyOrder(200, 409);
         assertThat(admin.read(account).at("/account/status").asString()).isEqualTo("PAID");
@@ -521,7 +524,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(lastPayment.isString()).isTrue();
         assertThat(admin.read(AP).at("/items/0/confirmedAt")).isEqualTo(lastPayment);
         var supplement = upload(token, account);
-        post(token, account + "/vouchers", "supplement", Map.of("version", 3, "fileKeys", List.of(supplement)), 200);
+        post(token, account + "/vouchers", "supplement", Map.of("version", 4, "fileKeys", List.of(supplement)), 200);
         var details = admin.read(account);
         assertThat(details.at("/account/paidAmount").asDouble()).isEqualTo(180);
         assertThat(details.path("history").size()).isEqualTo(3);

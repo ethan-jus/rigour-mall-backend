@@ -81,6 +81,73 @@ class WechatCashExpiryChannelTest {
     }
 
     @Test
+    void allPendingAttemptsMustMatchTheCandidateBeforeAnyChannelCall() {
+        var valid = txn("PENDING", 1);
+        when(client.query("ZF1")).thenReturn(status("CLOSED", null, null, null, null));
+        for (var invalid : List.of(
+                pending("ZF2", "DD2", "WECHAT", candidate.payableAmount()),
+                pending("ZF2", "DD1", "CASH", candidate.payableAmount()),
+                pending("ZF2", "DD1", "WECHAT", new BigDecimal("123.44")),
+                pending("ZF2", "DD1", "WECHAT", null),
+                pending(" ", "DD1", "WECHAT", candidate.payableAmount()))) {
+            when(payments.all("DD1")).thenReturn(List.of(valid, invalid));
+            assertThat(channel.confirmClosedUnpaid(candidate)).isNull();
+        }
+        verifyNoInteractions(client, writes, settlement);
+        verify(payments, never()).close(any(), any());
+        verify(payments, never()).fail(any(), any());
+    }
+
+    @Test
+    void conflictingUnpaidEvidenceNeverClosesOrFailsPayment() {
+        when(payments.all("DD1")).thenReturn(List.of(txn("PENDING", 1)));
+        for (var evidence : List.of(
+                status("NOTPAY", null, null, 12344, "CNY"),
+                status("USERPAYING", null, null, 12345, "USD"),
+                status("CLOSED", null, null, 12346, "CNY"),
+                status("PAYERROR", null, null, 12345, null),
+                status("REVOKED", null, null, null, "CNY"))) {
+            when(client.query("ZF1")).thenReturn(evidence);
+            assertThat(channel.confirmClosedUnpaid(candidate)).isNull();
+        }
+        verify(client, never()).close(any());
+        verify(payments, never()).close(any(), any());
+        verify(payments, never()).fail(any(), any());
+        verifyNoInteractions(writes, settlement);
+    }
+
+    @Test
+    void conflictingEvidenceAfterUpstreamCloseLeavesLocalPaymentPending() {
+        when(payments.all("DD1")).thenReturn(List.of(txn("PENDING", 1)));
+        when(client.query("ZF1")).thenReturn(status("NOTPAY", null, null, 12345, "CNY"),
+                status("CLOSED", null, null, 12346, "CNY"));
+
+        assertThat(channel.confirmClosedUnpaid(candidate)).isNull();
+
+        verify(client).close("ZF1");
+        verify(payments, never()).close(any(), any());
+        verify(payments, never()).fail(any(), any());
+        verifyNoInteractions(writes, settlement);
+    }
+
+    @Test
+    void previouslyClosedVersionDoesNotBlockMatchingCurrentAttempt() {
+        var newer = new ExpiringCash(1L, "DD1", 4L, 2, new BigDecimal("120.0"), DEADLINE);
+        var current = new PaymentTransactions.Txn(12L, "ZF2", "DD1", "WECHAT", null, 2,
+                new BigDecimal("120.00"), "PENDING", null, 1);
+        when(payments.all("DD1")).thenReturn(List.of(txn("CLOSED", 1), current));
+        when(client.query("ZF2")).thenReturn(status("CLOSED", null, null, 12000, "CNY"));
+        when(payments.close("DD1", "ZF2")).thenReturn(1);
+
+        assertThat(channel.confirmClosedUnpaid(newer).reference()).isEqualTo("WXCLOSE:DD1:ZF2");
+        verify(client, never()).query("ZF1");
+    }
+
+    private static PaymentTransactions.Txn pending(String txnNo, String orderNo, String channel, BigDecimal amount) {
+        return new PaymentTransactions.Txn(12L, txnNo, orderNo, channel, null, 1, amount, "PENDING", null, 1);
+    }
+
+    @Test
     void pendingQueryClosedClosesLocalTxnAndConfirms() {
         when(payments.all("DD1")).thenReturn(List.of(txn("PENDING", 1)));
         when(client.query("ZF1")).thenReturn(status("CLOSED", null, null, null, null));

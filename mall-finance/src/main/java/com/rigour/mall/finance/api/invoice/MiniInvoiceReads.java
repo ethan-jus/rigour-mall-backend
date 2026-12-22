@@ -6,7 +6,7 @@ import java.util.List;
 
 /** 小程序销项开票只读接口。会员编号必须来自登录会话，不能由客户端指定。 */
 public interface MiniInvoiceReads {
-    /** 统计本人的有效申请，状态为空时统计待开和已开，合开多单只计一份。 */
+    /** 统计本人的有效申请，状态为空时统计待开和已开，以申请为单位计数。 */
     long count(String userNo, InvoiceStatus status);
 
     /** 查询本人申请的指定页，或按申请号单查。无权查看返回空列表，分页不读取私桶引用。 */

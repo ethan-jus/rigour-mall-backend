@@ -260,7 +260,9 @@ public enum TradeError implements BusinessError {
     SKU_UNIT_MISSING("71000254", ErrorCode.STATE_CONFLICT, "商品基础单位缺失，请联系客服核对"),
     PACK_OR_PRICE_INVALID("71000255", ErrorCode.STATE_CONFLICT, "商品的包装数量或售价异常，请联系客服"),
     BELOW_MINIMUM("71000256", ErrorCode.STATE_CONFLICT, "购买数量未达到起订量，请增加购买数量"),
-    UNIT_QUANTITY_OVERFLOW("71000257", ErrorCode.STATE_CONFLICT, "商品换算后的件数过多，请减少购买数量");
+    UNIT_QUANTITY_OVERFLOW("71000257", ErrorCode.STATE_CONFLICT, "商品换算后的件数过多，请减少购买数量"),
+    APPROVAL_TIME_PENDING("71000258", ErrorCode.STATE_CONFLICT, "负责人验证结果暂不可用，请稍后重试，无需重新获取验证码"),
+    CREDIT_CANCELLATION_BLOCKED("71000259", ErrorCode.STATE_CONFLICT, "账期订单不支持直接取消，请联系平台处理");
 
     private final String number;
     private final ErrorCode code;

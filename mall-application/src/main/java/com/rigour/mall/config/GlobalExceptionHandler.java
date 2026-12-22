@@ -24,6 +24,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.method.ParameterErrors;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -226,6 +227,21 @@ public class GlobalExceptionHandler {
         int status = ex.getStatusCode().value();
         String detail = ex.getReason() != null ? ex.getReason() : HttpStatus.valueOf(status).getReasonPhrase();
         return problem(status, mapStatusToCode(status), detail, null);
+    }
+
+    // 路由匹配阶段尚未进入 Controller。仅处理在售、交易与财务，沿用框架判定的 Allow。
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleMethod(HttpRequestMethodNotSupportedException ex, HttpServletRequest req) {
+        String path = req.getRequestURI().substring(req.getContextPath().length());
+        if (!businessRequest() || path.startsWith("/api/mini/v1/orders/") || path.startsWith("/api/admin/v1/orders/")) {
+            return handleUnexpected(ex, req);
+        }
+        String detail = path.startsWith("/api/mini/v1/finance/invoices/")
+                ? "小程序不支持对该发票执行此操作，请在我的发票中查看"
+                : "此接口不支持该请求方式，请核对后重试";
+        var failure = problem(405, ErrorCode.INVALID_PARAMETER.name(), detail, null);
+        return ResponseEntity.status(failure.getStatusCode()).headers(failure.getHeaders()).headers(ex.getHeaders())
+                .body(failure.getBody());
     }
 
     @ExceptionHandler(Exception.class)

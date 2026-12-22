@@ -134,6 +134,18 @@ public class AdminOrderContractController {
         return summary(request, templates.publish(templateCode, body.version(), versionId, actorId));
     }
 
+    @GetMapping("/trade/orders/{orderNo}/contract/template-reference")
+    @PreAuthorize("hasAuthority('orders') and hasAuthority('orders.contractTemplates')")
+    @Operation(operationId = "orderAdminTemplateReference", summary = "账期订单参考模板关联查询",
+            description = "按原订单协议定位模板编码。无唯一有效关联时返回 404。仅供参考，不生成或替代历史合同。")
+    ManageOrderSettings.OrderTemplateReference templateReference(@RequestAttribute Actor actor,
+            HttpServletRequest request, HttpServletResponse response, @PathVariable String orderNo) {
+        response.setHeader("Cache-Control", "private, no-store");
+        var reference = settings.templateReference(actor, orderNo);
+        OrderRequestLogFilter.result(request, Map.of("订单号", reference.orderNo(), "参考模板", reference.templateCode()));
+        return reference;
+    }
+
     @GetMapping("/trade/orders/{orderNo}/contract")
     @PreAuthorize("hasAuthority('orders')")
     @Operation(operationId = "orderAdminOrderContract", summary = "销售订单账期合同查询")

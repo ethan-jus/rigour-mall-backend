@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.rigour.mall.aftersale.api.AfterSaleCases;
@@ -34,6 +35,9 @@ import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.trade.api.TradeOrderRefunds;
+import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
+import com.rigour.mall.usecase.aftersale.AfterSaleCommands;
+import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
 import com.rigour.mall.usecase.finance.InvoiceEligibility;
 import com.rigour.mall.usecase.finance.ledger.CreditEvidence;
 import java.math.BigDecimal;
@@ -41,6 +45,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
 
 class AfterSaleSettlementTest {
     private static final String ORDER = "DD1";
@@ -59,7 +64,31 @@ class AfterSaleSettlementTest {
     private final TradeOrderRefunds refunds = mock(TradeOrderRefunds.class);
     private final SalesReturns sales = new SalesReturns(orders, locks, cases, ledgers, mock(OrderFinanceReads.class),
             returns, credits, ids, contracts, refunds, invoices);
-    private final AfterSaleSettlement settlement = new AfterSaleSettlement(sales, returns);
+    private final AfterSaleSettlement settlement = new AfterSaleSettlement(sales, returns, cases);
+
+    @Test
+    void paidOrderCannotBeCancelledBeforeTheVerifiedPaymentTime() {
+        var order = new OrderHead(1, ORDER, "BUYER", "CLUB", "CLUB", OrderSettlementMode.CASH, OrderWorkflowStatus.TO_SHIP,
+                OrderFulfillmentStatus.PENDING_OUTBOUND, OrderPaymentStage.RELEASED, VALUE, ZERO, VALUE, null, null, 1,
+                NOW.minusHours(1), NOW, null, null, null, null, null, null, ZERO, null, 15, null, null, 1);
+        when(ledgers.confirmed("AR3")).thenReturn(true);
+        for (boolean lock : List.of(false, true)) {
+            when(ledgers.receivableByOrder(ORDER, lock)).thenReturn(bill(LedgerStatus.PAID, VALUE, VALUE));
+            when(ledgers.collectionTransactions(List.of(ORDER), lock)).thenReturn(List.of(
+                    new LedgerTransaction(ORDER, "WX-1", "WECHAT", VALUE, 1, NOW, NOW.minusNanos(1000),
+                            true, "ZF4", false)));
+            if (lock) {
+                assertThatThrownBy(() -> sales.canCancelPaid(order, true))
+                        .isInstanceOf(BizException.class).hasMessageContaining("系统时间早于原付款时间");
+            } else {
+                assertThat(sales.canCancelPaid(order, false)).isFalse();
+            }
+            when(ledgers.collectionTransactions(List.of(ORDER), lock)).thenReturn(List.of(
+                    new LedgerTransaction(ORDER, "WX-1", "WECHAT", VALUE, 1, NOW, NOW, true, "ZF4", false)));
+            assertThat(sales.canCancelPaid(order, lock)).isTrue();
+        }
+        verifyNoInteractions(ids, refunds);
+    }
 
     @Test
     void requiresReceiptFromCurrentAttemptAndOriginalPaymentToClose() {
@@ -230,6 +259,169 @@ class AfterSaleSettlementTest {
 
         assertThat(settlement.status(ORDER, CASE).status()).isEqualTo("ADJUSTED");
         assertThatCode(() -> settlement.verifyClose(ORDER, CASE)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void buyerDoesNotSeeUnverifiedSuccessOrNumbersOnMissingOrConflictingReceipts() {
+        inspected(OrderSettlementMode.CASH);
+        var queries = mock(AfterSaleQueries.class);
+        var buyer = new BuyerReturns(queries, mock(AfterSaleCommands.class), cases, sales, returns);
+        var good = refund("SUCCEEDED", NOW, "WX-RET");
+        for (var records : List.of(List.of(refund("PROCESSING", NOW, "WX-RET")),
+                List.of(refund("SUCCEEDED", NOW.minusSeconds(1), "WX-RET")),
+                List.of(refund("SUCCEEDED", NOW, null)), List.of(good, good))) {
+            when(returns.entries(ORDER)).thenReturn(records);
+            assertThat(buyer.progress(1, ORDER)).containsExactly(
+                    new BuyerReturns.Progress(CASE, "INSPECTING", "REVIEW", null, null, null));
+        }
+        verify(queries, times(4)).options(AfterSaleAccess.buyer(1), ORDER);
+    }
+
+    @Test
+    void reviewQueueDoesNotOverrideAnExistingPostingOrExposeAnotherOrder() {
+        var queries = mock(AfterSaleQueries.class);
+        var buyer = new BuyerReturns(queries, mock(AfterSaleCommands.class), cases, sales, returns);
+        when(cases.heads(ORDER)).thenReturn(List.of(
+                head(2, ORDER, "RETURN_REFUND", "INSPECTING"),
+                head(3, ORDER, "RETURN_REFUND", "INSPECTING"),
+                head(4, ORDER, "RETURN_REFUND", "INSPECTING"),
+                head(5, ORDER, "EXCHANGE", "INSPECTING"),
+                head(6, ORDER, "RETURN_REFUND", "PENDING_REVIEW"),
+                head(7, "DD8", "RETURN_REFUND", "INSPECTING")));
+        when(returns.entries(ORDER)).thenReturn(List.of(refund("SUCCEEDED", NOW, "WX-RET")));
+        when(returns.reviewPostings(eq(ORDER), any())).thenReturn(List.of(CASE, "SH3", "SH5", "SH6", "SH7"));
+        assertThat(buyer.progress(1, ORDER)).containsExactly(
+                new BuyerReturns.Progress(CASE, "INSPECTING", "SUCCEEDED", "TK5", VALUE, ZERO),
+                new BuyerReturns.Progress("SH3", "INSPECTING", "REVIEW", null, null, null),
+                new BuyerReturns.Progress("SH4", "INSPECTING", "NOT_POSTED", null, null, null),
+                new BuyerReturns.Progress("SH6", "PENDING_REVIEW", "NOT_POSTED", null, null, null));
+        var statuses = settlement.statuses(ORDER);
+        assertThat(statuses).containsOnlyKeys(CASE, "SH3");
+        assertThat(statuses.get(CASE).status()).isEqualTo("REFUNDED");
+        assertThat(statuses.get("SH3").message()).contains("已转财务核实");
+        assertThat(statuses.get("SH3").status()).isEqualTo("NOT_POSTED");
+        verify(returns, times(2)).reviewPostings(eq(ORDER), org.mockito.ArgumentMatchers.argThat(
+                list -> list.size() == 2 && list.containsAll(List.of("SH3", "SH4"))));
+    }
+
+    private static AfterSaleCases.Head head(long id, String order, String type, String status) {
+        return new AfterSaleCases.Head(id, "SH" + id, order, "BUYER", type, "BUYER", status,
+                "退货", null, 4, null, null, "CLUB");
+    }
+
+    @Test
+    void reviewQueueAloneCannotConfirmAnAdjustmentOrAuthorizeClosure() {
+        inspected(OrderSettlementMode.CASH);
+        when(returns.reviewPostings(ORDER, List.of(CASE))).thenReturn(List.of(CASE));
+        var display = settlement.status(ORDER, CASE);
+        assertThat(display.status()).isEqualTo("NOT_POSTED");
+        assertThat(display.message()).contains("已转财务核实");
+        assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).hasMessageContaining("尚未完成");
+        var service = new AfterSaleSettlement(mock(SalesReturns.class), returns, cases);
+        assertThatThrownBy(() -> service.settle(ORDER, CASE)).isInstanceOf(BizException.class);
+        when(returns.entries(ORDER)).thenReturn(List.of(adjustment()));
+        assertThat(settlement.status(ORDER, CASE).status()).isEqualTo("ADJUSTED");
+        when(returns.entries(ORDER)).thenReturn(List.of(adjustment(), adjustment()));
+        assertThat(settlement.status(ORDER, CASE).status()).isEqualTo("REVIEW");
+        verify(returns).reviewPostings(ORDER, List.of(CASE));
+    }
+
+    @Test
+    void buyerDoesNotMergeProcessingWithPendingOrUnpaidCreditWithRealRefund() {
+        inspected(OrderSettlementMode.CASH);
+        var buyer = new BuyerReturns(mock(AfterSaleQueries.class), mock(AfterSaleCommands.class), cases, sales, returns);
+        assertThat(buyer.progress(1, ORDER)).containsExactly(
+                new BuyerReturns.Progress(CASE, "INSPECTING", "NOT_POSTED", null, null, null));
+        for (var status : List.of("PENDING", "PROCESSING", "FAILED", "SUCCEEDED")) {
+            var entry = "SUCCEEDED".equals(status) ? refund(status, NOW, "WX-RET")
+                    : new Entry(10, ORDER, CASE, "AR3", "REFUND_CASH", VALUE, "PENDING", "TK5", "ZF4",
+                    null, status, VALUE, null, 1, status, "PENDING".equals(status) ? null : NOW,
+                    "FAILED".equals(status) ? "DECLINED" : null);
+            when(returns.entries(ORDER)).thenReturn(List.of(entry));
+            assertThat(buyer.progress(1, ORDER)).containsExactly(
+                    new BuyerReturns.Progress(CASE, "INSPECTING", status, "TK5", VALUE, ZERO));
+        }
+        when(returns.entries(ORDER)).thenReturn(List.of(adjustment()));
+        assertThat(buyer.progress(1, ORDER)).containsExactly(
+                new BuyerReturns.Progress(CASE, "INSPECTING", "COMPLETED", null, ZERO, VALUE));
+    }
+
+    @Test
+    void retriesOnlyConfirmedFailureAndDoesNotCountAReplayedSuccessTwice() {
+        var order = inspected(OrderSettlementMode.CASH);
+        var first = new SalesReturns.Attempt(ORDER, "TK5", "ZF4", VALUE, 1);
+        var second = new SalesReturns.Attempt(ORDER, "TK5", "ZF4", VALUE, 2);
+        var failed = new Entry(10, ORDER, CASE, "AR3", "REFUND_CASH", VALUE, "PENDING", "TK5", "ZF4",
+                null, "FAILED", VALUE, null, 1, "FAILED", NOW.minusMinutes(5), "DECLINED");
+        var pending = new Entry(10, ORDER, CASE, "AR3", "REFUND_CASH", VALUE, "PENDING", "TK5", "ZF4",
+                null, "PENDING", VALUE, null, 2, "PENDING", null, null);
+        when(returns.entries(ORDER)).thenReturn(List.of(failed));
+        when(invoices.blocksRefund(order)).thenReturn(true);
+        assertThatThrownBy(() -> sales.retry(first)).hasMessageContaining("关联发票");
+        verifyNoInteractions(refunds);
+        when(invoices.blocksRefund(order)).thenReturn(false);
+        when(ledgers.receivableByOrder(ORDER, true)).thenReturn(bill(LedgerStatus.PAID, VALUE, VALUE));
+        when(ledgers.confirmed("AR3")).thenReturn(true);
+        when(returns.payments(ORDER)).thenReturn(List.of(
+                new OrderReturns.Payment(4, "ZF4", "WX-1", 1, VALUE, NOW.minusHours(1))));
+        when(returns.changeStatus(failed, "PENDING")).thenReturn(1);
+        when(ids.nextId()).thenReturn(100L);
+        when(returns.startAttempt(100L, "TK5", 2)).thenReturn(1);
+        when(refunds.save(any())).thenReturn(1);
+        when(returns.entries(ORDER)).thenReturn(List.of(failed)).thenReturn(List.of(pending));
+        var retried = sales.retry(first);
+        assertThat(retried.attempt()).isEqualTo(second);
+        assertThat(sales.retry(first)).isEqualTo(retried);
+        verify(returns).startAttempt(anyLong(), anyString(), anyInt());
+        assertThatThrownBy(() -> sales.retry(second)).hasMessageContaining("仅已核实的失败轮次");
+        var at = NOW.toInstant(java.time.ZoneOffset.UTC);
+        assertThatThrownBy(() -> sales.confirm(first, "WX-RET", at)).hasMessageContaining("其他轮次");
+        when(returns.recordAttempt(pending, 2, "SUCCEEDED", null, NOW)).thenReturn(1);
+        when(returns.complete(pending, "WX-RET", NOW)).thenReturn(2);
+        when(returns.entries(ORDER)).thenReturn(List.of(pending))
+                .thenReturn(List.of(refund("SUCCEEDED", NOW, "WX-RET")));
+        sales.confirm(second, "WX-RET", at);
+        sales.confirm(second, "WX-RET", at);
+        assertThatThrownBy(() -> sales.confirm(second, "WX-OTHER", at)).hasMessageContaining("渠道凭据不同");
+        assertThatThrownBy(() -> sales.confirm(second, "WX-RET", at.plusSeconds(1))).hasMessageContaining("处理时间不同");
+        assertThatThrownBy(() -> sales.fail(second, "DECLINED", at)).hasMessageContaining("退款状态已改变");
+        verify(returns).complete(pending, "WX-RET", NOW);
+        var changes = ArgumentCaptor.forClass(TradeOrderRefunds.Progress.class);
+        verify(refunds, times(2)).save(changes.capture());
+        assertThat(changes.getAllValues()).containsExactly(
+                new TradeOrderRefunds.Progress(ORDER, order.version(), VALUE, VALUE, ZERO, false),
+                new TradeOrderRefunds.Progress(ORDER, order.version(), VALUE, ZERO, VALUE, false));
+    }
+
+    @Test
+    void reconcileAcceptsTheSameCentsWithoutTrustingOtherAttemptsOrdersOrAmounts() {
+        var channel = mock(RefundReconciliation.Channel.class);
+        ObjectProvider<RefundReconciliation.Channel> provider = mock();
+        when(provider.getIfAvailable()).thenReturn(channel);
+        var callbacks = mock(SalesReturns.class);
+        var job = new RefundReconciliation(provider, returns, callbacks, mock(), 10);
+        var attempt = new SalesReturns.Attempt(ORDER, "TK5", "ZF4", VALUE, 2);
+        when(returns.pendingRefunds(0)).thenReturn(List.of(
+                new OrderReturns.Dispatch(5, ORDER, "TK5", "ZF4", VALUE, "PROCESSING", 2)));
+        var at = NOW.toInstant(java.time.ZoneOffset.UTC);
+        for (var invalid : List.of(
+                new SalesReturns.Attempt("DD2", "TK5", "ZF4", VALUE, 2),
+                new SalesReturns.Attempt(ORDER, "TK6", "ZF4", VALUE, 2),
+                new SalesReturns.Attempt(ORDER, "TK5", "ZF9", VALUE, 2),
+                new SalesReturns.Attempt(ORDER, "TK5", "ZF4", VALUE, 1),
+                new SalesReturns.Attempt(ORDER, "TK5", "ZF4", null, 2),
+                new SalesReturns.Attempt(ORDER, "TK5", "ZF4", new BigDecimal("90.001"), 2),
+                new SalesReturns.Attempt(ORDER, "TK5", "ZF4", new BigDecimal("90.01"), 2))) {
+            when(channel.query(attempt)).thenReturn(new RefundReconciliation.Receipt(
+                    invalid, RefundReconciliation.State.SUCCEEDED, "WX-RET", at));
+            job.reconcile();
+        }
+        verifyNoInteractions(callbacks);
+        var equal = new SalesReturns.Attempt(ORDER, "TK5", "ZF4", new BigDecimal("90"), 2);
+        when(channel.query(attempt)).thenReturn(new RefundReconciliation.Receipt(
+                equal, RefundReconciliation.State.SUCCEEDED, "WX-RET", at));
+        job.reconcile();
+        verify(callbacks).confirm(attempt, "WX-RET", at);
     }
 
     private OrderHead inspected(OrderSettlementMode mode) {

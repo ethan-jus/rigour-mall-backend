@@ -79,6 +79,39 @@ class LedgerPolicyTest {
     }
 
     @Test
+    void settledCashRemainsVerifiableDuringDatabaseClockRollback() {
+        var order = order(OrderSettlementMode.CASH, null);
+        when(order.paymentStage()).thenReturn(OrderPaymentStage.RELEASED);
+        when(order.paidAt()).thenReturn(NOW);
+        when(order.displayStatus()).thenReturn(OrderFulfillmentStatus.COMPLETED);
+        when(order.payExpireAt()).thenReturn(NOW);
+        var paid = new LedgerBalance(1L, "AR", "DD", null, null, null, AMOUNT, AMOUNT, AMOUNT, null,
+                LedgerStatus.PAID, 2L, NOW.plusNanos(1000), "WX0001", "SK1", "WECHAT", null, null, null, null, true);
+        var checked = NOW.minusNanos(111_128_000);
+        var payment = new LedgerTransaction("DD", "WX0001", "WECHAT", AMOUNT, 2, NOW, checked, true, "ZF1", false);
+        assertThat(LedgerPolicy.cashMatched(paid, order, List.of(payment))).isTrue();
+        assertThat(LedgerPolicy.cashMatched(open(null), order, List.of(payment))).isFalse();
+        var earlier = new LedgerBalance(1L, "AR", "DD", null, null, null, AMOUNT, AMOUNT, AMOUNT, null,
+                LedgerStatus.PAID, 2L, NOW.minusNanos(1000), "WX0001", "SK1", "WECHAT", null, null, null, null, true);
+        var unlinked = new LedgerBalance(1L, "AR", "DD", null, null, null, AMOUNT, AMOUNT, AMOUNT, null,
+                LedgerStatus.PAID, 2L, NOW, null, null, null, null, null, null, null, true);
+        assertThat(LedgerPolicy.cashMatched(earlier, order, List.of(payment))).isFalse();
+        assertThat(LedgerPolicy.cashMatched(unlinked, order, List.of(payment))).isFalse();
+        for (var invalid : List.of(
+                new LedgerTransaction("DD", "WX0002", "WECHAT", AMOUNT, 2, NOW, checked, true, "ZF1", false),
+                new LedgerTransaction("DD", "WX0001", "WECHAT", AMOUNT, 2, NOW.plusSeconds(1), checked, true, "ZF1", false),
+                new LedgerTransaction("DD", "WX0001", "WECHAT", AMOUNT, 2, NOW, checked, false, "ZF1", false),
+                new LedgerTransaction("DD", "WX0001", "WECHAT", AMOUNT, 1, NOW, checked, true, "ZF1", false))) {
+            assertThat(LedgerPolicy.cashMatched(paid, order, List.of(invalid))).isFalse();
+        }
+        when(order.paidAt()).thenReturn(NOW.plusSeconds(1));
+        assertThat(LedgerPolicy.cashMatched(paid, order, List.of(payment))).isFalse();
+        when(order.paidAt()).thenReturn(NOW);
+        when(order.payExpireAt()).thenReturn(NOW.minusNanos(1000));
+        assertThat(LedgerPolicy.cashMatched(paid, order, List.of(payment))).isFalse();
+    }
+
+    @Test
     void creditRequiresReleaseAndOriginalClub() {
         var balance = open("CLUB-A");
         var order = order(OrderSettlementMode.CREDIT, "CLUB-A");
@@ -126,6 +159,43 @@ class LedgerPolicyTest {
                 LedgerStatus.PARTIAL_PAID, 1L, null, null, null, null, null, null, null, null, true);
         assertThat(LedgerPolicy.collectionBlockReason(partial, order, List.of())).contains("状态与已收金额不符");
         assertThat(LedgerPolicy.collectible(partial, order, List.of())).isFalse();
+    }
+
+    @Test
+    void cancelledCashKeepsOnlyTheOriginalReceiptForDisplay() {
+        var order = order(OrderSettlementMode.CASH, "CLUB-A");
+        when(order.workflowStatus()).thenReturn(OrderWorkflowStatus.CANCELLED);
+        when(order.paidAt()).thenReturn(NOW.minusSeconds(1));
+        when(order.closedAt()).thenReturn(NOW);
+        var paid = new LedgerBalance(1L, "AR", "DD", "CLUB-A", null, null, AMOUNT, AMOUNT, AMOUNT, null,
+                LedgerStatus.PAID, 2L, NOW, "WX0001", "SK1", "WECHAT", null, null, null, null, true);
+        var refund = new LedgerTransaction("DD", "WX0001", "WECHAT", AMOUNT, 2, NOW.minusSeconds(1),
+                NOW, false, "ZF1", true);
+        var failed = transaction(AMOUNT, 2);
+        for (var item : List.of(refund, failed)) {
+            var rows = List.of(item);
+            assertThat(LedgerPolicy.cancelledCashReceipt(paid, order, rows)).isTrue();
+            assertThat(LedgerPolicy.cashMatched(paid, order, rows)).isFalse();
+            assertThat(LedgerPolicy.cashEvidence(paid, order, rows)).isFalse();
+            assertThat(LedgerPolicy.collectible(paid, order, rows)).isFalse();
+        }
+        assertThat(LedgerPolicy.cancelledCashReceipt(paid, order, List.of(refund, failed))).isFalse();
+        assertThat(LedgerPolicy.cancelledCashReceipt(open("CLUB-A"), order, List.of(refund))).isFalse();
+        for (var invalid : List.of(transaction(BigDecimal.ONE, 2), transaction(AMOUNT, 1),
+                new LedgerTransaction("DD", "WX0002", "WECHAT", AMOUNT, 2, NOW, NOW, true, "ZF1", false),
+                new LedgerTransaction("DD", "WX0001", "WECHAT", AMOUNT, 2, NOW, NOW, false, "ZF1", false),
+                new LedgerTransaction("DD", "WX0001", "WECHAT", AMOUNT, 2, NOW.plusSeconds(1),
+                        NOW.plusSeconds(2), true, "ZF1", false))) {
+            assertThat(LedgerPolicy.cancelledCashReceipt(paid, order, List.of(invalid))).isFalse();
+        }
+        when(order.closedAt()).thenReturn(null);
+        assertThat(LedgerPolicy.cancelledCashReceipt(paid, order, List.of(refund))).isFalse();
+        when(order.closedAt()).thenReturn(NOW);
+        when(order.clubCode()).thenReturn("CLUB-B");
+        assertThat(LedgerPolicy.cancelledCashReceipt(paid, order, List.of(refund))).isFalse();
+        when(order.clubCode()).thenReturn("CLUB-A");
+        when(order.workflowStatus()).thenReturn(OrderWorkflowStatus.CLOSED);
+        assertThat(LedgerPolicy.cancelledCashReceipt(paid, order, List.of(refund))).isFalse();
     }
 
     private static LedgerBalance open(String club) {
