@@ -100,7 +100,8 @@
         VALUES (#{id},0,'CASH_TIMEOUT',#{o.orderNo},SHA2(CONCAT('expiry-',#{o.orderNo},'-',#{o.version}),256),
                 JSON_OBJECT('state','CLOSED','version',#{o.version},'pricingVersion',#{o.pricingVersion},
                     'payableAmount',#{o.payableAmount},'deadline',#{o.deadline},
-                    'source',IF(#{reference} IS NULL,'NO_ATTEMPT','CHANNEL_CLOSED'),'reference',#{reference}),0,0)
+                    'source',IF(#{reference} IS NULL OR #{reference}='LOCAL-NO-ATTEMPT','NO_ATTEMPT','CHANNEL_CLOSED'),
+                    'reference',NULLIF(#{reference},'LOCAL-NO-ATTEMPT')),0,0)
     </insert>
     <sql id="latePaymentScope">
         status='PENDING_PAY' AND pay_mode='CASH' AND deleted=0

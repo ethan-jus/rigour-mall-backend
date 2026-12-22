@@ -5,6 +5,7 @@ import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.PaymentTransactions;
 import com.rigour.mall.finance.api.ledger.OrderReceivables;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.integration.wechatpay.WechatPayClient;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
@@ -51,6 +52,33 @@ public class WechatPaymentSettlement {
         this.tx = new TransactionTemplate(transactions);
         this.tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    /** 渠道到账证据是否与本地流水金额、币种完全一致（流水金额单位元，渠道金额单位分）。 */
+    public static boolean matchesAmount(PaymentTransactions.Txn txn, Long totalFen, String currency) {
+        if (txn == null || txn.amount() == null || totalFen == null
+                || !PaymentTransactions.CURRENCY_CNY.equals(currency)) {
+            return false;
+        }
+        try {
+            return txn.amount().movePointRight(2).longValueExact() == totalFen;
+        } catch (ArithmeticException invalid) {
+            return false;
+        }
+    }
+
+    /** 查单成功证据与本地流水金额、币种一致。 */
+    public static boolean matchesAmount(PaymentTransactions.Txn txn, WechatPayClient.PaymentStatus status) {
+        return status != null
+                && matchesAmount(txn, status.totalFen() == null ? null : status.totalFen().longValue(), status.currency());
+    }
+
+    /** 到账证据异常或金额不符时，在锁订单后把未成功流水转人工核对，绝不放行。 */
+    public void flagForReconcile(String orderNo, String txnNo) {
+        tx.executeWithoutResult(status -> {
+            writes.lockOrder(orderNo);
+            payments.markReconcile(orderNo, txnNo);
+        });
     }
 
     /**

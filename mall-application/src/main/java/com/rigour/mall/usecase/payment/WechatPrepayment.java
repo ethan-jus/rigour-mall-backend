@@ -236,8 +236,14 @@ public class WechatPrepayment {
     }
 
     private Outcome paid(PaymentTransactions.Txn txn, WechatPayClient.PaymentStatus status) {
-        if (status.transactionId() == null || status.successTime() == null) {
+        if (status.transactionId() == null || status.successTime() == null
+                || !com.rigour.mall.finance.api.FinanceNumber.validExternalSerial(status.transactionId())) {
             LOG.error("微信支付查单成功但缺少渠道流水号或成功时间，流水号={}", txn.txnNo());
+            return Outcome.WAIT;
+        }
+        if (!WechatPaymentSettlement.matchesAmount(txn, status)) {
+            LOG.error("微信支付查单成功但金额或币种不一致，转人工核对，流水号={}", txn.txnNo());
+            settlement.flagForReconcile(txn.orderNo(), txn.txnNo());
             return Outcome.WAIT;
         }
         settlement.confirmPaid(txn.orderNo(), txn.txnNo(), status.transactionId(), utc(status.successTime()));

@@ -168,6 +168,15 @@ class WechatPaymentSettlementTest {
         verifyNoInteractions(writes, payments, orders, release, receivables);
     }
 
+    @Test
+    void flagForReconcileLocksOrderBeforeMarkingTxn() {
+        settlement.flagForReconcile("DD1", "ZF1");
+
+        var order = inOrder(writes, payments);
+        order.verify(writes).lockOrder("DD1");
+        order.verify(payments).markReconcile("DD1", "ZF1");
+    }
+
     private static PaymentTransactions.Txn txn(String status, String channelTxnNo, LocalDateTime paidAt) {
         return new PaymentTransactions.Txn(11L, "ZF1", "DD1", "WECHAT", channelTxnNo, 1,
                 new BigDecimal("123.45"), status, paidAt, 1);
