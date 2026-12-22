@@ -24,10 +24,10 @@ import java.time.LocalDate;
  * @param invoiceNo 进项票面号码，未登记为空。
  * @param invoiceIssuedAt 进项票面开具时间，未登记为空。
  * @param canSupplement 当前员工是否可在结清后补传图片。
- * @param amount 合同或采购单对应的应收净额或应付总额，元。
- * @param paidAmount 累计核销金额或已付金额，元。
- * @param unpaidAmount 剩余待结清金额，元。
- * @param dueDate 约定自然日，未约定时为空。
+ * @param amount 采购验收单关联的供应商应付总额，单位为元。
+ * @param paidAmount 供应商账款累计已付金额，单位为元。
+ * @param unpaidAmount 应付总额减累计已付金额，单位为元。
+ * @param dueDate 供应商账款付款到期日，未约定时为空。
  * @param status 结算状态编码。
  * @param confirmedAt 最近财务确认时间。
  * @param version 账款乐观锁版本。
@@ -48,10 +48,10 @@ public record PayableRow(
         @Schema(description = "进项票面号码，未登记为空。") String invoiceNo,
         @Schema(description = "进项票面开具时间，未登记为空。") Instant invoiceIssuedAt,
         @Schema(description = "当前员工是否可在结清后补传图片。") boolean canSupplement,
-        @Schema(description = "合同或采购单对应的应收净额或应付总额，元。") BigDecimal amount,
-        @Schema(description = "累计核销金额或已付金额，元。") BigDecimal paidAmount,
-        @Schema(description = "剩余待结清金额，元。") BigDecimal unpaidAmount,
-        @Schema(description = "约定自然日，未约定时为空。") LocalDate dueDate,
+        @Schema(description = "采购验收单关联的供应商应付总额，单位为元。") BigDecimal amount,
+        @Schema(description = "供应商账款累计已付金额，单位为元。") BigDecimal paidAmount,
+        @Schema(description = "应付总额减累计已付金额，单位为元。") BigDecimal unpaidAmount,
+        @Schema(description = "供应商账款付款到期日，未约定时为空。") LocalDate dueDate,
         @Schema(description = "结算状态编码。") LedgerStatus status,
         @Schema(description = "最近财务确认时间。") Instant confirmedAt,
         @Schema(description = "账款乐观锁版本。") long version,
