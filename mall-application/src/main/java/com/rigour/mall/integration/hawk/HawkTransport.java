@@ -4,6 +4,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.hawk.api.HawkError;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -52,13 +53,26 @@ final class HawkTransport implements AutoCloseable {
         if (secret.isBlank() || secret.getBytes(UTF_8).length < 32 || serviceSecret.equals(personalSecret)) {
             throw unavailable();
         }
-        String path = "/internal/hawk/v1/" + resource;
+        return exchange("/internal/hawk/v1/" + resource, resource, actorId, secret, query,
+                query.path("export").asBoolean(false), false);
+    }
+
+    /** 会员范围只读沿用基础服务密钥，路径与员工全量查询分离；手机号只在签名正文中传输。 */
+    JsonNode postMember(String resource, long memberId, ObjectNode query) {
+        if (serviceSecret.isBlank() || serviceSecret.getBytes(UTF_8).length < 32
+                || serviceSecret.equals(personalSecret)) {
+            throw unavailable();
+        }
+        return exchange("/internal/hawk/v1/member/" + resource, resource, memberId, serviceSecret, query, false, true);
+    }
+
+    private JsonNode exchange(String path, String resource, long actorId, String secret, ObjectNode query,
+                              boolean export, boolean member) {
         String time = Long.toString(Instant.now().getEpochSecond());
         String nonce = UUID.randomUUID().toString();
         byte[] body = json.writeValueAsBytes(query);
         // 签名使用应用内路径，网关或容器的 context-path 只进入目标地址。
         String prefix = "POST\n" + path + "\n" + actorId + "\n" + time + "\n" + nonce + "\n";
-        boolean export = query.path("export").asBoolean(false);
         int timeout = export ? 25 : 8;
         var request = HttpRequest.newBuilder(endpoint(path))
                 .timeout(Duration.ofSeconds(timeout))
@@ -75,7 +89,13 @@ final class HawkTransport implements AutoCloseable {
             // 约束整个响应的耗时，包含收到响应头后仍在传输的正文。
             var response = pending.get(timeout, TimeUnit.SECONDS);
             if (response.statusCode() == 400) {
+                if (member) {
+                    throw BizException.badRequest("请检查查询条件");
+                }
                 throw BizException.badRequest(export ? "导出条件无效或超过 5000 行，请缩小筛选范围" : "请检查鹰眼查询条件");
+            }
+            if (response.statusCode() == 404 && member) {
+                throw HawkError.MEMBER_CLUB_NOT_VISIBLE.exception();
             }
             if (response.statusCode() == 404 && (resource.equals("devices") || resource.equals("activities"))) {
                 throw BizException.notFound("查询对象不存在或关联已变更，请刷新列表");
