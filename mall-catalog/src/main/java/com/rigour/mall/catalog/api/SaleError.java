@@ -285,7 +285,9 @@ public enum SaleError implements BusinessError {
     PROMOTION_NUMBER_ASSIGNED(ErrorCode.INVALID_PARAMETER, "73000137",
             "买赠规则编号由服务端生成，不能自行指定"),
     PROMOTION_DEFAULT_NUMBER_ASSIGNED(ErrorCode.INVALID_PARAMETER, "73000138",
-            "默认买赠规则编号由服务端生成，不能自行指定");
+            "默认买赠规则编号由服务端生成，不能自行指定"),
+    PROMOTION_MANUAL_ONLY(ErrorCode.INVALID_PARAMETER, "73000139",
+            "买赠规则仅支持手动生效或停用，请移除起止时间");
 
     private final ErrorCode code;
     private final String number;

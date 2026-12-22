@@ -99,6 +99,7 @@ class CatalogPromotionWorkflowTest {
             assertThat(issue.path("reason").asString()).isEqualTo("PROMOTION_NUMBER_ASSIGNED");
             assertThat(issue.at("/errors/0/field").asString()).isEqualTo(field);
         }
+        rejectScheduledGift("POST", RULES, create, token, "create-rule");
         var saved = send(201, "POST", RULES, create, token, "create-rule");
         assertThat(saved.get("version").asLong()).isEqualTo(1);
         assertThat(send(201, "POST", RULES, create, token, "create-rule")).isEqualTo(saved);
@@ -120,6 +121,7 @@ class CatalogPromotionWorkflowTest {
         edit.put("version", 1);
         assertThat(send(409, "POST", RULES, edit, token, "create-rule").get("code").asString())
                 .isEqualTo("STATE_CONFLICT");
+        rejectScheduledGift("PUT", rulePath, edit, token, "edit-rule");
         var updated = send(200, "PUT", rulePath, edit, token, "edit-rule");
         assertThat(updated.get("version").asLong()).isEqualTo(2);
         assertThat(send(200, "PUT", legacyRulePath, edit, token, "edit-rule")).isEqualTo(updated);
@@ -130,6 +132,7 @@ class CatalogPromotionWorkflowTest {
         jdbc.update("UPDATE catalog_promo_gift_rule_item SET quantity=2147483647 WHERE rule_no=? AND item_role='CONDITION' AND deleted=0", ruleNo);
         send(409, "PATCH", rulePath + "/status", Map.of("active", true, "version", 2), token, "reject-overflow");
         jdbc.update("UPDATE catalog_promo_gift_rule_item SET quantity=2 WHERE rule_no=? AND item_role='CONDITION' AND deleted=0", ruleNo);
+        rejectScheduledGift("PATCH", rulePath + "/status", Map.of("active", true, "version", 2), token, "activate-rule");
         var active = send(200, "PATCH", rulePath + "/status", Map.of("active", true, "version", 2), token, "activate-rule");
         assertThat(active.get("status").asString()).isEqualTo("ACTIVE");
         assertThat(active.get("activatedAt").isString()).isTrue();
@@ -188,6 +191,7 @@ class CatalogPromotionWorkflowTest {
             assertThat(issue.path("reason").asString()).isEqualTo("PROMOTION_DEFAULT_NUMBER_ASSIGNED");
             assertThat(issue.at("/errors/0/field").asString()).isEqualTo(field);
         }
+        rejectScheduledGift("PUT", DEFAULT, defaultInput, token, "set-default");
         String defaultNo = send(200, "PUT", DEFAULT, defaultInput, token, "set-default").get("ruleNo").asString();
         assertThat(defaultNo).isEqualTo("PR-DEFAULT-MINI_PROGRAM");
         String defaultPath = RULES + "/" + defaultNo;
@@ -233,6 +237,21 @@ class CatalogPromotionWorkflowTest {
         jdbc.update("UPDATE catalog_sku SET status = 'DISABLED' WHERE sku_code = 'PROMO-SKU-GIFT'");
         assertThat(send(409, "PATCH", defaultPath + "/status", Map.of("active", true, "version", 4), token, "invalid-gift")
                 .get("code").asString()).isEqualTo("STATE_CONFLICT");
+    }
+
+    // 与随后的合法操作共用幂等键，错误请求不得改变生效状态、版本或占用请求键。
+    private void rejectScheduledGift(String method, String path, Map<String, ?> input, String token, String key)
+            throws Exception {
+        for (String field : List.of("validTo", "validFrom", "startTime", "endTime", "startAt", "endAt")) {
+            var scheduled = new LinkedHashMap<String, Object>(input);
+            scheduled.put("clientRemark", "旧版扩展字段");
+            scheduled.put(field, "2030-01-01T00:00:00+08:00");
+            var issue = send(400, method, path, scheduled, token, key);
+            assertThat(issue.path("reasonCode").asString()).isEqualTo("73000139");
+            assertThat(issue.path("reason").asString()).isEqualTo("PROMOTION_MANUAL_ONLY");
+            assertThat(issue.at("/errors/0/field").asString()).isEqualTo(field);
+            assertThat(issue.get("detail").asString()).contains("手动", "起止时间");
+        }
     }
 
     private String verifyPickerPermissions(String admin, String rulePath) throws Exception {

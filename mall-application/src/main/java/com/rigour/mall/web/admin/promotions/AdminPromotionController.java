@@ -75,12 +75,12 @@ public class AdminPromotionController {
     }
 
     @Operation(operationId = "catalogAdminCreatePromotionRule", summary = "商品买赠规则新增",
-            description = "保存一条未生效的买赠规则，条件和赠品均按所选 SKU 和单位配置。")
+            description = "保存一条未生效的买赠规则，条件和赠品均按所选 SKU 和单位配置。仅支持手动生效或停用，传入起止时间返回 400（73000139）。")
     @PostMapping("/rules")
     @ResponseStatus(HttpStatus.CREATED)
     PromotionSavedResponse create(@RequestAttribute Actor actor, @RequestHeader(IDEMPOTENCY_KEY) String requestKey,
                                   @Valid @RequestBody PromotionCreateRequest input, HttpServletRequest request) {
-        input.checkFields(SaleError.PROMOTION_NUMBER_ASSIGNED);
+        input.checkNewRule(SaleError.PROMOTION_NUMBER_ASSIGNED);
         log(request, null, null, input.minOrderAmount, input.condition, input.gift);
         return PromotionSavedResponse.from(manage.create(actor, input.edit(), requestKey));
     }
@@ -93,13 +93,14 @@ public class AdminPromotionController {
     }
 
     @Operation(operationId = "catalogAdminUpdatePromotionRule", summary = "商品买赠规则变更",
-            description = "按查询取得的规则版本更新普通买赠规则。")
+            description = "按查询取得的规则版本更新普通买赠规则。仅支持手动生效或停用，传入起止时间返回 400（73000139）。")
     @PutMapping("/rules/{ruleNo}")
     PromotionSavedResponse update(@RequestAttribute Actor actor, @PathVariable String ruleNo,
                                   @RequestHeader(IDEMPOTENCY_KEY) String requestKey,
                                   @Valid @RequestBody PromotionUpdateRequest input, HttpServletRequest request) {
-        log(request, input.version(), null, input.minOrderAmount(), input.condition(), input.gift());
-        return PromotionSavedResponse.from(manage.update(actor, requireNumber(ruleNo), input.version(), input.edit(), requestKey));
+        input.checkManualControl();
+        log(request, input.version, null, input.minOrderAmount, input.condition, input.gift);
+        return PromotionSavedResponse.from(manage.update(actor, requireNumber(ruleNo), input.version, input.edit(), requestKey));
     }
 
     @Operation(operationId = "catalogAdminDeletePromotionRule", summary = "买赠活动删除",
@@ -118,26 +119,27 @@ public class AdminPromotionController {
     }
 
     @Operation(operationId = "catalogAdminSaveDefaultPromotion", summary = "默认满额赠配置",
-            description = "维护当前渠道唯一默认配置。开启并保存后，需要通过状态接口生效。")
+            description = "维护当前渠道唯一默认配置。开启并保存后，需要通过状态接口生效。仅支持手动生效或停用，传入起止时间返回 400（73000139）。")
     @PutMapping("/default")
     ResponseEntity<PromotionSavedResponse> saveDefault(
             @RequestAttribute Actor actor, @RequestHeader(IDEMPOTENCY_KEY) String requestKey,
             @Valid @RequestBody PromotionDefaultRequest input, HttpServletRequest request) {
-        input.checkFields(SaleError.PROMOTION_DEFAULT_NUMBER_ASSIGNED);
+        input.checkNewRule(SaleError.PROMOTION_DEFAULT_NUMBER_ASSIGNED);
         log(request, input.version, input.enabled, input.minOrderAmount, null, input.gift);
         var saved = manage.saveDefault(actor, input.version, input.edit(), requestKey);
         return saved == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(PromotionSavedResponse.from(saved));
     }
 
     @Operation(operationId = "catalogAdminChangePromotionState", summary = "买赠活动生效状态变更",
-            description = "按当前版本切换普通买赠或默认满额赠状态，返回最新规则。")
+            description = "按当前版本切换普通买赠或默认满额赠状态，返回最新规则。仅支持手动生效或停用，传入起止时间返回 400（73000139）。")
     @PatchMapping("/rules/{ruleNo}/status")
     PromotionRuleResponse changeStatus(@RequestAttribute Actor actor, @PathVariable String ruleNo,
                                        @RequestHeader(IDEMPOTENCY_KEY) String requestKey,
                                        @Valid @RequestBody PromotionStatusRequest input, HttpServletRequest request) {
-        CatalogRequestLogFilter.recordWriteDetails(request, Map.of("active", input.active(), "version", input.version()),
+        input.checkManualControl();
+        CatalogRequestLogFilter.recordWriteDetails(request, Map.of("active", input.active, "version", input.version),
                 null, null);
-        return response(manage.changeStatus(actor, requireNumber(ruleNo), input.version(), input.active(), requestKey));
+        return response(manage.changeStatus(actor, requireNumber(ruleNo), input.version, input.active, requestKey));
     }
 
     private static String requireNumber(String ruleNo) {
