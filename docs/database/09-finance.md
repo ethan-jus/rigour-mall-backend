@@ -446,7 +446,7 @@ erDiagram
 
 - V202612211226 对 finance_invoice_document 的有效已开蓝票按 request_no 设条件唯一索引。冲突需核实凭证后处理，不自动去重。finance_invoice_file_version.file_size 存原件实际字节数，旧版未知留空。
 - V202612211227 在 finance_supplier_payable 保存 settlement_mode_snapshot、tax_rate_snapshot、invoice_type_snapshot 和 terms_recorded_at。收到真实确认凭据时记录，不回填未知历史。“待开票”按显式待开标记并排除有效进项票判断，按应付单去重，不创建虚构的销项申请。
-- V202612211320 新增 finance_return_posting。以 aftersale_no 唯一对应核收清算待办，order_no 追溯原单，按 status、deleted、next_at、id 找到期记录，version 防覆盖。WAITING 等待，POSTED 已入账，REVIEW 需核对。已入账不代表已退款。重放仍复核原支付、退货收货和库存依据。同一售后单的实购行先收齐时建立待办，赠品后到时按原订单号与售后单号复用该待办，不新增清算。
+- V202612211320 新增 finance_return_posting。以 aftersale_no 唯一对应核收清算待办，order_no 追溯原单，按 status、deleted、next_at、id 找到期记录，version 防覆盖。WAITING 等待，POSTED 已入账，REVIEW 需核对。已入账不代表已退款。重放仍复核原支付、退货收货和库存依据。同一售后单的实购行先收齐时建立待办，赠品后到时按原订单号与售后单号复用该待办，不新增清算。读取转人工标记时以订单号和本单待核对的退货售后编号共同过滤，仅查询未删除的 `REVIEW` 待办。空编号列表不返回数据，已有财务调整优先。
 - 查询退款轮次时如遇数据库时间回拨，仅在本次调整金额、退款主单、最新轮次状态及回执写入时间彼此印证时，保留已受理或已明确失败的轮次。处理中、失败和已退款分别核验。回执写入的时间限制不变。建立下一轮前在同一事务内复核上一轮明确失败且其回执时间不晚于当前数据库时间，暂不满足时保留原轮次。
 - 发布顺序先后端再管理端。回退应用时保留增量表、列、索引与已产生业务记录，先核对在途待办和退款，禁止删除待办或重放出款。
 

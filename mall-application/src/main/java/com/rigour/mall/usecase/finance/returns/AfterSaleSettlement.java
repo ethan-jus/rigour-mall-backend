@@ -2,6 +2,7 @@ package com.rigour.mall.usecase.finance.returns;
 
 import static com.rigour.mall.usecase.finance.returns.ReturnSettlement.require;
 
+import com.rigour.mall.aftersale.api.AfterSaleCases;
 import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.FinanceNumber;
 import com.rigour.mall.finance.api.OrderReturns;
@@ -10,7 +11,10 @@ import com.rigour.mall.foundation.PrefixedId;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,12 +26,16 @@ public class AfterSaleSettlement {
     private static final PrefixedId PAYMENT = new PrefixedId("ZF");
     private static final Result NOT_POSTED = new Result("NOT_POSTED", null, null, "待清算，核收后仍未生成记录请联系财务核实");
     private static final Result REVIEW = new Result("REVIEW", null, null, "清算记录与凭据不一致，请联系财务核实");
+    // 公共售后以 NOT_POSTED 判断人工清算入口，待办仅补充说明，不改变清算或结案权限。
+    private static final Result MANUAL = new Result("NOT_POSTED", null, null, "退货清算已转财务核实，尚未入账");
     private final SalesReturns sales;
     private final OrderReturns returns;
+    private final AfterSaleCases cases;
 
-    AfterSaleSettlement(SalesReturns sales, OrderReturns returns) {
+    AfterSaleSettlement(SalesReturns sales, OrderReturns returns, AfterSaleCases cases) {
         this.sales = sales;
         this.returns = returns;
+        this.cases = cases;
     }
 
     /** 金额为本次清算金额（元）。只展示商户退款单号，不返回原支付、渠道流水或失败代码。 */
@@ -42,22 +50,42 @@ public class AfterSaleSettlement {
         return statuses(orderNo).getOrDefault(afterSaleNo, NOT_POSTED);
     }
 
-    /** 一次读取原单下全部售后清算，缺项为尚未入账。整单撤销不属于退货。 */
+    /** 已入账记录（包括凭据冲突）优先。待办只说明尚无调整记录的实购退货。 */
     public Map<String, Result> statuses(String orderNo) {
+        var results = posted(orderNo);
+        for (var no : reviews(returns, orderNo, cases.heads(orderNo), results.keySet())) {
+            results.put(no, MANUAL);
+        }
+        return Map.copyOf(results);
+    }
+
+    static Set<String> reviews(OrderReturns returns, String orderNo, List<AfterSaleCases.Head> heads,
+                               Set<String> posted) {
+        var pending = heads.stream().filter(h -> orderNo.equals(h.orderNo()) && "RETURN_REFUND".equals(h.type())
+                        && ("INSPECTING".equals(h.status()) || "COMPLETED".equals(h.status()))
+                        && h.no() != null && !posted.contains(h.no()))
+                .map(AfterSaleCases.Head::no).collect(Collectors.toSet());
+        if (pending.isEmpty()) return Set.of();
+        pending.retainAll(Set.copyOf(returns.reviewPostings(orderNo, List.copyOf(pending))));
+        return pending;
+    }
+
+    private Map<String, Result> posted(String orderNo) {
         var results = new HashMap<String, Result>();
         for (var entry : returns.entries(orderNo)) {
             if (entry.afterSaleNo() != null) {
                 results.merge(entry.afterSaleNo(), result(orderNo, entry), (first, duplicate) -> REVIEW);
             }
         }
-        return Map.copyOf(results);
+        return results;
     }
 
     /** 全部正常核收并核实回库后调用。共用调用方事务及已有清算防重，不在事务中请求外部支付渠道。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Result settle(String orderNo, String afterSaleNo) {
         sales.settle(orderNo, afterSaleNo);
-        var current = status(orderNo, afterSaleNo);
+        // 写入后只以实际财务调整作为依据，不读取展示用的人工核实提示。
+        var current = posted(orderNo).getOrDefault(afterSaleNo, NOT_POSTED);
         require(current != NOT_POSTED && current != REVIEW, FinanceError.RETURN_SETTLEMENT_MISMATCH);
         return current;
     }

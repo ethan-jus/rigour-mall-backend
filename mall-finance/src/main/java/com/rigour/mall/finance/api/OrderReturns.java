@@ -18,6 +18,9 @@ public interface OrderReturns {
     /** 持原单锁按售后单复核，赠品补收不重复登记，也不重置历史状态。 */
     boolean postingExists(String orderNo, String afterSaleNo);
 
+    /** 只读。限定一个已授权订单和本次待核对的退货单，返回明确转人工的售后编号。 */
+    List<String> reviewPostings(String orderNo, List<String> afterSaleNos);
+
     int enqueue(long id, String orderNo, String afterSaleNo);
 
     List<Posting> duePostings();

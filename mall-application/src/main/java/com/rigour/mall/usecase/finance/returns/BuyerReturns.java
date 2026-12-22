@@ -108,9 +108,15 @@ public class BuyerReturns {
         sales.options(AfterSaleAccess.buyer(buyerId), orderNo);
         var posted = returns.entries(orderNo).stream().filter(e -> e.afterSaleNo() != null)
                 .collect(Collectors.groupingBy(OrderReturns.Entry::afterSaleNo));
-        return cases.heads(orderNo).stream().filter(h -> "RETURN_REFUND".equals(h.type())).map(h -> {
+        var heads = cases.heads(orderNo).stream()
+                .filter(h -> orderNo.equals(h.orderNo()) && "RETURN_REFUND".equals(h.type())).toList();
+        var reviews = AfterSaleSettlement.reviews(returns, orderNo, heads, posted.keySet());
+        return heads.stream().map(h -> {
             var entries = posted.get(h.no());
-            if (entries == null) return new Progress(h.no(), h.status(), "NOT_POSTED", null, null, null);
+            if (entries == null) {
+                return new Progress(h.no(), h.status(), reviews.contains(h.no()) ? "REVIEW" : "NOT_POSTED",
+                        null, null, null);
+            }
             if (entries.size() != 1 || AfterSaleSettlement.requiresReview(orderNo, entries.getFirst())) {
                 return new Progress(h.no(), h.status(), "REVIEW", null, null, null);
             }

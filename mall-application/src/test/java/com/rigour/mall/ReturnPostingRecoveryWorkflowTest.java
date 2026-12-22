@@ -3,6 +3,7 @@ package com.rigour.mall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rigour.mall.finance.api.OrderReturns;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
@@ -31,8 +32,12 @@ import java.math.BigDecimal;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
+    @Autowired OrderReturns accounts;
+    @Autowired PlatformTransactionManager transactions;
     @Autowired AfterSaleCommands commands;
     @Autowired AfterSaleQueries queries;
     @Autowired StaffPlatform staff;
@@ -176,6 +181,37 @@ class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
 
     private void runDue() {
         jdbc.update("UPDATE finance_return_posting SET next_at=UTC_TIMESTAMP(6) WHERE status='WAITING'");
+        var due = accounts.duePostings();
+        assertThat(due).hasSize(1);
+        if (due.getFirst().retries() == 0) {
+            verifyManualReview(due.getFirst());
+        }
         recovery.run();
+    }
+
+    /** 用真实待办的版本触发转人工分支，再回滚该分支以继续原有故障恢复流程。 */
+    private void verifyManualReview(OrderReturns.Posting task) {
+        String no = task.afterSaleNo();
+        var access = AfterSaleAccess.admin(new Actor(staff.access("developer"), "127.0.0.1"), null);
+        assertThat(buyer.progress(45101, order).getFirst().settlementStatus()).isEqualTo("NOT_POSTED");
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            assertThat(accounts.resolve(task, "REVIEW")).isOne();
+            assertThat(accounts.resolve(task, "WAITING")).isZero();
+            assertThat(accounts.reviewPostings(order, List.of(no, "SH777"))).containsExactly(no);
+            assertThat(accounts.reviewPostings(order, List.of())).isEmpty();
+            assertThat(accounts.reviewPostings(order, List.of("SH777"))).isEmpty();
+            assertThat(accounts.reviewPostings("DD777", List.of(no))).isEmpty();
+            assertThat(buyer.progress(45101, order)).containsExactly(
+                    new BuyerReturns.Progress(no, "INSPECTING", "REVIEW", null, null, null));
+            var detail = queries.detail(access, order, no);
+            assertThat(detail.settlement().message()).contains("已转财务核实");
+            assertThat(detail.settlement().status()).isEqualTo("NOT_POSTED");
+            assertThat(detail.settlement().amount()).isNull();
+            assertThat(detail.settlement().refundNo()).isNull();
+            assertThat(detail.allowedActions()).contains("SETTLE").doesNotContain("CLOSE");
+            assertThatThrownBy(() -> buyer.progress(45102, order)).isInstanceOf(BizException.class);
+            tx.setRollbackOnly();
+        });
+        assertThat(buyer.progress(45101, order).getFirst().settlementStatus()).isEqualTo("NOT_POSTED");
     }
 }

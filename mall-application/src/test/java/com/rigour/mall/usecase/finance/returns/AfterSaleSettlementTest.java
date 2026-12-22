@@ -64,7 +64,7 @@ class AfterSaleSettlementTest {
     private final TradeOrderRefunds refunds = mock(TradeOrderRefunds.class);
     private final SalesReturns sales = new SalesReturns(orders, locks, cases, ledgers, mock(OrderFinanceReads.class),
             returns, credits, ids, contracts, refunds, invoices);
-    private final AfterSaleSettlement settlement = new AfterSaleSettlement(sales, returns);
+    private final AfterSaleSettlement settlement = new AfterSaleSettlement(sales, returns, cases);
 
     @Test
     void paidOrderCannotBeCancelledBeforeTheVerifiedPaymentTime() {
@@ -275,6 +275,55 @@ class AfterSaleSettlementTest {
                     new BuyerReturns.Progress(CASE, "INSPECTING", "REVIEW", null, null, null));
         }
         verify(queries, times(4)).options(AfterSaleAccess.buyer(1), ORDER);
+    }
+
+    @Test
+    void reviewQueueDoesNotOverrideAnExistingPostingOrExposeAnotherOrder() {
+        var queries = mock(AfterSaleQueries.class);
+        var buyer = new BuyerReturns(queries, mock(AfterSaleCommands.class), cases, sales, returns);
+        when(cases.heads(ORDER)).thenReturn(List.of(
+                head(2, ORDER, "RETURN_REFUND", "INSPECTING"),
+                head(3, ORDER, "RETURN_REFUND", "INSPECTING"),
+                head(4, ORDER, "RETURN_REFUND", "INSPECTING"),
+                head(5, ORDER, "EXCHANGE", "INSPECTING"),
+                head(6, ORDER, "RETURN_REFUND", "PENDING_REVIEW"),
+                head(7, "DD8", "RETURN_REFUND", "INSPECTING")));
+        when(returns.entries(ORDER)).thenReturn(List.of(refund("SUCCEEDED", NOW, "WX-RET")));
+        when(returns.reviewPostings(eq(ORDER), any())).thenReturn(List.of(CASE, "SH3", "SH5", "SH6", "SH7"));
+        assertThat(buyer.progress(1, ORDER)).containsExactly(
+                new BuyerReturns.Progress(CASE, "INSPECTING", "SUCCEEDED", "TK5", VALUE, ZERO),
+                new BuyerReturns.Progress("SH3", "INSPECTING", "REVIEW", null, null, null),
+                new BuyerReturns.Progress("SH4", "INSPECTING", "NOT_POSTED", null, null, null),
+                new BuyerReturns.Progress("SH6", "PENDING_REVIEW", "NOT_POSTED", null, null, null));
+        var statuses = settlement.statuses(ORDER);
+        assertThat(statuses).containsOnlyKeys(CASE, "SH3");
+        assertThat(statuses.get(CASE).status()).isEqualTo("REFUNDED");
+        assertThat(statuses.get("SH3").message()).contains("已转财务核实");
+        assertThat(statuses.get("SH3").status()).isEqualTo("NOT_POSTED");
+        verify(returns, times(2)).reviewPostings(eq(ORDER), org.mockito.ArgumentMatchers.argThat(
+                list -> list.size() == 2 && list.containsAll(List.of("SH3", "SH4"))));
+    }
+
+    private static AfterSaleCases.Head head(long id, String order, String type, String status) {
+        return new AfterSaleCases.Head(id, "SH" + id, order, "BUYER", type, "BUYER", status,
+                "退货", null, 4, null, null, "CLUB");
+    }
+
+    @Test
+    void reviewQueueAloneCannotConfirmAnAdjustmentOrAuthorizeClosure() {
+        inspected(OrderSettlementMode.CASH);
+        when(returns.reviewPostings(ORDER, List.of(CASE))).thenReturn(List.of(CASE));
+        var display = settlement.status(ORDER, CASE);
+        assertThat(display.status()).isEqualTo("NOT_POSTED");
+        assertThat(display.message()).contains("已转财务核实");
+        assertThatThrownBy(() -> settlement.verifyClose(ORDER, CASE)).hasMessageContaining("尚未完成");
+        var service = new AfterSaleSettlement(mock(SalesReturns.class), returns, cases);
+        assertThatThrownBy(() -> service.settle(ORDER, CASE)).isInstanceOf(BizException.class);
+        when(returns.entries(ORDER)).thenReturn(List.of(adjustment()));
+        assertThat(settlement.status(ORDER, CASE).status()).isEqualTo("ADJUSTED");
+        when(returns.entries(ORDER)).thenReturn(List.of(adjustment(), adjustment()));
+        assertThat(settlement.status(ORDER, CASE).status()).isEqualTo("REVIEW");
+        verify(returns).reviewPostings(ORDER, List.of(CASE));
     }
 
     @Test
