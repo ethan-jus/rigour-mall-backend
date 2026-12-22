@@ -58,7 +58,14 @@ class FinanceNumberTest {
         var line = new InvoiceAllocation("KP1", "DD1", BigDecimal.ONE);
         assertThatThrownBy(() -> FinanceAmounts.invoiceTotal("KP1", List.of())).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> FinanceAmounts.invoiceTotal("KP1", List.of(line, line))).isInstanceOf(BizException.class);
-        assertThatThrownBy(() -> FinanceAmounts.invoiceTotal("KP2", List.of(line))).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> FinanceAmounts.invoiceTotal("KP2", List.of(line)))
+                .isInstanceOfSatisfying(BizException.class, failure -> {
+                    assertThat(failure.reason()).isEqualTo(FinanceError.ALLOCATION_ORDER_INVALID);
+                    assertThat(failure.reason().number()).isEqualTo("72000029");
+                    assertThat(failure.reason().detail()).isEqualTo("发票须关联本次申请及一个有效销售订单号");
+                });
+        assertThat(FinanceError.INVOICE_MIXED_OWNERS.number()).isEqualTo("72000051");
+        assertThat(FinanceError.INVOICE_MIXED_OWNERS.detail()).isEqualTo("开票订单与申请人或采购主体不一致");
     }
 
     @Test

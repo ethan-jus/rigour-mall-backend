@@ -61,6 +61,26 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
     @MockitoBean FinanceObjectStorage storage;
 
     @Test
+    void openApiDistinguishesLedgerAmountsAndApplicants() throws Exception {
+        var request = HttpRequest.newBuilder(uri("").resolve("/v3/api-docs")).GET().build();
+        var result = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).isEqualTo(200);
+        var schemas = json.readTree(result.body()).at("/components/schemas");
+        var ar = schemas.at("/ReceivableRow/properties");
+        var ap = schemas.at("/PayableRow/properties");
+        assertThat(ar.at("/amount/description").asString()).contains("原应收减已冲减金额").doesNotContain("应付");
+        assertThat(ar.at("/paidAmount/description").asString()).contains("累计核销").doesNotContain("已付");
+        assertThat(ar.at("/unpaidAmount/description").asString()).contains("应收净额减累计核销金额");
+        assertThat(ap.at("/amount/description").asString()).contains("采购验收单", "应付总额").doesNotContain("应收");
+        assertThat(ap.at("/paidAmount/description").asString()).contains("累计已付").doesNotContain("核销");
+        assertThat(ap.at("/unpaidAmount/description").asString()).contains("应付总额减累计已付金额");
+        assertThat(schemas.at("/InvoiceView/properties/applicant/description").asString())
+                .contains("会员昵称", "俱乐部", "业务编号", "供应商");
+        assertThat(schemas.at("/InvoiceView/properties/orderNos/description").asString())
+                .contains("仅关联一个销售订单", "应付单号");
+    }
+
+    @Test
     void postingReconcilesRealTransactionsAndRetainsPrivateEvidence() throws Exception {
         seed();
         var signatures = new AtomicInteger();

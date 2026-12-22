@@ -172,8 +172,19 @@
         UPDATE finance_return_posting SET status='POSTED',version=version+1
         WHERE order_no=#{orderNo} AND aftersale_no=#{no} AND status!='POSTED' AND deleted=0
     </update>
+    <!-- 同 TK 只要有过关闭或异常凭据，后续查无就不能再证明从未受理。
+         包含来源可能混淆的历史关闭码，宁可保留待核对，也不据此认定已退。 -->
+    <sql id="refundQueryOnly">
+        t.attempt_no > 1 AND EXISTS (
+            SELECT 1 FROM finance_order_refund_attempt prior_attempt
+            WHERE prior_attempt.refund_no = t.refund_no AND prior_attempt.attempt_no &lt; t.attempt_no
+              AND prior_attempt.deleted = 0 AND prior_attempt.status = 'FAILED'
+              AND prior_attempt.failure_code IN ('WXQ_REFUND_CLOSED','WX_REFUND_CLOSED','WX_REFUND_ABNORMAL')
+        )
+    </sql>
     <select id="pendingRefunds" resultType="com.rigour.mall.finance.api.OrderReturns$Dispatch">
-        SELECT t.id,a.order_no,t.refund_no,f.payment_txn_no,a.amount,t.status,t.attempt_no
+        SELECT t.id,a.order_no,t.refund_no,f.payment_txn_no,a.amount,t.status,t.attempt_no,
+               (<include refid="refundQueryOnly"/>) AS query_only
         FROM finance_order_refund_attempt t
         JOIN finance_refund_txn f ON f.refund_no=t.refund_no AND f.status=t.status AND f.deleted=0
         JOIN finance_after_sale_adjustment a ON a.refund_no=t.refund_no AND a.order_no=f.order_no

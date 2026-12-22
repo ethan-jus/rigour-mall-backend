@@ -20,10 +20,10 @@ import java.time.LocalDate;
  * @param paymentTxnNo 核实的商户支付流水，线下收款为空。
  * @param receiptWarning 核销与到账依据有差异时的核查提示。
  * @param transactionAmount 对应核销或渠道到账金额，无有效流水时为空。
- * @param amount 合同或采购单对应的应收净额或应付总额，元。
- * @param paidAmount 累计核销金额或已付金额，元。
- * @param unpaidAmount 剩余待结清金额，元。
- * @param dueDate 约定自然日，未约定时为空。
+ * @param amount 销售订单应收净额，等于原应收减已冲减金额，单位为元。
+ * @param paidAmount 销售订单累计核销的收款金额，单位为元，不等同于退款后的净收款。
+ * @param unpaidAmount 应收净额减累计核销金额，单位为元。
+ * @param dueDate 订单账款到期日，未约定时为空。
  * @param status 结算状态编码。
  * @param confirmedAt 最近财务确认时间。
  * @param version 账款乐观锁版本。
@@ -42,10 +42,10 @@ public record ReceivableRow(
         @Schema(description = "核实的商户支付流水号。") String paymentTxnNo,
         @Schema(description = "收款凭据核查提示，无异常时为空。") String receiptWarning,
         @Schema(description = "对应核销或渠道到账金额，无有效流水时为空。") BigDecimal transactionAmount,
-        @Schema(description = "合同或采购单对应的应收净额或应付总额，元。") BigDecimal amount,
-        @Schema(description = "累计核销金额或已付金额，元。") BigDecimal paidAmount,
-        @Schema(description = "剩余待结清金额，元。") BigDecimal unpaidAmount,
-        @Schema(description = "约定自然日，未约定时为空。") LocalDate dueDate,
+        @Schema(description = "销售订单应收净额，等于原应收减已冲减金额，单位为元。") BigDecimal amount,
+        @Schema(description = "销售订单累计核销的收款金额，单位为元，不等同于退款后的净收款。") BigDecimal paidAmount,
+        @Schema(description = "应收净额减累计核销金额，单位为元。") BigDecimal unpaidAmount,
+        @Schema(description = "订单账款到期日，未约定时为空。") LocalDate dueDate,
         @Schema(description = "结算状态编码。") LedgerStatus status,
         @Schema(description = "最近财务确认时间。") Instant confirmedAt,
         @Schema(description = "账款乐观锁版本。") long version,

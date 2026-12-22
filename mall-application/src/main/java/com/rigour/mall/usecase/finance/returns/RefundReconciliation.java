@@ -65,6 +65,11 @@ public class RefundReconciliation {
         var receipt = channel.query(attempt);
         if (!matches(attempt, receipt)) return;
         if (receipt.state() == State.NOT_FOUND && "PENDING".equals(task.status())) {
+            if (task.queryOnly()) {
+                LOG.warn("退款历史已有渠道记录，本轮查无，保留查单且禁止再次投递，退款单号 {}，轮次 {}",
+                        task.refundNo(), task.attemptNo());
+                return;
+            }
             if (!reserveDispatch(attempt, started)) return;
             receipt = channel.submit(attempt);
             if (!matches(attempt, receipt)) return;

@@ -29,7 +29,8 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(prefix = "mall.wechat.pay", name = "enabled", havingValue = "true")
 public class WechatRefundChannel implements RefundReconciliation.Channel {
     private static final Logger LOG = LoggerFactory.getLogger(WechatRefundChannel.class);
-    private static final String FAILURE_CLOSED = "WX_REFUND_CLOSED";
+    // WXQ_ 只来自核过原支付、交易号和金额的查单结果。申请拒绝码始终以 WX_ 开头。
+    private static final String FAILURE_CLOSED = "WXQ_REFUND_CLOSED";
     private static final String FAILURE_ABNORMAL = "WX_REFUND_ABNORMAL";
 
     private final WechatPayProperties properties;
@@ -234,7 +235,11 @@ public class WechatRefundChannel implements RefundReconciliation.Channel {
     private static String failureCode(String upstreamCode) {
         String base = upstreamCode == null || upstreamCode.isBlank() ? "UNKNOWN"
                 : upstreamCode.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9_]", "_");
-        String value = "WX_" + base;
+        // 历史失败码仍用于阻止矛盾凭据重发，普通拒绝即使同名也不能误触发。
+        String value = switch (base) {
+            case "REFUND_CLOSED", "REFUND_ABNORMAL" -> "WX_REJECTED_" + base;
+            default -> "WX_" + base;
+        };
         return value.length() > 60 ? value.substring(0, 60) : value;
     }
 }

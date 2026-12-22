@@ -30,8 +30,10 @@ class AdminOrderRefundController {
 
     @Operation(operationId = "orderAdminRefundRetry", summary = "重试已失败的退款轮次",
             description = "仅允许对当前已明确失败且已核实未出款的退款轮次重试一次，复用原退款单号；"
-                    + "同幂等键重复请求只重试一次。ABNORMAL 失败需先人工核对渠道原因。")
-    @ApiResponse(responseCode = "200", description = "新退款轮次已启动")
+                    + "同幂等键重复请求只重试一次。ABNORMAL 失败需先人工核对渠道原因。"
+                    + "同一退款号已有关闭或异常记录，本轮查无时只查单不重发，请联系财务核对。"
+                    + "PENDING 仅表示已创建重试轮次，不能据此认定微信已受理或退款成功，请刷新订单详情核对。")
+    @ApiResponse(responseCode = "200", description = "已创建退款重试轮次，实际退款结果请查询订单详情")
     @ApiResponse(responseCode = "403", description = "缺少全局订单及退款失败重试权限")
     @ApiResponse(responseCode = "404", description = "订单或退款记录不存在")
     @ApiResponse(responseCode = "409", description = "退款轮次状态、失败凭据或幂等键冲突")

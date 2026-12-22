@@ -54,6 +54,20 @@ class WechatRefundChannelTest {
     }
 
     @Test
+    void submitRejectionNeverBecomesEvidenceOfAClosedOrAbnormalChannelRefund() {
+        when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
+        when(client.queryRefund("TK1")).thenReturn(reply("NOT_EXIST", null, null));
+        when(returns.receiptWindow("TK1", 1)).thenReturn(window(STARTED, null, NOW));
+        for (String code : List.of("REFUND_CLOSED", " refund-closed ", "Refund_Abnormal")) {
+            org.mockito.Mockito.doThrow(WechatPayException.rejected(code)).when(client).refund(any());
+            var rejected = channel.submit(attempt);
+            assertThat(rejected.state()).isEqualTo(State.FAILED);
+            assertThat(rejected.reference()).isEqualTo(code.endsWith("Abnormal")
+                    ? "WX_REJECTED_REFUND_ABNORMAL" : "WX_REJECTED_REFUND_CLOSED");
+        }
+    }
+
+    @Test
     void submitRejectedQueriesFirstAndFailsOnlyWhenNeverAccepted() {
         when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
         when(client.refund(any())).thenThrow(WechatPayException.rejected("NOT_ENOUGH"));
@@ -159,7 +173,7 @@ class WechatRefundChannelTest {
                 Instant.parse("2026-12-22T03:06:00Z")));
         Receipt closed = channel.query(attempt);
         assertThat(closed.state()).isEqualTo(State.FAILED);
-        assertThat(closed.reference()).isEqualTo("WX_REFUND_CLOSED");
+        assertThat(closed.reference()).isEqualTo("WXQ_REFUND_CLOSED");
         assertThat(closed.occurredAt()).isEqualTo(instant(NOTIFIED));
 
         when(client.queryRefund("TK1")).thenReturn(reply("ABNORMAL", "5000001", null));

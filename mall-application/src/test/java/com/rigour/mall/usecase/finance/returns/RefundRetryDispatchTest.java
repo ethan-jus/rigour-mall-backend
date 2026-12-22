@@ -51,6 +51,21 @@ class RefundRetryDispatchTest {
     }
 
     @Test
+    void contradictoryAbsenceAfterClosureRemainsQueryOnlyAndLaterSuccessIsProcessed() {
+        var job = poll("PENDING", new Receipt(retry, State.NOT_FOUND, null, null));
+        when(tasks.pendingRefunds(0)).thenReturn(List.of(new OrderReturns.Dispatch(
+                1L, retry.orderNo(), retry.refundNo(), retry.paymentNo(), retry.amount(), "PENDING", 2, true)));
+        job.reconcile();
+        job.reconcile();
+        verifyNoInteractions(sales);
+        when(channel.query(retry)).thenReturn(new Receipt(retry, State.SUCCEEDED, "WX1", AT));
+        job.reconcile();
+        verify(channel, never()).submit(retry);
+        verify(sales).confirm(retry, "WX1", AT);
+        verifyNoMoreInteractions(sales);
+    }
+
+    @Test
     void verifiesOriginalRefundBeforeResubmissionAfterConfirmedAbsence() {
         var job = poll("PENDING", new Receipt(retry, State.NOT_FOUND, null, null));
         when(channel.submit(retry)).thenReturn(new Receipt(retry, State.PROCESSING, "WX1", AT));
