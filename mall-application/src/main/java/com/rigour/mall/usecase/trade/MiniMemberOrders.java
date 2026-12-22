@@ -348,6 +348,9 @@ public class MiniMemberOrders {
                     var head = orders.find(no);
                     if (head == null || !no.equals(head.orderNo()) || !buyer.userNo().equals(head.userNo())) throw unavailable();
                     if (head.version() != version) throw TradeError.ORDER_STATE_CHANGED.exception();
+                    if (cancel && head.settlementMode() == OrderSettlementMode.CREDIT) {
+                        throw TradeError.CREDIT_CANCELLATION_BLOCKED.exception();
+                    }
                     boolean paidCancel = cancel && head.workflowStatus() == OrderWorkflowStatus.TO_SHIP;
                     if (paidCancel) {
                         if (!paidCancellationEnabled && head.settlementMode() == OrderSettlementMode.CASH) {

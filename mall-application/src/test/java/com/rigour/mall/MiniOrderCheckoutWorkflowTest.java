@@ -967,6 +967,16 @@ class MiniOrderCheckoutWorkflowTest {
         jdbc.update("UPDATE finance_receipt SET bank_serial_no=? WHERE bank_serial_no='WX-DIFFERENT'", txn);
         var result = body(200, send("POST", invoices, request, buyerToken, "qa-mixed-apply"));
         assertThat(result.get("requestNo").asString()).isNotBlank();
+        String invoicePath = invoices + "/" + result.get("requestNo").asString();
+        var issuedRequest = body(200, send("GET", invoicePath, null, buyerToken, null));
+        for (String method : List.of("PUT", "DELETE")) {
+            var rejected = send(method, invoicePath, Map.of(), buyerToken, "unsupported-" + method);
+            var failure = body(405, rejected);
+            assertThat(rejected.headers().firstValue("Allow").orElseThrow()).contains("GET").doesNotContain("PUT", "DELETE");
+            assertThat(failure.get("traceId").asString()).isEqualTo(rejected.headers().firstValue("X-Trace-Id").orElseThrow());
+            assertThat(failure.get("detail").asString()).contains("小程序不支持对该发票执行此操作");
+            assertThat(body(200, send("GET", invoicePath, null, buyerToken, null))).isEqualTo(issuedRequest);
+        }
         var detail = body(200, send("GET", ADMIN_ORDERS + "/" + orderNo, null, adminToken, null));
         assertThat(detail.at("/invoice/status").asString()).isEqualTo("PENDING");
         assertThat(detail.at("/order/paymentWarning").isNull()).isTrue();

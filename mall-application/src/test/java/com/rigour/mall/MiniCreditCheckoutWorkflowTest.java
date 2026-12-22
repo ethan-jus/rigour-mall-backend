@@ -702,6 +702,19 @@ class MiniCreditCheckoutWorkflowTest {
         var before = get(200, ORDERS + "/" + no, token).get("order");
         assertThat(before.get("mine").asBoolean()).isTrue();
         assertThat(before.get("reminderDue").asBoolean()).isTrue();
+        var creditBefore = usedCredit();
+        var cancel = ORDERS + "/" + no + "/cancel?version=" + before.get("version").asLong();
+        for (int i = 0; i < 2; i++) {
+            var denied = post(409, cancel, Map.of(), token, "cancel-signed-credit");
+            assertThat(denied.get("reasonCode").asString()).isEqualTo("71000259");
+            assertThat(denied.get("detail").asString()).isEqualTo("账期订单不支持直接取消，请联系平台处理");
+        }
+        var current = get(200, ORDERS + "/" + no, token);
+        assertThat(current.get("canCancel").asBoolean()).isFalse();
+        assertThat(current.at("/order/version")).isEqualTo(before.get("version"));
+        assertThat(current.at("/order/outstandingAmount")).isEqualTo(before.get("outstandingAmount"));
+        assertThat(get(200, path, admin).at("/account/version").asLong()).isEqualTo(version);
+        assertThat(usedCredit()).isEqualByComparingTo(creditBefore);
         assertThat(new BigDecimal(before.get("outstandingAmount").asString())).isEqualByComparingTo("20");
         var receipt = new java.util.HashSet<String>();
         var channel = org.mockito.Mockito.mock(ReminderChannel.class);
