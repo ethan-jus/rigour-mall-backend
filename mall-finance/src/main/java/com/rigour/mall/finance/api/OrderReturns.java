@@ -51,6 +51,9 @@ public interface OrderReturns {
     /** 核对原始支付，退款中的原支付仍应可追溯。 */
     List<Payment> payments(String orderNo);
 
+    /** 按商户退款单号定位所属订单，供退款回调反查；不存在时返回空。 */
+    String findOrderNoByRefund(String refundNo);
+
     /** 必须没有无法归到已知调整的支付退款或分期应收。 */
     boolean unresolved(String orderNo);
 

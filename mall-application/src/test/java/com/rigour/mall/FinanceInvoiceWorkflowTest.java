@@ -492,7 +492,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(problem.path("code").asString()).isEqualTo("STATE_CONFLICT");
         assertThat(problem.path("reason").asString()).isEqualTo("INVOICE_ORDER_LINK_INVALID");
         assertThat(problem.path("reasonCode").isString()).isTrue();
-        assertThat(problem.path("reasonCode").asString()).isEqualTo("72000260");
+        assertThat(problem.path("reasonCode").asString()).isEqualTo("72000268");
         assertThat(problem.path("detail").asString()).isEqualTo("发票未关联唯一订单，请核对原申请");
     }
 

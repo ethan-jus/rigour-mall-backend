@@ -48,6 +48,14 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 [首页公告与热销推荐](docs/architecture/首页公告与热销.md) 复用同一页面、权限和首页设置，页面内提供公告与热销两个页签。发布前按顺序执行 V202612211850、V202612211851、V202612211852，并核对权限 2257 至 2266 及[五组固定字典](docs/development/master-data-dictionaries.md#首页公告与热销推荐)。
 
+## 微信登录与支付
+
+[微信支付接入](docs/architecture/微信支付接入.md) 覆盖小程序微信登录与手机号快速验证、现金单微信支付（普通 JSAPI，直连商户，微信支付公钥模式）、支付与退款回调、超时关单渠道适配、原路退款及管理端失败重试。渠道默认关闭，未配置时应用正常启动，相关接口返回明确的未开通错误（503）。
+
+- 配置项位于 `mall.wechat.mini.*`、`mall.wechat.pay.*` 与 `mall.finance.refund.cancellation.enabled`，对应环境变量 `MALL_WECHAT_MINI_*`、`MALL_WECHAT_PAY_*`、`MALL_FINANCE_REFUND_CANCELLATION_ENABLED`，已写入 `application.yml` 与各 `compose*.yaml` 占位。启用支付时 `MALL_WECHAT_PAY_*` 与小程序 AppID、AppSecret 必须全部就绪且 AppID 一致，否则启动失败。
+- 发布时先执行 `V202612221000__refund_retry_permission.sql`，登记 `orders.refundRetry`（权限 id `28109`）并按 `orders.afterSaleReview` 授予现有角色；不修改表结构。回调入口 `/api/callback/v1/wechatpay/{payments,refunds}` 须公网 HTTPS 可达并原样转发请求体与 `Wechatpay-*` 请求头。
+- 已付未发整单撤销退款需显式开启 `MALL_FINANCE_REFUND_CANCELLATION_ENABLED=true`。真实商户参数到位前不开启 `MALL_WECHAT_PAY_ENABLED`，联调步骤见该文档第 10 节。
+
 ## 商城文件联调
 
 后端业务模块通过构造器注入 [`FileStorage`](mall-foundation/src/main/java/com/rigour/mall/foundation/FileStorage.java)，用业务域、单据 ID 和文件 ID 操作公有或私有文件。支持上传、查元数据、列附件、生成下载地址、流式下载、单个和批量删除。[接入示例与权限说明](docs/development/file-storage.md)包含配置、迁移和失败重试方式。

@@ -36,7 +36,7 @@ public enum FinanceError implements BusinessError {
     RECEIVABLE_CHANGED(ErrorCode.STATE_CONFLICT, "72000026", "应收已发生变化，不能调整或删除订单"),
     AMOUNT_INVALID(ErrorCode.STATE_CONFLICT, "72000027", "金额需大于 0，整数最多 16 位，精确到分"),
     ALLOCATION_REQUIRED(ErrorCode.STATE_CONFLICT, "72000028", "开票申请及订单分摊不能为空"),
-    ALLOCATION_ORDER_INVALID(ErrorCode.STATE_CONFLICT, "72000029", "发票须关联本次申请及一个有效销售订单号"),
+    ALLOCATION_ORDER_INVALID(ErrorCode.STATE_CONFLICT, "72000029", "开票分摊须关联同一申请及规范、互不重复的销售订单号"),
 
     ATTACHMENT_UNREADABLE(ErrorCode.INVALID_PARAMETER, "72000030", "无法读取附件，请重新选择文件"),
     ATTACHMENT_NOT_FOUND(ErrorCode.NOT_FOUND, "72000031", "未找到有效的财务附件"),
@@ -59,9 +59,9 @@ public enum FinanceError implements BusinessError {
     INVOICE_PDF_UNREADABLE(ErrorCode.INVALID_PARAMETER, "72000047", "无法读取 PDF，请重新选择原件"),
     INVOICE_FILE_INVALID(ErrorCode.INVALID_PARAMETER, "72000048", "无法校验文件，请重新选择文件后上传"),
 
-    INVOICE_ORDERS_INVALID(ErrorCode.INVALID_PARAMETER, "72000049", "请选择一笔有效订单"),
+    INVOICE_ORDERS_INVALID(ErrorCode.INVALID_PARAMETER, "72000049", "请选择 1 至 50 笔不同的有效订单"),
     INVOICE_ORDER_UNAVAILABLE(ErrorCode.NOT_FOUND, "72000050", "订单不存在或无权开票"),
-    INVOICE_MIXED_OWNERS(ErrorCode.STATE_CONFLICT, "72000051", "开票订单与申请人或采购主体不一致"),
+    INVOICE_MIXED_OWNERS(ErrorCode.STATE_CONFLICT, "72000051", "仅支持同一申请人、同一采购主体合开"),
     INVOICE_OWNER_MISMATCH(ErrorCode.STATE_CONFLICT, "72000052", "申请人或俱乐部与关联订单不一致，请核对原开票申请"),
     INVOICE_BALANCE_CHANGED(ErrorCode.STATE_CONFLICT, "72000053", "可开余额已变动，请核对申请"),
     INVOICE_STATUS_INVALID(ErrorCode.INVALID_PARAMETER, "72000054", "请选择待开票或已开票"),
@@ -281,8 +281,17 @@ public enum FinanceError implements BusinessError {
     REFUND_PAYMENT_AMOUNT_CHANGED(ErrorCode.STATE_CONFLICT, "72000256", "原支付流水金额与实收不符"),
     REFUND_CREDIT_RELEASE_MISMATCH(ErrorCode.STATE_CONFLICT, "72000257", "授信释放金额与应收冲减不一致"),
     REFUND_ATTEMPT_SAVE_FAILED(ErrorCode.STATE_CONFLICT, "72000258", "退款轮次保存失败"),
-    INVOICE_SINGLE_ORDER_REQUIRED(ErrorCode.INVALID_PARAMETER, "72000259", "每张发票只能关联一个订单，请分开申请"),
-    INVOICE_ORDER_LINK_INVALID(ErrorCode.STATE_CONFLICT, "72000260", "发票未关联唯一订单，请核对原申请");
+
+    WECHAT_PAY_DISABLED(ErrorCode.WECHAT_UNAVAILABLE, "72000259", "微信支付暂未开通"),
+    WECHAT_PAY_REJECTED(ErrorCode.STATE_CONFLICT, "72000260", "微信支付渠道拒绝本次请求"),
+    WECHAT_PAY_UNKNOWN(ErrorCode.STATE_CONFLICT, "72000261", "微信支付结果确认中，请稍后重试"),
+    PAYMENT_TXN_STATE_CONFLICT(ErrorCode.STATE_CONFLICT, "72000262", "支付流水状态已变化，请刷新后重试"),
+    PAYMENT_CHANNEL_TXN_CONFLICT(ErrorCode.STATE_CONFLICT, "72000263", "渠道交易号已被其他支付流水占用，请核对支付记录"),
+    PAYMENT_AMOUNT_MISMATCH(ErrorCode.STATE_CONFLICT, "72000264", "支付金额或币种与订单不一致，请核对支付记录"),
+    PAYMENT_TXN_NOT_FOUND(ErrorCode.NOT_FOUND, "72000265", "支付流水不存在或与订单不符"),
+    REFUND_ORIGINAL_PAYMENT_MISSING(ErrorCode.STATE_CONFLICT, "72000266", "未找到有效的原支付流水，无法发起退款"),
+    INVOICE_SINGLE_ORDER_REQUIRED(ErrorCode.INVALID_PARAMETER, "72000267", "每张发票只能关联一个订单，请分开申请"),
+    INVOICE_ORDER_LINK_INVALID(ErrorCode.STATE_CONFLICT, "72000268", "发票未关联唯一订单，请核对原申请");
 
     private final ErrorCode code;
     private final String number;

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.finance.internal.PaymentTransactionMapper">
+    <sql id="columns">
+        id, txn_no, order_no, channel, channel_txn_no, price_version_no AS price_version,
+        amount, status, paid_at, version
+    </sql>
+    <select id="all" resultType="com.rigour.mall.finance.api.PaymentTransactions$Txn">
+        SELECT <include refid="columns"/>
+        FROM finance_payment_txn
+        WHERE order_no = #{orderNo} AND biz_type = 'SALES_ORDER' AND deleted = 0
+        ORDER BY id
+    </select>
+    <select id="find" resultType="com.rigour.mall.finance.api.PaymentTransactions$Txn">
+        SELECT <include refid="columns"/>
+        FROM finance_payment_txn
+        WHERE txn_no = #{txnNo} AND biz_type = 'SALES_ORDER' AND deleted = 0
+    </select>
+    <select id="lock" resultType="com.rigour.mall.finance.api.PaymentTransactions$Txn">
+        SELECT <include refid="columns"/>
+        FROM finance_payment_txn
+        WHERE order_no = #{orderNo} AND txn_no = #{txnNo} AND biz_type = 'SALES_ORDER' AND deleted = 0
+        FOR UPDATE
+    </select>
+    <select id="findOccupant" resultType="com.rigour.mall.finance.api.PaymentTransactions$Txn">
+        SELECT <include refid="columns"/>
+        FROM finance_payment_txn
+        WHERE channel = #{channel} AND channel_txn_no = #{channelTxnNo}
+        ORDER BY id LIMIT 1
+    </select>
+    <insert id="insert">
+        INSERT INTO finance_payment_txn
+            (id, txn_no, biz_type, order_no, price_version_no, channel, currency, amount, status)
+        VALUES
+            (#{txn.id}, #{txn.txnNo}, 'SALES_ORDER', #{txn.orderNo}, #{txn.priceVersion}, #{txn.channel},
+             #{txn.currency}, #{txn.amount}, 'PENDING')
+    </insert>
+    <update id="claim">
+        UPDATE finance_payment_txn
+        SET status = 'SUCCEEDED', channel_txn_no = #{channelTxnNo}, paid_at = #{paidAt}, version = version + 1
+        WHERE id = #{id} AND order_no = #{orderNo} AND txn_no = #{txnNo} AND biz_type = 'SALES_ORDER'
+          AND channel = 'WECHAT' AND currency = 'CNY' AND deleted = 0
+          AND status IN ('PENDING', 'CLOSED', 'FAILED')
+          AND channel_txn_no IS NULL AND paid_at IS NULL
+    </update>
+    <update id="close">
+        UPDATE finance_payment_txn
+        SET status = 'CLOSED', version = version + 1
+        WHERE order_no = #{orderNo} AND txn_no = #{txnNo} AND biz_type = 'SALES_ORDER'
+          AND deleted = 0 AND status = 'PENDING'
+    </update>
+    <update id="fail">
+        UPDATE finance_payment_txn
+        SET status = 'FAILED', version = version + 1
+        WHERE order_no = #{orderNo} AND txn_no = #{txnNo} AND biz_type = 'SALES_ORDER'
+          AND deleted = 0 AND status = 'PENDING'
+    </update>
+    <update id="markReconcile">
+        UPDATE finance_payment_txn
+        SET status = 'RECONCILE_NEEDED', version = version + 1
+        WHERE order_no = #{orderNo} AND txn_no = #{txnNo} AND biz_type = 'SALES_ORDER'
+          AND deleted = 0 AND status IN ('PENDING', 'CLOSED', 'FAILED')
+    </update>
+    <update id="reconcileSucceeded">
+        UPDATE finance_payment_txn
+        SET status = 'RECONCILE_NEEDED', version = version + 1
+        WHERE order_no = #{orderNo} AND txn_no = #{txnNo} AND biz_type = 'SALES_ORDER'
+          AND deleted = 0 AND status = 'SUCCEEDED'
+    </update>
+</mapper>

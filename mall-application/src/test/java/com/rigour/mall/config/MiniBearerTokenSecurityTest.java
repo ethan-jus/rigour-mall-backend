@@ -48,7 +48,7 @@ class MiniBearerTokenSecurityTest {
         filter.doFilter(request, new MockHttpServletResponse(),
                 (req, res) -> authentication.set(SecurityContextHolder.getContext().getAuthentication()));
 
-        assertThat(authentication.get().getPrincipal()).isEqualTo(new MiniBuyerPrincipal(USER_ID));
+        assertThat(authentication.get().getPrincipal()).isEqualTo(new MiniBuyerPrincipal(USER_ID, null, null));
         assertThat(authentication.get().getCredentials()).isNull();
         assertThat(authentication.get().getAuthorities())
                 .extracting(authority -> authority.getAuthority()).containsExactly("MINI_MEMBER");
@@ -96,7 +96,7 @@ class MiniBearerTokenSecurityTest {
         String key = "rigour:mall:auth:mini:token:" + TOKEN;
         when(values.get(key)).thenReturn(USER_ID + "|2", USER_ID + "|0", USER_ID + "|9223372036854775808", null);
 
-        var sessions = new RedisTokenService(redis, 12);
+        var sessions = new RedisTokenService(redis, 12, 7);
         assertThat(sessions.resolveMiniToken(TOKEN)).isEqualTo(new RedisTokenService.MiniTokenSession(USER_ID, 2));
         assertThat(sessions.resolveMiniToken(TOKEN)).isNull();
         assertThat(sessions.resolveMiniToken(TOKEN)).isNull();

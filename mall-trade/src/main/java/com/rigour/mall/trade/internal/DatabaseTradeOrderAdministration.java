@@ -105,6 +105,27 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
+    public void closeLatePayment(String orderNo, long version, int pricingVersion, java.math.BigDecimal payableAmount,
+                                 LocalDateTime deadline, String channelTxnNo) {
+        if (orderNo == null || orderNo.isBlank() || version <= 0 || pricingVersion <= 0 || payableAmount == null
+                || payableAmount.signum() <= 0 || deadline == null || channelTxnNo == null
+                || channelTxnNo.isBlank() || channelTxnNo.length() > 128
+                || channelTxnNo.codePoints().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))) {
+            throw TradeError.EXPIRY_PAYMENT_CHANGED.exception();
+        }
+        var locked = mapper.lockLatePayment(orderNo);
+        if (locked == null || locked.version() != version || locked.pricingVersion() != pricingVersion
+                || locked.payableAmount().compareTo(payableAmount) != 0 || !deadline.equals(locked.deadline())) {
+            throw TradeError.EXPIRY_PAYMENT_CHANGED.exception();
+        }
+        if (mapper.closeLatePayment(locked) != 1 || mapper.logLatePayment(ids.nextId(), orderNo) != 1
+                || mapper.recordLatePayment(ids.nextId(), locked, channelTxnNo) != 1) {
+            throw TradeError.EXPIRY_PAYMENT_CHANGED.exception();
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public void delete(long orderId, long version, long actorId) {
         if (mapper.deleteOrder(orderId, version, actorId) != 1) {
             throw TradeError.ORDER_VERSION_CHANGED.exception();

@@ -77,4 +77,13 @@ interface TradeOrderAdministrationMapper extends BaseMapper<AdminOrderPriceVersi
 
     int logRelease(@Param("id") long id, @Param("o") com.rigour.mall.trade.api.OrderHead order,
                    @Param("occurredAt") java.time.LocalDateTime occurredAt);
+
+    ExpiringCash lockLatePayment(@Param("orderNo") String orderNo);
+
+    int closeLatePayment(@Param("o") ExpiringCash order);
+
+    int logLatePayment(@Param("id") long id, @Param("orderNo") String orderNo);
+
+    int recordLatePayment(@Param("id") long id, @Param("o") ExpiringCash order,
+                          @Param("channelTxnNo") String channelTxnNo);
 }

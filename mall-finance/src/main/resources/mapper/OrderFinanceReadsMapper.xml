@@ -186,7 +186,7 @@
         WHERE NOT (<include refid="com.rigour.mall.finance.internal.ledger.OrderReceivableMapper.untouched"/>)
         UNION
         SELECT o.order_id FROM authorized o JOIN finance_payment_txn f ON <include refid="matchOrder"/>
-        WHERE f.biz_type = 'SALES_ORDER'
+        WHERE f.biz_type = 'SALES_ORDER' AND f.status NOT IN ('CLOSED','FAILED')
         UNION
         SELECT o.order_id FROM authorized o JOIN finance_refund_txn f ON <include refid="matchOrder"/>
         <include refid="salesRefund"/>

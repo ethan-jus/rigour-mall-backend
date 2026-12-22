@@ -591,7 +591,7 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         if (expected == 400) {
             assertThat(payload.path("code").asString()).isEqualTo("INVALID_PARAMETER");
             assertThat(payload.path("reason").asString()).isEqualTo("INVOICE_SINGLE_ORDER_REQUIRED");
-            assertThat(payload.path("reasonCode").asString()).isEqualTo("72000259");
+            assertThat(payload.path("reasonCode").asString()).isEqualTo("72000267");
             assertThat(payload.at("/errors/0/field").asString()).isEqualTo("orderNos");
         } else {
             assertThat(payload.path("code").asString()).isEqualTo("STATE_CONFLICT");

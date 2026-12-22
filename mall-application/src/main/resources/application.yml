@@ -50,6 +50,31 @@ mall:
   auth:
     admin-token-ttl-hours: ${MALL_ADMIN_TOKEN_TTL_HOURS:12}
     mini-token-ttl-days: ${MALL_MINI_TOKEN_TTL_DAYS:7}
+  finance:
+    refund:
+      cancellation:
+        enabled: ${MALL_FINANCE_REFUND_CANCELLATION_ENABLED:false}
+  wechat:
+    mini:
+      app-id: ${MALL_WECHAT_MINI_APP_ID:}
+      app-secret: ${MALL_WECHAT_MINI_APP_SECRET:}
+      base-url: ${MALL_WECHAT_MINI_BASE_URL:https://api.weixin.qq.com}
+      connect-timeout-seconds: ${MALL_WECHAT_MINI_CONNECT_TIMEOUT_SECONDS:5}
+      request-timeout-seconds: ${MALL_WECHAT_MINI_REQUEST_TIMEOUT_SECONDS:10}
+    pay:
+      enabled: ${MALL_WECHAT_PAY_ENABLED:false}
+      app-id: ${MALL_WECHAT_PAY_APP_ID:}
+      mch-id: ${MALL_WECHAT_PAY_MCH_ID:}
+      api-v3-key: ${MALL_WECHAT_PAY_API_V3_KEY:}
+      merchant-serial-no: ${MALL_WECHAT_PAY_MERCHANT_SERIAL_NO:}
+      private-key: ${MALL_WECHAT_PAY_PRIVATE_KEY:}
+      platform-public-key: ${MALL_WECHAT_PAY_PLATFORM_PUBLIC_KEY:}
+      platform-public-key-serial: ${MALL_WECHAT_PAY_PLATFORM_PUBLIC_KEY_SERIAL:}
+      notify-url: ${MALL_WECHAT_PAY_NOTIFY_URL:}
+      refund-notify-url: ${MALL_WECHAT_PAY_REFUND_NOTIFY_URL:}
+      base-url: ${MALL_WECHAT_PAY_BASE_URL:https://api.mch.weixin.qq.com}
+      connect-timeout-seconds: ${MALL_WECHAT_PAY_CONNECT_TIMEOUT_SECONDS:5}
+      request-timeout-seconds: ${MALL_WECHAT_PAY_REQUEST_TIMEOUT_SECONDS:10}
 server:
   address: ${MALL_BIND_ADDRESS:127.0.0.1}
   port: ${MALL_API_PORT:8080}
