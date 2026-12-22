@@ -162,11 +162,16 @@ public class InvoiceQueries {
         var byRequest = invoices.allocations(merchant.stream().map(InvoiceRow::requestNo).toList()).stream()
                 .collect(Collectors.groupingBy(InvoiceAllocation::requestNo,
                         Collectors.mapping(InvoiceAllocation::orderNo, Collectors.toList())));
-        var codes = merchant.stream().map(InvoiceRow::applicant).distinct().toList();
-        Map<String, String> names = new HashMap<>();
-        if (!codes.isEmpty()) {
-            clubs.clubs(codes).forEach(c -> names.put(c.clubCode(), c.name()));
-            buyers.buyers(codes).forEach(b -> names.putIfAbsent(b.userNo(), b.displayName()));
+        // 俱乐部和个人的编号可能相同。按申请主体分别批量查询，缺名称时保留业务编号。
+        var clubCodes = merchant.stream().filter(r -> r.clubCode() != null).map(InvoiceRow::applicant).distinct().toList();
+        var userNos = merchant.stream().filter(r -> r.clubCode() == null).map(InvoiceRow::applicant).distinct().toList();
+        Map<String, String> clubNames = new HashMap<>();
+        Map<String, String> buyerNames = new HashMap<>();
+        if (!clubCodes.isEmpty()) {
+            clubs.clubs(clubCodes).forEach(c -> clubNames.put(c.clubCode(), c.name()));
+        }
+        if (!userNos.isEmpty()) {
+            buyers.buyers(userNos).forEach(b -> buyerNames.put(b.userNo(), b.displayName()));
         }
         // 申请方使用供应商档案简称，票面抬头始终保留登记时的快照。
         var supplierCodes = rows.stream().filter(r -> r.payableNo() != null)
@@ -174,7 +179,7 @@ public class InvoiceQueries {
         Map<String, String> suppliers = new HashMap<>();
         if (!supplierCodes.isEmpty()) {
             supply.suppliers(supplierCodes).forEach(s -> suppliers.put(s.supplierCode(),
-                    s.shortName() == null || s.shortName().isBlank() ? s.name() : s.shortName()));
+                    InvoicePolicy.nameOr(s.shortName(), s.name())));
         }
         var result = new ArrayList<InvoiceView>();
         for (var r : rows) {
@@ -188,10 +193,12 @@ public class InvoiceQueries {
                     .filter(code -> InvoicePolicy.allowed(actor, code)).toList();
             var history = detail && actions.contains("invoiceDone.preview")
                     ? fileHistory(r.invoiceNo()) : List.<InvoiceFileView>of();
+            String applicant = r.payableNo() == null
+                    ? (r.clubCode() == null ? buyerNames : clubNames).get(r.applicant())
+                    : InvoicePolicy.nameOr(suppliers.get(r.applicant()), r.title());
             result.add(new InvoiceView(r.requestNo(), r.createdAt().toInstant(ZoneOffset.UTC), r.businessType(),
-                    r.payableNo() == null ? names.getOrDefault(r.applicant(), r.applicant())
-                            : suppliers.getOrDefault(r.applicant(), r.title() == null ? r.applicant() : r.title()),
-                    r.payableNo(), r.title(), r.taxNo(), r.receiveEmail(), r.totalAmount(), r.invoiceType(), r.taxRate(),
+                    InvoicePolicy.nameOr(applicant, r.applicant()), r.payableNo(), r.title(), r.taxNo(), r.receiveEmail(),
+                    r.totalAmount(), r.invoiceType(), r.taxRate(),
                     r.status(), r.printedNo(), r.issuedAt() == null ? null : r.issuedAt().toInstant(ZoneOffset.UTC),
                     r.version(), r.hasFile(), numbers, actions, history));
         }

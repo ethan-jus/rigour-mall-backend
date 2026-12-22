@@ -25,6 +25,22 @@ import org.junit.jupiter.api.Test;
 /** 以公开接口替身验证筛选后的批次边界，避免漏读尾单、按行查询供应商或全量展示未授权动作。 */
 class PendingSupplierInvoicesTest {
     @Test
+    void absentSupplierNamesKeepBusinessCodeSeparateFromTitle() {
+        var invoices = mock(FinanceInvoices.class);
+        var supply = mock(LedgerSupplyReads.class);
+        var pending = new PendingSupplierInvoices(invoices, supply, mock(SystemDictionaries.class));
+        var actor = new StaffPlatform.Actor(new StaffPlatform.Access(1, "qa", "测试", 1, false,
+                List.of(), Set.of(), Set.of(), Map.of("invoicePending", StaffPlatform.Scope.ALL)), "127.0.0.1");
+        when(invoices.pendingSuppliers("AP1", null, 0, 1)).thenReturn(List.of(new PendingSupplierInvoice(1L, "AP1", "SUP",
+                BigDecimal.ONE, true, null, "13%", 1, false)));
+        when(supply.suppliers(List.of("SUP"))).thenReturn(List.of(
+                new LedgerSupplier("SUP", null, " ", null, "9%", null)));
+        var row = pending.detail(actor, "AP1");
+        assertThat(row.applicant()).isEqualTo("SUP");
+        assertThat(row.title()).isNull();
+    }
+
+    @Test
     void filteredPageCrossesBatchAndUsesLastIdWhileCountingEveryMatch() {
         var invoices = mock(FinanceInvoices.class);
         var supply = mock(LedgerSupplyReads.class);

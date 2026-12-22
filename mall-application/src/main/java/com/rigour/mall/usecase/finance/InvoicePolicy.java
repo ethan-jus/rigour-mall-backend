@@ -18,6 +18,10 @@ final class InvoicePolicy {
 
     private InvoicePolicy() {}
 
+    static String nameOr(String name, String fallback) {
+        return name == null || name.isBlank() ? fallback : name;
+    }
+
     static String menu(InvoiceStatus stage) {
         if (stage == InvoiceStatus.ISSUED) return "invoiceDone";
         if (stage == InvoiceStatus.PENDING) return "invoicePending";

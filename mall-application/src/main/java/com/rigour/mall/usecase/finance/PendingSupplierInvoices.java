@@ -107,7 +107,7 @@ class PendingSupplierInvoices {
             var supplier = suppliers.get(p.supplierCode());
             String title = supplier == null ? null : supplier.name();
             String applicant = supplier == null ? p.supplierCode()
-                    : supplier.shortName() == null || supplier.shortName().isBlank() ? title : supplier.shortName();
+                    : InvoicePolicy.nameOr(supplier.shortName(), InvoicePolicy.nameOr(title, p.supplierCode()));
             String rate = p.termsRecorded() ? p.taxRate() : supplier == null ? null : supplier.taxRate();
             String raw = p.termsRecorded() ? p.invoiceType() : supplier == null ? null : supplier.invoiceType();
             boolean hasType = raw != null && !raw.isBlank();
