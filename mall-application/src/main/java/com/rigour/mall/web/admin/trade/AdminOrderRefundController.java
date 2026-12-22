@@ -37,7 +37,7 @@ class AdminOrderRefundController {
     @ApiResponse(responseCode = "409", description = "退款轮次状态、失败凭据或幂等键冲突")
     @PreAuthorize("hasAuthority('orders.refundRetry')")
     @PostMapping("/{orderNo}/refunds/{refundNo}/retries")
-    RefundRetryCommands.Result retry(@RequestAttribute Actor actor,
+    RefundRetryCommands.RetryResult retry(@RequestAttribute Actor actor,
                                      @Parameter(description = "稳定订单号码") @PathVariable String orderNo,
                                      @Parameter(description = "原退款单号") @PathVariable String refundNo,
                                      @RequestHeader("Idempotency-Key") String key,

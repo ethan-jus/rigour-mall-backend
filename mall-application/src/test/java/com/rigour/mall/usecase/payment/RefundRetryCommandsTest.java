@@ -53,7 +53,7 @@ class RefundRetryCommandsTest {
 
     @BeforeEach
     void setUp() {
-        when(idempotency.run(anyLong(), anyString(), anyString(), any(), eq(RefundRetryCommands.Result.class), any()))
+        when(idempotency.run(anyLong(), anyString(), anyString(), any(), eq(RefundRetryCommands.RetryResult.class), any()))
                 .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(5)).get());
     }
 
@@ -67,7 +67,7 @@ class RefundRetryCommandsTest {
 
         var result = commands.retry(ALLOWED, "DD1", "TK1", "key-1");
 
-        assertThat(result).isEqualTo(new RefundRetryCommands.Result("TK1", 2, "PENDING"));
+        assertThat(result).isEqualTo(new RefundRetryCommands.RetryResult("TK1", 2, "PENDING"));
         verify(staff).record(ALLOWED, "订单退款", "REFUND_RETRY", "TK1", true);
         verify(reconciliation).reconcileRefund("DD1", "TK1");
     }

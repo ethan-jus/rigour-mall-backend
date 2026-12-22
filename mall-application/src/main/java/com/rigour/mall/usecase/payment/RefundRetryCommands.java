@@ -39,7 +39,7 @@ public class RefundRetryCommands {
     private final StaffPlatform staff;
     private final TransactionTemplate tx;
 
-    public record Result(String refundNo, int attemptNo, String status) {}
+    public record RetryResult(String refundNo, int attemptNo, String status) {}
 
     public RefundRetryCommands(TradeOrderReads orders, OrderReturns returns, SalesReturns sales,
                                RefundReconciliation reconciliation, AdminOrderIdempotency idempotency,
@@ -55,7 +55,7 @@ public class RefundRetryCommands {
     }
 
     /** 重试一次已失败退款轮次并返回新轮次；同键重复提交返回首次结果，不重复重试或审计。 */
-    public Result retry(Actor actor, String orderNo, String refundNo, String key) {
+    public RetryResult retry(Actor actor, String orderNo, String refundNo, String key) {
         AdminOrderPermissions.require(actor, AdminOrderPermissions.REFUND_RETRY);
         if (orderNo == null || !ORDER_NUMBER.matcher(orderNo).matches()) {
             throw TradeError.ORDER_NUMBER_FORMAT_INVALID.exception();
@@ -63,12 +63,12 @@ public class RefundRetryCommands {
         if (refundNo == null || !REFUND_NUMBER.matcher(refundNo).matches()) {
             throw FinanceError.REFUND_CREDENTIAL_INVALID.exception();
         }
-        Result result = tx.execute(status -> {
+        RetryResult result = tx.execute(status -> {
             if (orders.find(orderNo) == null) {
                 throw TradeError.ORDER_NOT_FOUND.exception();
             }
             return idempotency.run(actor.access().id(), "ORDER_REFUND_RETRY", key, List.of(orderNo, refundNo),
-                    Result.class, () -> retryAttempt(actor, orderNo, refundNo));
+                    RetryResult.class, () -> retryAttempt(actor, orderNo, refundNo));
         });
         try {
             reconciliation.reconcileRefund(orderNo, refundNo);
@@ -79,7 +79,7 @@ public class RefundRetryCommands {
         return result;
     }
 
-    private Result retryAttempt(Actor actor, String orderNo, String refundNo) {
+    private RetryResult retryAttempt(Actor actor, String orderNo, String refundNo) {
         var entry = returns.entries(orderNo).stream()
                 .filter(e -> refundNo.equals(e.refundNo())).findFirst().orElse(null);
         if (entry == null || !("REFUND_CASH".equals(entry.kind()) || "CANCEL_REFUND".equals(entry.kind()))) {
@@ -94,6 +94,6 @@ public class RefundRetryCommands {
         var attempt = new SalesReturns.Attempt(orderNo, refundNo, entry.paymentNo(), entry.amount(), entry.attemptNo());
         var next = sales.retry(attempt);
         staff.record(actor, "订单退款", "REFUND_RETRY", refundNo, true);
-        return new Result(next.refundNo(), next.attemptNo(), next.status());
+        return new RetryResult(next.refundNo(), next.attemptNo(), next.status());
     }
 }

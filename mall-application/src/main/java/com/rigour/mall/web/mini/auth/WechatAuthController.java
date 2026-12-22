@@ -44,30 +44,30 @@ class WechatAuthController {
         this.phone = phone;
     }
 
-    record LoginRequest(@NotBlank @Size(max = 128) String code) {}
+    record WechatLoginRequest(@NotBlank @Size(max = 128) String code) {}
 
-    record PhoneRequest(@NotBlank @Size(max = 128) String code) {}
+    record WechatPhoneRequest(@NotBlank @Size(max = 128) String code) {}
 
-    record MemberView(long userId, String userNo, String displayName, String verifiedPhone,
+    record WechatMemberView(long userId, String userNo, String displayName, String verifiedPhone,
                       LocalDateTime phoneVerifiedAt, String status, long version, boolean newlyCreated) {
-        static MemberView from(MemberAuth.WechatMember member) {
-            return new MemberView(member.userId(), member.userNo(), member.displayName(), member.verifiedPhone(),
+        static WechatMemberView from(MemberAuth.WechatMember member) {
+            return new WechatMemberView(member.userId(), member.userNo(), member.displayName(), member.verifiedPhone(),
                     member.phoneVerifiedAt(), member.status(), member.version(), member.created());
         }
     }
 
-    record LoginResponse(String accessToken, String tokenType, long expiresInSeconds, MemberView member) {}
+    record WechatLoginResponse(String accessToken, String tokenType, long expiresInSeconds, WechatMemberView member) {}
 
-    record PhoneResponse(String accessToken, String tokenType, long expiresInSeconds, MemberView member,
+    record WechatPhoneResponse(String accessToken, String tokenType, long expiresInSeconds, WechatMemberView member,
                          boolean merged) {}
 
     @Operation(summary = "微信登录并绑定会员")
     @ApiResponse(responseCode = "200", description = "登录成功")
     @PostMapping("/wechat")
-    LoginResponse wechat(@Valid @RequestBody LoginRequest body) {
+    WechatLoginResponse wechat(@Valid @RequestBody WechatLoginRequest body) {
         var result = login.login(body.code());
-        return new LoginResponse(result.token().accessToken(), result.token().tokenType(),
-                result.token().expiresInSeconds(), MemberView.from(result.member()));
+        return new WechatLoginResponse(result.token().accessToken(), result.token().tokenType(),
+                result.token().expiresInSeconds(), WechatMemberView.from(result.member()));
     }
 
     @Operation(summary = "微信手机号快速验证并核验会员手机号",
@@ -76,9 +76,9 @@ class WechatAuthController {
     @ApiResponse(responseCode = "401", description = "需要有效的小程序会员会话")
     @SecurityRequirement(name = "miniBearer")
     @PostMapping("/wechat/phone")
-    PhoneResponse phone(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @Valid @RequestBody PhoneRequest body) {
+    WechatPhoneResponse phone(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @Valid @RequestBody WechatPhoneRequest body) {
         var result = phone.verifyPhone(buyer.userId(), buyer.appId(), buyer.openId(), body.code());
-        return new PhoneResponse(result.token().accessToken(), result.token().tokenType(),
-                result.token().expiresInSeconds(), MemberView.from(result.member()), result.merged());
+        return new WechatPhoneResponse(result.token().accessToken(), result.token().tokenType(),
+                result.token().expiresInSeconds(), WechatMemberView.from(result.member()), result.merged());
     }
 }

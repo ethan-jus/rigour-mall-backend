@@ -24,7 +24,7 @@ class AdminOrderRefundControllerTest {
         var actor = new Actor(new Access(7L, "staff", "员工", 1, false, List.of(), Set.of(), Set.of(),
                 Map.of("orders", Scope.ALL, "orders.refundRetry", Scope.ALL)), "127.0.0.1");
         when(commands.retry(actor, "DD1", "TK1", "key-1"))
-                .thenReturn(new RefundRetryCommands.Result("TK1", 2, "PENDING"));
+                .thenReturn(new RefundRetryCommands.RetryResult("TK1", 2, "PENDING"));
         var mvc = MockMvcBuilders.standaloneSetup(new AdminOrderRefundController(commands)).build();
 
         mvc.perform(post("/api/admin/v1/orders/DD1/refunds/TK1/retries")
