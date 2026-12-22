@@ -280,7 +280,16 @@ public enum FinanceError implements BusinessError {
     REFUND_PAYMENT_COUNT_INVALID(ErrorCode.STATE_CONFLICT, "72000255", "原路退款需要唯一的微信实付凭据"),
     REFUND_PAYMENT_AMOUNT_CHANGED(ErrorCode.STATE_CONFLICT, "72000256", "原支付流水金额与实收不符"),
     REFUND_CREDIT_RELEASE_MISMATCH(ErrorCode.STATE_CONFLICT, "72000257", "授信释放金额与应收冲减不一致"),
-    REFUND_ATTEMPT_SAVE_FAILED(ErrorCode.STATE_CONFLICT, "72000258", "退款轮次保存失败");
+    REFUND_ATTEMPT_SAVE_FAILED(ErrorCode.STATE_CONFLICT, "72000258", "退款轮次保存失败"),
+
+    WECHAT_PAY_DISABLED(ErrorCode.WECHAT_UNAVAILABLE, "72000259", "微信支付暂未开通"),
+    WECHAT_PAY_REJECTED(ErrorCode.STATE_CONFLICT, "72000260", "微信支付渠道拒绝本次请求"),
+    WECHAT_PAY_UNKNOWN(ErrorCode.STATE_CONFLICT, "72000261", "微信支付结果确认中，请稍后重试"),
+    PAYMENT_TXN_STATE_CONFLICT(ErrorCode.STATE_CONFLICT, "72000262", "支付流水状态已变化，请刷新后重试"),
+    PAYMENT_CHANNEL_TXN_CONFLICT(ErrorCode.STATE_CONFLICT, "72000263", "渠道交易号已被其他支付流水占用，请核对支付记录"),
+    PAYMENT_AMOUNT_MISMATCH(ErrorCode.STATE_CONFLICT, "72000264", "支付金额或币种与订单不一致，请核对支付记录"),
+    PAYMENT_TXN_NOT_FOUND(ErrorCode.NOT_FOUND, "72000265", "支付流水不存在或与订单不符"),
+    REFUND_ORIGINAL_PAYMENT_MISSING(ErrorCode.STATE_CONFLICT, "72000266", "未找到有效的原支付流水，无法发起退款");
 
     private final ErrorCode code;
     private final String number;

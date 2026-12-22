@@ -100,7 +100,39 @@
         VALUES (#{id},0,'CASH_TIMEOUT',#{o.orderNo},SHA2(CONCAT('expiry-',#{o.orderNo},'-',#{o.version}),256),
                 JSON_OBJECT('state','CLOSED','version',#{o.version},'pricingVersion',#{o.pricingVersion},
                     'payableAmount',#{o.payableAmount},'deadline',#{o.deadline},
-                    'source',IF(#{reference} IS NULL,'NO_ATTEMPT','CHANNEL_CLOSED'),'reference',#{reference}),0,0)
+                    'source',IF(#{reference} IS NULL OR #{reference}='LOCAL-NO-ATTEMPT','NO_ATTEMPT','CHANNEL_CLOSED'),
+                    'reference',NULLIF(#{reference},'LOCAL-NO-ATTEMPT')),0,0)
+    </insert>
+    <sql id="latePaymentScope">
+        status='PENDING_PAY' AND pay_mode='CASH' AND deleted=0
+        AND paid_at IS NULL AND completed_at IS NULL AND cancelled_at IS NULL
+        AND payable_amount &gt; 0 AND current_price_version_no &gt; 0
+    </sql>
+    <select id="lockLatePayment" resultType="com.rigour.mall.trade.api.ExpiringCash">
+        SELECT id, order_no, version, current_price_version_no AS pricing_version, payable_amount, pay_expire_at AS deadline
+        FROM trade_order WHERE order_no=#{orderNo} AND <include refid="latePaymentScope"/>
+        FOR UPDATE
+    </select>
+    <update id="closeLatePayment">
+        UPDATE trade_order
+        SET status='CLOSED', cancelled_at=UTC_TIMESTAMP(6), cancel_reason='订单逾期到账，不自动放行',
+            version=version+1, updated_at=UTC_TIMESTAMP(6), updated_by=NULL
+        WHERE id=#{o.id} AND order_no=#{o.orderNo} AND version=#{o.version}
+          AND current_price_version_no=#{o.pricingVersion} AND payable_amount=#{o.payableAmount}
+          AND pay_expire_at=#{o.deadline} AND <include refid="latePaymentScope"/>
+    </update>
+    <insert id="logLatePayment">
+        INSERT INTO trade_order_status_log (id,order_no,from_status,to_status,operator_type,remark,occurred_at)
+        VALUES (#{id},#{orderNo},'PENDING_PAY','CLOSED','SYSTEM','付款逾期到账，不自动放行，转财务核对退款',UTC_TIMESTAMP(6))
+    </insert>
+    <insert id="recordLatePayment">
+        INSERT INTO trade_order_admin_request
+          (id,actor_id,action_code,request_key,request_hash,result_json,created_by,updated_by)
+        VALUES (#{id},0,'LATE_PAYMENT',#{o.orderNo},
+                SHA2(CONCAT('late-payment-',#{o.orderNo},'-',#{channelTxnNo}),256),
+                JSON_OBJECT('state','CLOSED','version',#{o.version},'pricingVersion',#{o.pricingVersion},
+                    'payableAmount',#{o.payableAmount},'deadline',#{o.deadline},
+                    'source','LATE_PAYMENT','channelTxnNo',#{channelTxnNo}),0,0)
     </insert>
     <update id="deleteOrder">
         UPDATE trade_order

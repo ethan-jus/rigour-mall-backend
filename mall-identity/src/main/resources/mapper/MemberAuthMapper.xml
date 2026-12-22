@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.identity.internal.MemberAuthMapper">
+    <select id="lockBinding" resultType="com.rigour.mall.identity.internal.MemberAuthMapper$BindingRow">
+        SELECT id, user_id, bind_status
+        FROM identity_wechat_binding
+        WHERE app_id = #{appId} AND open_id = #{openId} AND deleted = 0
+        FOR UPDATE
+    </select>
+
+    <select id="findBindingUserId" resultType="java.lang.Long">
+        SELECT user_id
+        FROM identity_wechat_binding
+        WHERE app_id = #{appId} AND open_id = #{openId} AND bind_status = 'BOUND' AND deleted = 0
+        LIMIT 1
+    </select>
+
+    <select id="lockUser" resultType="com.rigour.mall.identity.internal.MemberAuthMapper$MemberRow">
+        SELECT id, user_no, display_name, verified_phone, phone_verified_at, status, version
+        FROM identity_user
+        WHERE id = #{id} AND deleted = 0
+        FOR UPDATE
+    </select>
+
+    <select id="findUserIdByPhone" resultType="java.lang.Long">
+        SELECT id
+        FROM identity_user
+        WHERE verified_phone = #{phone} AND deleted = 0
+        LIMIT 1
+    </select>
+
+    <select id="countOtherBindingsForUser" resultType="int">
+        SELECT COUNT(*)
+        FROM identity_wechat_binding
+        WHERE user_id = #{userId} AND id != #{excludeId} AND app_id = #{appId}
+          AND bind_status = 'BOUND' AND deleted = 0
+    </select>
+
+    <insert id="insertUser">
+        INSERT INTO identity_user (id, user_no, status, version, deleted)
+        VALUES (#{id}, #{userNo}, 'ACTIVE', 1, 0)
+    </insert>
+
+    <insert id="insertBinding">
+        INSERT INTO identity_wechat_binding
+            (id, user_id, app_id, open_id, union_id, bind_status, bound_at, version, deleted)
+        VALUES (#{id}, #{userId}, #{appId}, #{openId}, #{unionId}, 'BOUND', UTC_TIMESTAMP(6), 1, 0)
+    </insert>
+
+    <update id="reactivateBinding">
+        UPDATE identity_wechat_binding
+        SET bind_status = 'BOUND',
+            union_id = COALESCE(#{unionId}, union_id),
+            bound_at = UTC_TIMESTAMP(6),
+            version = version + 1
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="moveBinding">
+        UPDATE identity_wechat_binding
+        SET user_id = #{userId},
+            bound_at = UTC_TIMESTAMP(6),
+            version = version + 1
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="verifyPhone">
+        UPDATE identity_user
+        SET phone_verified_at = CASE WHEN verified_phone = #{phone} AND phone_verified_at IS NOT NULL
+                                     THEN phone_verified_at ELSE UTC_TIMESTAMP(6) END,
+            verified_phone = #{phone},
+            version = version + 1
+        WHERE id = #{id} AND deleted = 0 AND status = 'ACTIVE'
+    </update>
+
+    <update id="bumpVersion">
+        UPDATE identity_user
+        SET version = version + 1
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="touchLogin">
+        UPDATE identity_user
+        SET last_login_at = UTC_TIMESTAMP(6)
+        WHERE id = #{id} AND deleted = 0
+    </update>
+</mapper>

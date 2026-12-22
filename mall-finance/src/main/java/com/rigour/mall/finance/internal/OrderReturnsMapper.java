@@ -34,6 +34,9 @@ interface OrderReturnsMapper extends OrderReturns {
     List<Payment> payments(@Param("orderNo") String orderNo);
 
     @Override
+    String findOrderNoByRefund(@Param("refundNo") String refundNo);
+
+    @Override
     boolean unresolved(@Param("orderNo") String orderNo);
 
     @Override

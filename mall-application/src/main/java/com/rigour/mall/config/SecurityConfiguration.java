@@ -101,6 +101,7 @@ public class SecurityConfiguration {
             throws Exception {
         var paths = PathPatternRequestMatcher.withDefaults();
         var publicRequests = new OrRequestMatcher(
+                paths.matcher(HttpMethod.POST, "/api/mini/v1/auth/wechat"),
                 paths.matcher(HttpMethod.GET, "/api/mini/v1/support/faqs"),
                 paths.matcher(HttpMethod.GET, "/api/mini/v1/home/banners"),
                 paths.matcher(HttpMethod.GET, "/api/mini/v1/home/banners/{id}"),

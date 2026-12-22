@@ -24,6 +24,11 @@
           AND channel='WECHAT' AND currency='CNY' AND status='SUCCEEDED' AND paid_at &lt;= UTC_TIMESTAMP(6)
         FOR UPDATE
     </select>
+    <select id="findOrderNoByRefund" resultType="java.lang.String">
+        SELECT f.order_no FROM finance_refund_txn f
+        WHERE f.refund_no=#{refundNo} AND f.deleted=0 AND f.channel='WECHAT' AND f.currency='CNY'
+        LIMIT 1
+    </select>
     <select id="unresolved" resultType="boolean">
         SELECT EXISTS (SELECT 1 FROM finance_refund_txn f
             WHERE f.order_no=#{orderNo} AND f.deleted=0 AND f.status!='FAILED'

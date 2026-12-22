@@ -66,6 +66,41 @@ public class RefundReconciliation {
         }
     }
 
+    /** 退款回调触发的单笔核对：只查单并复用受保护结果转换，不投递新轮次，重复回调幂等。 */
+    public void reconcileRefund(String orderNo, String refundNo) {
+        var channel = provider.getIfAvailable();
+        if (channel == null) {
+            LOG.warn("退款渠道未启用，跳过回调核对，退款单号 {}", refundNo);
+            return;
+        }
+        if (orderNo == null || orderNo.isBlank() || refundNo == null || refundNo.isBlank()) {
+            return;
+        }
+        var entry = tasks.entries(orderNo).stream()
+                .filter(e -> refundNo.equals(e.refundNo())).findFirst().orElse(null);
+        if (entry == null) {
+            LOG.warn("退款回调未找到退款记录，退款单号 {}", refundNo);
+            return;
+        }
+        if (!"PENDING".equals(entry.status()) || "SUCCEEDED".equals(entry.refundStatus())) {
+            return;
+        }
+        if (entry.paymentNo() == null || entry.amount() == null || entry.amount().signum() <= 0) {
+            LOG.warn("退款记录缺少支付凭据，退款单号 {}", refundNo);
+            return;
+        }
+        int attemptNo = entry.attemptNo() == null ? 1 : entry.attemptNo();
+        var attempt = new Attempt(orderNo, refundNo, entry.paymentNo(), entry.amount(), attemptNo);
+        var receipt = channel.query(attempt);
+        if (!matches(attempt, receipt)) return;
+        switch (receipt.state()) {
+            case SUCCEEDED -> sales.confirm(attempt, receipt.reference(), receipt.occurredAt());
+            case FAILED -> sales.fail(attempt, receipt.reference(), receipt.occurredAt());
+            case PROCESSING -> sales.processing(attempt, receipt.occurredAt());
+            case NOT_FOUND, UNKNOWN -> LOG.warn("退款回调核对结果未确认，退款单号 {}", refundNo);
+        }
+    }
+
     private static boolean matches(Attempt attempt, Receipt receipt) {
         if (receipt != null && receipt.state() != null && attempt.equals(receipt.attempt())) return true;
         LOG.error("退款渠道回执缺失或关联不一致，退款单号 {}", attempt.refundNo());
