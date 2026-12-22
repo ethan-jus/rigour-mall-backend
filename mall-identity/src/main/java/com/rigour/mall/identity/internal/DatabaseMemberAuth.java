@@ -176,6 +176,16 @@ class DatabaseMemberAuth implements MemberAuth {
         return new PhoneVerification(snapshot(merged, false), true);
     }
 
+    @Override
+    public boolean ownsBinding(long userId, String appId, String openId) {
+        if (userId <= 0 || appId == null || !APP_ID.matcher(appId).matches()
+                || openId == null || !OPEN_ID.matcher(openId).matches()) {
+            return false;
+        }
+        Long owner = mapper.findBindingUserId(appId, openId);
+        return owner != null && owner == userId;
+    }
+
     private static WechatMember snapshot(MemberAuthMapper.MemberRow member, boolean created) {
         return new WechatMember(member.id(), member.userNo(), member.displayName(), member.verifiedPhone(),
                 member.phoneVerifiedAt(), member.status(), member.version(), created);

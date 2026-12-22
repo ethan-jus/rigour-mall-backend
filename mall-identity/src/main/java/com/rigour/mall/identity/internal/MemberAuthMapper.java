@@ -13,6 +13,8 @@ interface MemberAuthMapper {
 
     BindingRow lockBinding(@Param("appId") String appId, @Param("openId") String openId);
 
+    Long findBindingUserId(@Param("appId") String appId, @Param("openId") String openId);
+
     MemberRow lockUser(@Param("id") long id);
 
     Long findUserIdByPhone(@Param("phone") String phone);

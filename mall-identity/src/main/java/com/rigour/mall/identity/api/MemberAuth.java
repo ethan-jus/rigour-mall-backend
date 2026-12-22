@@ -30,4 +30,10 @@ public interface MemberAuth {
      * @param phone 微信核验返回的大陆手机号
      */
     PhoneVerification verifyPhone(long currentUserId, String appId, String openId, String phone);
+
+    /**
+     * 当前 (appId, openId) 是否为该会员的有效微信绑定。
+     * 用于支付等高风险业务避免会话身份被合并或迁移后继续代付。
+     */
+    boolean ownsBinding(long userId, String appId, String openId);
 }

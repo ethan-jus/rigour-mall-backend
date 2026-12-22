@@ -61,4 +61,11 @@ public interface TradeOrderAdministration {
 
     /** 首次放行时按原交易状态、版本及报价条件更新，和状态日志、待推凭据原子提交。 */
     void release(OrderHead order, java.time.LocalDateTime releasedAt);
+
+    /**
+     * 付款逾期到账关闭：仅由支付入账服务调用。接口自带订单锁与快照复验，
+     * 关闭订单、写入状态日志和 LATE_PAYMENT 来源记录同事务提交，不自动放行。
+     */
+    void closeLatePayment(String orderNo, long version, int pricingVersion, java.math.BigDecimal payableAmount,
+                          java.time.LocalDateTime deadline, String channelTxnNo);
 }

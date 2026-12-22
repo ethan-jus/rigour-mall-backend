@@ -8,6 +8,13 @@
         FOR UPDATE
     </select>
 
+    <select id="findBindingUserId" resultType="java.lang.Long">
+        SELECT user_id
+        FROM identity_wechat_binding
+        WHERE app_id = #{appId} AND open_id = #{openId} AND bind_status = 'BOUND' AND deleted = 0
+        LIMIT 1
+    </select>
+
     <select id="lockUser" resultType="com.rigour.mall.identity.internal.MemberAuthMapper$MemberRow">
         SELECT id, user_no, display_name, verified_phone, phone_verified_at, status, version
         FROM identity_user

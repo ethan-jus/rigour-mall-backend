@@ -1,0 +1,318 @@
+package com.rigour.mall.usecase.payment;
+
+import com.rigour.mall.finance.api.FinanceError;
+import com.rigour.mall.finance.api.PaymentTransactions;
+import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.identity.api.CheckoutBuyerReads;
+import com.rigour.mall.identity.api.CustomerError;
+import com.rigour.mall.identity.api.MemberAuth;
+import com.rigour.mall.integration.wechatpay.WechatPayClient;
+import com.rigour.mall.integration.wechatpay.WechatPayErrors;
+import com.rigour.mall.integration.wechatpay.WechatPayException;
+import com.rigour.mall.integration.wechatpay.WechatPayProperties;
+import com.rigour.mall.trade.api.OrderHead;
+import com.rigour.mall.trade.api.TradeError;
+import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.trade.CashPaymentPreparation;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * 小程序现金单微信预支付编排。
+ * 外部查单/关单/下单均在数据库事务外执行；同一订单 + 报价版本至多一条有效流水，
+ * 并发预支付由订单锁串行化并在锁内复核流水，订单提交以先落 PENDING 流水再调渠道保证可追溯。
+ */
+@Service
+public class WechatPrepayment {
+    private static final Logger LOG = LoggerFactory.getLogger(WechatPrepayment.class);
+    private static final int MAX_ROUNDS = 3;
+    private static final long MIN_REMAINING_SECONDS = 60;
+
+    private final WechatPayProperties properties;
+    private final CashPaymentPreparation preparation;
+    private final PaymentTransactions payments;
+    private final WechatPayClient client;
+    private final MemberAuth members;
+    private final CheckoutBuyerReads buyers;
+    private final TradeOrderReads orders;
+    private final WechatPaymentSettlement settlement;
+    private final IdGenerator ids;
+    private final Clock clock;
+    private final TransactionTemplate tx;
+
+    private enum Outcome { PAID, CLOSED_RETRY, WAIT }
+
+    private record Created(String orderNo, String txnNo, long amountFen, Instant expireAt) {}
+
+    @Autowired
+    WechatPrepayment(WechatPayProperties properties, CashPaymentPreparation preparation,
+                     PaymentTransactions payments, WechatPayClient client, MemberAuth members,
+                     CheckoutBuyerReads buyers, TradeOrderReads orders, WechatPaymentSettlement settlement,
+                     IdGenerator ids, PlatformTransactionManager transactions) {
+        this(properties, preparation, payments, client, members, buyers, orders, settlement, ids,
+                Clock.systemUTC(), transactions);
+    }
+
+    WechatPrepayment(WechatPayProperties properties, CashPaymentPreparation preparation,
+                     PaymentTransactions payments, WechatPayClient client, MemberAuth members,
+                     CheckoutBuyerReads buyers, TradeOrderReads orders, WechatPaymentSettlement settlement,
+                     IdGenerator ids, Clock clock, PlatformTransactionManager transactions) {
+        this.properties = properties;
+        this.preparation = preparation;
+        this.payments = payments;
+        this.client = client;
+        this.members = members;
+        this.buyers = buyers;
+        this.orders = orders;
+        this.settlement = settlement;
+        this.ids = ids;
+        this.clock = clock;
+        this.tx = new TransactionTemplate(transactions);
+        this.tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    /**
+     * 发起或继续本人待支付现金单的微信支付。
+     * 已有有效流水时先查单决定：已支付转统一入账，已关闭才允许创建新版本流水，结果不明禁止换单号重下。
+     */
+    public WechatPayClient.JsapiPay prepay(long buyerId, String appId, String openId, String orderNo,
+                                           int pricingVersion) {
+        if (!properties.ready()) {
+            throw FinanceError.WECHAT_PAY_DISABLED.exception();
+        }
+        if (appId == null || !appId.equals(properties.appId()) || openId == null
+                || !openId.matches("[A-Za-z0-9_-]{1,128}") || !members.ownsBinding(buyerId, appId, openId)) {
+            throw CustomerError.MEMBER_WECHAT_BINDING_MISSING.exception();
+        }
+        if (orderNo == null || !orderNo.matches("[A-Za-z0-9._-]{1,32}")) {
+            throw TradeError.ORDER_NUMBER_FORMAT_INVALID.exception();
+        }
+        if (pricingVersion < 1) {
+            throw TradeError.PRICING_VERSION_INVALID.field("pricingVersion");
+        }
+        var buyer = buyers.findActiveBuyer(buyerId);
+        if (buyer == null || buyer.userNo() == null) {
+            throw TradeError.MEMBER_UNAVAILABLE.exception();
+        }
+        var order = orders.find(orderNo);
+        if (order == null || !orderNo.equals(order.orderNo()) || !buyer.userNo().equals(order.userNo())) {
+            throw TradeError.ORDER_INVISIBLE.exception();
+        }
+        String description = description(order);
+
+        for (int round = 0; round < MAX_ROUNDS; round++) {
+            var txns = payments.all(orderNo);
+            if (txns.stream().anyMatch(t -> PaymentTransactions.STATUS_SUCCEEDED.equals(t.status()))) {
+                var succeeded = txns.stream()
+                        .filter(t -> PaymentTransactions.STATUS_SUCCEEDED.equals(t.status())).findFirst().orElseThrow();
+                if (succeeded.channelTxnNo() != null && succeeded.paidAt() != null) {
+                    settlement.confirmPaid(orderNo, succeeded.txnNo(), succeeded.channelTxnNo(), succeeded.paidAt());
+                }
+                throw TradeError.PAYMENT_NOT_ALLOWED.exception();
+            }
+            if (txns.stream().anyMatch(t -> PaymentTransactions.STATUS_RECONCILE_NEEDED.equals(t.status()))) {
+                throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
+            }
+            var pending = txns.stream().filter(t -> PaymentTransactions.STATUS_PENDING.equals(t.status())).toList();
+            if (!pending.isEmpty()) {
+                if (pending.size() > 1) {
+                    LOG.warn("同一订单存在多个待支付流水，暂停新支付，订单号={}，数量={}", orderNo, pending.size());
+                    throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
+                }
+                var outcome = resolvePending(pending.getFirst());
+                if (outcome == Outcome.PAID) {
+                    throw TradeError.PAYMENT_NOT_ALLOWED.exception();
+                }
+                if (outcome == Outcome.WAIT) {
+                    throw FinanceError.WECHAT_PAY_UNKNOWN.exception();
+                }
+                continue;
+            }
+            Created created = create(buyerId, orderNo, pricingVersion);
+            if (created == null) {
+                continue;
+            }
+            try {
+                return client.prepay(new WechatPayClient.JsapiOrder(created.txnNo(), description,
+                        created.amountFen(), created.expireAt(), openId));
+            } catch (WechatPayException rejected) {
+                if (retryAfterRejection(created, rejected)) {
+                    continue;
+                }
+            }
+        }
+        throw FinanceError.WECHAT_PAY_UNKNOWN.exception();
+    }
+
+    /** 在已锁定订单的读已提交事务内复核并登记待支付流水；并发已有有效流水时返回空。 */
+    private Created create(long buyerId, String orderNo, int pricingVersion) {
+        return tx.execute(status -> {
+            var payable = preparation.lockPayable(buyerId, orderNo, pricingVersion);
+            if (payable.paymentDeadlineAt() == null
+                    || !payable.paymentDeadlineAt().isAfter(clock.instant().plusSeconds(MIN_REMAINING_SECONDS))) {
+                throw TradeError.PAYMENT_DEADLINE_PASSED.exception();
+            }
+            var existing = payments.all(orderNo);
+            if (existing.stream().anyMatch(t -> PaymentTransactions.STATUS_PENDING.equals(t.status())
+                    || PaymentTransactions.STATUS_SUCCEEDED.equals(t.status())
+                    || PaymentTransactions.STATUS_RECONCILE_NEEDED.equals(t.status()))) {
+                return null;
+            }
+            long id = ids.nextId();
+            String txnNo = "ZF" + id;
+            var amount = BigDecimal.valueOf(payable.amountFen(), 2);
+            if (payments.insert(new PaymentTransactions.NewTxn(id, txnNo, orderNo,
+                    PaymentTransactions.CHANNEL_WECHAT, PaymentTransactions.CURRENCY_CNY,
+                    payable.pricingVersion(), amount)) != 1) {
+                throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
+            }
+            return new Created(orderNo, txnNo, payable.amountFen(), payable.paymentDeadlineAt());
+        });
+    }
+
+    private Outcome resolvePending(PaymentTransactions.Txn txn) {
+        WechatPayClient.PaymentStatus status;
+        try {
+            status = client.query(txn.txnNo());
+        } catch (WechatPayException error) {
+            if (error.kind() == WechatPayException.Kind.DISABLED) {
+                throw FinanceError.WECHAT_PAY_DISABLED.exception();
+            }
+            LOG.warn("微信支付查单失败，保留待支付流水，流水号={}，错误码={}", txn.txnNo(), error.upstreamCode());
+            return Outcome.WAIT;
+        }
+        return switch (status.tradeState()) {
+            case "SUCCESS" -> paid(txn, status);
+            case "CLOSED", "NOT_EXIST", "REVOKED" -> closeLocal(txn);
+            case "PAYERROR" -> failLocal(txn);
+            case "NOTPAY", "USERPAYING" -> closeThenRequery(txn);
+            default -> {
+                LOG.warn("微信支付查单返回未识别状态，保留待支付流水，流水号={}，状态={}", txn.txnNo(), status.tradeState());
+                yield Outcome.WAIT;
+            }
+        };
+    }
+
+    private Outcome closeThenRequery(PaymentTransactions.Txn txn) {
+        try {
+            client.close(txn.txnNo());
+        } catch (WechatPayException error) {
+            if (error.kind() == WechatPayException.Kind.DISABLED) {
+                throw FinanceError.WECHAT_PAY_DISABLED.exception();
+            }
+            boolean orderPaid = error.kind() == WechatPayException.Kind.REJECTED
+                    && ("ORDERPAID".equals(error.upstreamCode()) || "ORDER_PAID".equals(error.upstreamCode()));
+            if (!orderPaid) {
+                LOG.warn("微信支付关单未确认，保留待支付流水，流水号={}，错误码={}", txn.txnNo(), error.upstreamCode());
+                return Outcome.WAIT;
+            }
+        }
+        WechatPayClient.PaymentStatus after;
+        try {
+            after = client.query(txn.txnNo());
+        } catch (WechatPayException error) {
+            if (error.kind() == WechatPayException.Kind.DISABLED) {
+                throw FinanceError.WECHAT_PAY_DISABLED.exception();
+            }
+            LOG.warn("微信支付关单后查单失败，保留待支付流水，流水号={}，错误码={}", txn.txnNo(), error.upstreamCode());
+            return Outcome.WAIT;
+        }
+        return switch (after.tradeState()) {
+            case "SUCCESS" -> paid(txn, after);
+            case "CLOSED", "NOT_EXIST", "REVOKED" -> closeLocal(txn);
+            default -> Outcome.WAIT;
+        };
+    }
+
+    private Outcome paid(PaymentTransactions.Txn txn, WechatPayClient.PaymentStatus status) {
+        if (status.transactionId() == null || status.successTime() == null) {
+            LOG.error("微信支付查单成功但缺少渠道流水号或成功时间，流水号={}", txn.txnNo());
+            return Outcome.WAIT;
+        }
+        settlement.confirmPaid(txn.orderNo(), txn.txnNo(), status.transactionId(), utc(status.successTime()));
+        return Outcome.PAID;
+    }
+
+    private Outcome closeLocal(PaymentTransactions.Txn txn) {
+        tx.executeWithoutResult(status -> payments.close(txn.orderNo(), txn.txnNo()));
+        return Outcome.CLOSED_RETRY;
+    }
+
+    private Outcome failLocal(PaymentTransactions.Txn txn) {
+        tx.executeWithoutResult(status -> payments.fail(txn.orderNo(), txn.txnNo()));
+        return Outcome.CLOSED_RETRY;
+    }
+
+    /**
+     * 微信下单失败分类：明确参数拒绝置失败；配置或上游繁忙保留待支付；
+     * 其余业务拒绝及未知码一律先查单再决定，禁止直接换单号。
+     */
+    private boolean retryAfterRejection(Created created, WechatPayException error) {
+        if (error.kind() == WechatPayException.Kind.DISABLED) {
+            throw FinanceError.WECHAT_PAY_DISABLED.exception();
+        }
+        if (error.kind() == WechatPayException.Kind.UNKNOWN) {
+            LOG.warn("微信支付下单结果未知，保留待支付流水，流水号={}，错误码={}", created.txnNo(), error.upstreamCode());
+            throw FinanceError.WECHAT_PAY_UNKNOWN.exception();
+        }
+        String code = error.upstreamCode();
+        if (code != null && WechatPayErrors.PARAM_REJECTED.contains(code)) {
+            LOG.warn("微信支付明确拒绝下单参数，流水置失败，流水号={}，错误码={}", created.txnNo(), code);
+            tx.executeWithoutResult(status -> payments.fail(created.orderNo(), created.txnNo()));
+            throw FinanceError.WECHAT_PAY_REJECTED.exception();
+        }
+        if (code != null && WechatPayErrors.CONFIG_ERRORS.contains(code)) {
+            LOG.error("微信支付配置或权限异常，保留待支付流水，流水号={}，错误码={}", created.txnNo(), code);
+            throw FinanceError.WECHAT_PAY_UNKNOWN.exception();
+        }
+        if (code != null && WechatPayErrors.RETRYABLE.contains(code)) {
+            LOG.warn("微信支付上游繁忙或限频，保留待支付流水，流水号={}，错误码={}", created.txnNo(), code);
+            throw FinanceError.WECHAT_PAY_UNKNOWN.exception();
+        }
+        var txn = payments.find(created.txnNo());
+        if (txn == null) {
+            throw FinanceError.WECHAT_PAY_UNKNOWN.exception();
+        }
+        var outcome = resolvePending(txn);
+        if (outcome == Outcome.PAID) {
+            throw TradeError.PAYMENT_NOT_ALLOWED.exception();
+        }
+        if (outcome == Outcome.CLOSED_RETRY) {
+            return true;
+        }
+        throw FinanceError.WECHAT_PAY_UNKNOWN.exception();
+    }
+
+    private String description(OrderHead order) {
+        List<com.rigour.mall.trade.api.OrderReadLine> lines = orders.lines(order.id()).stream()
+                .filter(line -> "SALE".equals(line.itemKind())).toList();
+        if (lines.isEmpty()) {
+            return truncate("商城订单 " + order.orderNo(), 127);
+        }
+        String first = lines.getFirst().productName();
+        String base = first == null || first.isBlank() ? "商城订单 " + order.orderNo() : first.strip();
+        return truncate(lines.size() == 1 ? base : base + "等" + lines.size() + "项商品", 127);
+    }
+
+    private static LocalDateTime utc(Instant instant) {
+        return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+    }
+
+    private static String truncate(String value, int maxCodePoints) {
+        if (value.codePointCount(0, value.length()) <= maxCodePoints) {
+            return value;
+        }
+        return value.substring(0, value.offsetByCodePoints(0, maxCodePoints));
+    }
+}
