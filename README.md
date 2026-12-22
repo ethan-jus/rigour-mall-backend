@@ -38,6 +38,12 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 默认仅监听本机，后端 8080、MySQL 33306、Redis 36379。数据库迁移位于 [db/migration](mall-application/src/main/resources/db/migration)，本地仅在显式设置 `MALL_RUN_MIGRATIONS=true` 时自动执行。空库须先迁移再启动，测试使用独立临时容器。Docker 运行时启动后，执行 `./mvnw verify` 即可编译、验证架构约束并跑完整 HTTP 集成测试。在使用 OrbStack 且 Testcontainers 未自动找到套接字的 Mac 上，可为此命令设置 `DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"` 与 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`。
 
+## 在线接口文档
+
+IDEA 同步 Maven 后，使用 `local` 或 `dev` 配置启动应用。访问 [Knife4j](http://localhost:8080/doc.html) 或原有的 [Swagger UI](http://localhost:8080/swagger-ui/index.html)。两个页面共用 springdoc 生成的 [OpenAPI JSON](http://localhost:8080/v3/api-docs)。Knife4j 只加载页面资源，在线调试仍需相应业务权限。
+
+开发环境在管理端地址后加 `/doc.html`。后端和管理端镜像都需更新，管理端 Nginx 将文档页面、资源和定义转发到同一个 API 服务。若出现管理端首页，请核对网关转发规则。
+
 ## 鹰眼设备
 
 [只读查询、权限与联调说明](docs/architecture/鹰眼设备只读查询.md) 覆盖后台的台球俱乐部、设备和用户活动。发布时执行 V202612161530 并配置台球服务地址和独立密钥。未配置时仅鹰眼接口返回服务不可用。
@@ -151,6 +157,7 @@ docker compose --env-file ../../config/dev.env -f compose.dev.yaml up -d --wait
 | Spring Boot | **4.2.0** | 使用 `spring-boot-starter-parent`，统一管理 Starter 和打包插件 |
 | MyBatis-Plus | **3.5.19** | 使用 `mybatis-plus-spring-boot4-starter`，分页插件 `mybatis-plus-jsqlparser` 同版 |
 | springdoc-openapi | **3.2.1** | 使用 `springdoc-openapi-starter-webmvc-ui` 生成 OpenAPI 文档 |
+| Knife4j | **5.0.0** | 使用 `knife4j-openapi3-ui` 展示现有 OpenAPI 文档 |
 | Maven / Maven Wrapper | **3.9.16 / 3.3.4** | Wrapper 固定 Maven 分发版本 |
 | ArchUnit Core | **1.5.1** | 检查模块依赖与公开接口边界 |
 
