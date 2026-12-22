@@ -51,6 +51,10 @@ public class WechatRefundChannel implements RefundReconciliation.Channel {
         if (expected == null) return unknown(attempt);
         try {
             var submit = client.refund(expected.order());
+            if (!expected.transactionId().equals(submit.transactionId())) {
+                LOG.error("微信退款受理返回的原支付交易号不一致，保留原轮次待查，退款单号={}", attempt.refundNo());
+                return unknown(attempt);
+            }
             if (submit.refundId() == null || !FinanceNumber.validExternalSerial(submit.refundId())) {
                 LOG.error("微信退款受理响应缺少有效退款单号，退款单号={}", attempt.refundNo());
                 return unknown(attempt);
@@ -134,7 +138,7 @@ public class WechatRefundChannel implements RefundReconciliation.Channel {
         // 同一 TK 的错单、错金额或缺凭据不能触发入账，也不能被视为渠道从未受理。
         var expected = expectedPayment(attempt);
         if (expected == null || !expected.order().equals(status.evidence())
-                || (status.transactionId() != null && !expected.transactionId().equals(status.transactionId()))) {
+                || !expected.transactionId().equals(status.transactionId())) {
             LOG.error("微信退款查单与原支付或本次退款不符，保留原轮次待核对，退款单号={}", attempt.refundNo());
             return unknown(attempt);
         }

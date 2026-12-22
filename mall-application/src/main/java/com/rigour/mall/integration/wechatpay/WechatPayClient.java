@@ -83,7 +83,7 @@ public class WechatPayClient {
     public record RefundOrder(String outTradeNo, String outRefundNo, long refundFen, long totalFen) {}
 
     /** 退款申请受理结果；仅代表渠道已受理，最终结果由查单或回调确认。 */
-    public record RefundSubmit(String refundId, String status) {}
+    public record RefundSubmit(String refundId, String status, String transactionId) {}
 
     /** 退款查单结果；status 为 NOT_EXIST 表示渠道确认从未受理。 */
     public record RefundStatus(String status, String refundId, Instant successTime,
@@ -182,19 +182,15 @@ public class WechatPayClient {
             LOG.warn("微信支付退款响应缺少有效 refund_id");
             throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款响应无效");
         }
-        String echoed = text(root, "out_refund_no");
-        if (!order.outRefundNo().equals(echoed)
-                || (root.has("out_trade_no") && !order.outTradeNo().equals(text(root, "out_trade_no")))
-                || (root.has("amount") && !order.equals(refundEvidence(root, order.outRefundNo())))) {
-            LOG.warn("微信支付退款响应退款单号不一致");
-            throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款响应无效");
+        if (!order.equals(refundEvidence(root, order.outRefundNo()))) {
+            throw WechatPayException.unknown("INVALID_RESPONSE", "微信退款受理的原支付单号或金额不符");
         }
         String status = text(root, "status");
-        if (status != null && !REFUND_STATUS.matcher(status).matches()) {
+        if (status == null || !REFUND_STATUS.matcher(status).matches()) {
             LOG.warn("微信支付退款响应状态无效");
             throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款响应无效");
         }
-        return new RefundSubmit(refundId, status);
+        return new RefundSubmit(refundId, status, refundTransactionId(root));
     }
 
     /** 按商户退款单号查询；404 且 RESOURCE_NOT_EXISTS 时以 NOT_EXIST 状态表示，其余失败均按未知处理。 */
@@ -212,10 +208,7 @@ public class WechatPayClient {
                 throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款查单响应无效");
             }
             RefundOrder evidence = refundEvidence(root, outRefundNo);
-            String transactionId = text(root, "transaction_id");
-            if (root.has("transaction_id") && (transactionId == null || !TRANSACTION_ID.matcher(transactionId).matches())) {
-                throw WechatPayException.unknown("INVALID_RESPONSE", "微信退款查单的原支付凭证无效");
-            }
+            String transactionId = refundTransactionId(root);
             String refundId = text(root, "refund_id");
             if (refundId == null || !REFUND_ID.matcher(refundId).matches()) {
                 LOG.warn("微信支付退款查单响应 refund_id 无效");
@@ -348,6 +341,14 @@ public class WechatPayClient {
             return WechatPayException.rejected(code);
         }
         return WechatPayException.unknown(code != null ? code : "HTTP_" + status, "微信支付请求结果未知");
+    }
+
+    private static String refundTransactionId(JsonNode root) {
+        String transactionId = text(root, "transaction_id");
+        if (transactionId == null || !TRANSACTION_ID.matcher(transactionId).matches()) {
+            throw WechatPayException.unknown("INVALID_RESPONSE", "微信退款缺少有效的原支付交易号");
+        }
+        return transactionId;
     }
 
     /** 仅采信渠道响应中的原始编号、币种及整数分，不用本地请求补齐缺失的凭据。 */

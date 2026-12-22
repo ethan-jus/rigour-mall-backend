@@ -85,12 +85,12 @@ class WechatRefundClientTest {
 
     @Test
     void submitBuildsSignedRefundRequest() throws Exception {
-        submitResponses.add(Stub.signed(200,
-                "{\"refund_id\":\"5000001\",\"out_refund_no\":\"TK123\",\"status\":\"PROCESSING\"}"));
+        submitResponses.add(Stub.signed(200, VALID_REFUND.replace("SUCCESS", "PROCESSING")));
 
         var result = client().refund(new WechatPayClient.RefundOrder("ZF123", "TK123", 5000, 12345));
 
         assertThat(result.refundId()).isEqualTo("5000001");
+        assertThat(result.transactionId()).isEqualTo("4200001");
         assertThat(result.status()).isEqualTo("PROCESSING");
         assertThat(lastMethod.get()).isEqualTo("POST");
         assertThat(lastPath.get()).isEqualTo("/v3/refund/domestic/refunds");
@@ -112,6 +112,7 @@ class WechatRefundClientTest {
 
     private static final String VALID_REFUND = """
             {"refund_id":"5000001","out_refund_no":"TK123","out_trade_no":"ZF123","status":"SUCCESS",
+            "transaction_id":"4200001",
             "success_time":"2026-12-22T11:05:00+08:00","amount":{"total":12345,"refund":5000,"currency":"CNY"}}
             """.strip();
 
@@ -119,14 +120,30 @@ class WechatRefundClientTest {
     void refusesIncompleteOrInvalidRefundEvidence() throws Exception {
         var client = client();
         for (String bad : java.util.List.of(
+                VALID_REFUND.replace("transaction_id", "absent"), VALID_REFUND.replace("4200001", " "),
+                VALID_REFUND.replace("refund_id", "absent"), VALID_REFUND.replace("status", "absent"),
                 VALID_REFUND.replace("TK123", "TK124"), VALID_REFUND.replace("out_refund_no", "absent"),
                 VALID_REFUND.replace("out_trade_no", "absent"), VALID_REFUND.replace("amount", "absent"),
                 VALID_REFUND.replace("CNY", "USD"), VALID_REFUND.replace("currency", "absent"),
                 VALID_REFUND.replace("12345", "12345.9"), VALID_REFUND.replace("12345", "9223372036854775808"),
                 VALID_REFUND.replace(":5000", ":0"), VALID_REFUND.replace(":5000", ":12346"),
                 VALID_REFUND.replace(":5000", ":4999.9"))) {
+            submitResponses.add(Stub.signed(200, bad));
+            assertUnknown(() -> client.refund(new WechatPayClient.RefundOrder("ZF123", "TK123", 5000, 12345)),
+                    "INVALID_RESPONSE");
             queryResponses.add(Stub.signed(200, bad));
             assertUnknown(() -> client.queryRefund("TK123"), "INVALID_RESPONSE");
+        }
+    }
+
+    @Test
+    void submitRejectsSignedReceiptsForOtherPaymentsOrAmounts() throws Exception {
+        var client = client();
+        var request = new WechatPayClient.RefundOrder("ZF123", "TK123", 5000, 12345);
+        for (String bad : java.util.List.of(VALID_REFUND.replace("ZF123", "ZF124"),
+                VALID_REFUND.replace("12345", "12346"), VALID_REFUND.replace(":5000", ":4999"))) {
+            submitResponses.add(Stub.signed(200, bad));
+            assertUnknown(() -> client.refund(request), "INVALID_RESPONSE");
         }
     }
 

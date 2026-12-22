@@ -41,7 +41,7 @@ class WechatRefundChannelTest {
     @Test
     void submitSendsOriginalAmountsAndReturnsProcessingWithDatabaseTime() {
         when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
-        when(client.refund(any())).thenReturn(new WechatPayClient.RefundSubmit("5000001", "PROCESSING"));
+        when(client.refund(any())).thenReturn(new WechatPayClient.RefundSubmit("5000001", "PROCESSING", "4200001"));
         when(returns.receiptWindow("TK1", 1)).thenReturn(window(STARTED, null, NOW));
 
         Receipt receipt = channel.submit(attempt);
@@ -206,7 +206,21 @@ class WechatRefundChannelTest {
 
     private static WechatPayClient.RefundStatus reply(String status, String refundId, Instant time) {
         var evidence = "NOT_EXIST".equals(status) ? null : new WechatPayClient.RefundOrder("ZF1", "TK1", 5000, 12345);
-        return new WechatPayClient.RefundStatus(status, refundId, time, evidence, null);
+        return new WechatPayClient.RefundStatus(status, refundId, time, evidence, evidence == null ? null : "4200001");
+    }
+
+    @Test
+    void missingOrDifferentOriginalTransactionCannotAdvanceTheRefund() {
+        when(returns.payments("DD1")).thenReturn(List.of(payment("123.45")));
+        var evidence = reply("SUCCESS", "5000001", instant(NOW)).evidence();
+        for (String transaction : new String[]{null, "4200002"}) {
+            when(client.refund(any())).thenReturn(new WechatPayClient.RefundSubmit("5000001", "PROCESSING", transaction));
+            assertThat(channel.submit(attempt).state()).isEqualTo(State.UNKNOWN);
+            when(client.queryRefund("TK1")).thenReturn(new WechatPayClient.RefundStatus("SUCCESS", "5000001",
+                    instant(NOW), evidence, transaction));
+            assertThat(channel.query(attempt).state()).isEqualTo(State.UNKNOWN);
+        }
+        verify(returns, never()).receiptWindow("TK1", 1);
     }
 
     @Test
@@ -219,7 +233,7 @@ class WechatRefundChannelTest {
                     new WechatPayClient.RefundOrder("ZF1", "TK1", 5001, 12345),
                     new WechatPayClient.RefundOrder("ZF1", "TK1", 5000, 12344))) {
                 when(client.queryRefund("TK1")).thenReturn(
-                        new WechatPayClient.RefundStatus(status, "5000001", instant(NOW), evidence, null));
+                        new WechatPayClient.RefundStatus(status, "5000001", instant(NOW), evidence, "4200001"));
                 assertThat(channel.query(attempt).state()).isEqualTo(State.UNKNOWN);
             }
         }
