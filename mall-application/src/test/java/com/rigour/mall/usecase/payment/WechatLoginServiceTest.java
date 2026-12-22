@@ -28,7 +28,7 @@ class WechatLoginServiceTest {
     @Test
     void bindsIdentityCreatesMemberAndIssuesTokenWithOpenId() {
         when(mini.jscode2session("code-1")).thenReturn(new MiniProgramClient.LoginIdentity("oOpen_1", "u_1"));
-        var member = new MemberAuth.WechatMember(1001L, "UY1001", null, null, "ACTIVE", 1, true);
+        var member = new MemberAuth.WechatMember(1001L, "UY1001", null, null, null, "ACTIVE", 1, true);
         when(members.loginByWechat(any())).thenReturn(member);
         when(tokens.issueMiniToken(1001L, 1, "wx-app", "oOpen_1"))
                 .thenReturn(new RedisTokenService.IssuedToken("token", "Bearer", 604800));

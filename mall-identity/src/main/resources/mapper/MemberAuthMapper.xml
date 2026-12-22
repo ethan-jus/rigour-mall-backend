@@ -9,10 +9,24 @@
     </select>
 
     <select id="lockUser" resultType="com.rigour.mall.identity.internal.MemberAuthMapper$MemberRow">
-        SELECT id, user_no, display_name, verified_phone, status, version
+        SELECT id, user_no, display_name, verified_phone, phone_verified_at, status, version
         FROM identity_user
         WHERE id = #{id} AND deleted = 0
         FOR UPDATE
+    </select>
+
+    <select id="findUserIdByPhone" resultType="java.lang.Long">
+        SELECT id
+        FROM identity_user
+        WHERE verified_phone = #{phone} AND deleted = 0
+        LIMIT 1
+    </select>
+
+    <select id="countOtherBindingsForUser" resultType="int">
+        SELECT COUNT(*)
+        FROM identity_wechat_binding
+        WHERE user_id = #{userId} AND id != #{excludeId} AND app_id = #{appId}
+          AND bind_status = 'BOUND' AND deleted = 0
     </select>
 
     <insert id="insertUser">
@@ -32,6 +46,29 @@
             union_id = COALESCE(#{unionId}, union_id),
             bound_at = UTC_TIMESTAMP(6),
             version = version + 1
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="moveBinding">
+        UPDATE identity_wechat_binding
+        SET user_id = #{userId},
+            bound_at = UTC_TIMESTAMP(6),
+            version = version + 1
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="verifyPhone">
+        UPDATE identity_user
+        SET phone_verified_at = CASE WHEN verified_phone = #{phone} AND phone_verified_at IS NOT NULL
+                                     THEN phone_verified_at ELSE UTC_TIMESTAMP(6) END,
+            verified_phone = #{phone},
+            version = version + 1
+        WHERE id = #{id} AND deleted = 0 AND status = 'ACTIVE'
+    </update>
+
+    <update id="bumpVersion">
+        UPDATE identity_user
+        SET version = version + 1
         WHERE id = #{id} AND deleted = 0
     </update>
 

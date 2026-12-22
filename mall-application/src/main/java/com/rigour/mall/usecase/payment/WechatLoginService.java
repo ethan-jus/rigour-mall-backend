@@ -45,7 +45,7 @@ public class WechatLoginService {
             throw switch (error.kind()) {
                 case INVALID_CODE -> CustomerError.WECHAT_LOGIN_INVALID.exception();
                 case DISABLED -> CustomerError.WECHAT_MINI_DISABLED.exception();
-                case UNAVAILABLE -> {
+                case INVALID_PHONE, UNAVAILABLE -> {
                     LOG.warn("微信登录上游失败，code={}", error.upstreamCode());
                     yield CustomerError.WECHAT_LOGIN_UNAVAILABLE.exception();
                 }

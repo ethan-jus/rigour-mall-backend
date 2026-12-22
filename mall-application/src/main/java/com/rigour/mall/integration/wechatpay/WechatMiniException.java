@@ -5,6 +5,7 @@ public final class WechatMiniException extends RuntimeException {
     public enum Kind {
         DISABLED,
         INVALID_CODE,
+        INVALID_PHONE,
         UNAVAILABLE
     }
 
@@ -22,7 +23,11 @@ public final class WechatMiniException extends RuntimeException {
     }
 
     public static WechatMiniException invalidCode(String upstreamCode) {
-        return new WechatMiniException(Kind.INVALID_CODE, sanitize(upstreamCode), "微信登录凭证无效");
+        return new WechatMiniException(Kind.INVALID_CODE, sanitize(upstreamCode), "微信登录或手机号授权凭证无效");
+    }
+
+    public static WechatMiniException invalidPhone() {
+        return new WechatMiniException(Kind.INVALID_PHONE, "INVALID_PHONE", "仅支持中国大陆手机号快速验证");
     }
 
     public static WechatMiniException unavailable(String upstreamCode, Throwable cause) {

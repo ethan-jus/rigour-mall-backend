@@ -14,7 +14,8 @@ public enum CustomerError implements BusinessError {
     WECHAT_PHONE_INVALID(ErrorCode.INVALID_PARAMETER, "76000007", "仅支持中国大陆手机号快速验证"),
     WECHAT_PHONE_UNAVAILABLE(ErrorCode.WECHAT_UPSTREAM_FAILURE, "76000008", "微信手机号验证服务暂不可用，请稍后重试"),
     WECHAT_MINI_DISABLED(ErrorCode.WECHAT_UNAVAILABLE, "76000009", "微信登录能力尚未开通"),
-    MEMBER_LOGIN_CONFLICT(ErrorCode.STATE_CONFLICT, "76000010", "会员登录状态冲突，请稍后重试");
+    MEMBER_LOGIN_CONFLICT(ErrorCode.STATE_CONFLICT, "76000010", "会员登录状态冲突，请稍后重试"),
+    WECHAT_PHONE_CODE_INVALID(ErrorCode.INVALID_PARAMETER, "76000011", "微信手机号授权凭证无效，请重新授权");
 
     private final ErrorCode code;
     private final String number;
