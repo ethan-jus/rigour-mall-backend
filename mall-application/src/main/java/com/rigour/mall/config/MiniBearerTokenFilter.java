@@ -61,7 +61,8 @@ final class MiniBearerTokenFilter extends OncePerRequestFilter {
 
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
-                new MiniBuyerPrincipal(buyer.userId()), null, List.of(new SimpleGrantedAuthority(MEMBER_AUTHORITY))));
+                new MiniBuyerPrincipal(buyer.userId(), session.appId(), session.openId()), null,
+                List.of(new SimpleGrantedAuthority(MEMBER_AUTHORITY))));
         SecurityContextHolder.setContext(context);
         chain.doFilter(request, response);
     }

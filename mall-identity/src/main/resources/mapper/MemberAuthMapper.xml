@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.identity.internal.MemberAuthMapper">
+    <select id="lockBinding" resultType="com.rigour.mall.identity.internal.MemberAuthMapper$BindingRow">
+        SELECT id, user_id, bind_status
+        FROM identity_wechat_binding
+        WHERE app_id = #{appId} AND open_id = #{openId} AND deleted = 0
+        FOR UPDATE
+    </select>
+
+    <select id="lockUser" resultType="com.rigour.mall.identity.internal.MemberAuthMapper$MemberRow">
+        SELECT id, user_no, display_name, verified_phone, status, version
+        FROM identity_user
+        WHERE id = #{id} AND deleted = 0
+        FOR UPDATE
+    </select>
+
+    <insert id="insertUser">
+        INSERT INTO identity_user (id, user_no, status, version, deleted)
+        VALUES (#{id}, #{userNo}, 'ACTIVE', 1, 0)
+    </insert>
+
+    <insert id="insertBinding">
+        INSERT INTO identity_wechat_binding
+            (id, user_id, app_id, open_id, union_id, bind_status, bound_at, version, deleted)
+        VALUES (#{id}, #{userId}, #{appId}, #{openId}, #{unionId}, 'BOUND', UTC_TIMESTAMP(6), 1, 0)
+    </insert>
+
+    <update id="reactivateBinding">
+        UPDATE identity_wechat_binding
+        SET bind_status = 'BOUND',
+            union_id = COALESCE(#{unionId}, union_id),
+            bound_at = UTC_TIMESTAMP(6),
+            version = version + 1
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="touchLogin">
+        UPDATE identity_user
+        SET last_login_at = UTC_TIMESTAMP(6)
+        WHERE id = #{id} AND deleted = 0
+    </update>
+</mapper>

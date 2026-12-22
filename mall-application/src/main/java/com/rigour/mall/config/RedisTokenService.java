@@ -18,28 +18,44 @@ public class RedisTokenService {
     private static final String MINI_KEY_PREFIX = "rigour:mall:auth:mini:token:";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Pattern MINI_TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
-    private static final Pattern MINI_SESSION = Pattern.compile("[1-9][0-9]{0,18}\\|[1-9][0-9]{0,18}");
+    private static final Pattern MINI_SESSION_V1 = Pattern.compile("[1-9][0-9]{0,18}\\|[1-9][0-9]{0,18}");
+    private static final Pattern MINI_SESSION_V2 =
+            Pattern.compile("[1-9][0-9]{0,18}\\|[1-9][0-9]{0,18}\\|[A-Za-z0-9_-]{1,64}\\|[A-Za-z0-9_-]{1,128}");
+    private static final Pattern APP_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+    private static final Pattern OPEN_ID = Pattern.compile("[A-Za-z0-9_-]{1,128}");
 
     public record AdminTokenSession(String username, long credentialVersion) {}
 
     /**
-     * 小程序 Redis 会话保存会员主键及签发时的会员版本。
+     * 小程序 Redis 会话保存会员主键、签发时的会员版本及当前微信身份绑定标识。
      *
      * @param userId 会员主键
      * @param userVersion 签发时读取的会员版本
+     * @param appId 认证所用小程序 AppID，旧格式令牌为空
+     * @param openId 认证所用微信 OpenID，旧格式令牌为空
      */
-    public record MiniTokenSession(long userId, long userVersion) {}
+    public record MiniTokenSession(long userId, long userVersion, String appId, String openId) {
+        public MiniTokenSession(long userId, long userVersion) {
+            this(userId, userVersion, null, null);
+        }
+    }
 
     public record IssuedToken(String accessToken, String tokenType, long expiresInSeconds) {}
 
     private final StringRedisTemplate redis;
     private final Duration adminTtl;
+    private final Duration miniTtl;
 
     public RedisTokenService(
             StringRedisTemplate redis,
-            @Value("${mall.auth.admin-token-ttl-hours:12}") long adminTtlHours) {
+            @Value("${mall.auth.admin-token-ttl-hours:12}") long adminTtlHours,
+            @Value("${mall.auth.mini-token-ttl-days:7}") long miniTtlDays) {
+        if (adminTtlHours <= 0 || miniTtlDays <= 0) {
+            throw new IllegalArgumentException("令牌有效期必须大于零");
+        }
         this.redis = redis;
         this.adminTtl = Duration.ofHours(adminTtlHours);
+        this.miniTtl = Duration.ofDays(miniTtlDays);
     }
 
     /**
@@ -90,21 +106,53 @@ public class RedisTokenService {
     }
 
     /**
+     * 签发会员小程序令牌，载荷包含会员版本与当前微信身份，供支付等业务确认绑定归属。
+     */
+    public IssuedToken issueMiniToken(long userId, long userVersion, String appId, String openId) {
+        if (userId <= 0 || userVersion <= 0 || appId == null || !APP_ID.matcher(appId).matches()
+                || openId == null || !OPEN_ID.matcher(openId).matches()) {
+            throw new IllegalArgumentException("小程序会话参数无效");
+        }
+        String token = generateOpaqueToken();
+        String payload = userId + "|" + userVersion + "|" + appId + "|" + openId;
+        redis.opsForValue().set(MINI_KEY_PREFIX + token, payload, miniTtl);
+        return new IssuedToken(token, "Bearer", miniTtl.toSeconds());
+    }
+
+    /**
      * 从独立小程序命名空间读取固定有效期的会话，保持原有效期。
+     * 兼容历史两段格式；历史令牌不携带 openid，支付类接口要求重新登录。
      */
     public MiniTokenSession resolveMiniToken(String token) {
         if (token == null || !MINI_TOKEN.matcher(token).matches()) {
             return null;
         }
         String payload = redis.opsForValue().get(MINI_KEY_PREFIX + token);
-        if (payload == null || !MINI_SESSION.matcher(payload).matches()) {
+        if (payload == null) {
             return null;
         }
-        int separator = payload.indexOf('|');
+        if (MINI_SESSION_V1.matcher(payload).matches()) {
+            int separator = payload.indexOf('|');
+            try {
+                return new MiniTokenSession(
+                        Long.parseLong(payload.substring(0, separator)),
+                        Long.parseLong(payload.substring(separator + 1)));
+            } catch (NumberFormatException ex) {
+                return null;
+            }
+        }
+        if (!MINI_SESSION_V2.matcher(payload).matches()) {
+            return null;
+        }
+        int first = payload.indexOf('|');
+        int second = payload.indexOf('|', first + 1);
+        int third = payload.indexOf('|', second + 1);
         try {
             return new MiniTokenSession(
-                    Long.parseLong(payload.substring(0, separator)),
-                    Long.parseLong(payload.substring(separator + 1)));
+                    Long.parseLong(payload.substring(0, first)),
+                    Long.parseLong(payload.substring(first + 1, second)),
+                    payload.substring(second + 1, third),
+                    payload.substring(third + 1));
         } catch (NumberFormatException ex) {
             return null;
         }
