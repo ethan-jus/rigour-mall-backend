@@ -42,9 +42,24 @@ class WechatPayCallbackController {
     @PostMapping("/payments")
     ResponseEntity<byte[]> payment(@RequestHeader HttpHeaders headers,
                                    @RequestBody(required = false) byte[] body) {
+        return execute(() -> callbacks.handlePayment(single(headers, "Wechatpay-Timestamp"),
+                single(headers, "Wechatpay-Nonce"), single(headers, "Wechatpay-Signature"),
+                single(headers, "Wechatpay-Serial"), body));
+    }
+
+    @Operation(summary = "接收微信退款结果通知",
+            description = "校验验签头与原始报文签名，解密后校验商户号、退款单号与金额，仅触发该退款单一次核对。")
+    @PostMapping("/refunds")
+    ResponseEntity<byte[]> refund(@RequestHeader HttpHeaders headers,
+                                  @RequestBody(required = false) byte[] body) {
+        return execute(() -> callbacks.handleRefund(single(headers, "Wechatpay-Timestamp"),
+                single(headers, "Wechatpay-Nonce"), single(headers, "Wechatpay-Signature"),
+                single(headers, "Wechatpay-Serial"), body));
+    }
+
+    private ResponseEntity<byte[]> execute(Runnable handler) {
         try {
-            callbacks.handlePayment(single(headers, "Wechatpay-Timestamp"), single(headers, "Wechatpay-Nonce"),
-                    single(headers, "Wechatpay-Signature"), single(headers, "Wechatpay-Serial"), body);
+            handler.run();
             return respond(HttpStatus.OK, SUCCESS_BODY);
         } catch (WechatPayException error) {
             if (error.kind() == WechatPayException.Kind.DISABLED) {

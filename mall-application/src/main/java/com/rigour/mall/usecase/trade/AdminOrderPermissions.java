@@ -12,6 +12,7 @@ public final class AdminOrderPermissions {
     public static final String DELETE = "orders.delete";
     public static final String ADJUST = "orders.priceAdjust";
     public static final String CASH_RULES = "orders.cashRules";
+    public static final String REFUND_RETRY = "orders.refundRetry";
 
     private AdminOrderPermissions() {}
 

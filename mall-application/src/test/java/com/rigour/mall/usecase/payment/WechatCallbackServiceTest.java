@@ -9,11 +9,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.rigour.mall.finance.api.OrderReturns;
 import com.rigour.mall.finance.api.PaymentTransactions;
 import com.rigour.mall.integration.wechatpay.WechatPayCallbackVerifier;
 import com.rigour.mall.integration.wechatpay.WechatPayException;
 import com.rigour.mall.integration.wechatpay.WechatPayProperties;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
+import com.rigour.mall.usecase.finance.returns.RefundReconciliation;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.Test;
@@ -34,8 +36,10 @@ class WechatCallbackServiceTest {
     private final PaymentTransactions payments = mock(PaymentTransactions.class);
     private final WechatPaymentSettlement settlement = mock(WechatPaymentSettlement.class);
     private final TradeOrderAdministration writes = mock(TradeOrderAdministration.class);
-    private final WechatCallbackService service =
-            new WechatCallbackService(PROPS, verifier, payments, settlement, writes, noopTx());
+    private final OrderReturns returns = mock(OrderReturns.class);
+    private final RefundReconciliation refunds = mock(RefundReconciliation.class);
+    private final WechatCallbackService service = new WechatCallbackService(PROPS, verifier, payments, settlement,
+            writes, returns, refunds, noopTx());
 
     @Test
     void successCallbackSettlesWithUtcPaidTime() throws Exception {
@@ -159,6 +163,106 @@ class WechatCallbackServiceTest {
         service.handlePayment("ts", "nonce", "sig", "serial", BODY);
         verifyNoInteractions(settlement, writes);
         verify(payments, never()).close(any(), any());
+    }
+
+    @Test
+    void refundSuccessCallbackTriggersSingleReconcile() throws Exception {
+        givenRefundResource(refund("SUCCESS", "5000001", 12345, 5000, "CNY"));
+        when(returns.findOrderNoByRefund("TK1")).thenReturn("DD1");
+        when(returns.entries("DD1")).thenReturn(java.util.List.of(refundEntry()));
+        when(returns.payments("DD1")).thenReturn(java.util.List.of(refundPayment(new BigDecimal("123.45"))));
+
+        service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+
+        verify(refunds).reconcileRefund("DD1", "TK1");
+        verifyNoInteractions(payments, settlement, writes);
+    }
+
+    @Test
+    void refundCallbackSwallowsBusinessConflictButPropagatesInfrastructureFailure() throws Exception {
+        givenRefundResource(refund("SUCCESS", "5000001", 12345, 5000, "CNY"));
+        when(returns.findOrderNoByRefund("TK1")).thenReturn("DD1");
+        when(returns.entries("DD1")).thenReturn(java.util.List.of(refundEntry()));
+        when(returns.payments("DD1")).thenReturn(java.util.List.of(refundPayment(new BigDecimal("123.45"))));
+        org.mockito.Mockito.doThrow(com.rigour.mall.finance.api.FinanceError.REFUND_STATE_CHANGED.exception())
+                .when(refunds).reconcileRefund("DD1", "TK1");
+
+        service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("db down"))
+                .when(refunds).reconcileRefund("DD1", "TK1");
+        assertThatThrownBy(() -> service.handleRefund("ts", "nonce", "sig", "serial", BODY))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void refundCallbackRejectsMerchantMismatchAndWrongType() throws Exception {
+        givenRefundResource(refund("SUCCESS", "5000001", 12345, 5000, "CNY")
+                .replace("1900000109", "1900000199"));
+        assertThatThrownBy(() -> service.handleRefund("ts", "nonce", "sig", "serial", BODY))
+                .isInstanceOf(WechatPayException.class)
+                .satisfies(error -> org.assertj.core.api.Assertions.assertThat(
+                        ((WechatPayException) error).upstreamCode()).isEqualTo("CALLBACK_BAD_REQUEST"));
+
+        when(verifier.verify("ts", "nonce", "sig", "serial", BODY)).thenReturn(new WechatPayCallbackVerifier.Message(
+                "TRANSACTION.SUCCESS", "encrypt-resource", "transaction", json.readTree("{}")));
+        assertThatThrownBy(() -> service.handleRefund("ts", "nonce", "sig", "serial", BODY))
+                .isInstanceOf(WechatPayException.class);
+        verifyNoInteractions(returns, refunds);
+    }
+
+    @Test
+    void refundCallbackIgnoresNonSuccessStateUnknownRecordAndAmountMismatch() throws Exception {
+        givenRefundResource(refund("CLOSED", "5000001", 12345, 5000, "CNY"));
+        when(returns.findOrderNoByRefund("TK1")).thenReturn("DD1");
+        when(returns.entries("DD1")).thenReturn(java.util.List.of(refundEntry()));
+        when(returns.payments("DD1")).thenReturn(java.util.List.of(refundPayment(new BigDecimal("123.45"))));
+        service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+        verifyNoInteractions(refunds);
+
+        givenRefundResource(refund("SUCCESS", "5000001", 12345, 5001, "CNY"));
+        service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+        verifyNoInteractions(refunds);
+
+        givenRefundResource(refund("SUCCESS", "5000001", 12346, 5000, "CNY"));
+        service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+        verifyNoInteractions(refunds);
+
+        givenRefundResource(refund("SUCCESS", "5000001", 12345, 5000, "USD"));
+        service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+        verifyNoInteractions(refunds);
+
+        givenRefundResource(refund("SUCCESS", "5000001", 12345, 5000, "CNY").replace("ZF1", "ZF9"));
+        service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+        verifyNoInteractions(refunds);
+
+        when(returns.findOrderNoByRefund("TK1")).thenReturn(null);
+        givenRefundResource(refund("SUCCESS", "5000001", 12345, 5000, "CNY"));
+        service.handleRefund("ts", "nonce", "sig", "serial", BODY);
+        verifyNoInteractions(refunds);
+    }
+
+    private void givenRefundResource(String resource) throws Exception {
+        when(verifier.verify("ts", "nonce", "sig", "serial", BODY)).thenReturn(
+                new WechatPayCallbackVerifier.Message("REFUND.SUCCESS", "encrypt-resource", "refund",
+                        json.readTree(resource)));
+    }
+
+    private static String refund(String status, String refundId, int totalFen, int refundFen, String currency) {
+        return "{\"mchid\":\"1900000109\",\"out_trade_no\":\"ZF1\",\"transaction_id\":\"4200001\","
+                + "\"out_refund_no\":\"TK1\",\"refund_id\":\"" + refundId + "\",\"refund_status\":\"" + status + "\","
+                + "\"success_time\":\"2026-12-22T11:00:00+08:00\",\"amount\":{\"total\":" + totalFen
+                + ",\"refund\":" + refundFen + ",\"currency\":\"" + currency + "\"}}";
+    }
+
+    private static OrderReturns.Entry refundEntry() {
+        return new OrderReturns.Entry(21L, "DD1", "SH1", "YS1", "REFUND_CASH", new BigDecimal("50.00"), "PENDING",
+                "TK1", "ZF1", null, "FAILED", new BigDecimal("50.00"), null, 1, "FAILED",
+                LocalDateTime.of(2026, 12, 22, 3, 0), "WX_REFUND_CLOSED");
+    }
+
+    private static OrderReturns.Payment refundPayment(BigDecimal amount) {
+        return new OrderReturns.Payment(11L, "ZF1", "4200001", 1, amount, LocalDateTime.of(2026, 12, 22, 2, 5));
     }
 
     private void givenResource(String resource) throws Exception {

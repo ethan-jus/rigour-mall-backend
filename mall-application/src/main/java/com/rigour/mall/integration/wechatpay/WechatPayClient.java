@@ -37,6 +37,9 @@ public class WechatPayClient {
     private static final Pattern OPEN_ID = Pattern.compile("[A-Za-z0-9_-]{1,128}");
     private static final Pattern PREPAY_ID = Pattern.compile("[A-Za-z0-9_-]{1,128}");
     private static final Pattern TRANSACTION_ID = Pattern.compile("[A-Za-z0-9_-]{1,128}");
+    private static final Pattern REFUND_NO = Pattern.compile("TK[1-9][0-9]{0,18}");
+    private static final Pattern REFUND_ID = Pattern.compile("[A-Za-z0-9_-]{1,128}");
+    private static final Pattern REFUND_STATUS = Pattern.compile("SUCCESS|PROCESSING|CLOSED|ABNORMAL");
     private static final Pattern TRADE_STATE = Pattern.compile("[A-Z_]{1,32}");
     private static final Pattern ERROR_CODE = Pattern.compile("[A-Za-z0-9_]{1,64}");
     private static final DateTimeFormatter EXPIRE_FORMAT =
@@ -75,6 +78,15 @@ public class WechatPayClient {
     /** 查单结果；time_expire 等字段由调用方按业务需要核对。 */
     public record PaymentStatus(String tradeState, String transactionId, Instant successTime,
                                 Integer totalFen, String currency) {}
+
+    /** 申请退款入参；金额为人民币分，outTradeNo 为原支付商户单号，outRefundNo 为原退款单号。 */
+    public record RefundOrder(String outTradeNo, String outRefundNo, long refundFen, long totalFen) {}
+
+    /** 退款申请受理结果；仅代表渠道已受理，最终结果由查单或回调确认。 */
+    public record RefundSubmit(String refundId, String status) {}
+
+    /** 退款查单结果；status 为 NOT_EXIST 表示渠道确认从未受理。 */
+    public record RefundStatus(String status, String refundId, Instant successTime) {}
 
     /** JSAPI 下单并生成小程序调起参数。 */
     public JsapiPay prepay(JsapiOrder order) {
@@ -141,6 +153,97 @@ public class WechatPayClient {
             return;
         }
         throw failure(response);
+    }
+
+    /** 申请原路退款；以原商户退款单号幂等，同一单号重复请求不会再次出款。 */
+    public RefundSubmit refund(RefundOrder order) {
+        requireReady();
+        if (order == null || order.outTradeNo() == null || !TXN_NO.matcher(order.outTradeNo()).matches()
+                || order.outRefundNo() == null || !REFUND_NO.matcher(order.outRefundNo()).matches()
+                || order.refundFen() <= 0 || order.totalFen() <= 0 || order.refundFen() > order.totalFen()) {
+            throw new IllegalArgumentException("微信支付退款参数无效");
+        }
+        var body = json.createObjectNode();
+        body.put("out_trade_no", order.outTradeNo());
+        body.put("out_refund_no", order.outRefundNo());
+        body.put("notify_url", props.refundNotifyUrl());
+        var amount = body.putObject("amount");
+        amount.put("refund", order.refundFen());
+        amount.put("total", order.totalFen());
+        amount.put("currency", "CNY");
+        HttpResponse<byte[]> response = send("POST", "/v3/refund/domestic/refunds", body);
+        if (response.statusCode() != 200) {
+            throw failure(response);
+        }
+        JsonNode root = parseJson(response.body());
+        String refundId = text(root, "refund_id");
+        if (refundId == null || !REFUND_ID.matcher(refundId).matches()) {
+            LOG.warn("微信支付退款响应缺少有效 refund_id");
+            throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款响应无效");
+        }
+        String echoed = text(root, "out_refund_no");
+        if (echoed != null && !echoed.equals(order.outRefundNo())) {
+            LOG.warn("微信支付退款响应退款单号不一致");
+            throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款响应无效");
+        }
+        String status = text(root, "status");
+        if (status != null && !REFUND_STATUS.matcher(status).matches()) {
+            LOG.warn("微信支付退款响应状态无效");
+            throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款响应无效");
+        }
+        return new RefundSubmit(refundId, status);
+    }
+
+    /** 按商户退款单号查询；404 且 RESOURCE_NOT_EXISTS 时以 NOT_EXIST 状态表示，其余失败均按未知处理。 */
+    public RefundStatus queryRefund(String outRefundNo) {
+        requireReady();
+        if (outRefundNo == null || !REFUND_NO.matcher(outRefundNo).matches()) {
+            throw new IllegalArgumentException("微信支付退款单号无效");
+        }
+        HttpResponse<byte[]> response = send("GET", "/v3/refund/domestic/refunds/" + outRefundNo, null);
+        if (response.statusCode() == 200) {
+            JsonNode root = parseJson(response.body());
+            String status = text(root, "status");
+            if (status == null || !REFUND_STATUS.matcher(status).matches()) {
+                LOG.warn("微信支付退款查单响应缺少有效状态");
+                throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款查单响应无效");
+            }
+            String echoed = text(root, "out_refund_no");
+            if (echoed != null && !echoed.equals(outRefundNo)) {
+                LOG.warn("微信支付退款查单响应退款单号不一致");
+                throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款查单响应无效");
+            }
+            String refundId = text(root, "refund_id");
+            if (refundId != null && !REFUND_ID.matcher(refundId).matches()) {
+                LOG.warn("微信支付退款查单响应 refund_id 无效");
+                throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款查单响应无效");
+            }
+            Instant successTime = null;
+            String success = text(root, "success_time");
+            if (success != null && !success.isBlank()) {
+                try {
+                    successTime = OffsetDateTime.parse(success).toInstant();
+                } catch (DateTimeParseException invalid) {
+                    LOG.warn("微信支付退款查单响应 success_time 无效");
+                    throw WechatPayException.unknown("INVALID_RESPONSE", "微信支付退款查单响应无效");
+                }
+            }
+            return new RefundStatus(status, refundId, successTime);
+        }
+        String code = errorCode(response.body());
+        if (response.statusCode() == 404 && code != null && WechatPayErrors.REFUND_NOT_EXISTS.contains(code)) {
+            return new RefundStatus("NOT_EXIST", null, null);
+        }
+        if (response.statusCode() == 404) {
+            LOG.warn("微信支付退款查单返回无法识别的 404");
+            throw WechatPayException.unknown(code != null ? code : "HTTP_404", "微信支付退款查单响应无效");
+        }
+        WechatPayException error = failure(response);
+        if (error.kind() == WechatPayException.Kind.REJECTED) {
+            throw WechatPayException.unknown(error.upstreamCode() != null ? error.upstreamCode()
+                    : "HTTP_" + response.statusCode(), "微信支付退款查单失败");
+        }
+        throw error;
     }
 
     private void requireReady() {
@@ -234,6 +337,9 @@ public class WechatPayClient {
         }
         if (status == 429) {
             return WechatPayException.unknown(code != null ? code : "HTTP_429", "微信支付请求过于频繁");
+        }
+        if (status == 401 || status == 403) {
+            return WechatPayException.unknown(code != null ? code : "HTTP_" + status, "微信支付鉴权失败");
         }
         if (status >= 400 && code != null) {
             return WechatPayException.rejected(code);

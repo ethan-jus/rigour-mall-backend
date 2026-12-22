@@ -36,6 +36,22 @@ class WechatPayCallbackControllerTest {
     }
 
     @Test
+    void refundEndpointReturnsNativeJsonAndMapsUnauthorized() throws Exception {
+        var callbacks = mock(WechatCallbackService.class);
+        mvc(callbacks).perform(request("/api/callback/v1/wechatpay/refunds"))
+                .andExpect(status().isOk())
+                .andExpect(content().string("{\"code\":\"SUCCESS\",\"message\":\"成功\"}"));
+        verify(callbacks).handleRefund("1766368800", "nonce", "signature", "PUB_KEY_ID_TEST", BODY);
+
+        var failing = mock(WechatCallbackService.class);
+        doThrow(WechatPayException.rejected("CALLBACK_UNAUTHORIZED"))
+                .when(failing).handleRefund(any(), any(), any(), any(), any());
+        mvc(failing).perform(request("/api/callback/v1/wechatpay/refunds"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().string("{\"code\":\"FAIL\",\"message\":\"已拒绝\"}"));
+    }
+
+    @Test
     void mapsUnauthorizedTo401NativeFailJson() throws Exception {
         var callbacks = mock(WechatCallbackService.class);
         doThrow(WechatPayException.rejected("CALLBACK_UNAUTHORIZED"))
@@ -82,7 +98,11 @@ class WechatPayCallbackControllerTest {
     }
 
     private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request() {
-        return post("/api/callback/v1/wechatpay/payments")
+        return request("/api/callback/v1/wechatpay/payments");
+    }
+
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request(String path) {
+        return post(path)
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("Wechatpay-Timestamp", "1766368800")
                 .header("Wechatpay-Nonce", "nonce")
