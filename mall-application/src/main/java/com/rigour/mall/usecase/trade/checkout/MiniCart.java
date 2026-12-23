@@ -274,8 +274,11 @@ public class MiniCart {
         long total = 0;
         long selected = 0;
         var goods = BigDecimal.ZERO.setScale(2);
+        // 未勾选的有效商品也展示当前单价，但不参加整车优惠分摊。
+        var rate = rows.isEmpty() ? BigDecimal.ONE : CheckoutCalculator.bestRate(scope.levelRate(),
+                subjects.policy(false).cashRate());
         for (var row : rows) {
-            var item = item(row, offers.get(row.offerId()), units);
+            var item = item(row, offers.get(row.offerId()), units, rate, goods);
             items.add(item);
             if (item.available()) {
                 total += item.quantity();
@@ -288,8 +291,7 @@ public class MiniCart {
         }
         // 购物车仅按基础折扣和本次采购主体的等级估价。下单以预结算重新核价为准。
         var now = LocalDateTime.now(ZoneOffset.UTC);
-        var rate = selected == 0 ? BigDecimal.ONE : CheckoutCalculator.bestRate(scope.levelRate(),
-                subjects.policy(false).cashRate());
+        if (selected == 0) rate = BigDecimal.ONE;
         var payable = goods.multiply(rate).setScale(2, RoundingMode.HALF_UP);
         var options = new ArrayList<PromotionChoice>();
         if (!quantities.isEmpty()) {
@@ -303,7 +305,7 @@ public class MiniCart {
                 payable, rate, options, warning);
     }
 
-    private CartItem item(CartLine row, CheckoutOffer offer, ProductUnitLabels units) {
+    private CartItem item(CartLine row, CheckoutOffer offer, ProductUnitLabels units, BigDecimal rate, BigDecimal selectedBefore) {
         Integer count = null;
         OfferAmount amount = null;
         String reason = null;
@@ -322,9 +324,14 @@ public class MiniCart {
         String unit = !matched ? null : offer.saleUnitMode() == SaleUnitMode.CASE ? units.box() : units.base(offer.baseUnit());
         Long minimum = !matched || offer.packQty() < 1 ? null : Math.ceilDiv(
                 (long) offer.minSaleQty() * ("BOX".equals(offer.skuSaleUom()) ? offer.skuPackQty() : 1), offer.packQty());
+        // 和预结算一致，累计折后金额作差，不能按显示单价乘数量。
+        var cashUnitPrice = amount == null ? null : amount.price().multiply(rate).setScale(2, RoundingMode.HALF_UP);
+        var cashLineAmount = amount == null || !row.selected() ? null
+                : selectedBefore.add(amount.amount()).multiply(rate).setScale(2, RoundingMode.HALF_UP)
+                        .subtract(selectedBefore.multiply(rate).setScale(2, RoundingMode.HALF_UP));
         return new CartItem(Long.toString(row.id()), Long.toString(row.version()), row.selected(), amount != null,
                 reason, row.offerId(), row.skuCode(), matched ? offer.productName() : null, matched ? offer.skuSpec() : null,
                 matched ? offer.categoryName() : null, image, unit, count, matched ? offer.packQty() : null, minimum, row.baseQuantity(),
-                amount == null ? null : amount.price(), amount == null ? null : amount.amount());
+                amount == null ? null : amount.price(), amount == null ? null : amount.amount(), cashUnitPrice, cashLineAmount);
     }
 }
