@@ -8,6 +8,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
+import com.rigour.mall.customer.api.ClubDirectory;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.integration.sms.OrderApprovalSms;
@@ -46,6 +47,7 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
     private static final OrderIntention CASH = new OrderIntention(801L, 802L, 803L, OrderSettlementMode.CASH,
             null, null, List.of(new PurchaseLine("QA-OFFER", "QA-SKU", 1)));
     @MockitoBean MiniCheckout checkout;
+    @MockitoBean ClubDirectory clubs;
     @MockitoBean OrderApprovalSms sms;
     @Autowired MiniOrderApprovals service;
     @Autowired TradeOrderApprovals approvals;
@@ -57,7 +59,7 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
     private void stub(String buyer, String phone) {
         // 报价应从业务场景开始时生效。容器启动时间不计入报价剩余时长，否则冷启动超过 20 秒会少报一分钟。
         expiry = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(500);
-        when(checkout.checkApprovalQuote(eq(CASH), any())).thenReturn(new ApprovalQuote(buyer, "QA-CLUB", phone, expiry));
+        when(checkout.checkApprovalQuote(eq(CASH), any())).thenReturn(new ApprovalQuote(buyer, "QA-CLUB", 802L, phone, expiry));
         when(sms.ready()).thenReturn(true);
         doAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
@@ -93,11 +95,46 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void missingClubAfterQuoteDoesNotSendOrConsumeCooldown() {
+        stub("QA-REMOVED", OWNER);
+        var ticket = UUID.randomUUID().toString();
+        when(clubs.profile(802L)).thenThrow(BizException.notFound("俱乐部不存在或已删除"))
+                .thenReturn(null);
+        assertThatThrownBy(() -> service.send(CASH, ticket))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.reason()).isEqualTo(TradeError.CLUB_INVISIBLE));
+        assertThat(messages).isEmpty();
+        assertThat(service.send(CASH, ticket).ownerName()).isNull();
+        assertThat(messages).hasSize(1);
+    }
+
+    @Test
+    void challengeOnlyDisplaysOwnerForTheValidatedClubAndPhone() {
+        stub("QA-NAME", OWNER);
+        var profile = org.mockito.Mockito.mock(ClubDirectory.ClubItem.class);
+        when(clubs.profile(802L)).thenReturn(profile);
+        when(profile.id()).thenReturn(802L);
+        when(profile.clubCode()).thenReturn("QA-CLUB");
+        when(profile.ownerName()).thenReturn("  联调负责人  ");
+        when(profile.ownerPhone()).thenReturn(OWNER);
+        var ticket = UUID.randomUUID().toString();
+        var challenge = service.send(CASH, ticket);
+        assertThat(challenge.ownerName()).isEqualTo("联调负责人");
+        assertThat(challenge.toString()).doesNotContain("联调负责人", OWNER, challenge.challengeNo());
+        when(profile.clubCode()).thenReturn("OTHER");
+        assertThat(service.send(CASH, ticket).ownerName()).isNull();
+        when(profile.clubCode()).thenReturn("QA-CLUB");
+        when(profile.ownerPhone()).thenReturn("13800000092");
+        assertThat(service.send(CASH, ticket).ownerName()).isNull();
+        assertThat(messages).hasSize(1);
+    }
+
+    @Test
     void verifiesOnceWithRetryAndInvalidatesOldChallengeOnResend() throws Exception {
         stub("QA-BUYER", OWNER);
         String ticket = UUID.randomUUID().toString();
         var first = service.send(CASH, ticket);
         assertThat(first.maskedPhone()).isEqualTo("138****0091");
+        assertThat(first.ownerName()).isNull();
         assertThat(first.codeLength()).isEqualTo(6);
         assertThat(first.expiresAt()).isBefore(expiry).isAfter(expiry.minusSeconds(60));
         var cached = service.send(CASH, ticket);
@@ -175,7 +212,7 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
     @Test
     void shortQuoteDoesNotSendOrChargeQuotaAndExpiredApprovalCannotUseRemainingQuoteTime() throws Exception {
         stub("QA-SHORT", "13800000094");
-        var expiring = new ApprovalQuote("QA-SHORT", "QA-CLUB", "13800000094", Instant.now().plusSeconds(59));
+        var expiring = new ApprovalQuote("QA-SHORT", "QA-CLUB", 802L, "13800000094", Instant.now().plusSeconds(59));
         when(checkout.checkApprovalQuote(eq(CASH), eq("short"))).thenReturn(expiring);
         assertThatThrownBy(() -> service.send(CASH, "short")).isInstanceOf(BizException.class)
                 .hasMessageContaining("重新预结算");
@@ -215,7 +252,7 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
                 e -> assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_EXPIRED));
         assertThat(tokens.delete(prefix + "send:" + scope)).isTrue();
         when(checkout.checkApprovalQuote(eq(CASH), eq(ticket))).thenReturn(new ApprovalQuote(
-                "QA-SHORT", "QA-CLUB", "13800000094", Instant.now().plusSeconds(20)));
+                "QA-SHORT", "QA-CLUB", 802L, "13800000094", Instant.now().plusSeconds(20)));
         assertThatThrownBy(() -> service.send(CASH, ticket)).isInstanceOfSatisfying(BizException.class,
                 e -> assertThat(e.reason()).isEqualTo(TradeError.QUOTE_LIFETIME_TOO_SHORT));
         assertThat(tokens.opsForValue().get(prefix + "buyer:" + digest("QA-SHORT"))).isEqualTo("1");

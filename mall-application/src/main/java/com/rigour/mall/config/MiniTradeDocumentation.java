@@ -59,9 +59,10 @@ final class MiniTradeDocumentation implements OpenApiCustomizer {
 
         // 个人、未放行、缺少历史凭据以及负责人代查时，真实响应中的空值各有含义。
         nullable(api, "MiniPurchase", "stockQuantity", "headquartersOnly", "cashEstimateWarning");
+        if (models.containsKey("OrderApprovalChallenge")) nullable(api, "OrderApprovalChallenge", "ownerName");
         nullable(api, "CartView", "clubId", "cashEstimateWarning");
         nullable(api, "CartItem", "unavailableReason", "productName", "skuSpec", "categoryName", "saleUnitName",
-                "quantity", "packQty", "minOrderQuantity", "unitPrice", "lineAmount");
+                "quantity", "packQty", "minOrderQuantity", "unitPrice", "lineAmount", "cashUnitPrice", "cashLineAmount");
         nullable(api, "SubmittedOrder", "orderStatus", "displayStatus", "paymentDeadlineAt", "termCode", "contractNo");
         nullable(api, "MiniOrderSummary", "clubCode", "orderStatus", "dueDate", "paymentDeadlineAt",
                 "termCode", "creditDays", "creditReleased", "outstandingAmount", "settledAt", "remindDays",

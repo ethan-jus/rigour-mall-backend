@@ -67,12 +67,37 @@ class CartEstimateTest {
         assertThat(warning(estimate("5000000000000000.00", 1, "0.90", false))).isEmpty();
     }
 
+    @Test
+    void cashDisplayUsesOriginalPriceAndCumulativeRounding() {
+        var two = estimate("10.01", 1, "0.5", true);
+        assertThat(two.items()).extracting(CartView.CartItem::cashUnitPrice)
+                .containsExactly(new BigDecimal("5.01"), new BigDecimal("5.01"));
+        assertThat(two.items().getFirst().cashLineAmount()).isEqualByComparingTo("5.01");
+        assertThat(two.items().getLast().cashLineAmount()).isEqualByComparingTo("5.00");
+        assertThat(two.payableAmount()).isEqualByComparingTo("10.01");
+        var line = estimate("10.01", 2, "0.50", false).items().getFirst();
+        assertThat(line.unitPrice()).isEqualByComparingTo("10.01");
+        assertThat(line.lineAmount()).isEqualByComparingTo("20.02");
+        assertThat(line.cashLineAmount()).isEqualByComparingTo("10.01");
+        var unselected = estimate("1280", 2, "0.80", false, false);
+        assertThat(unselected.items().getFirst().cashUnitPrice()).isEqualByComparingTo("1024.00");
+        assertThat(unselected.items().getFirst().cashLineAmount()).isNull();
+        assertThat(unselected.payableAmount()).isZero();
+        var invalid = estimate("6000000000000000.00", 2, "1.00", false).items().getFirst();
+        assertThat(invalid.cashUnitPrice()).isNull();
+        assertThat(invalid.cashLineAmount()).isNull();
+    }
+
     private String warning(CartView view) {
         var value = JsonMapper.builder().build().valueToTree(view).path("cashEstimateWarning");
         return value.isString() ? value.asString() : "";
     }
 
     private CartView estimate(String price, int quantity, String rate, boolean another) {
+        return estimate(price, quantity, rate, another, true);
+    }
+
+    private CartView estimate(String price, int quantity, String rate, boolean another, boolean selected) {
         var buyers = mock(CheckoutBuyerReads.class);
         var catalog = mock(CheckoutCatalog.class);
         var cart = mock(TradeCart.class);
@@ -82,7 +107,7 @@ class CartEstimateTest {
         when(units.productUnits()).thenReturn(ProductUnitLabels.CODES);
         when(subjects.policy(false)).thenReturn(new PaymentTerms.CheckoutPolicy(new BigDecimal(rate), null, 0));
         List<CartLine> lines = (another ? List.of("A", "B") : List.of("A")).stream()
-                .map(s -> new CartLine(s.equals("A") ? 2L : 1L, "ZS" + s, s, quantity, true, 1)).toList();
+                .map(s -> new CartLine(s.equals("A") ? 2L : 1L, "ZS" + s, s, quantity, selected, 1)).toList();
         when(cart.items("U1", "", false)).thenReturn(lines);
         when(catalog.offers(lines.stream().map(CartLine::offerId).toList(), false)).thenReturn(lines.stream()
                 .map(row -> new CheckoutOffer(row.id(), row.offerId(), 1, "P1", row.id(), row.skuCode(),

@@ -2,7 +2,9 @@ package com.rigour.mall.usecase.trade.checkout;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import com.rigour.mall.customer.api.ClubDirectory;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderApprovals;
 import com.rigour.mall.trade.api.TradeOrderApprovals.Scope;
@@ -33,13 +35,15 @@ public final class MiniOrderApprovals {
     private static final Duration ATTEMPT_WINDOW = Duration.ofMinutes(30);
     private static final ExpirationOptions IF_PERSISTENT = ExpirationOptions.builder().nx().build();
     private final MiniCheckout checkout;
+    private final ClubDirectory clubs;
     private final TradeOrderApprovals approvals;
     private final ApprovalChannel sms;
     private final StringRedisTemplate redis;
     private final int codeLength;
 
     MiniOrderApprovals(MiniCheckout checkout, TradeOrderApprovals approvals, ApprovalChannel sms,
-                       StringRedisTemplate redis) {
+                       StringRedisTemplate redis, ClubDirectory clubs) {
+        this.clubs = clubs;
         this.checkout = checkout;
         this.approvals = approvals;
         this.sms = sms;
@@ -50,9 +54,15 @@ public final class MiniOrderApprovals {
     public record OrderApprovalChallenge(
             @Schema(description = "本次验证编号，重发成功后请替换旧编号") String challengeNo,
             @Schema(description = "俱乐部负责人脱敏手机号") String maskedPhone,
+            @Schema(description = "本次收码负责人姓名，与当前俱乐部及接收号码均匹配时返回，资料不完整时为空") String ownerName,
             @Schema(description = "验证截止时刻，取短信和预结算有效期中较早者") Instant expiresAt,
             @Schema(description = "同一报价距可再次发送的剩余秒数") int resendAfterSeconds,
-            @Schema(description = "应输入的验证码位数，请保留前导零") int codeLength) {}
+            @Schema(description = "应输入的验证码位数，请保留前导零") int codeLength) {
+        @Override
+        public String toString() {
+            return "OrderApprovalChallenge[expiresAt=" + expiresAt + "]";
+        }
+    }
 
     public record OrderApprovalGrant(
             @Schema(description = "订单授权凭证，与当前会员、负责人、俱乐部和报价绑定，建单时单次使用") String approvalToken,
@@ -74,6 +84,8 @@ public final class MiniOrderApprovals {
         if (!ready()) {
             throw TradeError.APPROVAL_SMS_UNAVAILABLE.exception();
         }
+        // 仅使用报价已复核的主体，不接受客户端传入负责人。展示资料读取在发送前完成。
+        var ownerName = displayOwner(quote);
         var scope = new Scope(quote.userNo(), quote.clubCode(), quote.ownerPhone(), QuoteTickets.hash(quoteToken));
         var cooldown = PREFIX + "send:" + fingerprint(scope);
         // 响应丢失或连点时返回已有挑战，不能再发第二条短信。换报价仍受会员、号码两种总量限制。
@@ -91,7 +103,7 @@ public final class MiniOrderApprovals {
             if (!Instant.now().isBefore(expiry) || !Boolean.TRUE.equals(redis.hasKey(secretKey(scope, cached)))) {
                 throw TradeError.APPROVAL_EXPIRED.exception();
             }
-            return challenge(phone, cached, expiry, Math.max(1, redis.getExpire(cooldown).intValue()));
+            return challenge(phone, ownerName, cached, expiry, Math.max(1, redis.getExpire(cooldown).intValue()));
         }
         // 报价时间不足时不占用发送名额，冷却期内仍可恢复之前已签发的挑战。
         var validity = sms.validity(Instant.now(), quote.expiresAt());
@@ -121,7 +133,7 @@ public final class MiniOrderApprovals {
         approvals.sent(scope, challengeNo, QuoteTickets.hash(proof(key, "code", code)),
                 LocalDateTime.ofInstant(expiry, ZoneOffset.UTC));
         redis.opsForValue().set(cooldown, challengeNo, RESEND);
-        return challenge(phone, challengeNo, expiry, (int) RESEND.toSeconds());
+        return challenge(phone, ownerName, challengeNo, expiry, (int) RESEND.toSeconds());
     }
 
     public OrderApprovalGrant verify(OrderIntention intent, String quoteToken, String challengeNo, String code) {
@@ -157,9 +169,25 @@ public final class MiniOrderApprovals {
         return phone;
     }
 
-    private OrderApprovalChallenge challenge(String phone, String challengeNo, Instant expiry, int seconds) {
+    private String displayOwner(ApprovalQuote quote) {
+        ClubDirectory.ClubItem club;
+        try {
+            club = clubs.profile(quote.clubId());
+        } catch (BizException ex) {
+            // 报价复核后俱乐部被删除时，沿用采购主体校验的错误，不发送短信或占用发送额度。
+            if (ex.errorCode() == ErrorCode.NOT_FOUND) throw TradeError.CLUB_INVISIBLE.exception();
+            throw ex;
+        }
+        if (club == null || club.id() != quote.clubId() || !quote.clubCode().equals(club.clubCode())
+                || !quote.ownerPhone().equals(club.ownerPhone()) || club.ownerName() == null || club.ownerName().isBlank()) {
+            return null;
+        }
+        return club.ownerName().strip();
+    }
+
+    private OrderApprovalChallenge challenge(String phone, String ownerName, String challengeNo, Instant expiry, int seconds) {
         var masked = phone.substring(0, 3) + "****" + phone.substring(7);
-        return new OrderApprovalChallenge(challengeNo, masked, expiry, seconds, codeLength);
+        return new OrderApprovalChallenge(challengeNo, masked, ownerName, expiry, seconds, codeLength);
     }
 
     private long count(String key, Duration window) {

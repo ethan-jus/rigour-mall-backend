@@ -154,7 +154,7 @@ public class MiniCheckout {
         var facts = resolve(intent, buyer, club, ticket.selectionId(), now, false, ProductUnitLabels.CODES);
         verifyQuote(intent, ticket, facts);
         if (facts.credit() != null) signingPage(facts, ticket, now, false);
-        return new ApprovalQuote(buyer.userNo(), club.clubCode(), club.ownerPhone(), ticket.expiresAt());
+        return new ApprovalQuote(buyer.userNo(), club.clubCode(), club.clubId(), club.ownerPhone(), ticket.expiresAt());
     }
 
     private String selectedRevision(OrderIntention intent, CheckoutFacts facts) {

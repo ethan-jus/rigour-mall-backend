@@ -40,5 +40,8 @@ public record CartView(
             @Schema(description = "按当前销售单位折算的最小起订数量。") Long minOrderQuantity,
             @Schema(description = "购买基础件数，按此数量与成交扣减对账。") int baseUnitQuantity,
             @Schema(description = "当前目录每销售单位原价（元）。") BigDecimal unitPrice,
-            @Schema(description = "当前行折前小计（元）。") BigDecimal lineAmount) {}
+            @Schema(description = "当前行折前小计（元）。") BigDecimal lineAmount,
+            @Schema(description = "有效行预估现金折后单价（元），仅展示，四舍五入至分，失效行为空。") BigDecimal cashUnitPrice,
+            @Schema(description = "勾选有效行按购物车展示顺序分摊的预估现金应付（元），未选或失效为空。以预结算为准。")
+            BigDecimal cashLineAmount) {}
 }
