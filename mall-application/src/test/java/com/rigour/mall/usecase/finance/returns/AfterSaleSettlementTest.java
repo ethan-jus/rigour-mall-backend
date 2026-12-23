@@ -304,6 +304,31 @@ class AfterSaleSettlementTest {
                 list -> list.size() == 2 && list.containsAll(List.of("SH3", "SH4"))));
     }
 
+    @Test
+    void inspectionDifferenceOnlyExplainsTheAffectedUnpostedPurchase() {
+        when(cases.heads(ORDER)).thenReturn(List.of(
+                head(1, ORDER, "RETURN_REFUND", "INSPECTING"),
+                head(2, ORDER, "RETURN_REFUND", "INSPECTING"),
+                head(3, ORDER, "RETURN_REFUND", "INSPECTING"),
+                head(4, ORDER, "EXCHANGE", "INSPECTING"),
+                head(5, ORDER, "RETURN_REFUND", "INSPECTING")));
+        when(returns.reviewPostings(eq(ORDER), org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of("SH3"));
+        when(cases.items(List.of(ORDER))).thenReturn(List.of(
+                difference(1, ORDER, "SALE"), difference(2, ORDER, "GIFT"), difference(3, ORDER, "SALE"),
+                difference(4, ORDER, "SALE"), difference(5, "OTHER", "SALE")));
+        var result = settlement.statuses(ORDER);
+        assertThat(result).containsOnlyKeys("SH1", "SH3");
+        assertThat(result.get("SH1")).isEqualTo(new AfterSaleSettlement.Result(
+                "NOT_POSTED", null, null, "实购商品退货核收有差异，请先核实，尚未清算"));
+        assertThat(result.get("SH3").message()).contains("已转财务核实");
+        verify(cases).items(List.of(ORDER));
+    }
+
+    private static AfterSaleCases.Item difference(long id, String order, String kind) {
+        return new AfterSaleCases.Item(id, "SH" + id, order, "SHIP1", kind, id, "SKU", id,
+                10, 10, 8, "DIFFERENCE", "INSPECTING", "RETURN_REFUND", "BUYER", "短收", null, null);
+    }
+
     private static AfterSaleCases.Head head(long id, String order, String type, String status) {
         return new AfterSaleCases.Head(id, "SH" + id, order, "BUYER", type, "BUYER", status,
                 "退货", null, 4, null, null, "CLUB");

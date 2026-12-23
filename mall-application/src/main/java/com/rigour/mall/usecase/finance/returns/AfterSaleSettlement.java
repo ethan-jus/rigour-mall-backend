@@ -25,6 +25,8 @@ public class AfterSaleSettlement {
     private static final PrefixedId REFUND = new PrefixedId("TK");
     private static final PrefixedId PAYMENT = new PrefixedId("ZF");
     private static final Result NOT_POSTED = new Result("NOT_POSTED", null, null, "待清算，核收后仍未生成记录请联系财务核实");
+    private static final Result DIFFERENCE = new Result("NOT_POSTED", null, null,
+            "实购商品退货核收有差异，请先核实，尚未清算");
     private static final Result REVIEW = new Result("REVIEW", null, null, "清算记录与凭据不一致，请联系财务核实");
     // 公共售后以 NOT_POSTED 判断人工清算入口，待办仅补充说明，不改变清算或结案权限。
     private static final Result MANUAL = new Result("NOT_POSTED", null, null, "退货清算已转财务核实，尚未入账");
@@ -53,8 +55,21 @@ public class AfterSaleSettlement {
     /** 已入账记录（包括凭据冲突）优先。待办只说明尚无调整记录的实购退货。 */
     public Map<String, Result> statuses(String orderNo) {
         var results = posted(orderNo);
-        for (var no : reviews(returns, orderNo, cases.heads(orderNo), results.keySet())) {
+        var heads = cases.heads(orderNo);
+        for (var no : reviews(returns, orderNo, heads, results.keySet())) {
             results.put(no, MANUAL);
+        }
+        // 仅解释未入账的实购差异。入账记录及财务待办优先，赠品单独核对。
+        var inspecting = heads.stream().filter(h -> orderNo.equals(h.orderNo()) && "RETURN_REFUND".equals(h.type())
+                        && "INSPECTING".equals(h.status()) && h.no() != null && !results.containsKey(h.no()))
+                .map(AfterSaleCases.Head::no).collect(Collectors.toSet());
+        if (!inspecting.isEmpty()) {
+            for (var item : cases.items(List.of(orderNo))) {
+                if (orderNo.equals(item.orderNo()) && inspecting.contains(item.no())
+                        && "SALE".equals(item.kind()) && "DIFFERENCE".equals(item.progress())) {
+                    results.put(item.no(), DIFFERENCE);
+                }
+            }
         }
         return Map.copyOf(results);
     }
