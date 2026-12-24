@@ -13,6 +13,7 @@ import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.finance.api.ledger.LedgerVoucherFile;
 import com.rigour.mall.finance.api.ledger.PayableTerms;
+import com.rigour.mall.finance.api.ledger.PurchaseSettlement;
 import com.rigour.mall.finance.internal.FinanceAmounts;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
@@ -43,6 +44,32 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
         this.allocations = allocations;
         this.payments = payments;
         this.ids = ids;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PurchaseSettlement.Result recognize(PurchaseSettlement input, long actor) {
+        if (input == null || actor <= 0 || !valid(input.settlementNo(), 64) || !valid(input.receiptNo(), 32)
+                || !valid(input.supplierCode(), 64) || input.qualifiedQty() <= 0 || !valid(input.settlementMode(), 64)
+                || input.taxRate() != null && !valid(input.taxRate(), 32)
+                || input.invoiceType() != null && !valid(input.invoiceType(), 64)) {
+            throw FinanceError.PAYABLE_EVIDENCE_INVALID.exception();
+        }
+        FinanceAmounts.requirePositive(input.amount());
+        long id = ids.nextId();
+        String bill = FinanceNumber.SUPPLIER_PAYABLE.generate(id);
+        ledger.claimSettlement(ids.nextId(), bill, input, actor);
+        String claimed = ledger.claimedPayable(input);
+        if (bill.equals(claimed)) {
+            if (ledger.openPayable(id, bill, input, actor) != 1) {
+                throw FinanceError.PAYABLE_TERMS_CONFLICT.exception();
+            }
+            return new PurchaseSettlement.Result(bill, true);
+        }
+        if (claimed == null || !ledger.sameSettlement(claimed, input)) {
+            throw FinanceError.PAYABLE_TERMS_CONFLICT.exception();
+        }
+        return new PurchaseSettlement.Result(claimed, false);
     }
 
     @Override

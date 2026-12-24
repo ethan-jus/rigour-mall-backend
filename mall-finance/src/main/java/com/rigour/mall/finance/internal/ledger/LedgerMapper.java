@@ -9,6 +9,7 @@ import com.rigour.mall.finance.api.ledger.LedgerPosting;
 import com.rigour.mall.finance.api.ledger.LedgerTransaction;
 import com.rigour.mall.finance.api.ledger.LedgerStatus;
 import com.rigour.mall.finance.api.ledger.PayableTerms;
+import com.rigour.mall.finance.api.ledger.PurchaseSettlement;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -17,6 +18,16 @@ import org.apache.ibatis.annotations.Param;
 /** 账款读模型及带状态和版本条件的核销操作。 */
 @Mapper
 interface LedgerMapper {
+    void claimSettlement(@Param("id") long id, @Param("bill") String bill, @Param("s") PurchaseSettlement input,
+                         @Param("actor") long actor);
+
+    String claimedPayable(@Param("s") PurchaseSettlement input);
+
+    int openPayable(@Param("id") long id, @Param("bill") String bill, @Param("s") PurchaseSettlement input,
+                    @Param("actor") long actor);
+
+    boolean sameSettlement(@Param("bill") String bill, @Param("s") PurchaseSettlement input);
+
     List<LedgerGroup> groups(@Param("receivable") boolean receivable, @Param("pendingInvoice") Boolean pendingInvoice);
 
     List<OpenReceivable> outstanding(@Param("status") LedgerStatus status, @Param("before") Long before,

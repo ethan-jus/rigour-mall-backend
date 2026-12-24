@@ -168,6 +168,38 @@
         <if test="lock">FOR UPDATE OF p</if>
     </select>
 
+    <!-- 以两个业务唯一键串行化重放。冲突不覆盖原凭据，也不根据连接的 affectedRows 设置判断是否新增。 -->
+    <insert id="claimSettlement">
+        INSERT INTO finance_supplier_settlement
+            (id, settlement_no, purchase_receipt_no, payable_no, qualified_qty, invoice_requested, created_by, updated_by)
+        VALUES (#{id}, #{s.settlementNo}, #{s.receiptNo}, #{bill}, #{s.qualifiedQty}, #{s.invoiceRequested}, #{actor}, #{actor})
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+    <select id="claimedPayable" resultType="string">
+        SELECT payable_no FROM finance_supplier_settlement
+        WHERE settlement_no = #{s.settlementNo} AND CAST(settlement_no AS BINARY) = CAST(#{s.settlementNo} AS BINARY)
+          AND CAST(purchase_receipt_no AS BINARY) = CAST(#{s.receiptNo} AS BINARY) AND qualified_qty = #{s.qualifiedQty}
+          AND invoice_requested = #{s.invoiceRequested} AND deleted = 0 FOR UPDATE
+    </select>
+    <insert id="openPayable">
+        INSERT INTO finance_supplier_payable
+            (id, payable_no, supplier_code, purchase_receipt_no, payable_amount, due_date, settlement_mode_snapshot,
+             tax_rate_snapshot, invoice_type_snapshot, terms_recorded_at, invoice_pending, created_by, updated_by)
+        SELECT #{id}, #{bill}, #{s.supplierCode}, #{s.receiptNo}, #{s.amount}, #{s.dueDate}, #{s.settlementMode},
+               #{s.taxRate}, #{s.invoiceType}, UTC_TIMESTAMP(6), #{s.invoiceRequested}, #{actor}, #{actor}
+        FROM DUAL WHERE NOT EXISTS (
+            SELECT 1 FROM finance_supplier_payable WHERE purchase_receipt_no = #{s.receiptNo}
+        )
+    </insert>
+    <select id="sameSettlement" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM finance_supplier_payable
+            WHERE payable_no = #{bill} AND deleted = 0 AND CAST(supplier_code AS BINARY) = CAST(#{s.supplierCode} AS BINARY)
+              AND CAST(purchase_receipt_no AS BINARY) = CAST(#{s.receiptNo} AS BINARY) AND payable_amount = #{s.amount}
+              AND due_date &lt;=> #{s.dueDate} AND CAST(settlement_mode_snapshot AS BINARY) = CAST(#{s.settlementMode} AS BINARY)
+              AND CAST(tax_rate_snapshot AS BINARY) &lt;=> CAST(#{s.taxRate} AS BINARY)
+              AND CAST(invoice_type_snapshot AS BINARY) &lt;=> CAST(#{s.invoiceType} AS BINARY))
+    </select>
+
     <select id="terms" resultType="com.rigour.mall.finance.api.ledger.PayableTerms">
         SELECT payable_no, purchase_receipt_no AS purchase_no, supplier_code,
                settlement_mode_snapshot AS settlement_mode, tax_rate_snapshot AS tax_rate, invoice_type_snapshot AS invoice_type
