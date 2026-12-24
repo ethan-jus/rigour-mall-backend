@@ -6,6 +6,7 @@ import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.usecase.masterdata.WorkbookImports;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.io.IOException;
 import java.util.List;
 import org.springframework.http.MediaType;
@@ -21,6 +22,7 @@ public abstract class CatalogWorkbookController<T, F> extends MasterWorkbookCont
         super(module, type, headers, imports, staff);
     }
 
+    @Schema(name = "CatalogImportReport")
     public record Report(int created, int skipped) {}
 
     protected abstract List<Row> newRows(List<Row> rows);

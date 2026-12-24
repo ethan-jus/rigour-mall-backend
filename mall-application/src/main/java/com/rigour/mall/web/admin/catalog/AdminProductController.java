@@ -78,6 +78,7 @@ public class AdminProductController {
             List<@NotNull AttributeInput> attributes,
             List<@NotNull SkuInput> skus) {}
 
+    @Schema(name = "ProductStatusUpdate")
     public record UpdateStatusRequest(
             @NotNull(message = "版本号不能为空") @Min(1) Long version,
             @NotNull(message = "启用状态不能为空") Boolean enabled,
@@ -129,6 +130,7 @@ public class AdminProductController {
         return products.simpleOptions();
     }
 
+    @Operation(summary = "按商品 ID 或名称匹配有效供货商")
     @GetMapping("/supplier-matches")
     public List<SupplierOption> matching(@RequestParam(required = false) Long productId,
             @RequestParam(defaultValue = "") String name) {
@@ -137,6 +139,7 @@ public class AdminProductController {
 
     public record StockView(boolean available, List<MasterDataMapper.Stock> items) {}
 
+    @Operation(summary = "查询有权限仓库的商品库存")
     @GetMapping("/stock")
     public StockView stock(@RequestAttribute Actor actor) {
         var units = SupplyAccess.optionalUnits(actor, "warehouseDetail");

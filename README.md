@@ -42,6 +42,15 @@ SPRING_PROFILES_ACTIVE=local java -jar mall-application/target/mall-application.
 
 IDEA 同步 Maven 后，使用 `local` 或 `dev` 配置启动应用。访问 [Knife4j](http://localhost:8080/doc.html) 或原有的 [Swagger UI](http://localhost:8080/swagger-ui/index.html)。两个页面共用 springdoc 生成的 [OpenAPI JSON](http://localhost:8080/v3/api-docs)。Knife4j 只加载页面资源，在线调试仍需相应业务权限。
 
+启用生产配置（`prod` 或 `production`）时关闭文档页面与接口定义，包括混合配置。开发环境在左上角选择客户端分组。两个分组独立声明 HTTP Bearer 认证，[汇总文档](http://localhost:8080/v3/api-docs) 仍包含微信支付回调。
+
+| 分组 | 登录接口 | 授权名称 |
+| --- | --- | --- |
+| [管理后台](http://localhost:8080/v3/api-docs/admin) | `POST /api/admin/v1/auth/login` | `adminBearer` |
+| [小程序](http://localhost:8080/v3/api-docs/mini) | `POST /api/mini/v1/auth/wechat` | `miniBearer` |
+
+登录后取响应中的 `accessToken`。Knife4j 5 在受保护接口的「在线调试 → Headers → Auth」填 `Bearer <accessToken>`，将占位符替换为本端令牌。Swagger UI 在「Authorize」只填令牌值。Knife4j 的「全局参数」会跨组共享，请勿在这里保存 Authorization。登录及公开查询接口无需填写。
+
 开发环境在管理端地址后加 `/doc.html`。后端和管理端镜像都需更新，管理端 Nginx 将文档页面、资源和定义转发到同一个 API 服务。若出现管理端首页，请核对网关转发规则。
 
 ## 鹰眼设备

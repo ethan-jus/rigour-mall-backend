@@ -10,6 +10,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 
+import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -40,11 +41,13 @@ class SystemController {
         this.warehouses = warehouses;
     }
 
+    @Operation(summary = "查询当前账号信息及菜单", tags = "个人账号")
     @GetMapping("/session/me")
     SessionView me(@RequestAttribute Actor actor) {
         return staff.session(actor.access(), warehouses.mappedUnits(true));
     }
 
+    @Operation(summary = "修改本人登录密码", tags = "个人账号")
     @PostMapping("/session/password")
     @PreAuthorize("hasAuthority('password.change')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -54,6 +57,7 @@ class SystemController {
         staff.password(actor, body.oldPassword(), body.newPassword());
     }
 
+    @Operation(summary = "分页查询系统账号", tags = "系统账号管理")
     @GetMapping("/system/accounts")
     @PreAuthorize("hasAuthority('accounts')")
     Page<Account> accounts(
@@ -66,12 +70,14 @@ class SystemController {
         return staff.accounts(actor.access(), "accounts", keyword, role, enabled, page, size);
     }
 
+    @Operation(summary = "查询账号统计", tags = "系统账号管理")
     @GetMapping("/system/accounts/summary")
     @PreAuthorize("hasAuthority('accounts')")
     AccountSummary accountSummary(@RequestAttribute Actor actor) {
         return staff.accountSummary(actor.access());
     }
 
+    @Operation(summary = "导出筛选后的系统账号", tags = "系统账号管理")
     @GetMapping("/system/accounts/export")
     @PreAuthorize("hasAuthority('accounts.export')")
     void exportAccounts(
@@ -119,18 +125,21 @@ class SystemController {
         staff.record(actor, "账号管理", "导出账号列表", page.total() + " 条", true);
     }
 
+    @Operation(summary = "查询系统账号详情", tags = "系统账号管理")
     @GetMapping("/system/accounts/{id}")
     @PreAuthorize("hasAuthority('accounts')")
     Account account(@RequestAttribute Actor actor, @PathVariable long id) {
         return staff.account(actor.access(), id);
     }
 
+    @Operation(summary = "查询账号可选角色和组织", tags = "系统账号管理")
     @GetMapping("/system/account-options")
     @PreAuthorize("hasAuthority('accounts')")
     Options options(@RequestAttribute Actor actor) {
         return staff.options(actor.access());
     }
 
+    @Operation(summary = "新增系统账号", tags = "系统账号管理")
     @PostMapping("/system/accounts")
     @PreAuthorize("hasAuthority('accounts.create')")
     @ResponseStatus(HttpStatus.CREATED)
@@ -138,6 +147,7 @@ class SystemController {
         return Map.of("id", staff.createAccount(actor, input));
     }
 
+    @Operation(summary = "编辑系统账号", tags = "系统账号管理")
     @PutMapping("/system/accounts/{id}")
     @PreAuthorize("hasAuthority('accounts.edit')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -148,6 +158,7 @@ class SystemController {
         staff.editAccount(actor, id, input);
     }
 
+    @Operation(summary = "启用或停用系统账号", tags = "系统账号管理")
     @PutMapping("/system/accounts/{id}/status")
     @PreAuthorize("hasAuthority('accounts.status')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -158,6 +169,7 @@ class SystemController {
         staff.accountStatus(actor, id, input.version(), input.enabled());
     }
 
+    @Operation(summary = "重置账号登录密码", tags = "系统账号管理")
     @PutMapping("/system/accounts/{id}/password")
     @PreAuthorize("hasAuthority('accounts.reset')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -168,6 +180,7 @@ class SystemController {
         staff.resetPassword(actor, id, input.version(), input.password());
     }
 
+    @Operation(summary = "删除系统账号", tags = "系统账号管理")
     @DeleteMapping("/system/accounts/{id}")
     @PreAuthorize("hasAuthority('accounts.delete')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -176,6 +189,7 @@ class SystemController {
         staff.deleteAccount(actor, id, version);
     }
 
+    @Operation(summary = "新增部门或仓库", tags = "系统账号管理")
     @PostMapping("/system/units")
     @PreAuthorize("hasAuthority('accounts.units')")
     @ResponseStatus(HttpStatus.CREATED)
@@ -183,24 +197,28 @@ class SystemController {
         return staff.createUnit(actor, input.name(), input.kind());
     }
 
+    @Operation(summary = "查询授权仓库列表", tags = "系统账号管理")
     @GetMapping("/system/warehouses")
     @PreAuthorize("hasAuthority('warehouses')")
     List<Unit> warehouses(@RequestAttribute Actor actor) {
         return staff.warehouses(actor.access(), "warehouses");
     }
 
+    @Operation(summary = "查询授权仓库详情", tags = "系统账号管理")
     @GetMapping("/system/warehouses/{id}")
     @PreAuthorize("hasAuthority('warehouseDetail')")
     Unit warehouse(@RequestAttribute Actor actor, @PathVariable long id) {
         return staff.warehouse(actor.access(), id);
     }
 
+    @Operation(summary = "查询角色与权限列表", tags = "角色权限配置")
     @GetMapping("/system/roles")
     @PreAuthorize("hasAuthority('roles')")
     List<Role> roles(@RequestAttribute Actor actor) {
         return staff.roles(actor.access());
     }
 
+    @Operation(summary = "新增角色", tags = "角色权限配置")
     @PostMapping("/system/roles")
     @PreAuthorize("hasAuthority('roles.create')")
     @ResponseStatus(HttpStatus.CREATED)
@@ -208,6 +226,7 @@ class SystemController {
         return staff.saveRole(actor, null, input);
     }
 
+    @Operation(summary = "编辑角色及权限", tags = "角色权限配置")
     @PutMapping("/system/roles/{code}")
     @PreAuthorize("hasAuthority('roles.edit')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -218,6 +237,7 @@ class SystemController {
         staff.saveRole(actor, code, input);
     }
 
+    @Operation(summary = "删除角色", tags = "角色权限配置")
     @DeleteMapping("/system/roles/{code}")
     @PreAuthorize("hasAuthority('roles.delete')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -226,12 +246,14 @@ class SystemController {
         staff.deleteRole(actor, code, version);
     }
 
+    @Operation(summary = "查询菜单及权限目录", tags = "菜单管理")
     @GetMapping("/system/menu-catalog")
     @PreAuthorize("hasAnyAuthority('roles','menus')")
     MenuCatalog catalog(@RequestAttribute Actor actor) {
         return staff.catalog(actor.access());
     }
 
+    @Operation(summary = "新增菜单", tags = "菜单管理")
     @PostMapping("/system/menus")
     @PreAuthorize("hasAuthority('menus.create')")
     @ResponseStatus(HttpStatus.CREATED)
@@ -239,6 +261,7 @@ class SystemController {
         return Map.of("id", staff.saveMenu(actor, null, input));
     }
 
+    @Operation(summary = "编辑菜单", tags = "菜单管理")
     @PutMapping("/system/menus/{id}")
     @PreAuthorize("hasAuthority('menus.edit')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -247,6 +270,7 @@ class SystemController {
         staff.saveMenu(actor, id, input);
     }
 
+    @Operation(summary = "删除菜单", tags = "菜单管理")
     @DeleteMapping("/system/menus/{id}")
     @PreAuthorize("hasAuthority('menus.delete')")
     @ResponseStatus(HttpStatus.NO_CONTENT)

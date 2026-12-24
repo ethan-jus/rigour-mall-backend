@@ -8,18 +8,23 @@ import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
 import java.math.BigDecimal;
 import java.util.List;
-import org.springdoc.core.customizers.OpenApiCustomizer;
+import org.springdoc.core.customizers.GlobalOpenApiCustomizer;
 import org.springframework.stereotype.Component;
 
 /** 补全小程序交易接口中由业务层校验、或被 Size 默认下界覆盖的请求约束。 */
 @Component
-final class MiniTradeDocumentation implements OpenApiCustomizer {
+final class MiniTradeDocumentation implements GlobalOpenApiCustomizer {
     private static final String POSITIVE_ID = "^[1-9][0-9]{0,18}$";
 
     @Override
     public void customise(OpenAPI api) {
         if (api.getComponents() == null || api.getComponents().getSchemas() == null) return;
         var models = api.getComponents().getSchemas();
+        // 后台查单和发票也会复用可空枚举，补全 OpenAPI 3.1 的枚举范围。
+        nullable(api, "OrderListRow", "displayStatus", "orderStatus");
+        nullable(api, "OrderItemView", "itemStatus");
+        nullable(api, "OrderOverview", "displayStatus", "orderStatus");
+        nullable(api, "OrderInvoice", "businessType", "invoiceType", "documentType");
         if (!models.keySet().containsAll(List.of("CartChanges", "CartEdit", "CheckoutItemRequest",
                 "QuoteOrderRequest", "SubmitOrderRequest", "SendOrderApproval", "VerifyOrderApproval",
                 "CreditSignature", "RefundRequest"))) return;
@@ -91,11 +96,6 @@ final class MiniTradeDocumentation implements OpenApiCustomizer {
             stringEnum(api, "MiniOrderAcceptanceLine", "itemKind", List.of("SALE", "GIFT"));
             property(api, "MiniOrderAcceptanceLine", "itemId").setPattern(POSITIVE_ID);
         }
-        // 后台查单和发票也会复用可空枚举，补全 OpenAPI 3.1 的枚举范围。
-        nullable(api, "OrderListRow", "displayStatus", "orderStatus");
-        nullable(api, "OrderItemView", "itemStatus");
-        nullable(api, "OrderOverview", "displayStatus", "orderStatus");
-        nullable(api, "OrderInvoice", "businessType", "invoiceType", "documentType");
         api.getPaths().forEach((path, item) -> {
             if (!path.startsWith("/api/mini/v1/trade/") && !path.startsWith("/api/mini/v1/catalog/")
                     && !path.startsWith("/api/mini/v1/finance/")) return;
