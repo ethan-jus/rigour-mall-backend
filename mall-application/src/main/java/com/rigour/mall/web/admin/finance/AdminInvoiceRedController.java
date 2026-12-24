@@ -1,7 +1,7 @@
 package com.rigour.mall.web.admin.finance;
 
 import com.rigour.mall.usecase.finance.InvoiceRedActions;
-import com.rigour.mall.finance.api.invoice.InvoiceReversals;
+import com.rigour.mall.usecase.finance.InvoiceRedView;
 import com.rigour.mall.finance.api.invoice.InvoiceMutation;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.usecase.finance.FinanceFiles;
@@ -50,7 +50,7 @@ public class AdminInvoiceRedController {
     @ApiResponse(responseCode = "200", description = "按登记时间倒序，每页 20 条", useReturnTypeSchema = true)
     @Operation(operationId = "financeReversalHistory", summary = "查询商户销项红冲及重开记录",
             description = "按订单号、原申请号、新申请号或票面号码精确查询。原票和红票原件另行鉴权。")
-    public List<InvoiceReversals.History> history(@Parameter(hidden = true) @RequestAttribute Actor actor,
+    public List<InvoiceRedView> history(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @Parameter(description = "完整业务单号或票面号码") @RequestParam(required = false) String keyword,
             @Parameter(description = "页码，从 1 开始") @RequestParam(defaultValue = "1") int page,
             HttpServletResponse response) {

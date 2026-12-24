@@ -92,6 +92,16 @@ public class InvoiceEligibility {
 
     record Checked(Decision decision, InvoiceReceipts.Evidence evidence) {}
 
+    /** 财务预览不排除全冲本身。退款、冲减、签收和最新占用仍按当前订单逐笔核对。 */
+    Map<String, Decision> previewReopen(List<String> orderNos) {
+        if (orderNos.isEmpty()) return Map.of();
+        var heads = orders.heads(orderNos);
+        if (heads.isEmpty()) return Map.of();
+        var result = new HashMap<String, Decision>();
+        evaluateBatch(heads, null, false).forEach((no, value) -> result.put(no, value.decision()));
+        return result;
+    }
+
     /** 待申请列表按同一快照批量计算，展示结果不替代提交时的加锁复核。 */
     Map<String, Checked> previewBatch(List<OrderHead> heads) {
         var reversed = reversedOrders(heads.stream().map(OrderHead::orderNo).toList());

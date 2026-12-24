@@ -376,8 +376,14 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(invoices.reversedOrders(List.of("DD3793"))).containsExactly("DD3793");
         assertThatThrownBy(() -> apply("after-full-red")).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> redReceipts.reopen(without("invoiceDone.reopen"), last)).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE finance_refund_txn SET refund_amount=180.00 WHERE id=37991");
+        var zero = admin.read(BASE + "/reversals?keyword=" + no);
+        assertThat(zero.at("/0/noReissueNeeded").asBoolean()).isTrue();
+        assertThat(zero.at("/0/reopenAmount").isNull() || zero.at("/0/reopenAmount").isMissingNode()).isTrue();
+        admin.write("POST", BASE + "/reversals/" + zero.at("/0/redNo").asString() + "/reopen", null, 409);
         jdbc.update("UPDATE finance_refund_txn SET refund_amount=61.01 WHERE id=37991");
         var lastHistory = admin.read(BASE + "/reversals?keyword=" + no);
+        assertThat(lastHistory.at("/0/reopenAmount").asDouble()).isEqualTo(118.99);
         String reopenPath = BASE + "/reversals/" + lastHistory.at("/0/redNo").asString() + "/reopen";
         String next = admin.write("POST", reopenPath, null, 200).get("requestNo").asString();
         assertThat(redReceipts.reopen(actor, last)).isEqualTo(next);

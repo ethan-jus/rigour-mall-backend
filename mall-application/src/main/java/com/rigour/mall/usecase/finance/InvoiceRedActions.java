@@ -28,17 +28,19 @@ public class InvoiceRedActions {
     private final FinanceInvoices invoices;
     private final InvoiceReversals reversals;
     private final InvoiceReversalReceipts receipts;
+    private final InvoiceEligibility eligibility;
     private final AdminOrderIdempotency retries;
     private final StaffPlatform staff;
     private final TransactionTemplate tx;
 
     InvoiceRedActions(FinanceFiles files, FinanceInvoices invoices, InvoiceReversals reversals,
-                      InvoiceReversalReceipts receipts, AdminOrderIdempotency retries,
+                      InvoiceReversalReceipts receipts, InvoiceEligibility eligibility, AdminOrderIdempotency retries,
                       StaffPlatform staff, PlatformTransactionManager transactions) {
         this.files = files;
         this.invoices = invoices;
         this.reversals = reversals;
         this.receipts = receipts;
+        this.eligibility = eligibility;
         this.retries = retries;
         this.staff = staff;
         tx = new TransactionTemplate(transactions);
@@ -99,14 +101,30 @@ public class InvoiceRedActions {
         return new InvoiceMutation(receipts.reopen(actor, reversals.receipt(redNo)));
     }
 
-    public List<InvoiceReversals.History> history(Actor actor, String keyword, int page) {
+    private static boolean candidate(InvoiceReversals.History row) {
+        return row.latest() && row.reopenedRequestNo() == null && row.totalAmount().compareTo(row.credited()) == 0;
+    }
+
+    @Transactional(readOnly = true)
+    public List<InvoiceRedView> history(Actor actor, String keyword, int page) {
         InvoicePolicy.require(actor, "invoiceDone");
         if (!InvoicePolicy.allowed(actor, "invoiceDone.preview") && !InvoicePolicy.allowed(actor, "invoiceDone.reverse")
                 && !InvoicePolicy.allowed(actor, "invoiceDone.reopen")) {
             throw FinanceError.INVOICE_FORBIDDEN.exception();
         }
         if (page < 1) throw FinanceError.RED_RECEIPT_INVALID.exception();
-        return reversals.history(InvoicePolicy.clean(keyword, 100, "keyword", "单号"), null, (page - 1L) * 20, 20);
+        var rows = reversals.history(InvoicePolicy.clean(keyword, 100, "keyword", "单号"), null, (page - 1L) * 20, 20);
+        var decisions = eligibility.previewReopen(rows.stream().filter(InvoiceRedActions::candidate)
+                .map(InvoiceReversals.History::orderNo).distinct().toList());
+        return rows.stream().map(r -> {
+            var d = candidate(r) ? decisions.get(r.orderNo()) : null;
+            boolean zero = d != null && (d.error() == FinanceError.INVOICE_BLOCK_FULL_REFUND
+                    || d.error() == FinanceError.INVOICE_BLOCK_CREDIT_ADJUSTED);
+            var amount = d != null && d.error() == null ? d.amount().min(r.totalAmount()) : null;
+            return new InvoiceRedView(r.requestNo(), r.orderNo(), r.printedNo(), r.redNo(), r.receiptNo(),
+                    r.issuedOn(), r.amount(), r.totalAmount(), r.credited(), r.reason(), r.hasFile(), r.reopenedRequestNo(),
+                    r.reopenedStatus(), r.latest(), amount, zero);
+        }).toList();
     }
 
     public InvoiceAttachment file(Actor actor, String redNo, boolean original) {
