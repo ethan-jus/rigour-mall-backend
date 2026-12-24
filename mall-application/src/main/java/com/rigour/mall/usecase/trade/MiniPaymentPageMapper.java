@@ -17,8 +17,14 @@ interface MiniPaymentPageMapper {
      * @param today 北京时间业务日
      * @param offset 本页起始行
      * @param size 每页条数
+     * @param remindThrough 汇总时按当前配置计算的临期截止日（含），普通分页不使用
      */
-    record Query(String userNo, List<String> clubs, OrderReadFilters filters, LocalDate today, long offset, int size) {}
+    record Query(String userNo, List<String> clubs, OrderReadFilters filters, LocalDate today, long offset, int size,
+                 LocalDate remindThrough) {
+        Query(String userNo, List<String> clubs, OrderReadFilters filters, LocalDate today, long offset, int size) {
+            this(userNo, clubs, filters, today, offset, size, today);
+        }
+    }
 
     MiniCreditSummary creditSummary(Query query);
 
