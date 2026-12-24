@@ -9,7 +9,8 @@
 | 如何启动、验证和部署 | [后端 README](../README.md) · [开发协作与测试](development/collaboration.md) |
 | 模块怎样协作，员工能操作哪些数据 | [架构图](architecture/商城开发架构.pdf) · [图源](architecture/商城开发架构.drawio) · [后台菜单与权限](architecture/后台菜单与权限.md) |
 | 商品、订单、仓储的接口做到了哪一步 | [在售商品与促销](architecture/在售商品接口实现.md) · [小程序预结算与下单](architecture/小程序订单预结算与提交.md) · [后台订单查询与操作](architecture/后台订单查询.md) · [仓库与备货](architecture/仓库与备货.md) · [行政区划](architecture/行政区划.md) |
-| 小程序登录、微信支付与退款如何配置和联调 | [微信支付接入](architecture/微信支付接入.md) · [小程序交易联调清单](architecture/小程序交易联调清单.md) · [订单超时关单与会员账款](architecture/订单超时关单与会员账款.md) |
+| 小程序页面怎么接入和联调 | [小程序前端接入指南](architecture/小程序前端接入指南.md) · [小程序交易联调清单](architecture/小程序交易联调清单.md) |
+| 小程序登录、微信支付与退款如何配置 | [微信支付接入](architecture/微信支付接入.md) · [订单超时关单与会员账款](architecture/订单超时关单与会员账款.md) |
 | 后台鹰眼与小程序设备只读展示 | [鹰眼设备只读查询](architecture/鹰眼设备只读查询.md) · [小程序鹰眼只读展示](architecture/小程序鹰眼只读展示.md) |
 | 首页轮播、公告和热销如何配置和读取 | [首页 Banner](architecture/首页Banner.md) · [首页公告与热销](architecture/首页公告与热销.md) |
 | 如何核对状态编码、展示名称和启停规则 | [业务字典](development/master-data-dictionaries.md) · [订单状态映射](business/03-状态流转.md#后台订单查询) |
