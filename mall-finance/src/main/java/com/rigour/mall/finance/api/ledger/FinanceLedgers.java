@@ -6,6 +6,9 @@ import java.util.Map;
 
 /** 账款台账。调用者须先检查业务权限，所有锁定读取与写入须在同一事务中完成。 */
 public interface FinanceLedgers {
+    /** 仅由已校验操作权限与完整采购凭据的应用事务调用，不能用付款动作倒推应付。 */
+    PurchaseSettlement.Result recognize(PurchaseSettlement input, long actor);
+
     /** 按账款状态汇总。应付的进项票条件与分页一致，空值不限。 */
     List<LedgerGroup> groups(boolean receivable, Boolean pendingInvoice);
 

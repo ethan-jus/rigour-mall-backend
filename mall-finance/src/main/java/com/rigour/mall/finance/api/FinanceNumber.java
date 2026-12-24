@@ -7,6 +7,7 @@ import com.rigour.mall.foundation.PrefixedId;
 public enum FinanceNumber {
     RECEIVABLE("AR", "应收单"),
     RECEIPT("SK", "收款单"),
+    SUPPLIER_PAYABLE("AP", "供应商应付单"),
     SUPPLIER_PAYMENT("FK", "供应商付款单"),
     INVOICE_REQUEST("KP", "开票申请"),
     INVOICE("FP", "发票内部");
