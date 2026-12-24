@@ -1,0 +1,26 @@
+-- 仅登记内部已核验的红票回执。历史蓝票、原件、分摊和历史红票均不回填。
+CREATE TABLE finance_invoice_reversal_receipt (
+    id BIGINT UNSIGNED NOT NULL COMMENT '红冲回执主键',
+    receipt_no VARCHAR(64) NOT NULL COMMENT '核验来源的唯一红票凭据编号',
+    request_no VARCHAR(32) NOT NULL COMMENT '原开票申请号',
+    order_no VARCHAR(32) NOT NULL COMMENT '唯一关联订单编号',
+    blue_no VARCHAR(64) NOT NULL COMMENT '原蓝票内部编号',
+    blue_printed_no VARCHAR(100) NOT NULL COMMENT '核验时蓝票票面号码',
+    blue_version BIGINT UNSIGNED NOT NULL COMMENT '红冲前申请版本',
+    red_no VARCHAR(64) NOT NULL COMMENT '红票内部编号',
+    amount DECIMAL(18,2) NOT NULL COMMENT '本次正数冲销金额',
+    issued_on DATE NOT NULL COMMENT '红票开具日期（北京）',
+    reopened_request_no VARCHAR(32) NULL COMMENT '全冲后重开的新申请号',
+    version BIGINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '并发版本',
+    created_by BIGINT UNSIGNED NOT NULL COMMENT '登记员工',
+    updated_by BIGINT UNSIGNED NOT NULL COMMENT '更新员工',
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间（UTC）',
+    deleted TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除标记',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_reversal_receipt (receipt_no),
+    UNIQUE KEY uk_reversal_blue_version (blue_no, blue_version),
+    UNIQUE KEY uk_reversal_reopen (reopened_request_no),
+    UNIQUE KEY uk_reversal_red (red_no),
+    CONSTRAINT chk_reversal_amount CHECK (amount > 0 AND blue_version > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='商户发票红冲回执';

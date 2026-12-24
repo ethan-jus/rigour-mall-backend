@@ -37,6 +37,24 @@
         a.deleted = 0 AND a.status = 'VERIFIED' AND a.verified_at &lt;= UTC_TIMESTAMP(6)
         AND (a.expires_at IS NULL OR a.expires_at > UTC_TIMESTAMP(6))
     </sql>
+    <insert id="registerAuthority">
+        INSERT INTO contract_signing_authority
+            (id, club_code, signer_user_no, buyer_name, buyer_code, seller_name, seller_code,
+             signer_name, authorization_no, status, verified_at, expires_at, created_by, updated_by)
+        VALUES (#{id}, #{e.clubCode}, #{e.signerUserNo}, #{e.parties.buyerName}, #{e.parties.buyerCode},
+                #{e.parties.sellerName}, #{e.parties.sellerCode}, #{e.parties.signerName}, #{e.parties.authorizationNo},
+                'VERIFIED', #{e.verifiedAt}, #{e.expiresAt}, #{actor}, #{actor})
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+    <select id="matchedAuthority" resultType="long">
+        SELECT a.id FROM contract_signing_authority a
+        WHERE a.club_code = #{e.clubCode} AND a.signer_user_no = #{e.signerUserNo} AND <include refid="verified"/>
+          AND BINARY a.club_code = BINARY #{e.clubCode} AND BINARY a.signer_user_no = BINARY #{e.signerUserNo}
+          AND BINARY a.buyer_name = BINARY #{e.parties.buyerName} AND BINARY a.buyer_code = BINARY #{e.parties.buyerCode}
+          AND BINARY a.seller_name = BINARY #{e.parties.sellerName} AND BINARY a.seller_code = BINARY #{e.parties.sellerCode}
+          AND BINARY a.signer_name = BINARY #{e.parties.signerName} AND BINARY a.authorization_no = BINARY #{e.parties.authorizationNo}
+          AND a.verified_at = #{e.verifiedAt} AND a.expires_at &lt;=> #{e.expiresAt} FOR UPDATE
+    </select>
     <select id="authority" resultType="com.rigour.mall.contract.api.CheckoutContracts$SigningAuthority">
         SELECT buyer_name, buyer_code, seller_name, seller_code, signer_name, authorization_no
         FROM contract_signing_authority a

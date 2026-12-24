@@ -3,18 +3,19 @@
 <mapper namespace="com.rigour.mall.finance.internal.invoice.InvoiceMapper">
     <!-- 红冲与订单查询保持一致。申请单和进项票分别按申请号、应付单号关联。 -->
     <sql id="notFullyReversed">
-        <!-- 历史红票兼有正负记账。只有同一申请、同一蓝票的唯一有效全额红票才解除占用。
-             部分、超额或重复回执仍保留原票，不能推断可释放的开票金额。 -->
+        <!-- 历史单笔全冲沿用原规则。多笔必须逐张核对回执、订单分摊与原申请，不能累计无凭据的历史重复票。 -->
         NOT EXISTS (
             SELECT 1 FROM finance_invoice_document red
+            LEFT JOIN finance_invoice_reversal_receipt proof ON proof.red_no = red.invoice_no
+                AND proof.blue_no = red.red_for_invoice_no AND proof.request_no = red.request_no
+                AND proof.amount = -red.amount AND proof.deleted = 0
+            LEFT JOIN finance_invoice_document_order alloc ON alloc.invoice_no = red.invoice_no
+                AND alloc.order_no = proof.order_no AND alloc.allocated_amount = red.amount AND alloc.deleted = 0
             WHERE red.red_for_invoice_no = d.invoice_no AND red.request_no = d.request_no
-              AND red.doc_type = 'RED' AND red.status = 'ISSUED' AND red.deleted = 0
-              AND d.amount > 0 AND ABS(red.amount) = d.amount
-              AND NOT EXISTS (
-                  SELECT 1 FROM finance_invoice_document other_red
-                  WHERE other_red.red_for_invoice_no = red.red_for_invoice_no AND other_red.request_no = red.request_no
-                    AND other_red.doc_type = 'RED' AND other_red.status = 'ISSUED' AND other_red.deleted = 0
-                    AND other_red.id != red.id))
+              AND red.doc_type = 'RED' AND red.status = 'ISSUED' AND red.deleted = 0 AND d.amount > 0
+            GROUP BY red.red_for_invoice_no
+            HAVING SUM(ABS(red.amount)) = d.amount
+               AND (COUNT(*) = 1 OR (COUNT(alloc.id) = COUNT(*) AND COUNT(DISTINCT proof.order_no) = 1)))
     </sql>
     <sql id="active">
         r.deleted = 0 AND r.status IN ('PENDING', 'NEED_SUPPLEMENT', 'ISSUED')
@@ -146,7 +147,7 @@
             WHERE o.deleted = 0 AND o.order_no IN
             <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
             <!-- 蓝票先标为已红冲时，申请仍可能处于待开、待补或已开。
-                 无论申请回写顺序如何，只有核实唯一有效全额红票才能解除占用。 -->
+                 无论申请回写顺序如何，只有核实全额红冲才能解除占用。 -->
             AND r.deleted = 0 AND r.status IN ('PENDING', 'NEED_SUPPLEMENT', 'ISSUED')
             AND <include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>
             <if test="excluding != null">AND r.request_no != #{excluding}</if>
@@ -170,6 +171,59 @@
                MIN(user_no) AS user_no, MIN(club_code) AS club_code
         FROM held GROUP BY order_no
     </select>
+    <select id="recordedReversal" resultType="string">
+        SELECT a.red_no FROM finance_invoice_reversal_receipt a
+        JOIN finance_invoice_document d ON d.invoice_no = a.red_no AND d.request_no = a.request_no
+            AND d.doc_type = 'RED' AND d.status = 'ISSUED' AND d.deleted = 0
+            AND d.red_for_invoice_no = a.blue_no AND d.amount = -a.amount
+        WHERE a.receipt_no = #{r.receiptNo} AND a.deleted = 0 AND a.amount = #{r.amount}
+          AND BINARY a.receipt_no = BINARY #{r.receiptNo} AND BINARY a.request_no = BINARY #{r.requestNo}
+          AND BINARY a.blue_no = BINARY #{r.blueNo} AND BINARY a.blue_printed_no = BINARY #{r.printedNo}
+          AND BINARY a.order_no = BINARY #{r.orderNo} AND a.blue_version = #{r.version} AND a.issued_on = #{r.issuedOn}
+    </select>
+    <insert id="reserveReversal">
+        INSERT INTO finance_invoice_reversal_receipt
+            (id, receipt_no, request_no, order_no, blue_no, blue_printed_no, blue_version, red_no, amount, issued_on,
+             created_by, updated_by)
+        SELECT #{id}, #{r.receiptNo}, d.request_no, #{r.orderNo}, d.invoice_no, #{r.printedNo}, #{r.version}, #{red},
+               #{r.amount}, #{r.issuedOn}, #{actor}, #{actor}
+        FROM finance_invoice_document d
+        WHERE d.invoice_no = #{r.blueNo} AND d.request_no = #{r.requestNo}
+          AND d.doc_type = 'BLUE' AND d.status = 'ISSUED' AND d.deleted = 0 AND d.amount >= #{r.amount}
+          AND DATE(DATE_ADD(d.issued_at, INTERVAL 8 HOUR)) &lt;= #{r.issuedOn}
+          AND NOT EXISTS (
+              SELECT 1 FROM finance_invoice_document x
+              LEFT JOIN finance_invoice_reversal_receipt a ON a.red_no = x.invoice_no AND a.blue_no = d.invoice_no
+                  AND a.request_no = d.request_no AND a.order_no = #{r.orderNo} AND a.amount = -x.amount AND a.deleted = 0
+              WHERE x.red_for_invoice_no = d.invoice_no AND x.doc_type = 'RED' AND x.deleted = 0
+                AND (x.request_no != d.request_no OR x.status != 'ISSUED' OR a.id IS NULL))
+          AND #{r.amount} + (SELECT COALESCE(SUM(ABS(x.amount)),0) FROM finance_invoice_document x
+              WHERE x.red_for_invoice_no = d.invoice_no AND x.doc_type = 'RED' AND x.deleted = 0) &lt;= d.amount
+    </insert>
+    <select id="hasRed" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM finance_invoice_document
+                      WHERE red_for_invoice_no = #{no} AND doc_type = 'RED' AND deleted = 0)
+    </select>
+    <select id="reopenSource" resultType="com.rigour.mall.finance.api.invoice.InvoiceReversals$Source">
+        SELECT a.order_no, r.user_no, r.club_code, r.title, r.tax_no, r.receive_email, r.invoice_type, r.tax_rate,
+               d.amount, a.reopened_request_no
+        FROM finance_invoice_reversal_receipt a
+        JOIN finance_invoice_request r ON r.request_no = a.request_no AND r.deleted = 0 AND r.status = 'ISSUED'
+        JOIN finance_invoice_document d ON d.invoice_no = a.blue_no AND d.request_no = r.request_no
+            AND d.doc_type = 'BLUE' AND d.status = 'ISSUED' AND d.deleted = 0 AND d.amount = r.total_amount
+        WHERE a.red_no = #{red} AND a.deleted = 0 AND r.version = a.blue_version + 1
+          AND NOT (<include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>)
+    </select>
+    <update id="linkReopen">
+        UPDATE finance_invoice_reversal_receipt SET reopened_request_no = #{no}, updated_by = #{actor}, version = version + 1
+        WHERE red_no = #{red} AND reopened_request_no IS NULL AND deleted = 0
+    </update>
+    <insert id="redDocument">
+        INSERT INTO finance_invoice_document
+            (id, request_no, doc_type, invoice_no, amount, red_for_invoice_no, status, issued_at, created_by, updated_by)
+        VALUES (#{id}, #{r.requestNo}, 'RED', #{red}, -#{r.amount}, #{r.blueNo}, 'ISSUED',
+                DATE_SUB(#{r.issuedOn}, INTERVAL 8 HOUR), #{actor}, #{actor})
+    </insert>
     <select id="lock" resultType="long">
         SELECT version FROM finance_invoice_request WHERE request_no = #{no} AND deleted = 0 FOR UPDATE
     </select>
