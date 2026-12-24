@@ -59,6 +59,20 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     @MockitoSpyBean FinanceInvoices invoices;
 
     @Test
+    void financeVisibilityButtonsAreRegisteredUnderTheirMenuWithoutGrantingWrites() {
+        assertThat(jdbc.queryForList("""
+                SELECT CONCAT(m.code, '/', p.code)
+                  FROM iam_permission p JOIN iam_permission m ON m.id = p.parent_id
+                 WHERE p.id BETWEEN 2316 AND 2320 AND p.deleted = 0 AND p.scope_kind = 'GLOBAL'
+                 ORDER BY p.id
+                """, String.class)).containsExactly("receivables/receivables.edit", "receivables/receivables.delete",
+                "payables/payables.edit", "payables/payables.delete", "invoiceDone/invoiceDone.delete");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM iam_role_grant WHERE permission_id BETWEEN 2316 AND 2320
+                """, Integer.class)).isZero();
+    }
+
+    @Test
     void fullCollectionAllowsOneRequestAndOneValidDocument() throws Exception {
         seed();
         var admin = new Browser();
