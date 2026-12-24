@@ -86,7 +86,7 @@ final class CommerceProblemDocumentation implements OpenApiCustomizer {
                 example(type, 409, "账期未收齐", "STATE_CONFLICT", InvoiceBlockReason.CREDIT);
                 example(type, 409, "现金待确认", "STATE_CONFLICT", InvoiceBlockReason.CASH);
                 example(type, 409, "售后处理中", "STATE_CONFLICT", InvoiceBlockReason.AFTER_SALE);
-                example(type, 409, "无可开余额", "STATE_CONFLICT", InvoiceBlockReason.NO_BALANCE);
+                example(type, 409, "重复申请开票", "STATE_CONFLICT", InvoiceBlockReason.NO_BALANCE);
             } else if ("404".equals(status) && "miniInvoiceOriginal".equals(op.getOperationId())) {
                 example(type, 404, "无可见申请", "NOT_FOUND", "开票申请不存在或无权查看");
             }

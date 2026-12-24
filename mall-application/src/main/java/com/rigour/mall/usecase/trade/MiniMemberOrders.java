@@ -148,6 +148,9 @@ public class MiniMemberOrders {
         var invoices = finance.invoices(numbers).stream()
                 .collect(Collectors.toMap(OrderInvoiceRead::orderId, Function.identity(), (a, b) -> a));
         var heads = orders.heads(List.copyOf(numbers.values())).stream().collect(Collectors.toMap(OrderHead::id, Function.identity()));
+        var applicable = invoiceEligibility.applicableOrders(heads.values().stream()
+                .filter(h -> buyer.userNo().equals(h.userNo()) && h.displayStatus() == OrderFulfillmentStatus.COMPLETED)
+                .filter(h -> !invoices.containsKey(h.id()) && !reversed.contains(h.orderNo())).toList());
         // 只在当前授权页批量核对待还款订单，缺合同、已有渠道到账或退款异常时不催收。
         var pendingBills = matches.stream().filter(m -> m.order().settlementMode() == OrderSettlementMode.CREDIT
                         && m.status() == OrderPaymentStatus.UNPAID && m.order().paymentStage() == OrderPaymentStage.RELEASED)
@@ -160,7 +163,7 @@ public class MiniMemberOrders {
             boolean remindable = pendingBills.containsKey(head.id())
                     && warnings.describe(head, m.status().name(), m.receivable(), agreements) == null;
             return summary(buyer, head, goods.get(head.id()), m.status(), m.receivable(), invoices.get(head.id()), reversed.contains(head.orderNo()),
-                    remindable ? remindDays : null, today, preview(saleLines.getOrDefault(head.id(), List.of())));
+                    applicable.contains(head.orderNo()), remindable ? remindDays : null, today, preview(saleLines.getOrDefault(head.id(), List.of())));
         }).toList();
         return PageResponse.of(result, count, page, size);
     }
@@ -201,7 +204,7 @@ public class MiniMemberOrders {
     }
 
     private static MiniOrderSummary summary(CheckoutBuyer buyer, OrderHead head, OrderGoodsSummary goods,
-                                         OrderPaymentStatus payment, OrderReceivableFact bill, OrderInvoiceRead invoice, boolean reversed,
+                                         OrderPaymentStatus payment, OrderReceivableFact bill, OrderInvoiceRead invoice, boolean reversed, boolean canApplyInvoice,
                                          Integer remindDays, LocalDate today, List<MiniOrderSummary.PreviewItem> preview) {
         Boolean released = head.settlementMode() == OrderSettlementMode.CREDIT
                 ? head.paymentStage() == OrderPaymentStage.RELEASED : null;
@@ -238,7 +241,7 @@ public class MiniMemberOrders {
                 OrderOperatingPolicy.discountSource(head), outstanding == null ? null : bill.receivedAmount(),
                 outstanding == null ? null : bill.adjustedAmount(), preview,
                 closeReason != null, closeReason == null ? null : utc(head.closedAt()), closeReason,
-                utc(head.paidAt()), utc(head.completedAt()), notice, dueInDays);
+                utc(head.paidAt()), utc(head.completedAt()), notice, dueInDays, canApplyInvoice);
     }
 
     /** 历史部分核销只展示剩余金额。状态与余额矛盾时不向会员展示错误的应还数。 */
@@ -270,8 +273,12 @@ public class MiniMemberOrders {
         var signed = credit ? agreements(key) : Map.<Long, OrderAgreementFact>of();
         var warning = warnings.describe(order, payment.name(), bill, signed);
         var orderLines = orders.lines(order.id());
+        var invoiceDecision = buyer.userNo().equals(order.userNo()) ? invoiceEligibility.preview(order,
+                !afterSales.pendingOrders(key).isEmpty(), warnings.confirmed().get(no),
+                warnings.payments().getOrDefault(no, List.of()), signed, warnings.refunds().get(order.id()), bill) : null;
         var summary = summary(buyer, order, orders.goods(List.of(order.id())).stream().findFirst().orElse(null),
                 payment, bill, invoice, invoice == null && !invoiceEligibility.reversedOrders(List.of(no)).isEmpty(),
+                invoiceDecision != null && invoiceDecision.reason() == null,
                 credit && warning == null && payment == OrderPaymentStatus.UNPAID
                         ? terms.checkoutPolicy(false).remindDays() : null, calendar.today(), preview(orderLines));
         var sales = afterSales.byOrder(no).stream().filter(row -> row.orderItemId() != null)
@@ -284,9 +291,6 @@ public class MiniMemberOrders {
                         sales.getOrDefault(new OrderLineKey(line.itemKind(), line.id()), List.of())),
                 line.defaultWarehouseCode(), line.packQty(), line.baseUnitSnapshot(), line.categoryNameSnapshot())).toList();
         boolean confirmed = warnings.confirmed().containsKey(order.orderNo());
-        var invoiceDecision = summary.mine() ? invoiceEligibility.preview(order,
-                !afterSales.pendingOrders(key).isEmpty(), warnings.confirmed().get(no),
-                warnings.payments().getOrDefault(no, List.of()), signed, warnings.refunds().get(order.id()), bill) : null;
         var refund = progress.find(no);
         return new MiniOrderDetail(summary, order.goodsAmount(), order.discountAmount(), order.freightAmount(),
                 transactionRate(order), summary.mine() ? order.buyerRemark() : null,

@@ -147,7 +147,10 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(get(member, "", 200).path("total").asInt()).isZero();
         jdbc.update("UPDATE finance_receipt SET club_code='CL-INV' WHERE bank_serial_no='WX-MI3923'");
         // 无效请求不消耗提交键。成功重放须返回原申请，不能占用另一笔订单。
+        checkListInvoice(member, "DD3922", "NOT_APPLIED", true);
         String first = apply(member, List.of("DD3922"), 200, key);
+        checkListInvoice(member, "DD3922", "PENDING", false);
+        assertThat(apply(member, List.of("DD3922"), 409)).isEqualTo("该订单已申请开票，请勿重复申请");
         assertThat(apply(member, List.of("DD3922"), 200, key)).isEqualTo(first);
         assertThat(apply(member, pair, 400, key)).isEqualTo("每张发票只能关联一个订单，请分开申请");
         assertThat(canApply(member, "DD3922")).isFalse();
@@ -178,11 +181,12 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(invoices.reserved(pair, null)).extracting(row -> row.orderNo())
                 .containsExactlyInAnyOrder("DD3922", "DD3923");
         assertThat(canApply(member)).isFalse();
-        // 历史只开部分的订单按余量再次申请，详情、候选和实际提交共用同一规则。
+        // 历史部分占用仍然是已有申请。列表、详情、候选和提交均须拦截。
         jdbc.update("UPDATE finance_invoice_order SET applied_amount=120 WHERE request_no=? AND order_no='DD3923'", no);
         jdbc.update("UPDATE finance_invoice_request SET total_amount=120 WHERE request_no=?", no);
-        assertThat(canApply(member)).isTrue();
-        assertThat(get(member, "/candidates", 200).at("/items/1/availableAmount").asInt()).isEqualTo(60);
+        assertThat(canApply(member)).isFalse();
+        checkListInvoice(member, "DD3923", "PENDING", false);
+        assertThat(get(member, "/candidates", 200).path("total").asInt()).isOne();
         jdbc.update("UPDATE finance_invoice_request SET user_no='MINI-INV-B' WHERE request_no=?", no);
         var wrongOwner = orderDetail(member, "DD3923");
         assertThat(wrongOwner.path("invoiceRequestNo").isNull()).isTrue();
@@ -191,10 +195,8 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(apply(member, List.of("DD3923"), 409)).isEqualTo(InvoiceBlockReason.ALLOCATION);
         get(other, path, 404);
         jdbc.update("UPDATE finance_invoice_request SET user_no='MINI-INV-A' WHERE request_no=?", no);
-        String rest = apply(member, List.of("DD3923"));
-        assertThat(get(member, "/" + rest, 200).at("/invoice/totalAmount").asInt()).isEqualTo(60);
+        assertThat(apply(member, List.of("DD3923"), 409)).isEqualTo(InvoiceBlockReason.NO_BALANCE);
         assertThat(canApply(member)).isFalse();
-        transactions.executeWithoutResult(tx -> invoices.cancel(invoices.find(rest), 3901));
         jdbc.update("UPDATE finance_invoice_order SET applied_amount=180 WHERE request_no=? AND order_no='DD3923'", no);
         jdbc.update("UPDATE finance_invoice_request SET total_amount=180 WHERE request_no=?", no);
         assertThat(get(member, "/candidates", 200).path("total").asInt()).isOne();
@@ -209,6 +211,7 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         // 撤销第一张申请只释放 DD3922，第二张仍保留完整额度。
         transactions.executeWithoutResult(tx -> invoices.cancel(invoices.find(first), 3901));
         get(member, "/" + first, 404);
+        checkListInvoice(member, "DD3922", "NOT_APPLIED", true);
         assertThat(canApply(member, "DD3922")).isTrue();
         assertThat(canApply(member)).isFalse();
         assertThat(invoices.reserved(List.of("DD3922"), null)).isEmpty();
@@ -220,6 +223,8 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
         transactions.executeWithoutResult(tx -> invoices.issue(invoices.find(no), invoices.allocations(List.of(no)),
                 source("old"), 3901));
         transactions.executeWithoutResult(tx -> invoices.replace(invoices.find(no), source("new"), 3901));
+        checkListInvoice(member, "DD3923", "ISSUED", false);
+        assertThat(apply(member, List.of("DD3923"), 409)).isEqualTo(InvoiceBlockReason.NO_BALANCE);
         assertThatThrownBy(() -> jdbc.update("""
                 INSERT INTO finance_invoice_document(id,request_no,invoice_no,doc_type,status,amount)
                 VALUES (3983,?,'FP3983','BLUE','ISSUED',180)
@@ -567,6 +572,23 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
 
     private boolean canApply(String token) throws Exception {
         return canApply(token, "DD3923");
+    }
+
+    private void checkListInvoice(String token, String no, String status, boolean enabled) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/mini/v1/trade/orders?size=20"))
+                .header("Authorization", "Bearer " + token).GET().build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        for (var row : json.readTree(response.body()).get("items")) {
+            if (!no.equals(row.get("orderNo").asString())) continue;
+            assertThat(row.get("invoiceStatus").asString()).isEqualTo(status);
+            assertThat(row.get("canApplyInvoice").asBoolean()).isEqualTo(enabled);
+            var detail = orderDetail(token, no);
+            assertThat(detail.get("canApplyInvoice").asBoolean()).isEqualTo(enabled);
+            assertThat(detail.at("/order/canApplyInvoice").asBoolean()).isEqualTo(enabled);
+            return;
+        }
+        throw new AssertionError("订单列表未返回 " + no);
     }
 
     private JsonNode orderDetail(String token, String orderNo) throws Exception {

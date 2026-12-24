@@ -260,7 +260,7 @@ public enum FinanceError implements BusinessError {
     INVOICE_BLOCK_REFUND_FAILED(ErrorCode.STATE_CONFLICT, "72000236", "退款未成功或记录异常，请核对退款结果后再申请开票"),
     INVOICE_BLOCK_FULL_REFUND(ErrorCode.STATE_CONFLICT, "72000237", "订单已全额退款，无可开票金额"),
     INVOICE_BLOCK_ALLOCATION(ErrorCode.STATE_CONFLICT, "72000238", "发票分摊与申请不一致，请联系财务核对后再申请开票"),
-    INVOICE_BLOCK_NO_BALANCE(ErrorCode.STATE_CONFLICT, "72000239", "该订单已无可开票金额，请查看已有开票申请"),
+    INVOICE_BLOCK_NO_BALANCE(ErrorCode.STATE_CONFLICT, "72000239", "该订单已申请开票，请勿重复申请"),
     INVOICE_BLOCK_CANCELLED(ErrorCode.STATE_CONFLICT, "72000240", "订单已取消，无法申请开票"),
     INVOICE_BLOCK_CLOSED(ErrorCode.STATE_CONFLICT, "72000241", "订单已关闭，无法申请开票"),
     INVOICE_BLOCK_PENDING_PAY(ErrorCode.STATE_CONFLICT, "72000242", "订单尚未确认付款，请在支付成功并全部签收后申请开票"),

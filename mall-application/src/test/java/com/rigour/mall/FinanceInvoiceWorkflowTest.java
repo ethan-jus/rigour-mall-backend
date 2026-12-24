@@ -80,7 +80,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         var no = apply("accepted");
         assertThat(apply("accepted")).isEqualTo(no);
         assertThatThrownBy(() -> apply("again")).isInstanceOf(BizException.class)
-                .hasMessage("该订单已无可开票金额，请查看已有开票申请");
+                .hasMessage("该订单已申请开票，请勿重复申请");
         String path = BASE + "/" + no;
         assertThat(admin.read(BASE + "?status=PENDING&keyword=" + no).at("/stats/orderCount").asInt()).isEqualTo(1);
         assertThat(admin.read(path).at("/orderNos/0").asString()).isEqualTo("DD3793");

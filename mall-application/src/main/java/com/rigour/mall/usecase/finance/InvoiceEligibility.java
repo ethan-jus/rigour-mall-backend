@@ -102,6 +102,13 @@ public class InvoiceEligibility {
         return result;
     }
 
+    /** 小程序订单列表只返回本人当前可申请的订单号，代查订单不在此范围。 */
+    public java.util.Set<String> applicableOrders(List<OrderHead> candidates) {
+        return previewBatch(candidates).entrySet().stream()
+                .filter(e -> e.getValue().decision().error() == null)
+                .map(Map.Entry::getKey).collect(Collectors.toSet());
+    }
+
     /** 待申请列表按同一快照批量计算，展示结果不替代提交时的加锁复核。 */
     Map<String, Checked> previewBatch(List<OrderHead> heads) {
         var reversed = reversedOrders(heads.stream().map(OrderHead::orderNo).toList());
@@ -183,8 +190,9 @@ public class InvoiceEligibility {
                 || !Objects.equals(used.clubCode(), head.clubCode())) {
             return Decision.blocked(FinanceError.INVOICE_BLOCK_ALLOCATION);
         }
-        var free = decision.amount().subtract(used.amount());
-        return free.signum() <= 0 ? Decision.blocked(FinanceError.INVOICE_BLOCK_NO_BALANCE) : new Decision(free, null);
+        // 已占用任何金额都不得再次申请，包括只占用部分金额的历史申请。
+        // 财务登记时仅排除正在开具的申请自身，其余占用仍会拦截。
+        return Decision.blocked(FinanceError.INVOICE_BLOCK_NO_BALANCE);
     }
 
     /** 单笔净额和拦截原因。前台提示、申请与登记共用，写入前还要加锁并减去已有申请占用。 */
