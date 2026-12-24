@@ -18,6 +18,7 @@ import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
 import com.rigour.mall.supply.api.SupplierDirectory.ImportTarget;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -56,6 +57,7 @@ public class SupplierWorkbookController extends MasterWorkbookController<Supplie
 
     public enum Mode { CREATE, UPSERT }
     public enum Duplicate { SKIP, OVERWRITE }
+    @Schema(name = "SupplierImportReport")
     public record Report(int created, int updated, int skipped) {}
 
     @Override
