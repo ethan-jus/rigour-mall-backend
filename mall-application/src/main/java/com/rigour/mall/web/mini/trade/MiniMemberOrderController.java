@@ -85,15 +85,15 @@ class MiniMemberOrderController {
 
     @GetMapping("/credit-summary")
     @ApiResponse(responseCode = "200", description = "授权范围内的账期订单跨页统计", useReturnTypeSchema = true)
-    @Operation(summary = "账期订单页签和逾期提醒数", operationId = "miniCreditSummary",
-            description = "对应账期订单列表，按北京时间下单日和冻结账期判断逾期，不含已全额冲减未收款订单。")
+    @Operation(summary = "账期订单页签及临期、今日到期、逾期提醒数", operationId = "miniCreditSummary",
+            description = "对应账期订单列表，按北京时间及后台提醒天数统计，临期不含今天到期，提前零天仅排除临期，不含已全额冲减未收款订单。")
     MiniCreditSummary creditSummary(@AuthenticationPrincipal MiniBuyerPrincipal buyer,
             @Parameter(description = "默认本人，true 仅查询当前负责的门店") @RequestParam(defaultValue = "false") boolean managed,
             @Parameter(description = "单一俱乐部编码，省略则使用可见范围") @RequestParam(required = false) String clubCode,
             HttpServletRequest request) {
         var summary = orders.creditSummary(buyer.userId(), managed, clubCode);
         OrderRequestLogFilter.result(request, Map.of("待支付", summary.unpaidCount(), "已支付", summary.paidCount(),
-                "逾期", summary.overdueCount()));
+                "临期", summary.dueSoonCount(), "今日到期", summary.dueTodayCount(), "逾期", summary.overdueCount()));
         return summary;
     }
 

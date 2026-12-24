@@ -72,11 +72,11 @@ class MiniPaymentPageWorkflowTest extends AdminHttpTestSupport {
         var unpaid = filters(OrderSettlementMode.CREDIT, OrderPaymentStatus.UNPAID);
         var summaryScope = new MiniPaymentPageMapper.Query("PAGER", List.of("CL-PAGE"), unpaid, today, 2, 10);
         // 210 笔账期跨页，已收 1 笔，全部冲减 1 笔。历史单缺少签约证据，不生成逾期催缴提示。
-        assertThat(pages.creditSummary(summaryScope)).isEqualTo(new MiniCreditSummary(208, 1, 0));
+        assertThat(pages.creditSummary(summaryScope)).isEqualTo(new MiniCreditSummary(208, 1, 0, 0, 0));
         assertThat(pages.creditSummary(new MiniPaymentPageMapper.Query("PAGER", List.of("CL-OTHER"), unpaid, today, 0, 10)))
-                .isEqualTo(new MiniCreditSummary(0, 0, 0));
+                .isEqualTo(new MiniCreditSummary(0, 0, 0, 0, 0));
         assertThat(pages.creditSummary(new MiniPaymentPageMapper.Query("pager", List.of("CL-PAGE"), unpaid, today, 0, 10)))
-                .isEqualTo(new MiniCreditSummary(0, 0, 0));
+                .isEqualTo(new MiniCreditSummary(0, 0, 0, 0, 0));
         var expected = new MiniPendingCreditPage(2, 10, today);
         OrderPaymentMatch.matches(finance, unpaid, all.subList(10, all.size())).forEach(expected::add);
         var page = pages.page(new MiniPaymentPageMapper.Query("PAGER", List.of(), unpaid, today, 2, 10));

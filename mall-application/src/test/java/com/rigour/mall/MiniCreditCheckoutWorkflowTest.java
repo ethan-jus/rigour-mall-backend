@@ -130,6 +130,8 @@ class MiniCreditCheckoutWorkflowTest {
     @Autowired CreditReminderDelivery reminders;
     @MockitoBean FileStorage files;
     @MockitoSpyBean SignedContractArchive archive;
+    @MockitoSpyBean com.rigour.mall.usecase.trade.CreditReminderCalendar reminderCalendar;
+    @MockitoSpyBean com.rigour.mall.credit.api.PaymentTerms paymentTerms;
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Test
@@ -483,12 +485,21 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(creditSummary.get("remindDays").asInt()).isEqualTo(30);
         assertThat(creditSummary.get("remindDate").asString()).isEqualTo(dueDate.minusDays(30).toString());
         assertThat(creditSummary.get("reminderDue").asBoolean()).isTrue();
+        assertThat(creditSummary.get("creditReminderStatus").asString()).isEqualTo("DUE_SOON");
+        assertThat(creditSummary.get("creditDueInDays").asInt()).isEqualTo(30);
+        var totals = get(200, card + "&managed=true", owner);
+        assertThat(totals.get("dueSoonCount").asInt()).isOne();
+        assertThat(totals.get("dueTodayCount").asInt()).isZero();
+        assertThat(totals.get("overdueCount").asInt()).isZero();
+        assertThat(get(200, card, owner).get("dueSoonCount").asInt()).isZero();
         for (int wrong : List.of(39, 41)) {
             jdbc.update("UPDATE finance_receivable SET receivable_amount=? WHERE order_no=?", wrong, orderNo);
             var inconsistent = get(200, managed, owner).at("/items/0");
             assertThat(inconsistent.get("outstandingAmount").isNull()).isTrue();
             assertThat(inconsistent.get("reminderDue").asBoolean()).isFalse();
             assertThat(inconsistent.get("remindDate").isNull()).isTrue();
+            assertThat(inconsistent.get("creditReminderStatus").isNull()).isTrue();
+            assertThat(get(200, card, token).get("dueSoonCount").asInt()).isZero();
             assertThat(get(200, ORDERS + "/" + orderNo, owner).get("order")).isEqualTo(inconsistent);
         }
         jdbc.update("UPDATE finance_receivable SET receivable_amount=40 WHERE order_no=?", orderNo);
@@ -506,8 +517,40 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE credit_risk_policy SET warn_before_days=0 WHERE policy_version='ORDER-WARNING'");
         var revised = get(200, managed, owner).at("/items/0");
         assertThat(revised.get("reminderDue").asBoolean()).isFalse();
+        assertThat(revised.get("creditDueInDays").isNull()).isTrue();
+        assertThat(get(200, card, token).get("dueSoonCount").asInt()).isZero();
         assertThat(revised.get("remindDate").asString()).isEqualTo(dueDate.toString());
         assertThat(revised.get("dueDate")).isEqualTo(creditSummary.get("dueDate"));
+        // 仅推进只读业务日，同一笔签约订单、应收与冻结到期日不变。
+        try {
+            org.mockito.Mockito.doReturn(dueDate).when(reminderCalendar).today();
+            assertThat(get(200, card, token).get("dueTodayCount").asInt()).isOne();
+            var policy = paymentTerms.checkoutPolicy(false);
+            org.mockito.Mockito.doReturn(new com.rigour.mall.credit.api.PaymentTerms.CheckoutPolicy(
+                    policy.cashRate(), policy.accountLimit(), 3)).when(paymentTerms).checkoutPolicy(false);
+            for (int days : List.of(4, 3, 2, 1, 0, -1, -30)) {
+                org.mockito.Mockito.doReturn(dueDate.minusDays(days)).when(reminderCalendar).today();
+                var item = get(200, managed, owner).at("/items/0");
+                var detail = get(200, ORDERS + "/" + orderNo, token).get("order");
+                var summary = get(200, card, token);
+                assertThat(item.get("creditReminderStatus")).isEqualTo(detail.get("creditReminderStatus"));
+                assertThat(item.get("creditDueInDays")).isEqualTo(detail.get("creditDueInDays"));
+                assertThat(item.get("reminderDue").asBoolean()).isEqualTo(days >= 0 && days <= 3);
+                if (days > 3) {
+                    assertThat(item.get("creditReminderStatus").isNull()).isTrue();
+                    assertThat(item.get("creditDueInDays").isNull()).isTrue();
+                } else {
+                    assertThat(item.get("creditReminderStatus").asString())
+                            .isEqualTo(days > 0 ? "DUE_SOON" : days == 0 ? "DUE_TODAY" : "OVERDUE");
+                    assertThat(item.get("creditDueInDays").asInt()).isEqualTo(days);
+                }
+                assertThat(summary.get("dueSoonCount").asInt()).isEqualTo(days > 0 && days <= 3 ? 1 : 0);
+                assertThat(summary.get("dueTodayCount").asInt()).isEqualTo(days == 0 ? 1 : 0);
+                assertThat(summary.get("overdueCount").asInt()).isEqualTo(days < 0 ? 1 : 0);
+            }
+        } finally {
+            org.mockito.Mockito.reset(paymentTerms, reminderCalendar);
+        }
         jdbc.update("UPDATE credit_risk_policy SET warn_before_days=30 WHERE policy_version='ORDER-WARNING'");
         assertThat(get(200, managed, owner).at("/items/0")).isEqualTo(creditSummary);
         get(403, managed, token);

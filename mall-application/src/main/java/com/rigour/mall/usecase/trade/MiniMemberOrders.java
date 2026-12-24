@@ -44,7 +44,6 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -59,7 +58,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class MiniMemberOrders {
     private final MiniPaymentPageMapper paymentPages;
-    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+    private final CreditReminderCalendar calendar;
     private final PaymentTerms terms;
     private final OrderContractReads contracts;
     private final OrderOperatingPolicy policy;
@@ -89,10 +88,12 @@ public class MiniMemberOrders {
                      PaymentTerms terms, OrderContractReads contracts, OrderOperatingPolicy policy,
                      SalesReturns refunds, ObjectProvider<OrderFulfillment> fulfillment, TradeOrderRefunds progress,
                      MiniOrderSignatures signatures, InvoiceEligibility invoiceEligibility, MiniPaymentPageMapper paymentPages,
+                     CreditReminderCalendar calendar,
                      @Value("${mall.finance.refund.cancellation.enabled:false}") boolean paidCancellationEnabled) {
         this.paidCancellationEnabled = paidCancellationEnabled;
         this.signatures = signatures;
         this.paymentPages = paymentPages;
+        this.calendar = calendar;
         this.progress = progress;
         this.refunds = refunds;
         this.fulfillment = fulfillment;
@@ -127,7 +128,7 @@ public class MiniMemberOrders {
         var filters = new OrderReadFilters(keyword == null || keyword.isBlank() ? null : keyword.strip(),
                 List.of(), List.of(), mode, status, payment, null, null, null, null);
         long offset = (long) (page - 1) * size;
-        var today = LocalDate.now(BEIJING);
+        var today = calendar.today();
         String userNo = managed ? null : buyer.userNo();
         var current = payment == null ? members.page(userNo, codes, filters, offset, size)
                 : paymentPages.page(new MiniPaymentPageMapper.Query(userNo, codes, filters, today, offset, size));
@@ -186,8 +187,9 @@ public class MiniMemberOrders {
         var codes = scope(buyer, managed, clubCode);
         var filters = new OrderReadFilters(null, List.of(), List.of(), OrderSettlementMode.CREDIT,
                 null, null, null, null, null, null);
+        var today = calendar.today();
         return paymentPages.creditSummary(new MiniPaymentPageMapper.Query(managed ? null : buyer.userNo(), codes,
-                filters, LocalDate.now(BEIJING), 0, 0));
+                filters, today, 0, 0, today.plusDays(terms.checkoutPolicy(false).remindDays())));
     }
 
     private List<MiniOrderSummary.PreviewItem> preview(List<OrderReadLine> lines) {
@@ -213,7 +215,9 @@ public class MiniMemberOrders {
                 && head.workflowStatus() != OrderWorkflowStatus.PENDING_SIGN) {
             remindDate = CreditReminderDelivery.firstDate(head, bill.dueDate(), remindDays);
         }
-        boolean reminderDue = remindDate != null && !today.isBefore(remindDate) && !today.isAfter(bill.dueDate());
+        var notice = MiniOrderSummary.CreditReminderStatus.on(today, remindDate, bill == null ? null : bill.dueDate());
+        boolean reminderDue = notice != null && notice != MiniOrderSummary.CreditReminderStatus.OVERDUE;
+        Integer dueInDays = notice == null ? null : Math.toIntExact(bill.dueDate().toEpochDay() - today.toEpochDay());
         // 支付、退款、履约和订单关闭彼此独立。只映射明确的交易终态，不向会员透出内部备注。
         String closeReason = switch (head.workflowStatus()) {
             case CANCELLED -> "订单已取消";
@@ -233,7 +237,7 @@ public class MiniMemberOrders {
                 OrderOperatingPolicy.discountSource(head), outstanding == null ? null : bill.receivedAmount(),
                 outstanding == null ? null : bill.adjustedAmount(), preview,
                 closeReason != null, closeReason == null ? null : utc(head.closedAt()), closeReason,
-                utc(head.paidAt()), utc(head.completedAt()));
+                utc(head.paidAt()), utc(head.completedAt()), notice, dueInDays);
     }
 
     /** 历史部分核销只展示剩余金额。状态与余额矛盾时不向会员展示错误的应还数。 */
@@ -267,7 +271,7 @@ public class MiniMemberOrders {
         var orderLines = orders.lines(order.id());
         var summary = summary(buyer, order, orders.goods(List.of(order.id())).stream().findFirst().orElse(null),
                 payment, bill, invoice, credit && warning == null && payment == OrderPaymentStatus.UNPAID
-                        ? terms.checkoutPolicy(false).remindDays() : null, LocalDate.now(BEIJING), preview(orderLines));
+                        ? terms.checkoutPolicy(false).remindDays() : null, calendar.today(), preview(orderLines));
         var sales = afterSales.byOrder(no).stream().filter(row -> row.orderItemId() != null)
                 .collect(Collectors.groupingBy(row -> new OrderLineKey(row.itemKind(), row.orderItemId())));
         var lines = orderLines.stream().map(line -> new MiniOrderDetail.Item(Long.toString(line.id()),

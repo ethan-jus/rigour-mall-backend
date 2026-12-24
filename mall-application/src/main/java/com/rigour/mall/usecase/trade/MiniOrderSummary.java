@@ -62,7 +62,21 @@ public record MiniOrderSummary(String orderNo, long version, String clubCode, bo
         @Schema(description = "订单实际记录的支付时间，UTC。未记录时为空，不表示账期已核销。")
         Instant paidAt,
         @Schema(description = "订单履约完成时间，UTC。未完成或历史缺失时为空。")
-        Instant completedAt) {
+        Instant completedAt,
+        @Schema(description = "账期提醒。未进入提醒期、已结清、异常或不适用时为空")
+        CreditReminderStatus creditReminderStatus,
+        @Schema(description = "距到期的北京时间自然日差。临期为正，今天为零，逾期为负，无提醒时为空")
+        Integer creditDueInDays) {
+    public enum CreditReminderStatus {
+        DUE_SOON, DUE_TODAY, OVERDUE;
+
+        static CreditReminderStatus on(LocalDate today, LocalDate start, LocalDate due) {
+            if (start == null || due == null || today.isBefore(start)) return null;
+            if (today.isAfter(due)) return OVERDUE;
+            return today.equals(due) ? DUE_TODAY : DUE_SOON;
+        }
+    }
+
     /** 商品成交行。基础件数与所购销售单位数量分列，历史单未留存的规格及单位保持空值。 */
     public record PreviewItem(
             @Schema(description = "规格编码") String skuCode,
