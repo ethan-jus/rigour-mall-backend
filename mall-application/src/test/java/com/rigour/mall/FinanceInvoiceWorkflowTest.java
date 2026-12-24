@@ -59,6 +59,20 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     @MockitoSpyBean FinanceInvoices invoices;
 
     @Test
+    void financeVisibilityButtonsAreRegisteredUnderTheirMenuWithoutGrantingWrites() {
+        assertThat(jdbc.queryForList("""
+                SELECT CONCAT(m.code, '/', p.code)
+                  FROM iam_permission p JOIN iam_permission m ON m.id = p.parent_id
+                 WHERE p.id BETWEEN 2316 AND 2320 AND p.deleted = 0 AND p.scope_kind = 'GLOBAL'
+                 ORDER BY p.id
+                """, String.class)).containsExactly("receivables/receivables.edit", "receivables/receivables.delete",
+                "payables/payables.edit", "payables/payables.delete", "invoiceDone/invoiceDone.delete");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM iam_role_grant WHERE permission_id BETWEEN 2316 AND 2320
+                """, Integer.class)).isZero();
+    }
+
+    @Test
     void fullCollectionAllowsOneRequestAndOneValidDocument() throws Exception {
         seed();
         var admin = new Browser();
@@ -80,7 +94,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         var no = apply("accepted");
         assertThat(apply("accepted")).isEqualTo(no);
         assertThatThrownBy(() -> apply("again")).isInstanceOf(BizException.class)
-                .hasMessage("该订单已无可开票金额，请查看已有开票申请");
+                .hasMessage("该订单已申请开票，请勿重复申请");
         String path = BASE + "/" + no;
         assertThat(admin.read(BASE + "?status=PENDING&keyword=" + no).at("/stats/orderCount").asInt()).isEqualTo(1);
         assertThat(admin.read(path).at("/orderNos/0").asString()).isEqualTo("DD3793");
@@ -355,7 +369,16 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         var row = invoices.find(no);
         var first = new com.rigour.mall.finance.api.invoice.InvoiceReversals.Receipt("TEST-PART-1", no, "DD3793",
                 row.invoiceNo(), row.printedNo(), row.version(), new BigDecimal("19.99"), LocalDate.now(BEIJING));
-        redReceipts.accept(actor, first);
+        String redKey = UUID.randomUUID().toString();
+        String redPath = path + "/reversals";
+        var registered = upload(token, redPath, (int) row.version(), "TEST-PART-1", first.issuedOn(), 200, redKey);
+        assertThat(upload(token, redPath, (int) row.version(), "TEST-PART-1", first.issuedOn(), 200, redKey)).isEqualTo(registered);
+        var firstHistory = admin.read(BASE + "/reversals?keyword=" + no);
+        String partialPath = BASE + "/reversals/" + firstHistory.at("/0/redNo").asString();
+        admin.write("POST", partialPath + "/reopen", null, 409);
+        assertThat(firstHistory.at("/0/hasFile").asBoolean()).isTrue();
+        assertThat(firstHistory.at("/0/credited").asDouble()).isEqualTo(19.99);
+        assertThat(admin.read(path).path("actions").toString()).doesNotContain("invoiceDone.replace");
         assertThatThrownBy(() -> redReceipts.reopen(actor, first)).isInstanceOf(BizException.class);
         assertThat(admin.read(path).get("status").asString()).isEqualTo("ISSUED");
         assertThatThrownBy(() -> apply("partial-credit")).isInstanceOf(BizException.class);
@@ -364,17 +387,37 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         redReceipts.accept(actor, last);
         assertThat(admin.get(path).statusCode()).isEqualTo(404);
         assertThatThrownBy(() -> redReceipts.reopen(actor, first)).isInstanceOf(BizException.class);
-        assertThatThrownBy(() -> redReceipts.reopen(without("invoiceDone.replace"), last)).isInstanceOf(BizException.class);
+        assertThat(invoices.reversedOrders(List.of("DD3793"))).containsExactly("DD3793");
+        assertThatThrownBy(() -> apply("after-full-red")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> redReceipts.reopen(without("invoiceDone.reopen"), last)).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE finance_refund_txn SET refund_amount=180.00 WHERE id=37991");
+        var zero = admin.read(BASE + "/reversals?keyword=" + no);
+        assertThat(zero.at("/0/noReissueNeeded").asBoolean()).isTrue();
+        assertThat(zero.at("/0/reopenAmount").isNull() || zero.at("/0/reopenAmount").isMissingNode()).isTrue();
+        admin.write("POST", BASE + "/reversals/" + zero.at("/0/redNo").asString() + "/reopen", null, 409);
         jdbc.update("UPDATE finance_refund_txn SET refund_amount=61.01 WHERE id=37991");
-        String next = redReceipts.reopen(actor, last);
+        var lastHistory = admin.read(BASE + "/reversals?keyword=" + no);
+        assertThat(lastHistory.at("/0/reopenAmount").asDouble()).isEqualTo(118.99);
+        String reopenPath = BASE + "/reversals/" + lastHistory.at("/0/redNo").asString() + "/reopen";
+        String next = admin.write("POST", reopenPath, null, 200).get("requestNo").asString();
         assertThat(redReceipts.reopen(actor, last)).isEqualTo(next);
         assertThat(next).isNotEqualTo(no);
+        assertThat(invoices.reversedOrders(List.of("DD3793"))).isEmpty();
+        assertThat(admin.read(BASE + "/reversals?keyword=" + no).at("/0/reopenedStatus").asString()).isEqualTo("PENDING");
         var pending = admin.read(BASE + "/" + next);
         assertThat(pending.get("totalAmount").asDouble()).isEqualTo(118.99);
         assertThat(pending.get("status").asString()).isEqualTo("PENDING");
         assertThat(pending.at("/orderNos/0").asString()).isEqualTo("DD3793");
         upload(token, BASE + "/" + next + "/issue", 1, "REISSUE3793", LocalDate.now(BEIJING), 200);
         assertThat(invoices.files(row.invoiceNo())).hasSize(1);
+        upload(token, path + "/issue", (int) row.version() + 2, "OLD3793", last.issuedOn(), 409);
+        upload(token, BASE + "/" + next + "/issue", 2, "DUP3793", last.issuedOn(), 409);
+        assertThat(admin.read(BASE + "/reversals?keyword=" + no).at("/0/reopenedRequestNo").asString()).isEqualTo(next);
+        assertThat(admin.read(BASE + "/reversals?keyword=" + no).at("/0/reopenedStatus").asString()).isEqualTo("ISSUED");
+        assertThat(admin.write("POST", reopenPath, null, 200).get("requestNo").asString()).isEqualTo(next);
+        assertThat(admin.read(BASE + "?status=PENDING&keyword=DD3793").get("total").asInt()).isZero();
+        assertThat(admin.read(BASE + "?status=ISSUED&keyword=DD3793").get("total").asInt()).isEqualTo(1);
+        assertThatThrownBy(() -> apply("after-reopen")).isInstanceOf(BizException.class);
         assertThat(redReceipts.reopen(actor, last)).isEqualTo(next);
         assertThat(admin.read(BASE + "/" + next).get("status").asString()).isEqualTo("ISSUED");
     }
@@ -879,6 +922,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private String upload(String token, String path, int version, String number, LocalDate date, int status, String key) throws Exception {
         var png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA5kAAAAASUVORK5CYII=");
         String parameters = number == null ? "" : "&invoiceNo=" + number + "&issuedAt=" + (date == null ? "" : date);
+        if (path.endsWith("/reversals")) parameters += "&printedNo=NET3793&amount=19.99&reason=return";
         var req = HttpRequest.newBuilder(uri(path + "?version=" + version + parameters)).header("Authorization", "Bearer " + token)
                 .header("Idempotency-Key", key).header("Content-Type", "multipart/form-data; boundary=invoice")
                 .POST(HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(

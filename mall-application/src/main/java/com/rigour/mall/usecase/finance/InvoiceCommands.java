@@ -91,6 +91,10 @@ public class InvoiceCommands {
                     var head = eligibility.lock(orderNo, buyer.userNo());
                     String no = FinanceNumber.INVOICE_REQUEST.generate(ids.nextId());
                     var amount = eligibility.available(List.of(head), null).get(orderNo);
+                    // 锁单及核对净额后复查，财务重开专用路径不再受理用户重复申请。
+                    if (!invoices.reversedOrders(List.of(orderNo)).isEmpty()) {
+                        throw FinanceError.INVOICE_REOPEN_BY_FINANCE.exception();
+                    }
                     var allocation = new InvoiceAllocation(no, orderNo, amount);
                     invoices.apply(no, buyer.userNo(), head.clubCode(), profile, List.of(allocation), buyerId);
                     LOG.info("提交开票申请 用户={} 订单={} 票种={} 申请号={}", buyerId, orderNo, profile.invoiceType(), no);
@@ -155,8 +159,7 @@ public class InvoiceCommands {
         return upload(actor, no, key, "INV_REPLACE", file, version, number, dateText);
     }
 
-    private InvoiceMutation upload(Actor actor, String no, String key, String action, MultipartFile file,
-                                   long version, String number, String dateText) {
+    static InvoiceUpload checkUpload(String action, MultipartFile file, long version, String number, String dateText) {
         var type = "INV_SUPPLIER".equals(action) ? UploadType.validate(file, false) : UploadType.invoice(file);
         String invoiceNo = InvoicePolicy.clean(number, 100, "invoiceNo", "发票号码");
         LocalDate date;
@@ -171,8 +174,13 @@ public class InvoiceCommands {
         }
         if (date != null && date.isAfter(LocalDate.now(ZONE))) throw FinanceError.INVOICE_DATE_FUTURE.field("issuedAt");
         if (type == UploadType.PDF) validatePdf(file);
-        var input = new InvoiceUpload(invoiceNo, date, number != null, dateText != null,
+        return new InvoiceUpload(invoiceNo, date, number != null, dateText != null,
                 type.displayName(file), hash(file), version);
+    }
+
+    private InvoiceMutation upload(Actor actor, String no, String key, String action, MultipartFile file,
+                                   long version, String number, String dateText) {
+        var input = checkUpload(action, file, version, number, dateText);
         var request = List.of(no, input);
         int fileSize = Math.toIntExact(file.getSize());
         // 短事务只做幂等和业务预检。回滚占位并释放全部行锁后再传原件。

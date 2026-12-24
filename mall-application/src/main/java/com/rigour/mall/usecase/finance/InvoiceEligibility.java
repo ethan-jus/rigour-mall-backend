@@ -92,9 +92,35 @@ public class InvoiceEligibility {
 
     record Checked(Decision decision, InvoiceReceipts.Evidence evidence) {}
 
+    /** 财务预览不排除全冲本身。退款、冲减、签收和最新占用仍按当前订单逐笔核对。 */
+    Map<String, Decision> previewReopen(List<String> orderNos) {
+        if (orderNos.isEmpty()) return Map.of();
+        var heads = orders.heads(orderNos);
+        if (heads.isEmpty()) return Map.of();
+        var result = new HashMap<String, Decision>();
+        evaluateBatch(heads, null, false).forEach((no, value) -> result.put(no, value.decision()));
+        return result;
+    }
+
+    /** 小程序订单列表只返回本人当前可申请的订单号，代查订单不在此范围。 */
+    public java.util.Set<String> applicableOrders(List<OrderHead> candidates) {
+        return previewBatch(candidates).entrySet().stream()
+                .filter(e -> e.getValue().decision().error() == null)
+                .map(Map.Entry::getKey).collect(Collectors.toSet());
+    }
+
     /** 待申请列表按同一快照批量计算，展示结果不替代提交时的加锁复核。 */
     Map<String, Checked> previewBatch(List<OrderHead> heads) {
-        return heads.isEmpty() ? Map.of() : evaluateBatch(heads, null, false);
+        var reversed = reversedOrders(heads.stream().map(OrderHead::orderNo).toList());
+        var eligible = heads.stream().filter(h -> !reversed.contains(h.orderNo())).toList();
+        var result = new HashMap<String, Checked>();
+        if (!eligible.isEmpty()) result.putAll(evaluateBatch(eligible, null, false));
+        reversed.forEach(no -> result.put(no, new Checked(Decision.blocked(FinanceError.INVOICE_REOPEN_BY_FINANCE), null)));
+        return result;
+    }
+
+    public java.util.Set<String> reversedOrders(List<String> visibleOrderNos) {
+        return new java.util.HashSet<>(invoices.reversedOrders(visibleOrderNos));
     }
 
     private Map<String, Checked> evaluateBatch(List<OrderHead> heads, String excluding, boolean lock) {
@@ -144,6 +170,9 @@ public class InvoiceEligibility {
                             OrderRefundSummary refund, OrderReceivableFact receivable) {
         var decision = evaluate(head, pendingAfterSale, bill, entries, signed, refund, receivable);
         if (decision.reason() != null) return decision;
+        if (!reversedOrders(List.of(head.orderNo())).isEmpty()) {
+            return Decision.blocked(FinanceError.INVOICE_REOPEN_BY_FINANCE);
+        }
         var used = invoices.reserved(List.of(head.orderNo()), null).stream().findFirst().orElse(null);
         var remaining = subtractReserved(head, decision, used);
         return verifyReceipts(List.of(head), Map.of(head.orderNo(), remaining)).get(head.orderNo()).decision();
@@ -161,8 +190,9 @@ public class InvoiceEligibility {
                 || !Objects.equals(used.clubCode(), head.clubCode())) {
             return Decision.blocked(FinanceError.INVOICE_BLOCK_ALLOCATION);
         }
-        var free = decision.amount().subtract(used.amount());
-        return free.signum() <= 0 ? Decision.blocked(FinanceError.INVOICE_BLOCK_NO_BALANCE) : new Decision(free, null);
+        // 已占用任何金额都不得再次申请，包括只占用部分金额的历史申请。
+        // 财务登记时仅排除正在开具的申请自身，其余占用仍会拦截。
+        return Decision.blocked(FinanceError.INVOICE_BLOCK_NO_BALANCE);
     }
 
     /** 单笔净额和拦截原因。前台提示、申请与登记共用，写入前还要加锁并减去已有申请占用。 */

@@ -159,6 +159,8 @@ public class InvoiceQueries {
 
     private List<InvoiceView> views(Actor actor, List<InvoiceRow> rows, boolean detail) {
         var merchant = rows.stream().filter(r -> r.payableNo() == null).toList();
+        var reversed = new java.util.HashSet<>(invoices.reversedNumbers(merchant.stream()
+                .map(InvoiceRow::invoiceNo).filter(java.util.Objects::nonNull).toList()));
         var byRequest = invoices.allocations(merchant.stream().map(InvoiceRow::requestNo).toList()).stream()
                 .collect(Collectors.groupingBy(InvoiceAllocation::requestNo,
                         Collectors.mapping(InvoiceAllocation::orderNo, Collectors.toList())));
@@ -187,7 +189,10 @@ public class InvoiceQueries {
             boolean single = r.payableNo() != null || numbers.size() == 1 && InvoiceEligibility.validOrderNo(numbers.getFirst());
             var actions = (r.status() == InvoiceStatus.PENDING
                     ? List.of("invoicePending.edit", "invoicePending.delete", "invoicePending.issue")
-                    : List.of("invoiceDone.preview", "invoiceDone.replace")).stream()
+                    : List.of("invoiceDone.preview", "invoiceDone.replace", "invoiceDone.reverse")).stream()
+                    .filter(code -> !"invoiceDone.reverse".equals(code) || r.payableNo() == null && r.hasFile()
+                            && r.printedNo() != null && !r.printedNo().isBlank() && r.issuedAt() != null)
+                    .filter(code -> !"invoiceDone.replace".equals(code) || !reversed.contains(r.invoiceNo()))
                     .filter(code -> single || "invoicePending.delete".equals(code) || "invoiceDone.preview".equals(code))
                     .filter(code -> !r.payableClosed() || !"invoiceDone.replace".equals(code))
                     .filter(code -> InvoicePolicy.allowed(actor, code)).toList();

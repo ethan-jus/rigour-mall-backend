@@ -285,6 +285,7 @@ public class ManageOrderQueries {
         var references = references(goods.values(), row -> row.baseUnitSnapshot() == null ? row.skuCode() : null);
         var numbers = orders.stream().collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
         var invoices = index(finance.invoices(numbers), OrderInvoiceRead::orderId);
+        var reversed = invoiceEligibility.reversedOrders(List.copyOf(numbers.values()));
         var tasks = supply.tasks(numbers).stream().filter(task -> task.warehouseName() != null && !task.warehouseName().isBlank())
                 .collect(Collectors.groupingBy(OrderWarehouseTask::orderId));
         var assigned = tasks.keySet().stream().map(numbers::get).collect(Collectors.toSet());
@@ -329,7 +330,8 @@ public class ManageOrderQueries {
                     row.goodsAmount(), row.settlementMode().name(), discountBps(row), OrderOperatingPolicy.discountSource(row),
                     row.payableAmount(), warehouses(tasks.getOrDefault(row.id(), List.of()),
                             defaultsByOrder.getOrDefault(row.orderNo(), List.of())), status,
-                    invoice == null ? InvoiceStatus.NOT_APPLIED : invoice.status(),
+                    invoice != null ? invoice.status() : reversed.contains(row.orderNo())
+                            ? InvoiceStatus.ISSUED : InvoiceStatus.NOT_APPLIED,
                     operations.actions(actor, row, related, discount), row.version(), row.displayStatus(),
                     utc(row.closedAt()),
                     payment.status().name(), enumName(row.paymentStage()), row.termCode(), row.creditDays(), dueDate,
@@ -414,9 +416,11 @@ public class ManageOrderQueries {
                 ? index(contract.agreementsOnPage(orderKey), OrderAgreementFact::orderId)
                 : Map.<Long, OrderAgreementFact>of();
         var warning = warnings.describe(order, paymentStatus, receivable, agreements);
-        var invoiceView = invoiceView(invoice, invoice != null ? null : invoiceEligibility.preview(order, pendingAfterSale,
+        var decision = invoice != null ? null : invoiceEligibility.preview(order, pendingAfterSale,
                 warnings.confirmed().get(order.orderNo()), warnings.payments().getOrDefault(order.orderNo(), List.of()),
-                agreements, warnings.refunds().get(order.id()), receivable).reason());
+                agreements, warnings.refunds().get(order.id()), receivable);
+        var invoiceView = invoiceView(invoice, decision, invoice == null
+                && invoiceEligibility.reversedOrders(List.of(order.orderNo())).contains(order.orderNo()));
         String status = enumName(order.displayStatus());
         boolean related = operations.blocked(actor, orderKey).contains(id);
         Instant now = Instant.now();
@@ -799,13 +803,19 @@ public class ManageOrderQueries {
                 ? order.payableAmount().subtract(received).max(BigDecimal.ZERO) : null;
     }
 
-    private static OrderInvoice invoiceView(OrderInvoiceRead facts, String reason) {
+    private static OrderInvoice invoiceView(OrderInvoiceRead facts, InvoiceEligibility.Decision decision, boolean reversed) {
         if (facts != null) {
             return new OrderInvoice(facts.status(), "MERCHANT_ORDER", facts.invoiceType(), facts.documentType(), utc(facts.appliedAt()),
-                    utc(facts.issuedAt()), null, null, null, facts.requestNo(), facts.hasFile());
+                    utc(facts.issuedAt()), null, null, null, facts.requestNo(), facts.hasFile(), false, false);
+        }
+        if (reversed) {
+            boolean zero = decision.error() == com.rigour.mall.finance.api.FinanceError.INVOICE_BLOCK_FULL_REFUND
+                    || decision.error() == com.rigour.mall.finance.api.FinanceError.INVOICE_BLOCK_CREDIT_ADJUSTED;
+            return new OrderInvoice(InvoiceStatus.ISSUED, "MERCHANT_ORDER", null, null, null, null,
+                    null, null, null, null, false, true, zero);
         }
         // 申请条件只解释为什么不能申请，不产生额外的发票状态。
-        return new OrderInvoice(InvoiceStatus.NOT_APPLIED, null, null, null, null, null, null, null, reason, null, false);
+        return new OrderInvoice(InvoiceStatus.NOT_APPLIED, null, null, null, null, null, null, null, decision.reason(), null, false, false, false);
     }
 
     private static Integer discountBps(OrderHead order) {

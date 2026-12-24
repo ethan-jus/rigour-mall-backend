@@ -66,7 +66,9 @@ public record MiniOrderSummary(String orderNo, long version, String clubCode, bo
         @Schema(description = "账期提醒。未进入提醒期、已结清、异常或不适用时为空")
         CreditReminderStatus creditReminderStatus,
         @Schema(description = "距到期的北京时间自然日差。临期为正，今天为零，逾期为负，无提醒时为空")
-        Integer creditDueInDays) {
+        Integer creditDueInDays,
+        @Schema(description = "当前用户能否发起开票申请。仅 true 展示申请开票，提交时仍须复核。")
+        boolean canApplyInvoice) {
     public enum CreditReminderStatus {
         DUE_SOON, DUE_TODAY, OVERDUE;
 

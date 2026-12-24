@@ -4,6 +4,9 @@ import java.util.List;
 
 /** 财务域进销项台账。应用层验证用户、订单归属与权限，写入必须处于同一事务。 */
 public interface FinanceInvoices {
+    /** 已由财务核实全冲，尚未生成重开申请的订单。不用于判断退款占用。 */
+    List<String> reversedOrders(List<String> orderNos);
+    List<String> reversedNumbers(List<String> numbers);
     List<InvoiceRow> page(InvoiceQuery query, long offset, int size);
     List<InvoiceGroup> groups(InvoiceQuery query);
     /** 按主键倒序查询明确标记待开且无有效进项票的应付单。find 仍只返回真实申请或已登记进项票。 */

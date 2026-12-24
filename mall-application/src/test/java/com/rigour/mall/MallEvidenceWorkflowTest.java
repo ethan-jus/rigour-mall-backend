@@ -121,7 +121,7 @@ class MallEvidenceWorkflowTest extends AdminHttpTestSupport {
         var user = actor();
         var r = blue("KP7811", "DD7811", "FP7811", "BLUE-A");
         var b = blue("KP7812", "DD7812", "FP7812", "BLUE-B");
-        assertThatThrownBy(() -> reversals.accept(actor("invoiceDone.replace"), r)).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> reversals.accept(actor("invoiceDone.reverse"), r)).isInstanceOf(BizException.class);
         long v = r.version();
         for (var invalid : List.of(
                 new Receipt("RED-A", b.requestNo(), r.orderNo(), r.blueNo(), r.printedNo(), v, r.amount(), r.issuedOn()),

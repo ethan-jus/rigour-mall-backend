@@ -19,6 +19,12 @@ import org.apache.ibatis.annotations.Param;
 /** 进销项按业务号读取，状态更新同时校验原版本。 */
 @Mapper
 interface InvoiceMapper extends BaseMapper<InvoiceRequestRow> {
+    List<InvoiceReversals.History> history(@Param("keyword") String keyword, @Param("red") String red,
+                                          @Param("offset") long offset, @Param("limit") int limit);
+    InvoiceReversals.Receipt receipt(@Param("red") String red);
+    int registerFile(@Param("red") String red, @Param("reason") String reason, @Param("digest") String digest);
+    List<String> reversedOrders(@Param("orders") List<String> orderNos);
+    List<String> reversedNumbers(@Param("numbers") List<String> numbers);
     boolean hasRed(@Param("no") String invoiceNo);
     InvoiceReversals.Source reopenSource(@Param("red") String red);
     int linkReopen(@Param("red") String red, @Param("no") String no, @Param("actor") long actor);
