@@ -10,5 +10,5 @@ fi
 if ! grep -Eq 'Could not transfer artifact .* from/to central \(https://repo\.maven\.apache\.org/maven2/?\): status code: 429([^0-9]|$)' "$log"; then
   exit 1
 fi
-echo "Maven Central returned HTTP 429. Retrying once with the Google-hosted Central mirror."
+echo "依赖仓库限制了下载频率，正在切换到备用镜像重试一次。"
 ./mvnw -B -ntp -U --settings .mvn/central-fallback.xml "$@"
