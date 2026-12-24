@@ -29,7 +29,7 @@ public class InvoiceReversalReceipts {
     /** 先保存已发生的红冲，重开失败不得回滚线下事实。只有最后一笔全冲凭据可生成一张新申请。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public String reopen(Actor actor, InvoiceReversals.Receipt receipt) {
-        InvoicePolicy.require(actor, "invoiceDone.replace");
+        InvoicePolicy.require(actor, "invoiceDone.reopen");
         var original = reversals.lockReopen(receipt);
         if (original.reopenedRequestNo() != null) return original.reopenedRequestNo();
         var order = eligibility.lock(original.orderNo(), original.userNo());
@@ -45,7 +45,7 @@ public class InvoiceReversalReceipts {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public InvoiceReversals.Result accept(Actor actor, InvoiceReversals.Receipt receipt) {
-        InvoicePolicy.require(actor, "invoiceDone.replace");
+        InvoicePolicy.require(actor, "invoiceDone.reverse");
         return reversals.record(receipt, actor.access().id());
     }
 }

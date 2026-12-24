@@ -200,6 +200,50 @@
           AND #{r.amount} + (SELECT COALESCE(SUM(ABS(x.amount)),0) FROM finance_invoice_document x
               WHERE x.red_for_invoice_no = d.invoice_no AND x.doc_type = 'RED' AND x.deleted = 0) &lt;= d.amount
     </insert>
+    <select id="history" resultType="com.rigour.mall.finance.api.invoice.InvoiceReversals$History">
+        SELECT a.request_no, a.order_no, a.blue_no, a.blue_printed_no AS printed_no, a.red_no, a.receipt_no,
+               a.issued_on, a.amount, b.amount AS total_amount,
+               (SELECT SUM(c.amount) FROM finance_invoice_reversal_receipt c
+                WHERE c.blue_no = a.blue_no AND c.deleted = 0) AS credited,
+               a.reason, a.original_digest IS NOT NULL AS has_file, a.reopened_request_no,
+               (SELECT n.status FROM finance_invoice_request n
+                WHERE n.request_no = a.reopened_request_no AND n.deleted = 0) AS reopened_status,
+               r.version = a.blue_version + 1 AS latest
+        FROM finance_invoice_reversal_receipt a
+        JOIN finance_invoice_request r ON r.request_no = a.request_no AND r.deleted = 0
+        JOIN finance_invoice_document b ON b.invoice_no = a.blue_no AND b.request_no = a.request_no AND b.deleted = 0
+        WHERE a.deleted = 0
+        <if test="red != null">AND a.red_no = #{red}</if>
+        <if test="keyword != null">
+            AND (a.order_no = #{keyword} OR a.request_no = #{keyword} OR a.blue_printed_no = #{keyword}
+                 OR a.receipt_no = #{keyword} OR a.reopened_request_no = #{keyword})
+        </if>
+        ORDER BY a.id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="receipt" resultType="com.rigour.mall.finance.api.invoice.InvoiceReversals$Receipt">
+        SELECT receipt_no, request_no, order_no, blue_no, blue_printed_no AS printed_no,
+               blue_version AS version, amount, issued_on
+        FROM finance_invoice_reversal_receipt WHERE red_no = #{red} AND deleted = 0
+    </select>
+    <update id="registerFile">
+        UPDATE finance_invoice_reversal_receipt SET reason = #{reason}, original_digest = #{digest}
+        WHERE red_no = #{red} AND deleted = 0 AND original_digest IS NULL
+    </update>
+    <select id="reversedOrders" resultType="string">
+        SELECT DISTINCT a.order_no
+        FROM finance_invoice_reversal_receipt a
+        JOIN finance_invoice_request r ON r.request_no = a.request_no AND r.deleted = 0 AND r.status = 'ISSUED'
+        JOIN finance_invoice_document d ON d.invoice_no = a.blue_no AND d.request_no = a.request_no
+            AND d.doc_type = 'BLUE' AND d.status = 'ISSUED' AND d.deleted = 0 AND d.amount = r.total_amount
+        WHERE a.deleted = 0 AND a.reopened_request_no IS NULL AND r.version = a.blue_version + 1
+          AND a.order_no IN <foreach collection="orders" item="no" open="(" separator="," close=")">#{no}</foreach>
+          AND NOT (<include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>)
+    </select>
+    <select id="reversedNumbers" resultType="string">
+        SELECT DISTINCT red_for_invoice_no FROM finance_invoice_document
+        WHERE doc_type = 'RED' AND deleted = 0 AND red_for_invoice_no IN
+        <foreach collection="numbers" item="no" open="(" separator="," close=")">#{no}</foreach>
+    </select>
     <select id="hasRed" resultType="boolean">
         SELECT EXISTS(SELECT 1 FROM finance_invoice_document
                       WHERE red_for_invoice_no = #{no} AND doc_type = 'RED' AND deleted = 0)

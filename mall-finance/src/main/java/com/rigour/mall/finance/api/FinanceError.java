@@ -293,6 +293,7 @@ public enum FinanceError implements BusinessError {
     INVOICE_SINGLE_ORDER_REQUIRED(ErrorCode.INVALID_PARAMETER, "72000267", "每张发票只能关联一个订单，请分开申请"),
     INVOICE_ORDER_LINK_INVALID(ErrorCode.STATE_CONFLICT, "72000268", "发票未关联唯一订单，请核对原申请"),
     REFUND_PAYMENT_CLOCK_SKEW(ErrorCode.STATE_CONFLICT, "72000269", "系统时间早于原付款时间，订单未取消，请稍后重试"),
+    INVOICE_REOPEN_BY_FINANCE(ErrorCode.STATE_CONFLICT, "72000272", "发票已全额红冲，如需重开请联系财务"),
     RED_RECEIPT_INVALID(ErrorCode.INVALID_PARAMETER, "72000270", "请填写完整的红冲凭据、原票信息、金额和开票日期"),
     RED_RECEIPT_CONFLICT(ErrorCode.STATE_CONFLICT, "72000271", "红冲凭据与原票或已登记回执不一致，请核对原票和金额");
 

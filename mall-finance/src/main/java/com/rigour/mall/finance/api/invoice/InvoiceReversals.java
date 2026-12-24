@@ -11,6 +11,12 @@ public interface InvoiceReversals {
     record Result(String redNo, boolean created) {}
     record Source(String orderNo, String userNo, String clubCode, String title, String taxNo, String receiveEmail,
                   String invoiceType, String taxRate, BigDecimal amount, String reopenedRequestNo) {}
+    record History(String requestNo, String orderNo, String blueNo, String printedNo, String redNo, String receiptNo,
+                   LocalDate issuedOn, BigDecimal amount, BigDecimal totalAmount, BigDecimal credited,
+                   String reason, boolean hasFile, String reopenedRequestNo, String reopenedStatus, boolean latest) {}
+    java.util.List<History> history(String keyword, String redNo, long offset, int limit);
+    Receipt receipt(String redNo);
+    void registerFile(String redNo, String reason, String digest, InvoiceSource source, long operator);
     Source lockReopen(Receipt receipt);
     void linkReopen(Receipt receipt, InvoiceAllocation item, long operator);
     Result record(Receipt receipt, long operator);

@@ -32,4 +32,6 @@ public record OrderInvoice(
         @Schema(description = "当前有访问授权时的下载文件。") OrderFileReference downloadRef,
         @Schema(description = "可确认的开票阻止原因。") String blockedReason,
         @Schema(description = "有效开票申请编号。") String requestNo,
-        @Schema(description = "存在有效的开票原件。") boolean hasFile) {}
+        @Schema(description = "存在有效的开票原件。") boolean hasFile,
+        @Schema(description = "已全额红冲且未生成重开申请，无有效下载原件。") boolean fullyReversed,
+        @Schema(description = "全额退款或账期全额冲减经核实，净额为零，无需重开。") boolean noReissueNeeded) {}

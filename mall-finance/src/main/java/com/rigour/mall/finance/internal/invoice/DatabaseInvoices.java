@@ -42,6 +42,14 @@ public class DatabaseInvoices implements FinanceInvoices, InvoiceReversals {
         this.ids = ids;
     }
 
+    public List<String> reversedOrders(List<String> orderNos) {
+        return orderNos.isEmpty() ? List.of() : mapper.reversedOrders(orderNos);
+    }
+
+    public List<String> reversedNumbers(List<String> numbers) {
+        return numbers.isEmpty() ? List.of() : mapper.reversedNumbers(numbers);
+    }
+
     public List<InvoiceRow> page(InvoiceQuery query, long offset, int size) {
         return mapper.rows(query, null, offset, size);
     }
@@ -206,6 +214,22 @@ public class DatabaseInvoices implements FinanceInvoices, InvoiceReversals {
         changed(mapper.updateRequest(row, null, actor, "ISSUED"));
         event(row.requestNo(), actor, "RED", "红冲 " + r.amount().toPlainString() + " 元，原票 " + row.invoiceNo() + "，红票 " + red);
         return new InvoiceReversals.Result(red, true);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void registerFile(String redNo, String reason, String digest, InvoiceSource source, long operator) {
+        if (!redNo.equals(source.invoiceNo())) throw FinanceError.RED_RECEIPT_CONFLICT.exception();
+        changed(mapper.registerFile(redNo, reason, digest));
+        attach(source, operator);
+    }
+
+    public List<InvoiceReversals.History> history(String keyword, String redNo, long offset, int limit) {
+        return mapper.history(keyword, redNo, offset, limit);
+    }
+
+    public InvoiceReversals.Receipt receipt(String redNo) {
+        return mapper.receipt(redNo);
     }
 
     @Override

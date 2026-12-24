@@ -94,7 +94,16 @@ public class InvoiceEligibility {
 
     /** 待申请列表按同一快照批量计算，展示结果不替代提交时的加锁复核。 */
     Map<String, Checked> previewBatch(List<OrderHead> heads) {
-        return heads.isEmpty() ? Map.of() : evaluateBatch(heads, null, false);
+        var reversed = reversedOrders(heads.stream().map(OrderHead::orderNo).toList());
+        var eligible = heads.stream().filter(h -> !reversed.contains(h.orderNo())).toList();
+        var result = new HashMap<String, Checked>();
+        if (!eligible.isEmpty()) result.putAll(evaluateBatch(eligible, null, false));
+        reversed.forEach(no -> result.put(no, new Checked(Decision.blocked(FinanceError.INVOICE_REOPEN_BY_FINANCE), null)));
+        return result;
+    }
+
+    public java.util.Set<String> reversedOrders(List<String> visibleOrderNos) {
+        return new java.util.HashSet<>(invoices.reversedOrders(visibleOrderNos));
     }
 
     private Map<String, Checked> evaluateBatch(List<OrderHead> heads, String excluding, boolean lock) {
@@ -144,6 +153,9 @@ public class InvoiceEligibility {
                             OrderRefundSummary refund, OrderReceivableFact receivable) {
         var decision = evaluate(head, pendingAfterSale, bill, entries, signed, refund, receivable);
         if (decision.reason() != null) return decision;
+        if (!reversedOrders(List.of(head.orderNo())).isEmpty()) {
+            return Decision.blocked(FinanceError.INVOICE_REOPEN_BY_FINANCE);
+        }
         var used = invoices.reserved(List.of(head.orderNo()), null).stream().findFirst().orElse(null);
         var remaining = subtractReserved(head, decision, used);
         return verifyReceipts(List.of(head), Map.of(head.orderNo(), remaining)).get(head.orderNo()).decision();

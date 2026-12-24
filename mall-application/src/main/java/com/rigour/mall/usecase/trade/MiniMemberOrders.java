@@ -144,6 +144,7 @@ public class MiniMemberOrders {
                 .collect(Collectors.groupingBy(OrderReadLine::orderId));
         var goods = orders.goods(ids).stream()
                 .collect(Collectors.toMap(OrderGoodsSummary::orderId, Function.identity()));
+        var reversed = invoiceEligibility.reversedOrders(List.copyOf(numbers.values()));
         var invoices = finance.invoices(numbers).stream()
                 .collect(Collectors.toMap(OrderInvoiceRead::orderId, Function.identity(), (a, b) -> a));
         var heads = orders.heads(List.copyOf(numbers.values())).stream().collect(Collectors.toMap(OrderHead::id, Function.identity()));
@@ -158,7 +159,7 @@ public class MiniMemberOrders {
             var head = heads.get(m.order().id());
             boolean remindable = pendingBills.containsKey(head.id())
                     && warnings.describe(head, m.status().name(), m.receivable(), agreements) == null;
-            return summary(buyer, head, goods.get(head.id()), m.status(), m.receivable(), invoices.get(head.id()),
+            return summary(buyer, head, goods.get(head.id()), m.status(), m.receivable(), invoices.get(head.id()), reversed.contains(head.orderNo()),
                     remindable ? remindDays : null, today, preview(saleLines.getOrDefault(head.id(), List.of())));
         }).toList();
         return PageResponse.of(result, count, page, size);
@@ -200,7 +201,7 @@ public class MiniMemberOrders {
     }
 
     private static MiniOrderSummary summary(CheckoutBuyer buyer, OrderHead head, OrderGoodsSummary goods,
-                                         OrderPaymentStatus payment, OrderReceivableFact bill, OrderInvoiceRead invoice,
+                                         OrderPaymentStatus payment, OrderReceivableFact bill, OrderInvoiceRead invoice, boolean reversed,
                                          Integer remindDays, LocalDate today, List<MiniOrderSummary.PreviewItem> preview) {
         Boolean released = head.settlementMode() == OrderSettlementMode.CREDIT
                 ? head.paymentStage() == OrderPaymentStage.RELEASED : null;
@@ -228,7 +229,7 @@ public class MiniMemberOrders {
         };
         return new MiniOrderSummary(head.orderNo(), head.version(), head.clubCode(), buyer.userNo().equals(head.userNo()),
                 utc(head.createdAt()), head.settlementMode(), payment, head.displayStatus(),
-                invoice == null ? InvoiceStatus.NOT_APPLIED : invoice.status(), head.payableAmount(),
+                invoice != null ? invoice.status() : reversed ? InvoiceStatus.ISSUED : InvoiceStatus.NOT_APPLIED, head.payableAmount(),
                 bill == null ? null : bill.dueDate(), utc(head.payExpireAt()), goods == null ? null : goods.productName(),
                 goods == null ? 0 : goods.quantity(), goods == null ? 0 : goods.lineCount(),
                 head.termCode(), head.creditDays(), released, outstanding,
@@ -270,7 +271,8 @@ public class MiniMemberOrders {
         var warning = warnings.describe(order, payment.name(), bill, signed);
         var orderLines = orders.lines(order.id());
         var summary = summary(buyer, order, orders.goods(List.of(order.id())).stream().findFirst().orElse(null),
-                payment, bill, invoice, credit && warning == null && payment == OrderPaymentStatus.UNPAID
+                payment, bill, invoice, invoice == null && !invoiceEligibility.reversedOrders(List.of(no)).isEmpty(),
+                credit && warning == null && payment == OrderPaymentStatus.UNPAID
                         ? terms.checkoutPolicy(false).remindDays() : null, calendar.today(), preview(orderLines));
         var sales = afterSales.byOrder(no).stream().filter(row -> row.orderItemId() != null)
                 .collect(Collectors.groupingBy(row -> new OrderLineKey(row.itemKind(), row.orderItemId())));
