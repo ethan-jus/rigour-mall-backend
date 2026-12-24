@@ -35,6 +35,10 @@ class LegacyCashDiscountTest {
         settings.save(change, 18L);
         verify(rules).choose(change, "CASH", 18L);
 
+        when(rules.policy(true)).thenReturn(new AccountPolicyRow(7L, false, new BigDecimal(old),
+                BigDecimal.TEN, 3, "CASH", "OVERDUE", true, 45, 60));
+        assertThatThrownBy(() -> settings.save(change, 18L)).isInstanceOf(BizException.class);
+
         var edited = new Change(7L, change.modes(), true, new BigDecimal("8.28"), BigDecimal.TEN, BigDecimal.ZERO);
         assertThatThrownBy(() -> settings.save(edited, 18L)).isInstanceOf(BizException.class);
     }

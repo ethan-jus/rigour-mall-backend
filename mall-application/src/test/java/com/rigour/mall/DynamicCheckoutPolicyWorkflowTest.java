@@ -25,6 +25,7 @@ class DynamicCheckoutPolicyWorkflowTest extends AdminHttpTestSupport {
         client.login("developer", BOOTSTRAP, 200);
         var settings = client.read(SETTINGS);
         assertThat(settings.get("cashDiscountEnabled").asBoolean()).isFalse();
+        assertThat(settings.get("cashDiscount").decimalValue()).isEqualByComparingTo(BigDecimal.TEN);
         var modes = settings.get("modes").valueStream().map(m -> Map.of(
                 "termCode", m.get("termCode").asString(), "name", m.get("name").asString(),
                 "days", m.get("days").asInt(), "enabled", m.get("enabled").asBoolean(),
@@ -85,6 +86,13 @@ class DynamicCheckoutPolicyWorkflowTest extends AdminHttpTestSupport {
             assertThat(reread.get("remindDays").asInt()).isEqualTo(30);
             body.put("version", updated.get("version").asLong());
         }
+        // 旧客户端可同时传入关闭标记和原折数。保存响应与刷新都必须返回实际基础折数。
+        body.put("cashDiscountEnabled", false);
+        body.put("cashDiscount", "8");
+        var off = client.write("PUT", SETTINGS, body, 200);
+        assertThat(off.get("cashDiscountEnabled").asBoolean()).isFalse();
+        assertThat(off.get("cashDiscount").decimalValue()).isEqualByComparingTo(BigDecimal.TEN);
+        assertThat(client.read(SETTINGS)).isEqualTo(off);
         assertThat(open("CLUB-62", null)).isZero();
         assertThat(open("CLUB-63", BigDecimal.TEN)).isEqualByComparingTo("10.00");
         assertThatThrownBy(() -> open("CLUB-61", BigDecimal.ONE)).isInstanceOf(BizException.class);

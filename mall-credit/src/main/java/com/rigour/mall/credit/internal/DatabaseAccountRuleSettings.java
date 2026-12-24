@@ -67,7 +67,9 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
     @Transactional(readOnly = true)
     public AccountSettings read() {
         var p = policy(false);
-        return new AccountSettings(p.version(), p.cashDiscountEnabled(), p.cashDiscount(), p.accountLimit(), p.remindDays(),
+        // 与结算查询相同，关闭时按原价展示。读取不改写库内历史参数。
+        var discount = p.cashDiscountEnabled() ? p.cashDiscount() : BigDecimal.TEN;
+        return new AccountSettings(p.version(), p.cashDiscountEnabled(), discount, p.accountLimit(), p.remindDays(),
                 p.defaultTermCode(), mapper.modes(),
                 new AccountSettings.Risk(p.riskBasis(), p.basisConfirmed(), p.stageOneDays(), p.stageTwoDays()));
     }
@@ -104,7 +106,9 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         }
         var storedPolicy = policy(true);
         if (storedPolicy.version() != change.version()) throw conflict();
-        validatePolicy(change, storedPolicy.cashDiscount());
+        // 已停用的旧精度折数不能作为新启用折扣的精度豁免。
+        boolean enabling = !storedPolicy.cashDiscountEnabled() && Boolean.TRUE.equals(change.cashDiscountEnabled());
+        validatePolicy(change, enabling ? null : storedPolicy.cashDiscount());
         var remaining = new LinkedHashMap<String, Mode>();
         for (var m : mapper.modes()) remaining.put(m.termCode(), m);
         var days = new HashSet<Integer>();
