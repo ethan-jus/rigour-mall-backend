@@ -2,6 +2,7 @@ package com.rigour.mall.contract.internal;
 
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.ContractTemplate;
+import com.rigour.mall.contract.api.VerifiedMandates;
 import com.rigour.mall.contract.api.OrderContractView;
 import com.rigour.mall.contract.api.SignedCheckoutAgreement;
 import java.math.BigDecimal;
@@ -13,6 +14,9 @@ import org.apache.ibatis.annotations.Param;
 /** 订单合同及签约依据持久化。 */
 @Mapper
 interface CheckoutContractMapper {
+    int registerAuthority(@Param("id") long id, @Param("e") VerifiedMandates.Evidence evidence, @Param("actor") long actor);
+    Long matchedAuthority(@Param("e") VerifiedMandates.Evidence evidence);
+
     SignedCheckoutAgreement lockForCreation(CheckoutContracts.NewOrder order);
 
     List<ContractTemplate> activeTemplates(@Param("codes") List<String> codes);

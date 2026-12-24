@@ -21,7 +21,10 @@ public enum ContractError implements BusinessError {
     SIGN_RECEIPT_MISMATCH("74000014", ErrorCode.STATE_CONFLICT, "签署回执与本次合同不一致，请重新确认订单"),
     SIGN_AUTHORIZATION_EXPIRED("74000015", ErrorCode.STATE_CONFLICT, "签约授权或合同版本已失效，请重新确认订单"),
     CONTRACT_ORDER_MISMATCH("74000016", ErrorCode.STATE_CONFLICT, "合同编号与销售订单不匹配，请重新确认订单"),
-    CONTRACT_PARTIES_MISSING("74000017", ErrorCode.STATE_CONFLICT, "缺少签约俱乐部或合同模板编号，请重新确认订单");
+    CONTRACT_PARTIES_MISSING("74000017", ErrorCode.STATE_CONFLICT, "缺少签约俱乐部或合同模板编号，请重新确认订单"),
+    AUTHORITY_INVALID("74000018", ErrorCode.INVALID_PARAMETER, "请核对签约双方、授权凭证及有效期"),
+    AUTHORITY_SUBJECT_MISMATCH("74000019", ErrorCode.STATE_CONFLICT, "签署人与俱乐部的有效账期采购资格不匹配"),
+    AUTHORITY_CONFLICT("74000020", ErrorCode.STATE_CONFLICT, "已有签约授权与本次凭据不符或已失效，请重新核实");
 
     private final String number;
     private final ErrorCode code;

@@ -7,6 +7,7 @@ import com.rigour.mall.finance.api.invoice.InvoiceGroup;
 import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.finance.api.invoice.InvoiceQuery;
 import com.rigour.mall.finance.api.invoice.InvoiceRow;
+import com.rigour.mall.finance.api.invoice.InvoiceReversals;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
 import com.rigour.mall.finance.api.invoice.InvoiceReservation;
 import com.rigour.mall.finance.api.invoice.PendingSupplierGroup;
@@ -18,6 +19,15 @@ import org.apache.ibatis.annotations.Param;
 /** 进销项按业务号读取，状态更新同时校验原版本。 */
 @Mapper
 interface InvoiceMapper extends BaseMapper<InvoiceRequestRow> {
+    boolean hasRed(@Param("no") String invoiceNo);
+    InvoiceReversals.Source reopenSource(@Param("red") String red);
+    int linkReopen(@Param("red") String red, @Param("no") String no, @Param("actor") long actor);
+    String recordedReversal(@Param("r") InvoiceReversals.Receipt receipt);
+    int reserveReversal(@Param("r") InvoiceReversals.Receipt receipt, @Param("red") String red,
+                        @Param("id") long id, @Param("actor") long actor);
+    int redDocument(@Param("r") InvoiceReversals.Receipt receipt, @Param("red") String red,
+                    @Param("id") long id, @Param("actor") long actor);
+
     List<InvoiceRow> rows(@Param("q") InvoiceQuery q, @Param("no") String no,
                           @Param("offset") long offset, @Param("size") int size);
     List<PendingSupplierInvoice> pendingSuppliers(@Param("payableNo") String payableNo,

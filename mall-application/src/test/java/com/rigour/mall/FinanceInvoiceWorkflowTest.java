@@ -49,6 +49,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private static final String SUPPLIER_NUMBER = "26001234567890123456";
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired InvoiceCommands commands;
+    @Autowired com.rigour.mall.usecase.finance.InvoiceReversalReceipts redReceipts;
     @Autowired com.rigour.mall.finance.api.ledger.FinanceLedgers ledgers;
     @Autowired org.springframework.context.ApplicationEventPublisher events;
     @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
@@ -339,17 +340,43 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         }).doReturn("local/invoice/net.png").when(storage)
                 .upload(anyString(), anyString(), anyString(), anyLong(), any());
         String key = UUID.randomUUID().toString();
-        assertThat(upload(token, path + "/issue", 1, null, null, 409, key)).contains("可开余额已变动");
+        assertThat(upload(token, path + "/issue", 1, "NET3793", LocalDate.now(BEIJING), 409, key)).contains("可开余额已变动");
         org.mockito.Mockito.verify(storage).discard("local/invoice/aborted.png");
         assertThat(admin.read(path).get("status").asString()).isEqualTo("PENDING");
         jdbc.update("UPDATE finance_refund_txn SET refund_amount=60.01 WHERE id=37991");
-        String result = upload(token, path + "/issue", 1, null, null, 200, key);
-        assertThat(upload(token, path + "/issue", 1, null, null, 200, key)).isEqualTo(result);
+        String result = upload(token, path + "/issue", 1, "NET3793", LocalDate.now(BEIJING), 200, key);
+        assertThat(upload(token, path + "/issue", 1, "NET3793", LocalDate.now(BEIJING), 200, key)).isEqualTo(result);
         org.mockito.Mockito.verify(storage, org.mockito.Mockito.times(2))
                 .upload(anyString(), anyString(), anyString(), anyLong(), any());
         org.mockito.Mockito.verify(storage, org.mockito.Mockito.never()).discard("local/invoice/net.png");
         assertThat(jdbc.queryForObject("SELECT amount FROM finance_invoice_document WHERE request_no=?",
                 java.math.BigDecimal.class, no)).isEqualByComparingTo("119.99");
+        var actor = without();
+        var row = invoices.find(no);
+        var first = new com.rigour.mall.finance.api.invoice.InvoiceReversals.Receipt("TEST-PART-1", no, "DD3793",
+                row.invoiceNo(), row.printedNo(), row.version(), new BigDecimal("19.99"), LocalDate.now(BEIJING));
+        redReceipts.accept(actor, first);
+        assertThatThrownBy(() -> redReceipts.reopen(actor, first)).isInstanceOf(BizException.class);
+        assertThat(admin.read(path).get("status").asString()).isEqualTo("ISSUED");
+        assertThatThrownBy(() -> apply("partial-credit")).isInstanceOf(BizException.class);
+        var last = new com.rigour.mall.finance.api.invoice.InvoiceReversals.Receipt("TEST-PART-2", no, "DD3793",
+                row.invoiceNo(), row.printedNo(), invoices.find(no).version(), new BigDecimal("100.00"), LocalDate.now(BEIJING));
+        redReceipts.accept(actor, last);
+        assertThat(admin.get(path).statusCode()).isEqualTo(404);
+        assertThatThrownBy(() -> redReceipts.reopen(actor, first)).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> redReceipts.reopen(without("invoiceDone.replace"), last)).isInstanceOf(BizException.class);
+        jdbc.update("UPDATE finance_refund_txn SET refund_amount=61.01 WHERE id=37991");
+        String next = redReceipts.reopen(actor, last);
+        assertThat(redReceipts.reopen(actor, last)).isEqualTo(next);
+        assertThat(next).isNotEqualTo(no);
+        var pending = admin.read(BASE + "/" + next);
+        assertThat(pending.get("totalAmount").asDouble()).isEqualTo(118.99);
+        assertThat(pending.get("status").asString()).isEqualTo("PENDING");
+        assertThat(pending.at("/orderNos/0").asString()).isEqualTo("DD3793");
+        upload(token, BASE + "/" + next + "/issue", 1, "REISSUE3793", LocalDate.now(BEIJING), 200);
+        assertThat(invoices.files(row.invoiceNo())).hasSize(1);
+        assertThat(redReceipts.reopen(actor, last)).isEqualTo(next);
+        assertThat(admin.read(BASE + "/" + next).get("status").asString()).isEqualTo("ISSUED");
     }
 
     /** 第一批读取后由另一连接撤销首笔，目标快照仍有 501 个唯一申请，下一次导出才减少到 500。 */

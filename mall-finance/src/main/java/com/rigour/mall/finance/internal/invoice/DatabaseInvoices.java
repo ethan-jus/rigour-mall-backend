@@ -11,6 +11,7 @@ import com.rigour.mall.finance.api.invoice.InvoiceProfile;
 import com.rigour.mall.finance.api.invoice.InvoiceQuery;
 import com.rigour.mall.finance.api.invoice.InvoiceReservation;
 import com.rigour.mall.finance.api.invoice.InvoiceRow;
+import com.rigour.mall.finance.api.invoice.InvoiceReversals;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
 import com.rigour.mall.finance.api.invoice.PendingSupplierGroup;
 import com.rigour.mall.finance.api.invoice.PendingSupplierInvoice;
@@ -25,7 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** 同一事务登记申请、发票、订单分摊、原件及操作事件。 */
 @Service
-public class DatabaseInvoices implements FinanceInvoices {
+public class DatabaseInvoices implements FinanceInvoices, InvoiceReversals {
     private final InvoiceMapper mapper;
     private final InvoiceDocumentMapper documents;
     private final InvoiceFileMapper files;
@@ -82,12 +83,17 @@ public class DatabaseInvoices implements FinanceInvoices {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void apply(String no, String userNo, String clubCode, InvoiceProfile p, List<InvoiceAllocation> items, long actor) {
+        createRequest(no, userNo, clubCode, p, items, actor);
+        event(no, actor, "SUBMIT", "用户申请开票");
+    }
+
+    private void createRequest(String no, String userNo, String clubCode, InvoiceProfile p,
+                               List<InvoiceAllocation> items, long actor) {
         FinanceNumber.INVOICE_REQUEST.requireGenerated(no);
         BigDecimal total = FinanceAmounts.invoiceTotal(no, items);
         changed(mapper.insert(new InvoiceRequestRow(ids.nextId(), no, userNo, clubCode, p.title(), p.taxNo(),
                 p.receiveEmail(), p.invoiceType(), p.taxRate(), total, "PENDING", actor, actor)));
         allocate(items, actor, null);
-        event(no, actor, "SUBMIT", "用户申请开票");
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -127,6 +133,7 @@ public class DatabaseInvoices implements FinanceInvoices {
     public void replace(InvoiceRow row, InvoiceSource source, long actor) {
         if (!source.invoiceNo().equals(row.invoiceNo())) throw stale();
         if (row.payableNo() == null) {
+            if (mapper.hasRed(row.invoiceNo())) throw FinanceError.RED_RECEIPT_CONFLICT.exception();
             verifyDocumentOrder(row, singleOrder(row, allocations(List.of(row.requestNo()))));
             changed(mapper.updateRequest(row, null, actor, "ISSUED"));
             changed(mapper.documentDate(source, actor));
@@ -160,6 +167,75 @@ public class DatabaseInvoices implements FinanceInvoices {
             throw FinanceError.INVOICE_ALLOCATION_MISMATCH.exception();
         }
         return items.getFirst().orderNo();
+    }
+
+    /** 同一申请与更正原件共用行锁。只有完整一致的重复凭据可以重放。 */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public InvoiceReversals.Result record(InvoiceReversals.Receipt r, long actor) {
+        if (actor <= 0 || r == null || !text(r.receiptNo(), 64) || !text(r.printedNo(), 100)
+                || !text(r.requestNo(), 32) || !text(r.orderNo(), 32) || !text(r.blueNo(), 64)
+                || r.version() <= 0 || r.amount() == null || r.amount().signum() <= 0
+                || r.amount().stripTrailingZeros().scale() > 2 || r.issuedOn() == null
+                || r.issuedOn().isAfter(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")))) {
+            throw FinanceError.RED_RECEIPT_INVALID.exception();
+        }
+        var version = mapper.lock(r.requestNo());
+        if (version == null) throw FinanceError.RED_RECEIPT_CONFLICT.exception();
+        var prior = mapper.recordedReversal(r);
+        if (prior != null) return new InvoiceReversals.Result(prior, false);
+        var row = find(r.requestNo());
+        if (version != r.version() || row == null || row.status() != InvoiceStatus.ISSUED || row.payableNo() != null
+                || !r.requestNo().equals(row.requestNo()) || !r.blueNo().equals(row.invoiceNo())
+                || !row.hasFile() || !r.printedNo().equals(row.printedNo()) || row.issuedAt() == null
+                || row.totalAmount().compareTo(r.amount()) < 0
+                || !r.orderNo().equals(singleOrder(row, allocations(List.of(row.requestNo()))))) {
+            throw FinanceError.RED_RECEIPT_CONFLICT.exception();
+        }
+        verifyDocumentOrder(row, r.orderNo());
+        String red = FinanceNumber.INVOICE.generate(ids.nextId());
+        try {
+            if (mapper.reserveReversal(r, red, ids.nextId(), actor) != 1) {
+                throw FinanceError.RED_RECEIPT_CONFLICT.exception();
+            }
+        } catch (org.springframework.dao.DuplicateKeyException conflict) {
+            throw FinanceError.RED_RECEIPT_CONFLICT.exception();
+        }
+        changed(mapper.redDocument(r, red, ids.nextId(), actor));
+        allocate(List.of(new InvoiceAllocation(r.requestNo(), r.orderNo(), r.amount().negate())), actor, red);
+        changed(mapper.updateRequest(row, null, actor, "ISSUED"));
+        event(row.requestNo(), actor, "RED", "红冲 " + r.amount().toPlainString() + " 元，原票 " + row.invoiceNo() + "，红票 " + red);
+        return new InvoiceReversals.Result(red, true);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public InvoiceReversals.Source lockReopen(InvoiceReversals.Receipt receipt) {
+        if (receipt == null || mapper.lock(receipt.requestNo()) == null) throw FinanceError.RED_RECEIPT_CONFLICT.exception();
+        var red = mapper.recordedReversal(receipt);
+        var source = red == null ? null : mapper.reopenSource(red);
+        if (source == null) throw FinanceError.RED_RECEIPT_CONFLICT.exception();
+        return source;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void linkReopen(InvoiceReversals.Receipt receipt, InvoiceAllocation item, long actor) {
+        var original = lockReopen(receipt);
+        if (original.reopenedRequestNo() != null || !original.orderNo().equals(item.orderNo())
+                || item.amount().compareTo(original.amount()) > 0) throw FinanceError.RED_RECEIPT_CONFLICT.exception();
+        var profile = new InvoiceProfile(original.title(), original.taxNo(), original.receiveEmail(),
+                original.invoiceType(), original.taxRate());
+        String no = item.requestNo();
+        createRequest(no, original.userNo(), original.clubCode(), profile, List.of(item), actor);
+        event(no, actor, "REOPEN", "财务重开，原申请 " + receipt.requestNo());
+        changed(mapper.linkReopen(mapper.recordedReversal(receipt), no, actor));
+        event(receipt.requestNo(), actor, "REOPEN", "红冲后重开，关联新申请 " + no);
+    }
+
+    private static boolean text(String value, int limit) {
+        return value != null && !value.isBlank() && value.equals(value.strip()) && value.length() <= limit
+                && value.codePoints().noneMatch(c -> Character.isISOControl(c) || Character.getType(c) == Character.FORMAT);
     }
 
     private void checkNumber(InvoiceSource source) {

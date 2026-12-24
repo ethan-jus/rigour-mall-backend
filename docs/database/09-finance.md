@@ -490,3 +490,7 @@ LEFT JOIN finance_receivable r ON r.receivable_no = p.receivable_no
 LEFT JOIN trade_delivery_acceptance a ON a.id = p.acceptance_id
 WHERE p.acceptance_id IS NOT NULL OR p.acceptance_no IS NOT NULL;
 ```
+
+### finance_invoice_reversal_receipt
+
+V202612241635 新增商户红冲回执表。receipt_no、red_no、重开申请号 reopened_request_no 分别唯一，同一 blue_no 和 blue_version 只允许一次登记。以 request_no、order_no 对应原申请及订单，blue_printed_no、blue_version 保留核验时的票面号及申请版本。amount 为正数，红票及其分摊为负数，issued_on 为北京开票日期。历史红票不回填。
