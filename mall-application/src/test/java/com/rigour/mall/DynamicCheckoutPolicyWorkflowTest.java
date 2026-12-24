@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rigour.mall.credit.api.CreditGrants;
+import com.rigour.mall.credit.api.PaymentTerms;
 import com.rigour.mall.foundation.BizException;
 import java.math.BigDecimal;
 import java.util.HashMap;
@@ -18,6 +19,7 @@ class DynamicCheckoutPolicyWorkflowTest extends AdminHttpTestSupport {
     private static final String SETTINGS = "credit/account-rules";
     @Autowired TransactionTemplate tx;
     @Autowired CreditGrants grants;
+    @Autowired PaymentTerms terms;
 
     @Test
     void policyIsVersionedAndOnlyNewlyApprovedAccountsUseDefault() throws Exception {
@@ -25,6 +27,7 @@ class DynamicCheckoutPolicyWorkflowTest extends AdminHttpTestSupport {
         client.login("developer", BOOTSTRAP, 200);
         var settings = client.read(SETTINGS);
         assertThat(settings.get("cashDiscountEnabled").asBoolean()).isFalse();
+        assertThat(settings.get("cashDiscount").decimalValue()).isEqualByComparingTo(BigDecimal.TEN);
         var modes = settings.get("modes").valueStream().map(m -> Map.of(
                 "termCode", m.get("termCode").asString(), "name", m.get("name").asString(),
                 "days", m.get("days").asInt(), "enabled", m.get("enabled").asBoolean(),
@@ -85,11 +88,53 @@ class DynamicCheckoutPolicyWorkflowTest extends AdminHttpTestSupport {
             assertThat(reread.get("remindDays").asInt()).isEqualTo(30);
             body.put("version", updated.get("version").asLong());
         }
+        // 旧客户端可同时传入关闭标记和原折数。保存响应与刷新都必须返回实际基础折数。
+        body.put("cashDiscountEnabled", false);
+        body.put("cashDiscount", "8");
+        var off = client.write("PUT", SETTINGS, body, 200);
+        assertThat(off.get("cashDiscountEnabled").asBoolean()).isFalse();
+        assertThat(off.get("cashDiscount").decimalValue()).isEqualByComparingTo(BigDecimal.TEN);
+        assertThat(client.read(SETTINGS)).isEqualTo(off);
+        verifyHistory(client, body, off.get("version").asLong());
         assertThat(open("CLUB-62", null)).isZero();
         assertThat(open("CLUB-63", BigDecimal.TEN)).isEqualByComparingTo("10.00");
         assertThatThrownBy(() -> open("CLUB-61", BigDecimal.ONE)).isInstanceOf(BizException.class);
         assertThat(jdbc.queryForObject("SELECT credit_limit FROM credit_account WHERE club_code='CLUB-61'", BigDecimal.class))
                 .isEqualByComparingTo("12345.67");
+    }
+
+    private void verifyHistory(Browser client, Map<String, Object> body, long version) throws Exception {
+        body.put("version", version);
+        body.put("cashDiscount", "10");
+        var normalized = client.write("PUT", SETTINGS, body, 200);
+        client.write("PUT", SETTINGS, body, 409);
+        assertThat(client.read(SETTINGS)).isEqualTo(normalized);
+        assertThat(normalized.get("version").asLong()).isEqualTo(version + 1);
+        assertThat(normalized.get("cashDiscount").decimalValue()).isEqualByComparingTo("10");
+        assertThat(terms.checkoutPolicy(false).cashRate()).isEqualByComparingTo("1");
+        String archived = """
+                SELECT cash_discount FROM credit_risk_policy
+                WHERE policy_version=? AND status='RETIRED' AND version=?
+                  AND cash_discount_enabled=0 AND warn_before_days=30
+                """;
+        assertThat(jdbc.queryForObject(archived, BigDecimal.class, "ORDER-WARN-" + version, version))
+                .isEqualByComparingTo("8");
+        var risk = new PaymentTerms.RiskChange(version + 1, "AGING", true, 40, 55);
+        String key = "ORDER-WARN-" + (version + 1);
+        tx.executeWithoutResult(status -> {
+            terms.saveRisk(risk, 10001);
+            assertThat(jdbc.queryForObject(archived, BigDecimal.class, key, version + 1))
+                    .isEqualByComparingTo("10");
+            status.setRollbackOnly();
+        });
+        assertThat(client.read(SETTINGS)).isEqualTo(normalized);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_risk_policy WHERE policy_version=?",
+                Integer.class, key)).isZero();
+        terms.saveRisk(risk, 10001);
+        assertThatThrownBy(() -> terms.saveRisk(risk, 10001)).isInstanceOf(BizException.class);
+        assertThat(jdbc.queryForObject(archived, BigDecimal.class, key, version + 1))
+                .isEqualByComparingTo("10");
+        assertThat(client.read(SETTINGS).get("version").asLong()).isEqualTo(version + 2);
     }
 
     private BigDecimal open(String club, BigDecimal limit) {

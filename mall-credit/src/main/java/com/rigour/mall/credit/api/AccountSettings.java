@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * @param version 两个页签共享的并发版本
  * @param cashDiscountEnabled 是否参与现金自动择优
- * @param cashDiscount 基础现金折数
+ * @param cashDiscount 当前生效的基础现金折数，未启用时返回 10（无基础优惠）
  * @param accountLimit 单俱乐部默认额度，元
  * @param remindDays 到期前提醒天数
  * @param defaultTermCode 首选支付档位

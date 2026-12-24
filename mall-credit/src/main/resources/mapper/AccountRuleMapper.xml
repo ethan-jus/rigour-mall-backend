@@ -31,18 +31,32 @@
         SELECT enabled FROM credit_payment_term_option WHERE term_code='CASH' AND deleted=0
         <if test="lock"> FOR SHARE </if>
     </select>
+    <insert id="archive">
+        INSERT INTO credit_risk_policy (
+            id,policy_version,status,version,effective_at,warn_before_days,overdue_freeze_days,
+            default_club_limit,cash_discount_enabled,cash_discount,default_term_code,
+            risk_basis,basis_confirmed,stage_one_days,stage_two_days,
+            created_by,updated_by,created_at,updated_at,deleted
+        )
+        SELECT #{id},CONCAT('ORDER-WARN-',version),'RETIRED',version,effective_at,warn_before_days,overdue_freeze_days,
+               default_club_limit,cash_discount_enabled,cash_discount,default_term_code,
+               risk_basis,basis_confirmed,stage_one_days,stage_two_days,
+               created_by,updated_by,created_at,updated_at,deleted
+        FROM credit_risk_policy WHERE <include refid="current"/> AND version=#{version}
+    </insert>
     <update id="choose">
         UPDATE credit_risk_policy SET
         <if test="change.cashDiscountEnabled != null">
             cash_discount_enabled=#{change.cashDiscountEnabled},cash_discount=#{change.cashDiscount},
             default_club_limit=#{change.accountLimit},warn_before_days=#{change.remindDays},
         </if>
-        default_term_code=#{code},version=version+1,updated_by=#{actor}
+        default_term_code=#{code},effective_at=UTC_TIMESTAMP(6),version=version+1,updated_by=#{actor}
         WHERE <include refid="current"/> AND version=#{change.version}
     </update>
     <update id="risk">
         UPDATE credit_risk_policy SET risk_basis=#{r.basis},basis_confirmed=#{r.basisConfirmed},
-          stage_one_days=#{r.stageOneDays},stage_two_days=#{r.stageTwoDays},version=version+1,updated_by=#{actor}
+          stage_one_days=#{r.stageOneDays},stage_two_days=#{r.stageTwoDays},
+          effective_at=UTC_TIMESTAMP(6),version=version+1,updated_by=#{actor}
         WHERE <include refid="current"/> AND version=#{r.version}
     </update>
     <update id="retire">

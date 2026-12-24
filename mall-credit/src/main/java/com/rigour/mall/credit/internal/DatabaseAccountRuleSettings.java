@@ -67,7 +67,9 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
     @Transactional(readOnly = true)
     public AccountSettings read() {
         var p = policy(false);
-        return new AccountSettings(p.version(), p.cashDiscountEnabled(), p.cashDiscount(), p.accountLimit(), p.remindDays(),
+        // 与结算查询相同，关闭时按原价展示。读取不改写库内历史参数。
+        var discount = p.cashDiscountEnabled() ? p.cashDiscount() : BigDecimal.TEN;
+        return new AccountSettings(p.version(), p.cashDiscountEnabled(), discount, p.accountLimit(), p.remindDays(),
                 p.defaultTermCode(), mapper.modes(),
                 new AccountSettings.Risk(p.riskBasis(), p.basisConfirmed(), p.stageOneDays(), p.stageTwoDays()));
     }
@@ -90,6 +92,8 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         if (r.stageTwoDays() == null || r.stageOneDays() >= r.stageTwoDays() || r.stageTwoDays() >= 90) {
             throw CreditError.RISK_SECOND_DAYS_INVALID.field("stageTwoDays");
         }
+        if (policy(true).version() != r.version()) throw conflict();
+        archive(r.version());
         verify(mapper.risk(r, actor), 1);
     }
 
@@ -104,7 +108,9 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         }
         var storedPolicy = policy(true);
         if (storedPolicy.version() != change.version()) throw conflict();
-        validatePolicy(change, storedPolicy.cashDiscount());
+        // 已停用的旧精度折数不能作为新启用折扣的精度豁免。
+        boolean enabling = !storedPolicy.cashDiscountEnabled() && Boolean.TRUE.equals(change.cashDiscountEnabled());
+        validatePolicy(change, enabling ? null : storedPolicy.cashDiscount());
         var remaining = new LinkedHashMap<String, Mode>();
         for (var m : mapper.modes()) remaining.put(m.termCode(), m);
         var days = new HashSet<Integer>();
@@ -163,11 +169,17 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         if (remaining.containsKey("CASH") || remaining.containsKey("COD")) {
             throw CreditError.BASIC_TERM_REQUIRED.field("modes");
         }
+        archive(change.version());
         verify(mapper.choose(change, preferred, actor), 1);
         if (!remaining.isEmpty()) verify(mapper.retire(List.copyOf(remaining.keySet()), actor), remaining.size());
         if (!updates.isEmpty()) verify(mapper.change(updates, actor), updates.size());
         if (!newRows.isEmpty()) verify(mapper.create(newRows, actor), newRows.size());
         return newRows.stream().map(AccountRuleMapper.NewTerm::value).toList();
+    }
+
+    /** 两个入口共用主策略版本。持有当前行锁时归档原值，后续更新失败时一并回滚。 */
+    private void archive(long version) {
+        verify(mapper.archive(ids.nextId(), version), 1);
     }
 
     private static void validatePolicy(Change change, BigDecimal previousRate) {
