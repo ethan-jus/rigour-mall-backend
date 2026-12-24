@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 
 import com.rigour.mall.integration.cos.CosObjectStorage;
 import java.math.BigDecimal;
+import java.util.List;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -44,10 +45,16 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         get(token(48104), OPTIONS, 403);
         var own = get(personal, OPTIONS, 200);
         assertThat(own.path("clubId").isNull()).isTrue();
+        for (String field : List.of("availableAmount", "creditLimit", "usedAmount", "frozenAmount")) {
+            assertThat(own.path(field).isNull()).as(field).isTrue();
+        }
         assertThat(own.path("items").isEmpty()).isTrue();
         var result = get(manager, OPTIONS, 200);
         assertThat(result.path("clubId").asString()).isEqualTo("48110");
         assertThat(result.path("availableAmount").asInt()).isEqualTo(120);
+        assertThat(result.path("creditLimit").decimalValue()).isEqualByComparingTo("150.00");
+        assertThat(result.path("usedAmount").decimalValue()).isEqualByComparingTo("10.00");
+        assertThat(result.path("frozenAmount").decimalValue()).isEqualByComparingTo("20.00");
         assertThat(result.path("items").size()).isEqualTo(1);
         assertThat(result.at("/items/0/templateVersion").asInt()).isEqualTo(1);
         assertThat(result.at("/items/0/termCode").asString()).isEqualTo("ZQ48122");
@@ -57,10 +64,23 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
                 VALUES (48116,48111,48101,'MANAGER','测试店长','13800000171',UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
                 """);
         get(manager, OPTIONS, 400);
-        assertThat(get(manager, OPTIONS + "?clubId=48111", 200).path("items").isEmpty()).isTrue();
+        var other = get(manager, OPTIONS + "?clubId=48111", 200);
+        assertThat(other.path("items").isEmpty()).isTrue();
+        for (String field : List.of("availableAmount", "creditLimit", "usedAmount", "frozenAmount")) {
+            assertThat(other.path(field).isNull()).as(field).isTrue();
+        }
         var selected = OPTIONS + "?clubId=48110";
+        jdbc.update("UPDATE credit_account SET frozen_amount=139.99 WHERE id=48121");
+        var lastCent = get(manager, selected, 200);
+        assertThat(lastCent.path("availableAmount").decimalValue()).isEqualByComparingTo("0.01");
+        assertThat(lastCent.path("frozenAmount").decimalValue()).isEqualByComparingTo("139.99");
+        assertThat(lastCent.path("usedAmount").decimalValue()).isEqualByComparingTo("10.00");
         jdbc.update("UPDATE credit_account SET frozen_amount=140 WHERE id=48121");
-        assertThat(get(manager, selected, 200).path("items").isEmpty()).isTrue();
+        var exhausted = get(manager, selected, 200);
+        assertThat(exhausted.path("items").isEmpty()).isTrue();
+        assertThat(exhausted.path("availableAmount").decimalValue()).isEqualByComparingTo("0");
+        assertThat(exhausted.path("usedAmount").decimalValue()).isEqualByComparingTo("10");
+        assertThat(exhausted.path("frozenAmount").decimalValue()).isEqualByComparingTo("140");
         jdbc.update("UPDATE credit_account SET frozen_amount=20 WHERE id=48121");
         jdbc.update("UPDATE contract_template_version SET status='RETIRED' WHERE id=48131");
         assertThat(get(manager, selected, 200).path("items").isEmpty()).isTrue();

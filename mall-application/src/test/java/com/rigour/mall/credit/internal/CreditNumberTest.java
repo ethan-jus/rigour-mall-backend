@@ -38,7 +38,8 @@ class CreditNumberTest {
     void validatesBeforeReservingAndReusesOrderNumberForMovement() {
         var mapper = mock(CheckoutCreditMapper.class);
         var credit = new DatabaseCheckoutCredit(mapper, new IdGenerator(1));
-        var term = new CreditConditions(8, "CLUB", "NET15", "15天账期", 15, 1, "CT-15", BigDecimal.TEN, BigDecimal.TEN);
+        var term = new CreditConditions(8, "CLUB", "NET15", "15天账期", 15, 1, "CT-15", BigDecimal.TEN, BigDecimal.TEN,
+                BigDecimal.ZERO, BigDecimal.ZERO);
         for (var no : new String[] {null, "", "DD", "DD0", "QA-1", "DD-1", "DD+1", "DD01", "dd1", "DD１",
                 "DD1 ", "DD9223372036854775808"}) {
             assertThatThrownBy(() -> credit.reserve(term, no, BigDecimal.ONE)).isInstanceOf(BizException.class);

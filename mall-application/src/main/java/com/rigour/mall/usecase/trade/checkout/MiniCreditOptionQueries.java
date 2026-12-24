@@ -40,19 +40,21 @@ public class MiniCreditOptionQueries {
         boolean cashEnabled = subjects.cashEnabled(false);
         String fallback = cashEnabled ? "CASH" : null;
         if (club == null) {
-            return new MiniCreditOptions(null, null, null, cashEnabled, fallback, false, null, List.of());
+            return withoutAccount(null, null, cashEnabled);
         }
         String id = Long.toString(club.clubId());
         if (!club.creditAllowed() || !MiniCheckoutSubjects.creditRole(club.purchaseRole()) || club.ownerPhone() == null || club.ownerPhone().isBlank()) {
-            return new MiniCreditOptions(id, club.clubCode(), null, cashEnabled, fallback, false, null, List.of());
+            return withoutAccount(id, club.clubCode(), cashEnabled);
         }
         var terms = credit.options(club.clubCode());
         if (terms.isEmpty()) {
-            return new MiniCreditOptions(id, club.clubCode(), null, cashEnabled, fallback, false, null, List.of());
+            return withoutAccount(id, club.clubCode(), cashEnabled);
         }
-        var available = terms.getFirst().availableAmount();
+        var account = terms.getFirst();
+        var available = account.availableAmount();
         if (available.signum() <= 0) {
-            return new MiniCreditOptions(id, club.clubCode(), available, cashEnabled, fallback, false, null, List.of());
+            return new MiniCreditOptions(id, club.clubCode(), available, account.creditLimit(), account.usedAmount(),
+                    account.frozenAmount(), cashEnabled, fallback, false, null, List.of());
         }
         var codes = terms.stream().map(CreditConditions::templateCode).distinct().toList();
         var versions = contracts.activeTemplates(codes).stream()
@@ -67,7 +69,13 @@ public class MiniCreditOptionQueries {
         String configured = subjects.defaultCode();
         String preferred = items.stream().anyMatch(item -> item.termCode().equals(configured)) ? configured : fallback;
         if (preferred == null && !items.isEmpty()) preferred = items.getFirst().termCode();
-        return new MiniCreditOptions(id, club.clubCode(), available, cashEnabled,
-                unavailable == null ? preferred : fallback, unavailable == null, unavailable, items);
+        return new MiniCreditOptions(id, club.clubCode(), available, account.creditLimit(), account.usedAmount(),
+                account.frozenAmount(), cashEnabled, unavailable == null ? preferred : fallback,
+                unavailable == null, unavailable, items);
+    }
+
+    private static MiniCreditOptions withoutAccount(String id, String code, boolean cashEnabled) {
+        return new MiniCreditOptions(id, code, null, null, null, null,
+                cashEnabled, cashEnabled ? "CASH" : null, false, null, List.of());
     }
 }
