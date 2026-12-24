@@ -22,7 +22,9 @@ class LegacyCashDiscountTest {
     @ValueSource(strings = {"8.27", "0.99"})
     void reminderCanChangeWithoutRoundingExistingDiscount(String old) {
         var rules = mock(AccountRuleMapper.class);
-        var settings = new DatabaseAccountRuleSettings(rules, mock(IdGenerator.class));
+        var ids = mock(IdGenerator.class);
+        when(ids.nextId()).thenReturn(42L);
+        var settings = new DatabaseAccountRuleSettings(rules, ids);
         var cash = new Draft("CASH", "现金", 0, true, true);
         var cod = new Draft("COD", "货到付款", 7, false, false);
         var change = new Change(7L, List.of(cash, cod), true, new BigDecimal(old + "0"),
@@ -31,8 +33,10 @@ class LegacyCashDiscountTest {
                 BigDecimal.TEN, 3, "CASH", "OVERDUE", true, 45, 60));
         when(rules.modes()).thenReturn(List.of(new Mode("CASH", "现金", 0, true, null),
                 new Mode("COD", "货到付款", 7, false, "CT-COD")));
+        when(rules.archive(42L, 7L)).thenReturn(1);
         when(rules.choose(change, "CASH", 18L)).thenReturn(1);
         settings.save(change, 18L);
+        verify(rules).archive(42L, 7L);
         verify(rules).choose(change, "CASH", 18L);
 
         when(rules.policy(true)).thenReturn(new AccountPolicyRow(7L, false, new BigDecimal(old),

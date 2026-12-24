@@ -21,6 +21,7 @@ interface AccountRuleMapper {
     List<Mode> modes();
     List<String> retired();
     boolean cashEnabled(@Param("lock") boolean lock);
+    int archive(@Param("id") long id, @Param("version") long version);
     int choose(@Param("change") Change change, @Param("code") String code, @Param("actor") long actor);
     int risk(@Param("r") RiskChange risk, @Param("actor") long actor);
     int retire(@Param("codes") List<String> codes, @Param("actor") long actor);
