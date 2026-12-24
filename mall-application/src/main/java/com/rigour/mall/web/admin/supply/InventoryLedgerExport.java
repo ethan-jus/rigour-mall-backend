@@ -28,6 +28,7 @@ record InventoryLedgerExport(
         String bizType, String operatorName, LocalDate from, LocalDate to,
         @Schema(description = "仅导出在途件数有变化的流水") Boolean transitOnly) {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    @Schema(hidden = true)
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZONE);
 
     LedgerFilter query() {

@@ -3,6 +3,8 @@ package com.rigour.mall.web.admin;
 import com.rigour.mall.support.api.FaqDirectory;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.transaction.annotation.Transactional;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -14,6 +16,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
+@Tag(name = "常见问题管理")
 @RestController
 @RequestMapping("/api/admin/v1/support/faqs")
 class AdminFaqController {
@@ -33,12 +36,14 @@ class AdminFaqController {
         this.directory = directory;
     }
 
+    @Operation(summary = "查询后台常见问题列表")
     @GetMapping
     @PreAuthorize("hasAuthority('customerService')")
     List<FaqDirectory.Faq> list() {
         return directory.forStaff();
     }
 
+    @Operation(summary = "新增常见问题")
     @PostMapping
     @PreAuthorize("hasAuthority('customerService') and hasAuthority('customerService.create')")
     @ResponseStatus(HttpStatus.CREATED)
@@ -50,6 +55,7 @@ class AdminFaqController {
         return faq;
     }
 
+    @Operation(summary = "编辑常见问题")
     @PutMapping("/{id}")
     @PreAuthorize("hasAuthority('customerService') and hasAuthority('customerService.edit')")
     @Transactional
@@ -62,6 +68,7 @@ class AdminFaqController {
         return faq;
     }
 
+    @Operation(summary = "删除常见问题")
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAuthority('customerService') and hasAuthority('customerService.delete')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -71,6 +78,7 @@ class AdminFaqController {
         staff.record(actor, "客户服务", "删除常见问题", Long.toString(id), true);
     }
 
+    @Operation(summary = "设置常见问题是否发布")
     @PutMapping("/{id}/visibility")
     @PreAuthorize("hasAuthority('customerService') and hasAuthority('customerService.visibility')")
     @ResponseStatus(HttpStatus.NO_CONTENT)

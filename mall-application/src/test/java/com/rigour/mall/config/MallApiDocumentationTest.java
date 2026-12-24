@@ -1,0 +1,196 @@
+package com.rigour.mall.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.springdoc.core.configuration.SpringDocConfiguration;
+import org.springdoc.core.configuration.SpringDocSecurityConfiguration;
+import org.springdoc.core.properties.SpringDocConfigProperties;
+import org.springdoc.core.properties.SwaggerUiConfigProperties;
+import org.springdoc.core.properties.SwaggerUiOAuthProperties;
+import org.springdoc.webmvc.core.configuration.MultipleOpenApiSupportConfiguration;
+import org.springdoc.webmvc.core.configuration.SpringDocWebMvcConfiguration;
+import org.springdoc.webmvc.ui.SwaggerConfig;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
+import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
+import org.springframework.core.type.filter.AnnotationTypeFilter;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 使用真实控制器签名生成分组与汇总文档，不连接数据库或启动 HTTP 服务。 */
+class MallApiDocumentationTest {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final Set<String> PUBLIC_MINI = Set.of("post auth/wechat",
+            "get support/faqs", "get home/banners", "get home/banners/{id}", "get home/notices",
+            "get home/notices/{id}", "get home/hot-products", "get catalog/categories",
+            "get catalog/products", "get catalog/products/{saleProductNo}");
+
+    @Test
+    void clientsDiscoverTheirOwnAuthenticatedOperationsAndDocumentedInputs() {
+        var runner = new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(WebMvcAutoConfiguration.class, JacksonAutoConfiguration.class,
+                        SpringDocConfiguration.class, SpringDocConfigProperties.class, SpringDocSecurityConfiguration.class,
+                        SpringDocWebMvcConfiguration.class, MultipleOpenApiSupportConfiguration.class,
+                        SwaggerConfig.class, SwaggerUiConfigProperties.class, SwaggerUiOAuthProperties.class))
+                .withUserConfiguration(MallApiDocumentation.class, CommerceProblemDocumentation.class,
+                        MiniTradeDocumentation.class);
+        var scan = new ClassPathScanningCandidateComponentProvider(false);
+        scan.addIncludeFilter(new AnnotationTypeFilter(RestController.class));
+        for (var candidate : scan.findCandidateComponents("com.rigour.mall.web")) {
+            runner = controller(runner, candidate.getBeanClassName());
+        }
+        runner.run(ctx -> {
+            var mvc = MockMvcBuilders.webAppContextSetup(ctx).build();
+            var urls = docs(mvc, "/swagger-config").path("urls");
+            assertThat(urls.size()).isEqualTo(2);
+            var discovered = new HashSet<String>();
+            for (var group : urls) {
+                String url = group.path("url").asString();
+                discovered.add(url);
+                assertThat(group.path("name").asString()).isEqualTo(url.endsWith("/admin") ? "管理后台" : "小程序");
+            }
+            assertThat(discovered).containsExactlyInAnyOrder("/v3/api-docs/admin", "/v3/api-docs/mini");
+            var all = docs(mvc, "");
+            var admin = docs(mvc, "/admin");
+            var mini = docs(mvc, "/mini");
+            verifyGroup(all, admin, "admin");
+            verifyGroup(all, mini, "mini");
+            for (String model : List.of("CartChanges", "QuoteOrderRequest", "SubmitOrderRequest")) {
+                String limit = "/components/schemas/" + model + "/properties/items/minItems";
+                assertThat(mini.at(limit).asInt()).isEqualTo(1);
+                assertThat(mini.at(limit)).isEqualTo(all.at(limit));
+            }
+            String statuses = "/components/schemas/OrderListRow/properties/displayStatus/enum";
+            assertThat(admin.at(statuses).isArray()).isTrue();
+            assertThat(admin.at(statuses)).isEqualTo(all.at(statuses));
+            for (var spec : new JsonNode[]{all, admin}) {
+                verifyFile(spec, "master-data/clubs/import", "俱乐部模板");
+                verifyFile(spec, "master-data/products/import", "商品模板");
+                verifyFile(spec, "master-data/categories/import", "品类模板");
+                verifyFile(spec, "master-data/suppliers/import", "统一社会信用代码");
+                verifyFile(spec, "master-media/public-image", "公开图片");
+                verifyFile(spec, "master-media/club-license", "俱乐部营业执照");
+                verifyFile(spec, "master-media/supplier-cert", "供应商资质");
+            }
+            assertThat(admin.at("/components/schemas/SupplierImportReport/properties").has("updated")).isTrue();
+            assertThat(admin.at("/components/schemas/CatalogImportReport/properties").propertyNames())
+                    .containsExactlyInAnyOrder("created", "skipped");
+            assertThat(all.at("/components/securitySchemes").propertyNames())
+                    .containsExactlyInAnyOrder("adminBearer", "miniBearer");
+            for (String callback : List.of("payments", "refunds")) {
+                assertThat(all.path("paths").has("/api/callback/v1/wechatpay/" + callback)).isTrue();
+            }
+            for (String path : all.path("paths").propertyNames()) {
+                assertThat(path).as("接口应归入对应客户端或第三方回调")
+                        .matches("/api/(admin|mini|callback)/v1/.+");
+            }
+            assertThat(admin.at("/components/schemas/StaffTicketAction/properties").propertyNames())
+                    .containsExactlyInAnyOrder("version", "text", "agentId");
+            assertThat(mini.at("/components/schemas/CustomerTicketAction/properties").propertyNames())
+                    .containsExactlyInAnyOrder("version", "text", "resolved");
+            assertThat(admin.at("/components/schemas/ProductStatusUpdate/properties").has("masterStatus")).isTrue();
+            assertThat(admin.at("/components/schemas/UpdateStatusRequest/properties").propertyNames())
+                    .containsExactlyInAnyOrder("version", "enabled");
+        });
+    }
+
+    private static void verifyFile(JsonNode doc, String resource, String expected) {
+        var op = doc.path("paths").path("/api/admin/v1/" + resource).path("post");
+        var file = op.at("/requestBody/content/multipart~1form-data/schema/properties/file");
+        assertThat(file.path("description").asString("")).as(resource).contains(expected);
+        assertThat(file.path("format").asString("")).isEqualTo("binary");
+        if (resource.endsWith("/import") && !resource.equals("master-data/clubs/import")) {
+            assertThat(op.path("parameters").size()).isEqualTo(2);
+            for (var option : op.path("parameters")) assertThat(option.path("required").asBoolean()).isFalse();
+        }
+    }
+
+    private static JsonNode docs(MockMvc mvc, String suffix) throws Exception {
+        return JSON.readTree(mvc.perform(get("/v3/api-docs" + suffix)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray());
+    }
+
+    private static void verifyGroup(JsonNode all, JsonNode doc, String client) {
+        String prefix = "/api/" + client + "/v1/";
+        String scheme = client + "Bearer";
+        var schemes = doc.at("/components/securitySchemes");
+        assertThat(schemes.propertyNames()).containsExactly(scheme);
+        assertThat(schemes.path(scheme).path("type").asString()).isEqualTo("http");
+        assertThat(schemes.path(scheme).path("scheme").asString()).isEqualTo("bearer");
+        assertThat(doc.at("/components/schemas").has("CommerceProblem")).isTrue();
+        var paths = doc.path("paths");
+        assertThat(paths.propertyNames()).isNotEmpty().containsExactlyInAnyOrderElementsOf(
+                all.path("paths").propertyNames().stream().filter(path -> path.startsWith(prefix)).toList());
+        var checked = new HashSet<String>();
+        paths.properties().forEach(entry -> {
+            String resource = entry.getKey().substring(prefix.length());
+            var original = all.path("paths").path(entry.getKey());
+            assertThat(entry.getValue().propertyNames()).containsExactlyInAnyOrderElementsOf(original.propertyNames());
+            entry.getValue().properties().forEach(method -> {
+                var op = method.getValue();
+                var security = op.path("security");
+                String key = method.getKey() + " " + resource;
+                assertThat(security).as(key).isEqualTo(original.path(method.getKey()).path("security"));
+                if (client.equals("mini") ? PUBLIC_MINI.contains(key) : key.equals("post auth/login")) {
+                    assertThat(security.size()).as(key).isZero();
+                } else {
+                    assertThat(security.size()).as(key).isOne();
+                    assertThat(security.path(0).propertyNames()).as(key).containsExactly(scheme);
+                }
+                assertThat(op.path("summary")).as(key).isEqualTo(original.path(method.getKey()).path("summary"));
+                chinese(op.path("summary"), key);
+                chinese(op.path("tags").path(0), key);
+                for (var param : op.path("parameters")) {
+                    assertThat(param.path("name").asString()).as(key).doesNotStartWith("TIME.");
+                    chinese(param.path("description"), key + " " + param.path("name"));
+                }
+                for (var media : op.at("/requestBody/content")) {
+                    checkFields(doc, media.path("schema"), checked, key);
+                }
+            });
+        });
+    }
+
+    private static void checkFields(JsonNode doc, JsonNode schema, Set<String> checked, String key) {
+        if (schema.has("$ref")) {
+            String ref = schema.path("$ref").asString();
+            if (!checked.add(ref)) return;
+            schema = doc.at(ref.substring(1));
+            assertThat(schema.isMissingNode()).as(ref).isFalse();
+        }
+        if (schema.has("items")) checkFields(doc, schema.path("items"), checked, key);
+        for (var field : schema.path("properties").properties()) {
+            String path = key + "." + field.getKey();
+            chinese(field.getValue().path("description"), path);
+            checkFields(doc, field.getValue(), checked, path);
+        }
+    }
+
+    private static void chinese(JsonNode text, String location) {
+        assertThat(text.asString("")).as(location).containsPattern("[一-鿿]");
+    }
+
+    private static WebApplicationContextRunner controller(WebApplicationContextRunner runner, String name) {
+        try {
+            return register(runner, Class.forName(name));
+        } catch (ClassNotFoundException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static <T> WebApplicationContextRunner register(WebApplicationContextRunner runner, Class<T> type) {
+        return runner.withBean(type, () -> mock(type));
+    }
+}

@@ -156,8 +156,10 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(auth -> {
                     auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                             .requestMatchers(HttpMethod.GET, "/actuator/health",
-                                    "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
-                            .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
+                                    "/actuator/health/liveness", "/actuator/health/readiness").permitAll();
+                    if (!env.matchesProfiles("prod | production")) {
+                        auth.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
+                    }
                     if (env.matchesProfiles("(local | dev) & !prod & !production")) {
                         auth.requestMatchers(HttpMethod.GET, "/doc.html", "/webjars/knife4j/**").permitAll()
                                 .requestMatchers(HttpMethod.HEAD, "/doc.html", "/webjars/knife4j/**").permitAll();
