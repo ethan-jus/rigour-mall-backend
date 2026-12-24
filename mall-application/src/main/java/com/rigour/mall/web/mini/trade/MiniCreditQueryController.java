@@ -47,7 +47,7 @@ class MiniCreditQueryController {
     @GetMapping("/order-credit-options")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "orderShopCreditOptions", summary = "查询可用账期档位（确认订单页）",
-            description = "仅返回可用额度大于零且已绑定生效合同的档位。报价与下单重新核对金额及实际额度。cashEnabled 表示现金支付开关，items 仅列可选的生效账期。切换后须重新报价。")
+            description = "有权查询时分别返回授信总额、已用、冻结和可用金额。仅返回可用额度大于零且已绑定生效合同的档位。报价与下单重新核对金额及实际额度。cashEnabled 表示现金支付开关，items 仅列可选的生效账期。切换后须重新报价。")
     MiniCreditOptions options(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                               @Parameter(description = "唯一俱乐部时可省略，多俱乐部必须指定。")
                               @RequestParam(required = false) String clubId,

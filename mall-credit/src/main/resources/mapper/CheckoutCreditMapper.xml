@@ -5,7 +5,8 @@
     <sql id="creditConditions">
         SELECT a.id AS account_id, a.club_code, t.term_code, t.term_name, t.credit_days AS days, t.version AS term_version,
                t.contract_template_code AS template_code,
-               GREATEST(0.00, a.credit_limit - a.used_amount - a.frozen_amount) AS available_amount, a.credit_limit
+               GREATEST(0.00, a.credit_limit - a.used_amount - a.frozen_amount) AS available_amount,
+               a.credit_limit, a.used_amount, a.frozen_amount
         FROM credit_account a
         CROSS JOIN credit_payment_term_option t
         WHERE a.club_code = #{clubCode}

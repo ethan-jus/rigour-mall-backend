@@ -13,7 +13,10 @@ import java.math.BigDecimal;
  * @param termVersion 当前档位的并发版本，用于复核报价。
  * @param templateCode 该档位绑定的合同模板业务编码。
  * @param creditLimit 俱乐部实际核准的授信总额，人民币元。
+ * @param usedAmount 同一账户已占用的金额，不含冻结。
+ * @param frozenAmount 同一账户被冻结、不能使用的金额。
  * @param availableAmount 授信额度减去占用及冻结的可用金额，人民币元。
  */
 public record CreditConditions(long accountId, String clubCode, String termCode, String termName, int days, long termVersion,
-                               String templateCode, BigDecimal availableAmount, BigDecimal creditLimit) {}
+                               String templateCode, BigDecimal availableAmount, BigDecimal creditLimit,
+                               BigDecimal usedAmount, BigDecimal frozenAmount) {}
