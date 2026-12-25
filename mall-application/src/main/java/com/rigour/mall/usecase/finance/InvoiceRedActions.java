@@ -122,7 +122,8 @@ public class InvoiceRedActions {
                     || d.error() == FinanceError.INVOICE_BLOCK_CREDIT_ADJUSTED);
             var amount = d != null && d.error() == null ? d.amount().min(r.totalAmount()) : null;
             return new InvoiceRedView(r.requestNo(), r.orderNo(), r.printedNo(), r.redNo(), r.receiptNo(),
-                    r.issuedOn(), r.amount(), r.totalAmount(), r.credited(), r.reason(), r.hasFile(), r.reopenedRequestNo(),
+                    r.issuedOn(), r.amount(), r.totalAmount(), r.credited(), r.creditedThroughReceipt(),
+                    r.reason(), r.hasFile(), r.reopenedRequestNo(),
                     r.reopenedStatus(), r.latest(), amount, zero);
         }).toList();
     }

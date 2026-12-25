@@ -44,22 +44,25 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
             assertThat(issue.get("detail").asString()).isNotBlank().isEqualTo(issue.at("/errors/0/message").asString());
         }
         assertThat(client.read(SETTINGS)).isEqualTo(settings);
-        client.write("PUT", SETTINGS, Map.of("version", version, "modes", List.of(cash,cod,net15,net30,
-                Map.of("name","七天","days",7,"enabled",true,"preferred",false))), 400);
-        assertThat(client.read(SETTINGS)).isEqualTo(settings);
-        var body = Map.of("version", version,"modes",List.of(cash,cod,net15,net30,seven));
+        var cashSecondary = mode("CASH", "现金即时支付", 0, true, false);
+        var draft = Map.of("name","七天","days",7,"enabled",true,"preferred",true);
+        var body = Map.of("version", version, "modes", List.of(cashSecondary,cod,net15,net30,draft));
         var saved = client.write("PUT", SETTINGS, body, 200);
-        assertThat(saved.at("/modes/2/termCode").asString()).startsWith("ZQ");
+        String code = saved.at("/modes/2/termCode").asString();
+        assertThat(code).startsWith("ZQ");
         var template = saved.at("/modes/2/templateCode").asString();
-        var enable = mode(saved.at("/modes/2/termCode").asString(), "七天", 7, true, false);
-        assertThat(saved.at("/modes/2/enabled").asBoolean()).isFalse();
-        client.write("PUT", SETTINGS, Map.of("version", version+1, "modes", List.of(cash,cod,net15,net30,enable)), 409);
-        var makeDefault = List.of(mode("CASH","现金即时支付",0,true,false),cod,net15,net30,
-                mode(saved.at("/modes/2/termCode").asString(), "七天", 7, true, true));
-        var activate = Map.of("version", version+1, "modes", makeDefault);
-        client.write("PUT", SETTINGS, activate, 409);
+        assertThat(saved.at("/modes/2/enabled").asBoolean()).isTrue();
+        assertThat(saved.get("defaultTermCode").asString()).isEqualTo(code);
+        assertThat(saved.get("contractReadyTerms").valueStream().map(v -> v.asString()).toList()).doesNotContain(code);
+        assertThat(client.read(SETTINGS)).isEqualTo(saved);
+        var disabled = List.of(cash,cod,net15,net30,mode(code, "七天", 7, false, false));
+        client.write("PUT", SETTINGS, Map.of("version", ++version, "modes", disabled), 200);
+        var makeDefault = List.of(cashSecondary,cod,net15,net30,mode(code, "七天", 7, true, true));
+        var activate = Map.of("version", ++version, "modes", makeDefault);
         String versions = TEMPLATES + "/" + template + "/versions";
         var pending = client.write("POST", versions, Map.of("version",1,"content","账期 {{账期天数}} 天"),200);
+        saved = client.write("PUT", SETTINGS, activate, 200);
+        assertThat(saved.get("contractReadyTerms").valueStream().map(v -> v.asString()).toList()).doesNotContain(code);
         client.write("PUT", SETTINGS, activate, 409);
         assertThat(client.read(SETTINGS)).isEqualTo(saved);
         String versionId = pending.at("/candidate/versionId").asString();
@@ -73,10 +76,8 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         assertThat(Instant.parse(published.at("/active/activatedAt").asString())).isAfterOrEqualTo(confirmed);
         assertThat(client.read(SETTINGS).get("contractReadyTerms").valueStream().map(v -> v.asString()).toList())
                 .contains(saved.at("/modes/2/termCode").asString());
-        saved = client.write("PUT", SETTINGS, activate, 200);
-        assertThat(saved.get("contractReadyTerms").valueStream().map(v -> v.asString()).toList())
-                .contains(saved.at("/modes/2/termCode").asString());
-        version++;
+        saved = client.read(SETTINGS);
+        assertThat(saved.get("version").asLong()).isEqualTo(version + 1);
         assertThat(saved.at("/modes/2/enabled").asBoolean()).isTrue();
         assertThat(saved.get("defaultTermCode")).isEqualTo(saved.at("/modes/2/termCode"));
         assertThat(client.read(TEMPLATES + "/" + template).get("readOnly").asBoolean()).isFalse();
