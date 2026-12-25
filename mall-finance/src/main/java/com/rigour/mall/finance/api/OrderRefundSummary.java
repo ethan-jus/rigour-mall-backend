@@ -9,5 +9,6 @@ import java.math.BigDecimal;
  * @param refundedAmount 退款成功的人民币合计金额。
  * @param pending 是否有尚在途的退款。
  * @param failed 是否有失败、凭据缺失、状态异常或币种不符的退款。
+ * @param unmatched 是否存在无法关联本单原支付的流水。
  */
-public record OrderRefundSummary(long orderId, BigDecimal refundedAmount, boolean pending, boolean failed) {}
+public record OrderRefundSummary(long orderId, BigDecimal refundedAmount, boolean pending, boolean failed, boolean unmatched) {}

@@ -145,7 +145,8 @@
                    OR f.refund_amount &lt;= 0 OR f.refund_amount > p.amount
                    OR (f.status = 'SUCCEEDED' AND (p.paid_at IS NULL OR f.refunded_at IS NULL
                        OR NOT <include refid="refundTimeVerified"/> OR f.refunded_at &lt; p.paid_at
-                       OR COALESCE(TRIM(f.channel_refund_no), '') = ''))) AS failed
+                       OR COALESCE(TRIM(f.channel_refund_no), '') = ''))) AS failed,
+               MAX(NOT (<include refid="linkedSalesPayment"/>)) AS unmatched
         FROM authorized o JOIN finance_refund_txn f ON <include refid="matchOrder"/>
         <!-- 明细只展示已核实归属的退款。汇总还须拦截原支付缺失、已删或串单的异常流水，
              不能把它们当成可扣减的实退，也不能忽略异常直接开票。其他业务同号流水仍排除。 -->

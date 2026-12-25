@@ -82,6 +82,10 @@ public class AfterSaleQueries {
 
     OrderHead order(AfterSaleAccess access, String orderNo) {
         requireScope(access, "");
+        return visibleOrder(access, orderNo);
+    }
+
+    private OrderHead visibleOrder(AfterSaleAccess access, String orderNo) {
         var order = orders.find(orderNo);
         if (order == null || !orderNo.equals(order.orderNo())) {
             throw AfterSaleAccess.missing();
@@ -213,13 +217,20 @@ public class AfterSaleQueries {
             throw AfterSaleAccess.missing();
         }
         boolean whole = all.size() == items.size();
+        if (orderReader(access)) {
+            return new Context(access, order, batch, head, items, new Decisions(List.of("DETAIL"), Map.of(), null), whole);
+        }
         var reserved = fulfillment.readyToShip(access, items, batch);
         return new Context(access, order, batch, head, items,
                 decisions(access, items, batch, whole, cache, reserved), whole);
     }
 
     Context context(AfterSaleAccess access, String orderNo, String no) {
-        var order = order(access, orderNo);
+        return scopedContext(access, order(access, orderNo), no);
+    }
+
+    private Context scopedContext(AfterSaleAccess access, OrderHead order, String no) {
+        String orderNo = order.orderNo();
         var head = cases.heads(orderNo).stream().filter(h -> no.equals(h.no()) && orderNo.equals(h.orderNo())
                 && h.userNo().equals(order.userNo())).findFirst().orElseThrow(AfterSaleAccess::missing);
         return context(access, order, data.load(List.of(orderNo)), head, new HashMap<>());
@@ -227,7 +238,9 @@ public class AfterSaleQueries {
 
     @Transactional(readOnly = true)
     public AfterSaleView detail(AfterSaleAccess access, String orderNo, String no) {
-        var context = context(access, orderNo, no);
+        // 只有详情 GET 能走订单只读路径。上传、写操作和指定仓库的查询仍按原范围检查。
+        var context = orderReader(access) ? scopedContext(access, visibleOrder(access, orderNo), no)
+                : context(access, orderNo, no);
         var head = context.head();
         var received = access.mini() ? Set.<Long>of() : fulfillment.receivedItems(context.items(), context.batch());
         var lines = context.items().stream().map(i -> {
@@ -243,8 +256,17 @@ public class AfterSaleQueries {
                 context.actions(), lines, files.history(context), context.decisions().settlement());
     }
 
-    /** 订单读取和买家列表复用动作判定，无新增权限时旧摘要保持空操作。 */
+    private static boolean orderReader(AfterSaleAccess access) {
+        return access.warehouseId() == null && access.global("orders") && !access.canReadOrder();
+    }
+
+    /** 单纯查看订单时只核实售后归属，无需加载仓库动作。 */
     public Map<String, List<String>> summary(AfterSaleAccess access, OrderHead order) {
+        if (orderReader(access)) {
+            return cases.heads(order.orderNo()).stream()
+                    .filter(h -> order.userNo().equals(h.userNo()) && order.orderNo().equals(h.orderNo()))
+                    .collect(Collectors.toMap(Head::no, h -> List.of("DETAIL")));
+        }
         if (!access.canReadOrder()) {
             return Map.of();
         }

@@ -117,6 +117,8 @@ class ReturnPostingRecoveryWorkflowTest extends PaidReturnFixture {
                 .isEqualByComparingTo("80");
         var detail = admin.read("trade/orders/" + order);
         assertThat(detail.at("/payment/paidAt").isString()).isTrue();
+        assertThat(detail.get("items").valueStream().filter(row -> "GIFT".equals(row.get("itemKind").asString()))
+                .allMatch(row -> row.get("returnedQty").isNull())).isTrue();
         var reviews = detail.get("giftReviews");
         assertThat(reviews.size()).isEqualTo(2);
         assertThat(reviews.valueStream().map(g -> g.get("toRecover").asInt() + "/" + g.get("recovered").asInt()))

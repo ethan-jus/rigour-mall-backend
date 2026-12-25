@@ -175,7 +175,7 @@ class HomeHotRulesTest {
         when(orders.paymentCandidates(any(OrderReadFilters.class), isNull(), eq(0L), anyInt())).thenReturn(batch);
         when(finance.cashPaymentsOnPage(any())).thenReturn(List.of());
         when(finance.refundsOnPage(any())).thenReturn(List.of(
-                new OrderRefundSummary(3, new BigDecimal("100.00"), false, false)));
+                new OrderRefundSummary(3, new BigDecimal("100.00"), false, false, false)));
         when(finance.receivablesOnPage(any())).thenReturn(List.of(
                 receivableFor(6, "CLOSED", "200.00", "0", "200.00")));
         when(contracts.agreementsOnPage(any())).thenReturn(List.of(

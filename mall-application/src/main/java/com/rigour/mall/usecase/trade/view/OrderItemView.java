@@ -27,6 +27,7 @@ import java.util.List;
  * @param orderItemId 订单销售或赠品行内部 ID，以十进制字符串传输。
  * @param itemStatus 按实际签收和售后事实计算的商品状态。
  * @param afterSaleNo 唯一关联售后单或查询焦点的业务单号。
+ * @param returnedQty 本实购行累计核收退货基础件数，未核实时为空。
  * @param sale 实购或赠品成交单位快照，历史快照不全时为空。
  */
 public record OrderItemView(
@@ -49,6 +50,7 @@ public record OrderItemView(
         @Schema(description = "订单销售或赠品行内部 ID，以十进制字符串传输。") String orderItemId,
         @Schema(description = "实购及赠品按各自来源行展示履约状态。未放行、取消、关闭或历史已完成订单缺少赠品签收依据时为空。", nullable = true) OrderItemStatus itemStatus,
         @Schema(description = "唯一关联售后单或查询焦点的业务单号。") String afterSaleNo,
+        @Schema(description = "本实购行已完成实物核收的退货数量，按基础件计。无可核实数量时为空。") Integer returnedQty,
         @Schema(description = "实购或赠品成交单位快照，历史快照不全时为空。", implementation = Object.class,
                 oneOf = {OrderSaleSnapshot.class, NullValue.class}) OrderSaleSnapshot sale) {
 

@@ -61,7 +61,7 @@ class OrderPaymentWarningsTest {
     }
 
     private String describe(boolean failed, boolean pending, BigDecimal refunded) {
-        var refund = new OrderRefundSummary(1L, refunded, pending, failed);
+        var refund = new OrderRefundSummary(1L, refunded, pending, failed, false);
         return new OrderPaymentWarnings(Map.of(1L, refund), Map.of("DD1", List.of(payment)), Map.of("DD1", receipt))
                 .describe(order, "PAID", null, Map.of());
     }

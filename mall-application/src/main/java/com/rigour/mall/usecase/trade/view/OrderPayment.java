@@ -13,7 +13,10 @@ import java.util.List;
  * @param dueAt 现金支付截止时间或账期到期日换算的时间。
  * @param refundStatus 当前有记录的退款状态。
  * @param refundNo 最新退款业务编号。
- * @param refunds 按创建时间倒序的逐笔记录，未授权时为空。
+ * @param refunds 本单逐笔退款，最新在前。
+ * @param refundedAmount 已成功退款合计。
+ * @param refundingAmount 退款中金额。
+ * @param netReceivedAmount 实收减已成功退款。
  */
 public record OrderPayment(
         @Schema(description = "订单支付或结清状态。") String paymentStatus,
@@ -22,7 +25,10 @@ public record OrderPayment(
         @Schema(description = "核验通过的现金支付时间或账期足额实收时间。仅签署或冲减时为空。") Instant paidAt,
         @Schema(description = "当前有记录的退款状态。") String refundStatus,
         @Schema(description = "最新退款业务编号。") String refundNo,
-        @Schema(description = "销售订单退款记录，最新在前，无售后查看权限时不提供明细。") List<Refund> refunds) {
+        @Schema(description = "本单退款记录，订单查看权限内只读，最新在前。") List<Refund> refunds,
+        @Schema(description = "累计已退金额，仅计成功回执。无法核定时为空。") BigDecimal refundedAmount,
+        @Schema(description = "退款中金额，尚未扣减净实收。无法核定时为空。") BigDecimal refundingAmount,
+        @Schema(description = "净实收，按本单原实收减已成功退款，不含红冲和应收冲减。无法核定时为空。") BigDecimal netReceivedAmount) {
     /** 只有渠道或财务核实成功的记录才可计入实退。 */
     @Schema(name = "SalesOrderRefund")
     public record Refund(

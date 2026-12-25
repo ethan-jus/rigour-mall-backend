@@ -109,6 +109,8 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
         assertThat(unresolved.at("/payment/refundStatus").asString()).isEqualTo("PROCESSING");
         assertThat(unresolved.at("/payment/refundNo").isNull()).isTrue();
         assertThat(unresolved.at("/payment/refunds").size()).isZero();
+        assertThat(unresolved.at("/payment/refundedAmount").isNull()).isTrue();
+        assertThat(unresolved.at("/payment/netReceivedAmount").isNull()).isTrue();
         jdbc.update("UPDATE finance_payment_txn SET deleted=0 WHERE order_no=?", original);
         assertThatThrownBy(() -> refunds.retry(attempt)).isInstanceOf(BizException.class);
         var failedAt = receiptTime(attempt, 2);
@@ -131,6 +133,13 @@ class PaidOrderCancellationWorkflowTest extends AdminHttpTestSupport {
         refunds.confirm(next.attempt(), "WX-CANCEL-96201", paidAt);
         assertThatThrownBy(() -> refunds.fail(next.attempt(), "NOT_SENT", now())).isInstanceOf(BizException.class);
         assertProgress(original, "REFUNDED", 0, 89);
+        var full = admin.read("trade/orders/" + original).get("payment");
+        assertThat(full.get("refundedAmount").asInt()).isEqualTo(89);
+        assertThat(full.get("netReceivedAmount").isNumber()).isTrue();
+        assertThat(full.get("netReceivedAmount").asInt()).isZero();
+        assertThat(full.at("/refunds/0/afterSaleNo").isNull()).isTrue();
+        assertThat(admin.read("trade/orders/" + original).get("items").valueStream()
+                .allMatch(row -> row.get("returnedQty").isNull())).isTrue();
         assertThat(admin.read("trade/orders/" + original).at("/order/paymentWarning").asString())
                 .contains("已全额退款").doesNotContain("支付渠道流水异常", "退款渠道异常");
         assertThat(returns.entries(original)).hasSize(1);

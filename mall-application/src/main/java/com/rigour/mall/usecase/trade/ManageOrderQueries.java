@@ -18,6 +18,7 @@ import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.OrderCollectionsRead;
 import com.rigour.mall.finance.api.OrderFinanceReads;
+import com.rigour.mall.finance.api.OrderRefundSummary;
 import com.rigour.mall.finance.api.OrderInvoiceRead;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.OrderBuyerIdentity;
@@ -409,13 +410,18 @@ public class ManageOrderQueries {
                 paidAt = utc(receivable.settledAt());
             }
         }
-        var payment = payment(actor, order.orderNo(), paymentStatus,
-                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due, paidAt, requests, warnings.refunds().containsKey(order.id()));
-
         var agreements = order.settlementMode() == OrderSettlementMode.CREDIT
                 ? index(contract.agreementsOnPage(orderKey), OrderAgreementFact::orderId)
                 : Map.<Long, OrderAgreementFact>of();
-        var warning = warnings.describe(order, paymentStatus, receivable, agreements);
+        var assessment = warnings.assess(order, paymentStatus, receivable, agreements);
+        var warning = assessment.warning();
+        var collected = receivable == null ? received : receivable.receivedAmount();
+        var original = assessment.originalPayment();
+        // 有退款时，原支付还需与详情的实收一致，避免异常账款显示推算的净实收。
+        boolean reconciled = original != null && collected != null && original.compareTo(collected) == 0;
+        var payment = payment(order.orderNo(), paymentStatus,
+                confirmed ? "CONFIRMED" : "NOT_CONFIRMED", due, paidAt, requests, warnings.refunds().get(id),
+                reconciled || !warnings.refunds().containsKey(id) ? collected : null);
         var decision = invoice != null ? null : invoiceEligibility.preview(order, pendingAfterSale,
                 warnings.confirmed().get(order.orderNo()), warnings.payments().getOrDefault(order.orderNo(), List.of()),
                 agreements, warnings.refunds().get(order.id()), receivable);
@@ -456,8 +462,7 @@ public class ManageOrderQueries {
         return new OrderDetail(summary, discount,
                 nodes, party, items, new OrderAmounts(order.goodsAmount(), order.discountAmount(), order.freightAmount(),
                         received, order.payableAmount(), outstanding), logistics, fulfillmentView, payment, invoiceView, requests,
-                List.copyOf(allLogs), AdminOrderPermissions.allowed(actor, AdminOrderPermissions.AFTER_SALE)
-                        ? giftReviews.read(order, lines) : List.of(), List.of(), agreement == null ? null
+                List.copyOf(allLogs), giftReviews.read(order, lines), List.of(), agreement == null ? null
                         : files.signedContract(agreement.status(), agreement.signedPdfKey()), receivableView);
     }
 
@@ -519,8 +524,24 @@ public class ManageOrderQueries {
                     line.lineDiscountAmount(), line.subtotal(), supplierName == null ? List.of() : List.of(supplierName), warehouseNames,
                     line.itemKind(), chosen == null ? null : afterSaleStatus(chosen), Long.toUnsignedString(line.id()),
                     lineStatus(order, line, related), chosen == null ? null : chosen.afterSaleNo(),
-                    saleSnapshot(line, baseUnit, display));
+                    returnedQty(line, related), saleSnapshot(line, baseUnit, display));
         }).toList();
+    }
+
+    // 上游只读售后商品行的最终核收数量，不连接逐次回执，不按同 SKU 或申请数量推算。
+    static Integer returnedQty(OrderReadLine line, List<OrderAfterSaleRead> related) {
+        if (!"SALE".equals(line.itemKind())) return null;
+        long total = 0;
+        for (var row : related) {
+            if (!"RETURN_REFUND".equals(row.requestedType()) || !"SALE".equals(row.itemKind())
+                    || !Objects.equals(row.orderItemId(), line.id())) continue;
+            if (row.returnedQty() == null) {
+                if ("COMPLETED".equals(row.status())) return null;
+                continue;
+            }
+            if ("COMPLETED".equals(row.status()) || "INSPECTING".equals(row.status())) total += row.returnedQty();
+        }
+        return total > 0 && total <= line.quantity() ? (int) total : null;
     }
 
     // 成交单位、数量及单价必须来自同一份快照。不能用当前 SKU 箱规倒推历史成交。
@@ -564,14 +585,8 @@ public class ManageOrderQueries {
         return item.shippedQty() > 0 ? OrderItemStatus.PENDING_SIGN : OrderItemStatus.PENDING_OUTBOUND;
     }
 
-    private OrderPayment payment(Actor actor, String orderNo, String status, String financialStatus, Instant due, Instant paidAt,
-                                 List<OrderAfterSale> requests, boolean hasRefund) {
-        if (!AdminOrderPermissions.allowed(actor, AdminOrderPermissions.AFTER_SALE)) {
-            var latest = finance.latestRefund(orderNo);
-            return new OrderPayment(status, financialStatus, due, paidAt,
-                    latest == null ? unresolvedRefund(orderNo, hasRefund) : refundStatus(latest.status()),
-                    latest == null ? null : latest.refundNo(), null);
-        }
+    private OrderPayment payment(String orderNo, String status, String financialStatus, Instant due, Instant paidAt,
+                                 List<OrderAfterSale> requests, OrderRefundSummary summary, BigDecimal received) {
         var related = requests.stream().map(OrderAfterSale::afterSaleNo).collect(Collectors.toSet());
         var history = finance.refunds(orderNo).stream()
                 .map(r -> new OrderPayment.Refund(r.refundNo(),
@@ -579,8 +594,35 @@ public class ManageOrderQueries {
                         refundStatus(r.status()), "SUCCEEDED".equals(r.status()) ? utc(r.refundedAt()) : null))
                 .toList();
         var latest = history.isEmpty() ? null : history.getFirst();
+        var totals = refundTotals(summary, history, received);
         return new OrderPayment(status, financialStatus, due, paidAt,
-                latest == null ? unresolvedRefund(orderNo, hasRefund) : latest.status(), latest == null ? null : latest.refundNo(), history);
+                latest == null ? unresolvedRefund(orderNo, summary != null) : latest.status(),
+                latest == null ? null : latest.refundNo(), history, totals.refunded(), totals.pending(), totals.net());
+    }
+
+    record RefundTotals(BigDecimal refunded, BigDecimal pending, BigDecimal net) {}
+
+    // 仅从本单销售退款取数。无回执、原交易丢失或汇总与逐笔不一致时，不把未知金额显示为零。
+    static RefundTotals refundTotals(OrderRefundSummary summary, List<OrderPayment.Refund> history, BigDecimal received) {
+        var unknown = new RefundTotals(null, null, null);
+        if (summary == null) {
+            return history.isEmpty() ? new RefundTotals(BigDecimal.ZERO, BigDecimal.ZERO, received) : unknown;
+        }
+        if (summary.unmatched() || history.isEmpty()) return unknown;
+        BigDecimal success = BigDecimal.ZERO;
+        BigDecimal pending = BigDecimal.ZERO;
+        boolean failed = false;
+        for (var row : history) {
+            if (!"CNY".equals(row.currency()) || row.amount() == null || row.amount().signum() <= 0) return unknown;
+            if ("SUCCESS".equals(row.status())) success = success.add(row.amount());
+            else if ("PROCESSING".equals(row.status())) pending = pending.add(row.amount());
+            else if ("FAILED".equals(row.status())) failed = true;
+            else return unknown;
+        }
+        if (success.compareTo(summary.refundedAmount()) != 0 || summary.pending() != (pending.signum() > 0)
+                || summary.failed() != failed) return unknown;
+        var net = received == null || received.compareTo(success) < 0 ? null : received.subtract(success);
+        return new RefundTotals(success, pending, net);
     }
 
     // 财务有退款但无法核实原支付归属时，保留异常提示。仅可展示本单已落库的在途进度，

@@ -136,6 +136,8 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             assertThat(task.amount()).isEqualByComparingTo("33.33");
         }
         assertBalance("33.33", "66.67", "OPEN", 1);
+        var reader = new Actor(staff.access("developer"), "127.0.0.1");
+        assertThat(adminOrders.detail(reader, ORDER, null).items().getFirst().returnedQty()).isEqualTo(1);
         assertNetRefundAfterReduction();
         var rest = List.of(new Selection(RECEIPT_LINE, 2));
         assertThat(buyer.estimate(BUYER, ORDER, rest).adjustmentAmount()).isEqualByComparingTo("66.67");
@@ -147,6 +149,11 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
         assertThat(settlement.settle(ORDER, second).amount()).isEqualByComparingTo("66.67");
         assertThat(settlement.settle(ORDER, first).amount()).isEqualByComparingTo("33.33");
         assertBalance("100", "0", "CLOSED", 2);
+        var adjusted = adminOrders.detail(new Actor(staff.access("developer"), "127.0.0.1"), ORDER, null).payment();
+        assertThat(adminOrders.detail(reader, ORDER, null).items().getFirst().returnedQty()).isEqualTo(3);
+        assertThat(adjusted.refundedAmount()).isZero();
+        assertThat(adjusted.refundingAmount()).isZero();
+        assertThat(adjusted.refunds()).isEmpty();
         var detail = memberOrders.detail(BUYER, ORDER);
         assertThat(detail.order().paymentStatus()).isEqualTo(OrderPaymentStatus.CANCELED);
         assertThat(detail.order().closed()).isFalse();
@@ -278,7 +285,10 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
                         status,refunded_at,channel_refund_no)
                     VALUES (68505,'TK68505','ZF68502','DD68201','WECHAT',20,'SUCCEEDED',UTC_TIMESTAMP(6)-INTERVAL 10 SECOND,'WX-R68505')
                     """);
-            assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning()).contains("已部分退款");
+            var partial = adminOrders.detail(actor, ORDER, null);
+            assertThat(partial.order().paymentWarning()).contains("已部分退款");
+            assertThat(partial.payment().refundedAmount()).isEqualByComparingTo("20");
+            assertThat(partial.payment().netReceivedAmount()).isEqualByComparingTo("46.67");
             jdbc.update("UPDATE finance_refund_txn SET refund_amount=66.67 WHERE id=68505");
             // JDBC 模拟外部回执后清除当前事务中 MyBatis 的前一次查询结果。
             sql.clearCache();
@@ -287,6 +297,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             assertThat(adminOrders.list(actor, filter).items().getFirst().paymentWarning()).isEqualTo(warning);
             jdbc.update("UPDATE finance_receipt_allocation SET allocated_amount=65 WHERE id=68504");
             sql.clearCache();
+            assertThat(adminOrders.detail(actor, ORDER, null).payment().netReceivedAmount()).isNull();
             assertThat(adminOrders.detail(actor, ORDER, null).order().paymentWarning())
                     .contains("缺少有效收款记录").doesNotContain("已全额退款", "已部分退款");
             tx.setRollbackOnly();

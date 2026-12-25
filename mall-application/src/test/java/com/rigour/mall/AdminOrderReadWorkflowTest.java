@@ -390,7 +390,12 @@ class AdminOrderReadWorkflowTest {
         assertThat(payment.at("/refunds/1/afterSaleNo").asString()).isEqualTo("QA-QUEUE-1");
         assertThat(payment.at("/refunds/1/status").asString()).isEqualTo("SUCCESS");
         assertThat(payment.at("/refunds/1/refundedAt").asString()).isEqualTo("2026-12-17T11:00:00Z");
-        assertThat(queries.detail(reader, "DD37001", null).payment().refunds()).isNull();
+        var readOnly = queries.detail(reader, "DD37001", null).payment();
+        assertThat(readOnly.refunds()).hasSize(2);
+        assertThat(readOnly.refunds().getLast().afterSaleNo()).isEqualTo("QA-QUEUE-1");
+        assertThat(readOnly.refundedAmount()).isEqualByComparingTo("8");
+        assertThat(readOnly.refundingAmount()).isZero();
+        assertThat(readOnly.netReceivedAmount()).isEqualByComparingTo("20");
         var visible = queries.list(reader, new OrderListCriteria("DD37001", null, null, null, null,
                 null, null, false, 1, 10));
         assertThat(visible.stats().pendingReviewCount()).isNull();
@@ -402,6 +407,10 @@ class AdminOrderReadWorkflowTest {
                 """);
         var warning = body(200, get(ORDERS + query, token)).at("/items/0/paymentWarning").asString();
         assertThat(warning).contains("已部分退款", "退款处理中", "退款渠道异常");
+        var inFlight = queries.detail(reader, "DD37001", null).payment();
+        assertThat(inFlight.refundedAmount()).isEqualByComparingTo("8");
+        assertThat(inFlight.refundingAmount()).isEqualByComparingTo("20");
+        assertThat(inFlight.netReceivedAmount()).isEqualByComparingTo("20");
         assertThat(body(200, get(ORDERS + "/DD37001", token)).at("/order/paymentWarning").asString())
                 .isEqualTo(warning);
         jdbc.update("UPDATE finance_refund_txn SET status='SUCCEEDED' WHERE id=38110");
@@ -412,6 +421,7 @@ class AdminOrderReadWorkflowTest {
         jdbc.update("UPDATE finance_refund_txn SET deleted=1 WHERE id=38109");
         var missing = body(200, get(ORDERS + "/DD37001", token)).at("/order/paymentWarning").asString();
         assertThat(body(200, get(ORDERS + "/DD37001", token)).at("/payment/refunds/0/status").isNull()).isTrue();
+        assertThat(queries.detail(reader, "DD37001", null).payment().netReceivedAmount()).isNull();
         assertThat(missing).contains("退款渠道异常", "已部分退款").doesNotContain("已全额退款");
         jdbc.update("UPDATE finance_refund_txn SET channel_refund_no='WX-REF-38110',"
                 + "refunded_at=UTC_TIMESTAMP(6) + INTERVAL 1 DAY WHERE id=38110");
@@ -422,6 +432,9 @@ class AdminOrderReadWorkflowTest {
                     refunded_at='2026-12-17 11:01:00' WHERE id IN (38108,38110)
                 """);
         var reconciled = body(200, get(ORDERS + "/DD37001", token)).at("/order/paymentWarning").asString();
+        var completed = queries.detail(reader, "DD37001", null).payment();
+        assertThat(completed.refundedAmount()).isEqualByComparingTo("28");
+        assertThat(completed.netReceivedAmount()).isZero();
         assertThat(reconciled).contains("已全额退款").doesNotContain("退款渠道异常");
     }
 

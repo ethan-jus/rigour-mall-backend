@@ -36,7 +36,7 @@ public record OrderDetail(
         @Schema(description = "发票状态及开具时间。") OrderInvoice invoice,
         @Schema(description = "该订单售后摘要。") List<OrderAfterSale> afterSales,
         @Schema(description = "已写入的状态流转日志。") List<OrderTimelineNode> logs,
-        @Schema(description = "按原赠品行独立重建实物核对记录，仅授权售后可见。") List<GiftReview> giftReviews,
+        @Schema(description = "按原赠品行独立重建实物核对记录，限本单只读查看。") List<GiftReview> giftReviews,
         @Schema(description = "售后登记入口尚未接入时为空。") List<String> afterSaleItems,
         @Schema(description = "本订单授权读取的已签合同。") OrderFileReference contractFile,
         @Schema(description = "该订单关联的真实财务应收，无记录时为空。") OrderReceivableView receivable) {
