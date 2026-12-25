@@ -6,6 +6,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -154,5 +157,53 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var configured = client.read(SETTINGS);
         assertThat(configured.get("contractReadyTerms").valueStream().map(v -> v.asString()).toList())
                 .contains("COD", "NET15", "NET30");
+        verifyConcurrentRevisions(client);
+    }
+
+    /** 两位操作员基于同一主档版本确认。新草稿只替换待生效版，发布后原生效版仍可查。 */
+    private void verifyConcurrentRevisions(Browser first) throws Exception {
+        first.write("POST", "system/roles", Map.of("code", "TEMPLATE_EDITOR", "name", "合同配置复核",
+                "enabled", true, "grants", List.of(grant("orders", "ALL"), grant("orders.contractTemplates", "ALL"))), 201);
+        first.write("POST", "system/accounts", account("template-editor", 1, "TEMPLATE_EDITOR"), 201);
+        var second = new Browser();
+        second.login("template-editor", EMPLOYEE_PASSWORD, 200);
+        String path = TEMPLATES + "/CT-15";
+        String versions = path + "/versions";
+        var before = first.read(path);
+        int version = before.get("version").asInt();
+        assertThat(second.read(path).get("version").asInt()).isEqualTo(version);
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var left = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return first.send(versions, "POST", Map.of("version", version, "content", "修订甲")).statusCode();
+            });
+            var right = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return second.send(versions, "POST", Map.of("version", version, "content", "修订乙")).statusCode();
+            });
+            assertThat(List.of(left.get(15, TimeUnit.SECONDS), right.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        var saved = first.read(path);
+        assertThat(saved.get("version").asInt()).isEqualTo(version + 1);
+        assertThat(saved.at("/active/versionId")).isEqualTo(before.at("/active/versionId"));
+        assertThat(saved.at("/candidate/content").asString()).isIn("修订甲", "修订乙");
+        assertThat(templateStates()).containsExactly("RETIRED", "ACTIVE", "RETIRED", "DRAFT");
+        var retired = versions + "/" + before.at("/candidate/versionId").asString();
+        assertThat(first.read(retired).path("status").asString()).isEqualTo("RETIRED");
+        var publish = versions + "/" + saved.at("/candidate/versionId").asString() + "/publication";
+        first.write("POST", publish, Map.of("version", version + 1), 200);
+        second.write("POST", publish, Map.of("version", version + 1), 409);
+        assertThat(templateStates()).containsExactly("RETIRED", "RETIRED", "RETIRED", "ACTIVE");
+        var historical = first.read(versions + "/" + before.at("/active/versionId").asString());
+        assertThat(historical.path("content")).isEqualTo(before.at("/active/content"));
+    }
+
+    private List<String> templateStates() {
+        return jdbc.queryForList("""
+                SELECT status FROM contract_template_version
+                WHERE template_code='CT-15' AND deleted=0 ORDER BY version_no
+                """, String.class);
     }
 }

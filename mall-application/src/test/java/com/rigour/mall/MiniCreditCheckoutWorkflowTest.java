@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.foundation.FileStorage;
+import com.rigour.mall.integration.cos.CosObjectStorage;
 import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -129,6 +130,7 @@ class MiniCreditCheckoutWorkflowTest {
     @MockitoBean CreditReminderDelivery.Channel messages;
     @Autowired CreditReminderDelivery reminders;
     @MockitoBean FileStorage files;
+    @MockitoSpyBean CosObjectStorage storage;
     @MockitoSpyBean SignedContractArchive archive;
     @MockitoSpyBean com.rigour.mall.usecase.trade.CreditReminderCalendar reminderCalendar;
     @MockitoSpyBean com.rigour.mall.credit.api.PaymentTerms paymentTerms;
@@ -138,7 +140,20 @@ class MiniCreditCheckoutWorkflowTest {
     void bindsOnlyValidApprovalAndRollsBackCreditAndCartUntilOrderIsCreated() throws Exception {
         seed();
         when(sms.ready()).thenReturn(true);
-        org.mockito.Mockito.doReturn(true).when(archive).ready();
+        // 给本次报价绑定有章的版本。仅替换隔离环境的对象存储，仍走真实签署归档和合同接口。
+        String sealKey = "contract/2026/12/16/test.png";
+        jdbc.update("UPDATE contract_template_version SET seal_image=JSON_OBJECT('file_key',?,'url','') WHERE id=39753", sealKey);
+        org.mockito.Mockito.doReturn(true).when(storage).privateFilesConfigured();
+        var stamp = new BufferedImage(160, 160, BufferedImage.TYPE_INT_ARGB);
+        var pen = stamp.createGraphics();
+        pen.setColor(java.awt.Color.RED);
+        pen.drawOval(10, 10, 140, 140);
+        pen.dispose();
+        org.mockito.Mockito.doAnswer(call -> {
+            ImageIO.write(stamp, "png", call.getArgument(1, java.io.OutputStream.class));
+            return null;
+        }).when(storage).readContractSeal(org.mockito.ArgumentMatchers.eq(sealKey), any());
+        org.mockito.Mockito.doReturn("https://files.invalid/order-seal").when(storage).signPrivateGet(sealKey);
         var archivedFiles = new java.util.concurrent.ConcurrentHashMap<FileStorage.Owner, List<FileStorage.Metadata>>();
         when(files.list(any())).thenAnswer(call -> archivedFiles.getOrDefault(call.getArgument(0), List.of()));
         when(files.upload(any(), any())).thenAnswer(call -> {
@@ -151,6 +166,8 @@ class MiniCreditCheckoutWorkflowTest {
                     upload.originalName(), upload.mimeType(), bytes.length,
                     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), upload.uploader(),
                     upload.uploaderId(), Instant.EPOCH);
+            org.mockito.Mockito.doReturn("https://files.invalid/archive/" + saved.sha256())
+                    .when(storage).signPrivateGet(saved.objectKey());
             archivedFiles.computeIfAbsent(upload.owner(), ignored -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(saved);
             return saved;
         });
@@ -409,7 +426,9 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(jdbc.queryForObject("SELECT status FROM contract_order_agreement WHERE order_no=?", String.class, orderNo))
                 .isEqualTo("SIGNED");
         verifySignedContractRequired(orderNo, orderId, quoteToken);
-        jdbc.update("UPDATE contract_template_version SET title='修改后的标题',content_html='已改正文',status='RETIRED' WHERE id=39753");
+        assertThat(jdbc.queryForObject("SELECT signed_seal_image->>'$.file_key' FROM contract_order_agreement WHERE order_no=?",
+                String.class, orderNo)).isEqualTo(sealKey);
+        jdbc.update("UPDATE contract_template_version SET title='修改后的标题',content_html='已改正文',seal_image=NULL,status='RETIRED' WHERE id=39753");
         var evidence = json.readTree(jdbc.queryForObject("SELECT signed_snapshot FROM contract_order_agreement WHERE order_no=?", String.class, orderNo));
         var verifyReceipt = java.security.Signature.getInstance("Ed25519");
         verifyReceipt.initVerify(KEYS.getPublic());
@@ -431,6 +450,9 @@ class MiniCreditCheckoutWorkflowTest {
         String adminPath = "/api/admin/v1/trade/orders/" + orderNo;
         var recorded = get(200, adminPath + "/contract", staff);
         assertThat(recorded.path("hasSignature").asBoolean()).isTrue();
+        assertThat(recorded.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
+        assertThat(recorded.path("signatureUrl").asString()).isEqualTo("https://files.invalid/archive/" + evidence.get("signature_sha256").asString());
+        assertThat(recorded.at("/contractFile/url").asString()).isEqualTo("https://files.invalid/archive/" + evidence.get("document_sha256").asString());
         assertThat(recorded.path("partyAName").asString()).isEqualTo("测试采购主体");
         assertThat(recorded.path("partyBName").asString()).isEqualTo("测试销售主体");
         assertThat(recorded.path("signerName").asString()).isEqualTo("测试签约人");
