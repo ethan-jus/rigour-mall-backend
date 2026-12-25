@@ -22,6 +22,9 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -63,7 +66,7 @@ class MiniTradeOrderController {
 
     @PostMapping("/quote")
     @Operation(operationId = "orderShopQuote", summary = "商城订单预结算",
-            description = "已核验手机号的会员按在售规格询价。唯一俱乐部可默认使用，多俱乐部必须明确选择。报价有效期最长 10 分钟，账期报价不跨北京自然日。账期预结算返回所选生效版本的合同预览和预计到期日。核验签约授权后可返回电子章短时链接，链接过期重新预结算。预览不建单、不占额、不代表签署。")
+            description = "已核验手机号的会员按在售规格询价。唯一俱乐部可默认使用，多俱乐部必须明确选择。报价有效期最长 10 分钟，账期报价不跨北京自然日。账期预结算返回所选生效版本的合同预览和预计到期日。核验签约授权后可返回电子章短时链接，有效报价内可单独刷新电子章。预览不建单、不占额、不代表签署。")
     @ApiResponse(responseCode = "200", description = "本次有效确认报价",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = OrderQuote.class)))
     OrderQuote quote(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @Valid @RequestBody QuoteOrderRequest body,
@@ -77,6 +80,38 @@ class MiniTradeOrderController {
                 "应付", quote.payableAmount(), "明细数", quote.items().size(), "需负责人验证", quote.approvalRequired(),
                 "截止时间", quote.expiresAt()));
         return quote;
+    }
+
+    record RefreshQuoteSeal(
+            @Schema(description = "原预结算购买范围，赠品选择以原报价为准")
+            @NotNull(message = "缺少原预结算信息") @Valid QuoteOrderRequest order,
+            @Schema(description = "同一会员该笔尚未提交的账期报价凭据")
+            @NotBlank(message = "请重新预结算") @Size(min = 1, max = 512, message = "预结算凭证长度无效") String quoteToken) {
+        @Override
+        public String toString() {
+            return "RefreshQuoteSeal[redacted]";
+        }
+    }
+
+    record QuoteSealLink(@Schema(description = "原报价生效版本的私有电子章临时地址，无章或暂不可用时为空")
+                         String sealUrl) {
+        @Override
+        public String toString() {
+            return "QuoteSealLink[redacted]";
+        }
+    }
+
+    @PostMapping(value = "/quote/contract-seal", produces = "application/json")
+    @Operation(operationId = "orderShopQuoteSeal", summary = "刷新原账期报价的电子章",
+            description = "复核会员、原购买范围、报价有效期、签署授权及合同版本。仅更新图片链接，不续期或换单。报价过期或合同变化请重新预结算并确认，已提交请查看本人订单合同。")
+    @ApiResponse(responseCode = "200", useReturnTypeSchema = true, description = "仅返回原报价电子章链接")
+    QuoteSealLink refreshSeal(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @Valid @RequestBody RefreshQuoteSeal body,
+                              HttpServletResponse response) {
+        response.setHeader("Cache-Control", "private, no-store");
+        var order = body.order();
+        var scope = intent(buyer, order.clubId(), order.addressId(), order.settlementMode(), order.termCode(),
+                order.source(), order.items());
+        return new QuoteSealLink(checkout.refreshQuoteSeal(scope, body.quoteToken()));
     }
 
     @PostMapping

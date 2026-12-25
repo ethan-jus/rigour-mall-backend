@@ -257,10 +257,23 @@ class MiniCreditCheckoutWorkflowTest {
         assertQuoteHasNoSideEffects();
 
         String quoteToken = quote.get("quoteToken").asString();
+        String renew = ORDERS + "/quote/contract-seal";
+        var request = Map.of("order", checkout, "quoteToken", quoteToken);
+        post(401, renew, request, null, null);
+        assertThat(post(409, renew, request, issueMiniToken(39702L), null).path("code").asString())
+                .isEqualTo("QUOTE_SCOPE_MISMATCH");
+        post(409, renew, Map.of("order", checkout, "quoteToken", "expired"), token, null);
+        org.mockito.Mockito.doReturn("https://files.invalid/reloaded", "https://files.invalid/order-seal")
+                .when(storage).signPrivateGet(sealKey);
+        var link = post(200, renew, request, token, null);
+        assertThat(link.size()).isOne();
+        assertThat(link.path("sealUrl").asString()).isEqualTo("https://files.invalid/reloaded");
+        assertQuoteHasNoSideEffects();
         var submission = new LinkedHashMap<>(checkout);
         submission.put("quoteToken", quoteToken);
         // 提交时必须重查成员资格。区分资格未生效和已具资格但未完成负责人验证。
         jdbc.update("UPDATE customer_club_purchase_role SET effective_at=UTC_TIMESTAMP(6) + INTERVAL 1 DAY WHERE id=39711");
+        assertThat(post(403, renew, request, token, null).path("detail").asString()).contains("账期权限");
         var notEffective = post(403, ORDERS, submission, token, ORDER_KEY);
         assertThat(notEffective.get("code").asString()).isEqualTo("FORBIDDEN");
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
@@ -289,6 +302,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertQuoteHasNoSideEffects();
         jdbc.update("UPDATE contract_signing_authority SET status='REVOKED' WHERE id=39780");
         post(409, ORDERS, submission, token, ORDER_KEY);
+        post(409, renew, request, token, null);
         var revoked = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
         assertThat(revoked.get("signable").asBoolean()).isFalse();
         assertThat(revoked.get("sealUrl").isNull()).isTrue();
@@ -372,7 +386,11 @@ class MiniCreditCheckoutWorkflowTest {
         verify(archive).discard(any(), any());
         assertNoCommittedOrder();
         assertThat(cartQuantity()).isEqualTo(3);
-        var refreshed = post(200, ORDERS + "/quote", checkout, token, null).path("contractPreview");
+        post(409, renew, request, token, null);
+        var nextQuote = post(200, ORDERS + "/quote", checkout, token, null);
+        var refreshed = nextQuote.path("contractPreview");
+        assertThat(post(200, renew, Map.of("order", checkout, "quoteToken", nextQuote.path("quoteToken").asString()),
+                token, null).path("sealUrl").isNull()).isTrue();
         assertThat(refreshed.path("templateVersion").asInt()).isEqualTo(2);
         assertThat(refreshed.path("content").asString()).contains("第二版正文");
         assertThat(refreshed.path("sealUrl").isNull()).isTrue();
@@ -406,6 +424,7 @@ class MiniCreditCheckoutWorkflowTest {
         post(409, ORDERS, changed, token, ORDER_KEY);
         assertThat(created.at("/paymentDeadlineAt").isNull()).isTrue();
         assertThat(post(200, ORDERS, submission, token, ORDER_KEY)).isEqualTo(created);
+        assertThat(post(409, renew, request, token, null).get("detail").asString()).contains("已提交");
         var confirmedClub = new LinkedHashMap<>(submission);
         confirmedClub.put("clubId", "39710");
         jdbc.update("UPDATE customer_club_purchase_role SET status='REVOKED', revoked_at=UTC_TIMESTAMP(6) WHERE id=39711");
@@ -482,6 +501,7 @@ class MiniCreditCheckoutWorkflowTest {
         bytes[0]++;
         verifyReceipt.update(bytes);
         assertThat(verifyReceipt.verify(proof)).isFalse();
+        post(403, renew, request, token, null);
         var signedContract = get(200, ORDERS + "/" + orderNo + "/contract", token);
         assertThat(signedContract.path("content")).isEqualTo(quote.at("/contractPreview/content"));
         assertThat(signedContract.path("title").asString()).isEqualTo("验收账期合同");
@@ -490,6 +510,11 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(signedContract.has("signatureUrl")).isFalse();
         assertThat(signedContract.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
         assertThat(signedContract.has("sealFileKey")).isFalse();
+        org.mockito.Mockito.doReturn("https://files.invalid/same-order", "https://files.invalid/order-seal")
+                .when(storage).signPrivateGet(sealKey);
+        var reloaded = get(200, ORDERS + "/" + orderNo + "/contract", token);
+        assertThat(reloaded.path("sealUrl").asString()).isEqualTo("https://files.invalid/same-order");
+        assertThat(reloaded.path("content")).isEqualTo(signedContract.path("content"));
         var staff = post(200, "/api/admin/v1/auth/login", Map.of("username", "qa-credit-checkout", "password", PASSWORD),
                 null, null).path("accessToken").asString();
         String adminPath = "/api/admin/v1/trade/orders/" + orderNo;
@@ -1128,6 +1153,9 @@ class MiniCreditCheckoutWorkflowTest {
             request.header("Idempotency-Key", key);
         }
         var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        if (expected == 200 && path.endsWith("/quote/contract-seal")) {
+            assertThat(response.headers().firstValue("Cache-Control")).hasValue("private, no-store");
+        }
         var result = json.readTree(response.body());
         assertThat(response.statusCode()).as("HTTP trace %s, %s, %s", response.headers().firstValue("X-Trace-Id"),
                 result.path("code").asString(""), result.path("detail").asString("")).isEqualTo(expected);

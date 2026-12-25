@@ -145,9 +145,29 @@ public class MiniCheckout {
     /** 仅对未成交、本会员的俱乐部报价发起验证。服务端选择收件人。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ApprovalQuote checkApprovalQuote(OrderIntention requested, String quoteToken) {
+        return checkOpenQuote(requested, quoteToken).approval();
+    }
+
+    /** 仅重新签发已核验的原报价用章。不生成新预结算、订单号或短信授权。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public String refreshQuoteSeal(OrderIntention requested, String quoteToken) {
+        if (requested.settlementMode() != OrderSettlementMode.CREDIT) {
+            throw TradeError.CHECKOUT_QUOTE_REQUIRED.exception();
+        }
+        var page = checkOpenQuote(requested, quoteToken).signing();
+        if (page == null) throw TradeError.CHECKOUT_QUOTE_REQUIRED.exception();
+        return contractFiles.sealUrl(page.sealFileKey());
+    }
+
+    private record CheckedQuote(ApprovalQuote approval, SigningPage signing) {}
+
+    private CheckedQuote checkOpenQuote(OrderIntention requested, String quoteToken) {
         var buyer = activeBuyer(requested.buyerId());
         var club = subjects.select(buyer, requested.clubId(), false);
-        if (club == null) throw TradeError.PERSONAL_APPROVAL_NOT_NEEDED.exception();
+        if (club == null) {
+            throw (requested.settlementMode() == OrderSettlementMode.CREDIT
+                    ? TradeError.CREDIT_ROLE_FORBIDDEN : TradeError.PERSONAL_APPROVAL_NOT_NEEDED).exception();
+        }
         var intent = requested.withClub(club.clubId());
         var ticket = tickets.read(quoteToken, intent);
         if (orders.hasUsedQuote(buyer.userNo(), QuoteTickets.hash(quoteToken))) {
@@ -156,8 +176,9 @@ public class MiniCheckout {
         var now = LocalDateTime.now(ZoneOffset.UTC);
         var facts = resolve(intent, buyer, club, ticket.selectionId(), now, false, ProductUnitLabels.CODES);
         verifyQuote(intent, ticket, facts);
-        if (facts.credit() != null) signingPage(facts, ticket, now, false);
-        return new ApprovalQuote(buyer.userNo(), club.clubCode(), club.clubId(), club.ownerPhone(), ticket.expiresAt());
+        var signing = facts.credit() == null ? null : signingPage(facts, ticket, now, false);
+        var approval = new ApprovalQuote(buyer.userNo(), club.clubCode(), club.clubId(), club.ownerPhone(), ticket.expiresAt());
+        return new CheckedQuote(approval, signing);
     }
 
     private String selectedRevision(OrderIntention intent, CheckoutFacts facts) {

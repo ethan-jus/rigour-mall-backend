@@ -116,6 +116,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             case MINI + "/credit-summary" -> "查询会员账期汇总";
             case MINI + "/submission-result" -> "查询订单提交结果";
             case MINI + "/quote" -> "订单预结算";
+            case MINI + "/quote/contract-seal" -> "刷新原报价电子章";
             case CREDIT + "/risk" -> "保存内部风控";
             case CREDIT -> "PUT".equals(method) ? "保存支付与账期" : "查询支付与账期";
             case BASE -> "订单列表";
