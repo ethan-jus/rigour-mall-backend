@@ -95,4 +95,15 @@
     <select id="originalClubId" resultType="long">
         SELECT id FROM customer_club WHERE club_code = #{clubCode}
     </select>
+    <select id="preferredMemberName" resultType="string">
+        SELECT NULLIF(TRIM(r.member_name), '')
+        FROM customer_club_purchase_role r
+        JOIN customer_club c ON c.id = r.club_id AND c.status = 'ENABLED' AND c.deleted = 0
+        WHERE (r.user_id = #{userId} OR r.user_id IS NULL)
+          AND r.member_phone = #{verifiedPhone}
+          AND r.role_type IN ('OWNER', 'MANAGER')
+          AND r.member_name IS NOT NULL AND TRIM(r.member_name) != ''
+          AND <include refid="currentRoleConditions"/>
+        <include refid="preferredRole"/>
+    </select>
 </mapper>

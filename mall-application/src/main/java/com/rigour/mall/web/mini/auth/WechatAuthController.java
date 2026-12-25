@@ -61,7 +61,8 @@ class WechatAuthController {
     record WechatPhoneResponse(String accessToken, String tokenType, long expiresInSeconds, WechatMemberView member,
                          boolean merged) {}
 
-    @Operation(summary = "微信登录并绑定会员")
+    @Operation(summary = "微信登录并绑定会员",
+            description = "已核验手机号且展示名为空或默认名时，优先匹配启用俱乐部的负责人/店长姓名，否则补齐为“微信用户+手机号后四位”。")
     @ApiResponse(responseCode = "200", description = "登录成功")
     @PostMapping("/wechat")
     WechatLoginResponse wechat(@Valid @RequestBody WechatLoginRequest body) {
@@ -71,7 +72,8 @@ class WechatAuthController {
     }
 
     @Operation(summary = "微信手机号快速验证并核验会员手机号",
-            description = "手机号已属于其他会员时按规则迁移当前微信绑定并签发该会员令牌；归属争议或冻结拒绝。")
+            description = "手机号已属于其他会员时按规则迁移当前微信绑定并签发该会员令牌；归属争议或冻结拒绝。"
+                    + "核验成功后若展示名为空或默认名，优先匹配启用俱乐部的负责人/店长姓名，否则补齐为“微信用户+手机号后四位”。")
     @ApiResponse(responseCode = "200", description = "核验成功，返回轮换后的新令牌")
     @ApiResponse(responseCode = "401", description = "需要有效的小程序会员会话")
     @SecurityRequirement(name = "miniBearer")

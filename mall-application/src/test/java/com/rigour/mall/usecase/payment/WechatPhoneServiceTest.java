@@ -26,6 +26,7 @@ class WechatPhoneServiceTest {
     private final MiniProgramClient mini = mock(MiniProgramClient.class);
     private final MemberAuth members = mock(MemberAuth.class);
     private final RedisTokenService tokens = mock(RedisTokenService.class);
+    private final WechatMemberNameSync nameSync = mock(WechatMemberNameSync.class);
 
     @Test
     void writesPhoneToCurrentMemberAndRotatesToken() {
@@ -33,17 +34,21 @@ class WechatPhoneServiceTest {
                 .thenReturn(new MiniProgramClient.PhoneIdentity("13800138000", "86"));
         var member = new MemberAuth.WechatMember(1001L, "UY1001", null, "13800138000", VERIFIED_AT,
                 "ACTIVE", 2, false);
+        var named = new MemberAuth.WechatMember(1001L, "UY1001", "微信用户8000", "13800138000", VERIFIED_AT,
+                "ACTIVE", 2, false);
         when(members.verifyPhone(1001L, "wx-app", "oOpen_1", "13800138000"))
                 .thenReturn(new MemberAuth.PhoneVerification(member, false));
+        when(nameSync.sync(member)).thenReturn(named);
         when(tokens.issueMiniToken(1001L, 2, "wx-app", "oOpen_1"))
                 .thenReturn(new RedisTokenService.IssuedToken("new-token", "Bearer", 604800));
 
-        var result = new WechatPhoneService(PROPS, mini, members, tokens)
+        var result = new WechatPhoneService(PROPS, mini, members, tokens, nameSync)
                 .verifyPhone(1001L, "wx-app", "oOpen_1", "phone-code");
 
         assertThat(result.merged()).isFalse();
         assertThat(result.token().accessToken()).isEqualTo("new-token");
         assertThat(result.member().verifiedPhone()).isEqualTo("13800138000");
+        assertThat(result.member().displayName()).isEqualTo("微信用户8000");
         assertThat(result.member().phoneVerifiedAt()).isEqualTo(VERIFIED_AT);
         verify(tokens).issueMiniToken(1001L, 2, "wx-app", "oOpen_1");
     }
@@ -54,22 +59,26 @@ class WechatPhoneServiceTest {
                 .thenReturn(new MiniProgramClient.PhoneIdentity("13800138000", "86"));
         var owner = new MemberAuth.WechatMember(2002L, "UY2002", null, "13800138000", VERIFIED_AT,
                 "ACTIVE", 4, false);
+        var namedOwner = new MemberAuth.WechatMember(2002L, "UY2002", "王五", "13800138000", VERIFIED_AT,
+                "ACTIVE", 4, false);
         when(members.verifyPhone(1001L, "wx-app", "oOpen_1", "13800138000"))
                 .thenReturn(new MemberAuth.PhoneVerification(owner, true));
+        when(nameSync.sync(owner)).thenReturn(namedOwner);
         when(tokens.issueMiniToken(2002L, 4, "wx-app", "oOpen_1"))
                 .thenReturn(new RedisTokenService.IssuedToken("owner-token", "Bearer", 604800));
 
-        var result = new WechatPhoneService(PROPS, mini, members, tokens)
+        var result = new WechatPhoneService(PROPS, mini, members, tokens, nameSync)
                 .verifyPhone(1001L, "wx-app", "oOpen_1", "phone-code");
 
         assertThat(result.merged()).isTrue();
         assertThat(result.member().userId()).isEqualTo(2002L);
+        assertThat(result.member().displayName()).isEqualTo("王五");
         assertThat(result.token().accessToken()).isEqualTo("owner-token");
     }
 
     @Test
     void mapsWechatFailuresWithoutWritingMember() {
-        var service = new WechatPhoneService(PROPS, mini, members, tokens);
+        var service = new WechatPhoneService(PROPS, mini, members, tokens, nameSync);
 
         when(mini.getPhoneNumber("bad")).thenThrow(WechatMiniException.invalidCode("40029"));
         assertThatThrownBy(() -> service.verifyPhone(1001L, "wx-app", "oOpen_1", "bad"))
@@ -95,7 +104,7 @@ class WechatPhoneServiceTest {
 
     @Test
     void rejectsLegacyTokenAndInvalidInputWithoutCallingWechat() {
-        var service = new WechatPhoneService(PROPS, mini, members, tokens);
+        var service = new WechatPhoneService(PROPS, mini, members, tokens, nameSync);
 
         assertThatThrownBy(() -> service.verifyPhone(1001L, null, null, "code"))
                 .isInstanceOf(BizException.class)
@@ -111,7 +120,7 @@ class WechatPhoneServiceTest {
         verify(mini, never()).getPhoneNumber(any());
 
         var disabled = new WechatPhoneService(new WechatMiniProperties("wx-app", "", "https://api.weixin.qq.com",
-                5, 10), mini, members, tokens);
+                5, 10), mini, members, tokens, nameSync);
         assertThatThrownBy(() -> disabled.verifyPhone(1001L, "wx-app", "oOpen_1", "code"))
                 .isInstanceOf(BizException.class)
                 .satisfies(error -> assertThat(((BizException) error).reason())

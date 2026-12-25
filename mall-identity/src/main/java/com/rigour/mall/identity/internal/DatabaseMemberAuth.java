@@ -186,6 +186,20 @@ class DatabaseMemberAuth implements MemberAuth {
         return owner != null && owner == userId;
     }
 
+    @Override
+    public boolean updateDisplayNameIfReplaceable(long userId, String displayName, String replaceableName) {
+        if (userId <= 0 || displayName == null) {
+            return false;
+        }
+        String normalized = displayName.strip();
+        if (normalized.isEmpty() || normalized.length() > 128) {
+            return false;
+        }
+        String normalizedReplaceable = replaceableName == null || replaceableName.isBlank()
+                ? null : replaceableName.strip();
+        return mapper.updateDisplayNameIfReplaceable(userId, normalized, normalizedReplaceable) == 1;
+    }
+
     private static WechatMember snapshot(MemberAuthMapper.MemberRow member, boolean created) {
         return new WechatMember(member.id(), member.userNo(), member.displayName(), member.verifiedPhone(),
                 member.phoneVerifiedAt(), member.status(), member.version(), created);

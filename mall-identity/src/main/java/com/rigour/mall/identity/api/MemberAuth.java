@@ -36,4 +36,14 @@ public interface MemberAuth {
      * 用于支付等高风险业务避免会话身份被合并或迁移后继续代付。
      */
     boolean ownsBinding(long userId, String appId, String openId);
+
+    /**
+     * 当会员展示名为空，或等于指定可替换默认名时更新为目标名称（不递增会话版本号）。
+     *
+     * @param userId 目标会员主键
+     * @param displayName 写入的新展示名
+     * @param replaceableName 允许被替换的默认展示名，可为空
+     * @return 是否实际更新了展示名
+     */
+    boolean updateDisplayNameIfReplaceable(long userId, String displayName, String replaceableName);
 }

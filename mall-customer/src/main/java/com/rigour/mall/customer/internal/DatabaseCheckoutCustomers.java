@@ -66,4 +66,10 @@ class DatabaseCheckoutCustomers implements CheckoutCustomerReads {
     public Long originalClubId(String clubCode) {
         return customers.originalClubId(clubCode);
     }
+
+    @Override
+    public String preferredMemberName(long userId, String verifiedPhone) {
+        return verifiedPhone == null || verifiedPhone.isBlank() ? null
+                : customers.preferredMemberName(userId, verifiedPhone);
+    }
 }

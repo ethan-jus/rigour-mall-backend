@@ -36,4 +36,7 @@ interface MemberAuthMapper {
     int bumpVersion(@Param("id") long id);
 
     int touchLogin(@Param("id") long id);
+
+    int updateDisplayNameIfReplaceable(@Param("id") long id, @Param("displayName") String displayName,
+                                       @Param("replaceableName") String replaceableName);
 }
