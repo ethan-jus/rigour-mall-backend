@@ -67,11 +67,13 @@ public class ManageOrderSettings {
         var content = AgreementContent.render(trade, order, row);
         boolean hasSignature = "SIGNED".equals(row.status()) && row.signedAt() != null
                 && archive.hasSignature(order.id(), row.contractNo(), row.signatureFileKey(), row.signatureDigest());
+        String sealKey = actor.access().permissions().get("orders.contractTemplates") == Scope.ALL
+                ? row.sealFileKey() : null;
+        String sealUrl = files.sealUrl(sealKey);
         return new OrderContractDetail(row.orderNo(), row.contractNo(), row.templateCode(), row.versionNo(),
                 row.title(), content.text(), content.missing(), row.status(), row.creditDays(), row.dueDate(), row.amount(), row.signedAt(),
                 files.signedContract(row.status(), row.signedPdfKey()),
-                actor.access().permissions().get("orders.contractTemplates") == Scope.ALL
-                        ? files.sealUrl(row.sealFileKey()) : null,
+                sealUrl, sealKey != null && !sealKey.isBlank() && sealUrl == null,
                 row.partyAName(), row.partyBName(), row.signerName(), hasSignature,
                 hasSignature ? files.signedUrl(row.signatureFileKey()) : null);
     }

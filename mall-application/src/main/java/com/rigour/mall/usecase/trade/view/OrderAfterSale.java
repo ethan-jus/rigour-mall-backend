@@ -15,6 +15,7 @@ import java.util.List;
  * @param result 真实完成的售后类型。
  * @param logistics 已记录的退回运单号。
  * @param taskNo 能唯一关联的仓配任务。
+ * @param lines 本次申请分行明细，按商品类型和成交行关联。
  * @param allowedActions 当前已提供的售后操作。
  */
 public record OrderAfterSale(
@@ -27,4 +28,15 @@ public record OrderAfterSale(
         @Schema(description = "真实完成的售后类型。") String result,
         @Schema(description = "已记录的退回运单号。") String logistics,
         @Schema(description = "能唯一关联的仓配任务。") String taskNo,
-        @Schema(description = "当前已提供的售后操作。") List<String> allowedActions) {}
+        @Schema(description = "当前已提供的售后操作。") List<String> allowedActions,
+        @Schema(description = "本张售后单的各申请行，未核实的实退数量为空。") List<Line> lines) {
+
+    public record Line(
+            @Schema(description = "SALE 实购，GIFT 赠品。") String itemKind,
+            @Schema(description = "成交行编号，与商品类型联合定位。") String orderItemId,
+            @Schema(description = "成交名称。") String productName,
+            @Schema(description = "成交规格编码。") String skuCode,
+            @Schema(description = "成交规格。") String skuSpec,
+            @Schema(description = "本次申请基础件数。") Integer appliedQty,
+            @Schema(description = "本次实购退货已核收的基础件数，不含换货和仅退款。") Integer returnedQty) {}
+}

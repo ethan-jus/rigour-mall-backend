@@ -82,11 +82,13 @@ public class MiniOrderContractQueries {
 
     private MiniOrderContract preview(OrderHead order, OrderContractView agreement) {
         var content = AgreementContent.render(orders, order, agreement);
+        String sealKey = agreement.sealFileKey();
+        String sealUrl = files.sealUrl(sealKey);
         return new MiniOrderContract(order.orderNo(), agreement.contractNo(), order.clubCode(),
                 agreement.templateCode(), agreement.versionNo(), agreement.title(), content.text(), content.missing(),
                 agreement.status(), agreement.creditDays(), agreement.dueDate(), agreement.amount(),
                 order.createdAt().toInstant(ZoneOffset.UTC), agreement.signedAt(),
-                files.sealUrl(agreement.sealFileKey()),
+                sealUrl, sealKey != null && !sealKey.isBlank() && sealUrl == null,
                 files.signedContract(agreement.status(), agreement.signedPdfKey()));
     }
 

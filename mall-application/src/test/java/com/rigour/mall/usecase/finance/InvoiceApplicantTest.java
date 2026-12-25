@@ -27,7 +27,7 @@ class InvoiceApplicantTest {
     private final FinanceInvoices invoices = mock(FinanceInvoices.class);
     private final OrderClubReads clubs = mock(OrderClubReads.class);
     private final OrderIdentityReads buyers = mock(OrderIdentityReads.class);
-    private final InvoiceQueries queries = new InvoiceQueries(invoices, null, clubs, buyers, null, null, null);
+    private final InvoiceQueries queries = new InvoiceQueries(invoices, null, clubs, buyers, null, null, null, null);
     private final StaffPlatform.Actor actor = new StaffPlatform.Actor(new StaffPlatform.Access(1, "qa", "测试", 1,
             false, List.of(), Set.of(), Set.of(), Map.of("invoiceDone", StaffPlatform.Scope.ALL,
                     "invoiceDone.export", StaffPlatform.Scope.ALL)), "127.0.0.1");

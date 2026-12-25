@@ -438,7 +438,7 @@ public class ManageOrderQueries {
         var staff = eventStaff(events, prices);
         discount = discountDetail(order, discount, prices, staff);
         var receivableView = receivable == null ? null : new OrderReceivableView(receivable.receivableNo(), receivable.status(),
-                receivable.receivableAmount(), receivable.receivedAmount(),
+                receivable.receivableAmount(), receivable.receivedAmount(), receivable.adjustedAmount(),
                 receivable.receivableAmount().subtract(receivable.adjustedAmount()).subtract(receivable.receivedAmount()).max(BigDecimal.ZERO),
                 receivable.dueDate() == null ? null : receivable.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant());
         String sourceName = events.stream().anyMatch(OrderReadEvent::miniCheckout) ? "瑞盖体育商城小程序" : null;
@@ -661,7 +661,14 @@ public class ManageOrderQueries {
             return new OrderAfterSale(first.afterSaleNo(), names.isEmpty() ? null : names,
                     rows.stream().map(OrderAfterSaleRead::quantity).filter(Objects::nonNull).mapToInt(Integer::intValue).sum(),
                     type, afterSaleStatus(first), stage, stage.equals("DONE") ? type : null, first.trackingNo(),
-                    null, actions.getOrDefault(first.afterSaleNo(), List.of()));
+                    null, actions.getOrDefault(first.afterSaleNo(), List.of()),
+                    rows.stream().filter(row -> row.orderItemId() != null).map(row -> {
+                        var line = items.get(new OrderLineKey(row.itemKind(), row.orderItemId()));
+                        return new OrderAfterSale.Line(row.itemKind(), String.valueOf(row.orderItemId()),
+                                line == null ? null : line.productName(), line == null ? null : line.skuCode(),
+                                line == null ? null : line.skuSpec(), row.quantity(),
+                                line == null ? null : returnedQty(line, List.of(row)));
+                    }).toList());
         }).toList();
     }
 

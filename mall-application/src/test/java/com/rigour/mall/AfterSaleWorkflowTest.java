@@ -268,11 +268,23 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
 
     @Test
     void crossWarehouseReceiptDoesNotCompleteOtherGoodsOrReleaseInvoice() throws Exception {
+        jdbc.update("UPDATE trade_order_gift SET sku_spec_snapshot='赠品小规格' WHERE order_no=?", order);
         var form = new Apply(Type.RETURN_REFUND, "质量问题", "跨仓说明",
                 List.of(new Selection(45401 + base, 3), new Selection(45402 + base, 1)), List.of());
         String no = commands.apply(buyer, order, "case", form).afterSaleNo();
         var summary = admin.read("trade/orders/" + order);
         assertThat(summary.at("/items/1/afterSaleNo").asString()).isEqualTo(no);
+        var lines = summary.at("/afterSales/0/lines");
+        assertThat(lines.size()).isEqualTo(2);
+        assertThat(List.of(lines.get(0).path("appliedQty").asInt(), lines.get(1).path("appliedQty").asInt()))
+                .containsExactlyInAnyOrder(3, 1);
+        // 两张成交明细表可以有相同的主键，必须同时看实购或赠品类型。
+        assertThat(lines.get(0).path("orderItemId").asString()).isEqualTo(lines.get(1).path("orderItemId").asString());
+        assertThat(lines.get(0).path("itemKind").asString()).isEqualTo("SALE");
+        assertThat(lines.get(0).path("skuSpec").asString()).isEqualTo("标准装");
+        assertThat(lines.get(1).path("itemKind").asString()).isEqualTo("GIFT");
+        assertThat(lines.get(1).path("skuSpec").asString()).isEqualTo("赠品小规格");
+        for (var line : lines) assertThat(line.path("returnedQty").isNull()).isTrue();
         var here = queries.detail(local, order, no);
         assertThat(here.items()).hasSize(1);
         assertThat(here.description()).isNull();
@@ -295,6 +307,9 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThat(queries.detail(buyer, order, no).settlement()).isNull();
         assertThat(snapshot().balances()).singleElement().satisfies(b -> assertThat(b.availableQty()).isEqualTo(3));
         assertThat(snapshot().ledger()).extracting(Inventory.Entry::bizType).containsExactly("AFTERSALE_IN");
+        var inspected = admin.read("trade/orders/" + order).at("/afterSales/0/lines");
+        assertThat(inspected.get(0).path("returnedQty").asInt()).isEqualTo(3);
+        assertThat(inspected.get(1).path("returnedQty").isNull()).isTrue();
         assertThat(updated.items().getLast().received()).isZero();
         assertThat(updated.items().getFirst().progress()).isEqualTo("DONE");
         assertThat(updated.items().getFirst().stockReceived()).isTrue();
@@ -323,6 +338,9 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         var detail = queries.detail(local, order, no);
         assertThat(detail.items().getFirst().progress()).isEqualTo("DIFFERENCE");
         assertThat(detail.items().getFirst().received()).isEqualTo(2);
+        var shortage = admin.read("trade/orders/" + order).at("/afterSales/0/lines/0");
+        assertThat(shortage.path("appliedQty").asInt()).isEqualTo(3);
+        assertThat(shortage.path("returnedQty").isNull()).isTrue();
         assertThat(admin.read("trade/orders/" + order).get("items").valueStream()
                 .allMatch(row -> row.get("returnedQty").isNull())).isTrue();
         assertThat(detail.history()).hasSize(4);

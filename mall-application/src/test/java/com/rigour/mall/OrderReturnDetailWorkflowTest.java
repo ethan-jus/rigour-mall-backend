@@ -63,6 +63,11 @@ class OrderReturnDetailWorkflowTest extends PaidReturnFixture {
                 default -> throw new AssertionError("非本单成交行");
             }
         }
+        for (var request : detail.get("afterSales")) {
+            assertThat(request.path("lines").size()).isOne();
+            assertThat(request.at("/lines/0/appliedQty").asInt()).isOne();
+            assertThat(request.at("/lines/0/returnedQty").asInt()).isOne();
+        }
         assertThat(detail.at("/payment/refunds").size()).isEqualTo(2);
         assertThat(detail.at("/payment/refundedAmount").asInt()).isEqualTo(120);
         assertThat(detail.at("/payment/refundingAmount").asInt()).isZero();

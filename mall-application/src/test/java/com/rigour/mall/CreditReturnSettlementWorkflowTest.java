@@ -151,6 +151,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
         assertBalance("100", "0", "CLOSED", 2);
         var adjusted = adminOrders.detail(new Actor(staff.access("developer"), "127.0.0.1"), ORDER, null).payment();
         assertThat(adminOrders.detail(reader, ORDER, null).items().getFirst().returnedQty()).isEqualTo(3);
+        assertThat(adminOrders.detail(reader, ORDER, null).receivable().adjustedAmount()).isEqualByComparingTo("100");
         assertThat(adjusted.refundedAmount()).isZero();
         assertThat(adjusted.refundingAmount()).isZero();
         assertThat(adjusted.refunds()).isEmpty();
@@ -288,6 +289,7 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             var partial = adminOrders.detail(actor, ORDER, null);
             assertThat(partial.order().paymentWarning()).contains("已部分退款");
             assertThat(partial.payment().refundedAmount()).isEqualByComparingTo("20");
+            assertThat(partial.receivable().adjustedAmount()).isEqualByComparingTo("33.33");
             assertThat(partial.payment().netReceivedAmount()).isEqualByComparingTo("46.67");
             jdbc.update("UPDATE finance_refund_txn SET refund_amount=66.67 WHERE id=68505");
             // JDBC 模拟外部回执后清除当前事务中 MyBatis 的前一次查询结果。
