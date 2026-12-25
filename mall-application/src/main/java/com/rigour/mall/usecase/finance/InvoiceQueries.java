@@ -3,6 +3,7 @@ package com.rigour.mall.usecase.finance;
 import com.rigour.mall.customer.api.OrderClubReads;
 import com.rigour.mall.finance.api.FinanceError;
 import com.rigour.mall.finance.api.InvoiceStatus;
+import com.rigour.mall.finance.api.ledger.FinanceLedgers;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceAllocation;
 import com.rigour.mall.finance.api.invoice.InvoiceAttachment;
@@ -33,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class InvoiceQueries {
     private static final Logger LOG = LoggerFactory.getLogger(InvoiceQueries.class);
     private final FinanceInvoices invoices;
+    private final FinanceLedgers ledgers;
     private final FinanceFiles files;
     private final OrderClubReads clubs;
     private final OrderIdentityReads buyers;
@@ -42,8 +44,9 @@ public class InvoiceQueries {
 
     InvoiceQueries(FinanceInvoices invoices, FinanceFiles files, OrderClubReads clubs,
                    OrderIdentityReads buyers, StaffPlatform staff, LedgerSupplyReads supply,
-                   PendingSupplierInvoices pending) {
+                   PendingSupplierInvoices pending, FinanceLedgers ledgers) {
         this.invoices = invoices;
+        this.ledgers = ledgers;
         this.files = files;
         this.clubs = clubs;
         this.buyers = buyers;
@@ -164,6 +167,13 @@ public class InvoiceQueries {
         var byRequest = invoices.allocations(merchant.stream().map(InvoiceRow::requestNo).toList()).stream()
                 .collect(Collectors.groupingBy(InvoiceAllocation::requestNo,
                         Collectors.mapping(InvoiceAllocation::orderNo, Collectors.toList())));
+        // 按页批量核对。历史支付成功不能替代有效应收，正式登记时仍须锁定并核对全部条件。
+        var pendingOrders = merchant.stream().filter(r -> r.status() == InvoiceStatus.PENDING)
+                .map(r -> byRequest.getOrDefault(r.requestNo(), List.of()))
+                .filter(numbers -> numbers.size() == 1 && InvoiceEligibility.validOrderNo(numbers.getFirst()))
+                .map(List::getFirst).distinct().toList();
+        var confirmed = pendingOrders.isEmpty() || !InvoicePolicy.allowed(actor, "invoicePending.issue")
+                ? java.util.Set.<String>of() : ledgers.confirmedByOrders(pendingOrders).keySet();
         // 俱乐部和个人的编号可能相同。按申请主体分别批量查询，缺名称时保留业务编号。
         var clubCodes = merchant.stream().filter(r -> r.clubCode() != null).map(InvoiceRow::applicant).distinct().toList();
         var userNos = merchant.stream().filter(r -> r.clubCode() == null).map(InvoiceRow::applicant).distinct().toList();
@@ -194,6 +204,8 @@ public class InvoiceQueries {
                             && r.printedNo() != null && !r.printedNo().isBlank() && r.issuedAt() != null)
                     .filter(code -> !"invoiceDone.replace".equals(code) || !reversed.contains(r.invoiceNo()))
                     .filter(code -> single || "invoicePending.delete".equals(code) || "invoiceDone.preview".equals(code))
+                    .filter(code -> !"invoicePending.issue".equals(code) || r.payableNo() != null
+                            || confirmed.contains(numbers.getFirst()))
                     .filter(code -> !r.payableClosed() || !"invoiceDone.replace".equals(code))
                     .filter(code -> InvoicePolicy.allowed(actor, code)).toList();
             var history = detail && actions.contains("invoiceDone.preview")

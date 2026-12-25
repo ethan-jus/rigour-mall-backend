@@ -8,6 +8,8 @@ import com.rigour.mall.contract.api.ContractNumber;
 import com.rigour.mall.contract.api.CheckoutContracts;
 import com.rigour.mall.contract.api.ContractTemplate;
 import com.rigour.mall.contract.api.SignedCheckoutAgreement;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.TradeOrderApprovals;
@@ -133,7 +135,7 @@ public class MiniCheckout {
         }
         var ticket = tickets.issue(intent, facts, now.toInstant(ZoneOffset.UTC), orderId,
                 preview == null ? null : preview.agreementDigest(), selectedRevision);
-        if (preview != null && sealKey != null) {
+        if (preview != null && sealKey != null && !sealKey.isBlank()) {
             preview = preview.withSealUrl(contractFiles.quoteSealUrl(sealKey, ticket.expiresAt()));
         }
         return new OrderQuote(ticket.token(), ticket.expiresAt(), items, pricing.goods(), pricing.discount(),
@@ -160,7 +162,13 @@ public class MiniCheckout {
         }
         var checked = checkOpenQuote(requested, quoteToken);
         if (checked.signing() == null) throw TradeError.CHECKOUT_QUOTE_REQUIRED.exception();
-        return contractFiles.quoteSealUrl(checked.signing().sealFileKey(), checked.approval().expiresAt());
+        String key = checked.signing().sealFileKey();
+        if (key == null || key.isBlank()) return null;
+        String url = contractFiles.quoteSealUrl(key, checked.approval().expiresAt());
+        if (url == null) {
+            throw new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "电子章暂不可用，请在原报价有效期内重试");
+        }
+        return url;
     }
 
     private record CheckedQuote(ApprovalQuote approval, SigningPage signing) {}

@@ -105,6 +105,7 @@ class MiniTradeOrderController {
     @Operation(operationId = "orderShopQuoteSeal", summary = "刷新原账期报价的电子章",
             description = "复核会员、原购买范围、报价有效期、签署授权及合同版本。仅更新图片链接，不续期或换单。报价过期或合同变化请重新预结算并确认，已提交请查看本人订单合同。")
     @ApiResponse(responseCode = "200", useReturnTypeSchema = true, description = "仅返回原报价电子章链接")
+    @ApiResponse(responseCode = "503", description = "电子章暂不可用，可使用原报价在有效期内重试")
     QuoteSealLink refreshSeal(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @Valid @RequestBody RefreshQuoteSeal body,
                               HttpServletResponse response) {
         response.setHeader("Cache-Control", "private, no-store");

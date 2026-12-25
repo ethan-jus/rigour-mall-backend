@@ -23,6 +23,7 @@ import java.awt.image.BufferedImage;
 import java.time.Instant;
 import javax.imageio.ImageIO;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderSubmissionAddress;
 import com.rigour.mall.trade.api.OrderSubmissionDraft;
@@ -156,8 +157,10 @@ class MiniCreditCheckoutWorkflowTest {
             return null;
         }).when(storage).readContractSeal(org.mockito.ArgumentMatchers.eq(sealKey), any());
         org.mockito.Mockito.doReturn("https://files.invalid/order-seal").when(storage).signPrivateGet(sealKey);
+        var sealOffline = new java.util.concurrent.atomic.AtomicBoolean();
         var quoteDeadlines = new java.util.concurrent.CopyOnWriteArrayList<Instant>();
         org.mockito.Mockito.doAnswer(call -> {
+            if (sealOffline.get()) throw new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "测试签发失败");
             quoteDeadlines.add(call.getArgument(1, Instant.class));
             return "https://files.invalid/quote-seal";
         }).when(storage).signQuoteSeal(org.mockito.ArgumentMatchers.eq(sealKey), any());
@@ -276,6 +279,15 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(link.path("sealUrl").asString()).isEqualTo("https://files.invalid/quote-seal");
         assertThat(quoteDeadlines).hasSize(signedBefore + 1);
         assertThat(quoteDeadlines.getLast()).isEqualTo(deadline);
+        sealOffline.set(true);
+        var unavailable = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
+        assertThat(unavailable.path("sealUrl").isNull()).isTrue();
+        assertThat(unavailable.path("sealUnavailable").asBoolean()).isTrue();
+        assertThat(unavailable.path("signable").asBoolean()).isTrue();
+        post(503, renew, request, token, null);
+        sealOffline.set(false);
+        assertThat(post(200, renew, request, token, null)).isEqualTo(link);
+        assertThat(quoteDeadlines.getLast()).isEqualTo(deadline);
         assertQuoteHasNoSideEffects();
         var submission = new LinkedHashMap<>(checkout);
         submission.put("quoteToken", quoteToken);
@@ -313,6 +325,7 @@ class MiniCreditCheckoutWorkflowTest {
         post(409, renew, request, token, null);
         var revoked = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
         assertThat(revoked.get("signable").asBoolean()).isFalse();
+        assertThat(revoked.get("sealUnavailable").asBoolean()).isFalse();
         assertThat(revoked.get("sealUrl").isNull()).isTrue();
         jdbc.update("UPDATE contract_signing_authority SET status='VERIFIED' WHERE id=39780");
         jdbc.update("UPDATE contract_template_version SET title='新合同' WHERE id=39753");
@@ -402,6 +415,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(refreshed.path("templateVersion").asInt()).isEqualTo(2);
         assertThat(refreshed.path("content").asString()).contains("第二版正文");
         assertThat(refreshed.path("sealUrl").isNull()).isTrue();
+        assertThat(refreshed.get("sealUnavailable").asBoolean()).isFalse();
         jdbc.update("UPDATE contract_template_version SET status='RETIRED' WHERE id=39791");
         jdbc.update("UPDATE contract_template_version SET status='ACTIVE' WHERE id=39753");
         org.mockito.Mockito.clearInvocations(archive);
@@ -527,6 +541,15 @@ class MiniCreditCheckoutWorkflowTest {
                 null, null).path("accessToken").asString();
         String adminPath = "/api/admin/v1/trade/orders/" + orderNo;
         var recorded = get(200, adminPath + "/contract", staff);
+        org.mockito.Mockito.doThrow(new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "测试签发失败"))
+                .doThrow(new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "测试签发失败"))
+                .doReturn("https://files.invalid/order-seal").when(storage).signPrivateGet(sealKey);
+        for (var failed : List.of(get(200, adminPath + "/contract", staff), get(200, ORDERS + "/" + orderNo + "/contract", token))) {
+            assertThat(failed.path("sealUnavailable").asBoolean()).isTrue();
+            assertThat(failed.path("sealUrl").isNull()).isTrue();
+            assertThat(failed.path("contractNo")).isEqualTo(recorded.path("contractNo"));
+        }
+        assertThat(get(200, adminPath + "/contract", staff).path("sealUnavailable").asBoolean()).isFalse();
         assertThat(recorded.path("hasSignature").asBoolean()).isTrue();
         assertThat(recorded.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
         assertThat(recorded.path("signatureUrl").asString()).isEqualTo("https://files.invalid/archive/" + evidence.get("signature_sha256").asString());

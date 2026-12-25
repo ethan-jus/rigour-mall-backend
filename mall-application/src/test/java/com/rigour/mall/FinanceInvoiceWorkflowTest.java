@@ -49,6 +49,8 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     private static final String SUPPLIER_NUMBER = "26001234567890123456";
     private final HttpClient http = HttpClient.newHttpClient();
     @Autowired InvoiceCommands commands;
+    @Autowired com.rigour.mall.usecase.finance.InvoiceEligibility eligibility;
+    @Autowired com.rigour.mall.trade.api.TradeOrderReads tradeReads;
     @Autowired com.rigour.mall.usecase.finance.InvoiceReversalReceipts redReceipts;
     @Autowired com.rigour.mall.finance.api.ledger.FinanceLedgers ledgers;
     @Autowired org.springframework.context.ApplicationEventPublisher events;
@@ -98,6 +100,24 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         String path = BASE + "/" + no;
         assertThat(admin.read(BASE + "?status=PENDING&keyword=" + no).at("/stats/orderCount").asInt()).isEqualTo(1);
         assertThat(admin.read(path).at("/orderNos/0").asString()).isEqualTo("DD3793");
+        // 隔离历史异常样本：申请成立后账款缺失，仍有成功支付也不能登记原件。
+        jdbc.update("UPDATE finance_receivable SET deleted=1 WHERE id=3795");
+        try {
+            assertThat(admin.read(path).path("actions").toString()).doesNotContain("invoicePending.issue");
+            assertThat(admin.read(BASE + "?status=PENDING&keyword=" + no).at("/items/0/actions").toString())
+                    .doesNotContain("invoicePending.issue");
+            var denial = upload(token, path + "/issue", 1, "NO-AR", LocalDate.now(BEIJING), 409);
+            assertThat(denial).contains("微信支付结果尚未确认");
+            assertThat(admin.read(path).path("status").asString()).isEqualTo("PENDING");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_invoice_document WHERE request_no=?",
+                    Integer.class, no)).isZero();
+            org.mockito.Mockito.verify(storage, org.mockito.Mockito.never()).upload(anyString(), anyString(), anyString(), anyLong(), any());
+        } finally {
+            jdbc.update("UPDATE finance_receivable SET deleted=0 WHERE id=3795");
+        }
+        assertThat(admin.read(path).path("actions").toString()).contains("invoicePending.issue");
+        assertThat(admin.read(BASE + "?status=PENDING&keyword=" + no).at("/items/0/actions").toString())
+                .contains("invoicePending.issue");
         var edit = Map.of("version", 1, "title", "球台门店", "invoiceType", "VAT_NORMAL", "taxRate", "13%");
         send(token, path, "PUT", edit, 200);
         send(token, path, "PUT", edit, 409);
@@ -335,6 +355,20 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(admin.read(account).at("/account/version").asInt()).isEqualTo(3);
     }
 
+    private void assertInvoiceBalance(String held, String refunded) {
+        var head = tradeReads.find("DD3793");
+        var occupied = invoices.reserved(List.of(head.orderNo()), null);
+        if (held == null) assertThat(occupied).isEmpty();
+        else assertThat(occupied).singleElement().satisfies(r -> {
+            assertThat(r.allocationValid()).isTrue();
+            assertThat(r.amount()).isEqualByComparingTo(held);
+        });
+        assertThat(eligibility.blocksRefund(head)).isEqualTo(held != null);
+        assertThat(eligibility.applicableOrders(List.of(head))).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT SUM(refund_amount) FROM finance_refund_txn WHERE order_no='DD3793' AND status='SUCCEEDED'",
+                BigDecimal.class)).isEqualByComparingTo(refunded);
+    }
+
     /** 红冲后按净额重开。模拟原件传输期间原单发生新的退款，提交必须重新核验。 */
     private void verifyNetIssueAndReplay(Browser admin, String token) throws Exception {
         // 这里验证上传期间的金额变动，使用已到账的历史回执，避免把容器时钟回拨误测成未来回执。
@@ -365,8 +399,20 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         org.mockito.Mockito.verify(storage, org.mockito.Mockito.never()).discard("local/invoice/net.png");
         assertThat(jdbc.queryForObject("SELECT amount FROM finance_invoice_document WHERE request_no=?",
                 java.math.BigDecimal.class, no)).isEqualByComparingTo("119.99");
+        // 旧申请显示已开但蓝票与订单的分摊缺档。不可按未占用处理，也不创建第四个主状态。
         var actor = without();
         var row = invoices.find(no);
+        try {
+            jdbc.update("UPDATE finance_invoice_document_order SET deleted=1 WHERE invoice_no=?", row.invoiceNo());
+            var disputed = admin.read("trade/orders/DD3793").path("invoice");
+            assertThat(disputed.path("status").asString()).isIn("NOT_APPLIED", "PENDING", "ISSUED");
+            assertThat(disputed.path("blockedReason").asString()).contains("发票分摊与申请不一致");
+            assertThat(eligibility.blocksRefund(tradeReads.find("DD3793"))).isTrue();
+            assertThat(eligibility.applicableOrders(List.of(tradeReads.find("DD3793")))).isEmpty();
+        } finally {
+            jdbc.update("UPDATE finance_invoice_document_order SET deleted=0 WHERE invoice_no=?", row.invoiceNo());
+        }
+        assertInvoiceBalance("119.99", "60.01");
         var first = new com.rigour.mall.finance.api.invoice.InvoiceReversals.Receipt("TEST-PART-1", no, "DD3793",
                 row.invoiceNo(), row.printedNo(), row.version(), new BigDecimal("19.99"), LocalDate.now(BEIJING));
         String redKey = UUID.randomUUID().toString();
@@ -374,6 +420,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         var registered = upload(token, redPath, (int) row.version(), "TEST-PART-1", first.issuedOn(), 200, redKey);
         assertThat(upload(token, redPath, (int) row.version(), "TEST-PART-1", first.issuedOn(), 200, redKey)).isEqualTo(registered);
         var firstHistory = admin.read(BASE + "/reversals?keyword=" + no);
+        assertInvoiceBalance("119.99", "60.01");
         String partialPath = BASE + "/reversals/" + firstHistory.at("/0/redNo").asString();
         admin.write("POST", partialPath + "/reopen", null, 409);
         assertThat(firstHistory.at("/0/hasFile").asBoolean()).isTrue();
@@ -385,7 +432,9 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         var last = new com.rigour.mall.finance.api.invoice.InvoiceReversals.Receipt("TEST-PART-2", no, "DD3793",
                 row.invoiceNo(), row.printedNo(), invoices.find(no).version(), new BigDecimal("100.00"), LocalDate.now(BEIJING));
         redReceipts.accept(actor, last);
+        assertInvoiceBalance(null, "60.01");
         var history = admin.read(BASE + "/reversals?keyword=" + no);
+        assertThat(history.at("/0/reopenAmount").decimalValue()).isEqualByComparingTo("119.99");
         assertThat(history.at("/0/creditedThroughReceipt").decimalValue()).isEqualByComparingTo("119.99");
         assertThat(history.at("/1/creditedThroughReceipt").decimalValue()).isEqualByComparingTo("19.99");
         var firstOnly = admin.read(BASE + "/reversals?keyword=TEST-PART-1");
@@ -397,6 +446,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThatThrownBy(() -> apply("after-full-red")).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> redReceipts.reopen(without("invoiceDone.reopen"), last)).isInstanceOf(BizException.class);
         jdbc.update("UPDATE finance_refund_txn SET refund_amount=180.00 WHERE id=37991");
+        assertInvoiceBalance(null, "180.00");
         var zero = admin.read(BASE + "/reversals?keyword=" + no);
         assertThat(zero.at("/0/noReissueNeeded").asBoolean()).isTrue();
         assertThat(zero.at("/0/reopenAmount").isNull() || zero.at("/0/reopenAmount").isMissingNode()).isTrue();
@@ -410,11 +460,13 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(next).isNotEqualTo(no);
         assertThat(invoices.reversedOrders(List.of("DD3793"))).isEmpty();
         assertThat(admin.read(BASE + "/reversals?keyword=" + no).at("/0/reopenedStatus").asString()).isEqualTo("PENDING");
+        assertInvoiceBalance("118.99", "61.01");
         var pending = admin.read(BASE + "/" + next);
         assertThat(pending.get("totalAmount").asDouble()).isEqualTo(118.99);
         assertThat(pending.get("status").asString()).isEqualTo("PENDING");
         assertThat(pending.at("/orderNos/0").asString()).isEqualTo("DD3793");
         upload(token, BASE + "/" + next + "/issue", 1, "REISSUE3793", LocalDate.now(BEIJING), 200);
+        assertInvoiceBalance("118.99", "61.01");
         assertThat(invoices.files(row.invoiceNo())).hasSize(1);
         upload(token, path + "/issue", (int) row.version() + 2, "OLD3793", last.issuedOn(), 409);
         upload(token, BASE + "/" + next + "/issue", 2, "DUP3793", last.issuedOn(), 409);
