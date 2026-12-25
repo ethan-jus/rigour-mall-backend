@@ -84,4 +84,12 @@
         SET last_login_at = UTC_TIMESTAMP(6)
         WHERE id = #{id} AND deleted = 0
     </update>
+
+    <update id="updateDisplayNameIfReplaceable">
+        UPDATE identity_user
+        SET display_name = #{displayName}
+        WHERE id = #{id} AND deleted = 0 AND status = 'ACTIVE'
+          AND (display_name IS NULL OR TRIM(display_name) = ''
+               OR (#{replaceableName} IS NOT NULL AND display_name = #{replaceableName}))
+    </update>
 </mapper>

@@ -23,15 +23,17 @@ public class WechatPhoneService {
     private final MiniProgramClient mini;
     private final MemberAuth members;
     private final RedisTokenService tokens;
+    private final WechatMemberNameSync nameSync;
 
     public record Result(RedisTokenService.IssuedToken token, MemberAuth.WechatMember member, boolean merged) {}
 
     WechatPhoneService(WechatMiniProperties properties, MiniProgramClient mini, MemberAuth members,
-                       RedisTokenService tokens) {
+                       RedisTokenService tokens, WechatMemberNameSync nameSync) {
         this.properties = properties;
         this.mini = mini;
         this.members = members;
         this.tokens = tokens;
+        this.nameSync = nameSync;
     }
 
     public Result verifyPhone(long userId, String appId, String openId, String code) {
@@ -59,7 +61,8 @@ public class WechatPhoneService {
             };
         }
         var verified = members.verifyPhone(userId, appId, openId, phone.purePhoneNumber());
-        var token = tokens.issueMiniToken(verified.member().userId(), verified.member().version(), appId, openId);
-        return new Result(token, verified.member(), verified.merged());
+        var member = nameSync.sync(verified.member());
+        var token = tokens.issueMiniToken(member.userId(), member.version(), appId, openId);
+        return new Result(token, member, verified.merged());
     }
 }

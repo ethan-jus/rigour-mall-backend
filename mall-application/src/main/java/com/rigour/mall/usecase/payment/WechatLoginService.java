@@ -20,15 +20,17 @@ public class WechatLoginService {
     private final MiniProgramClient mini;
     private final MemberAuth members;
     private final RedisTokenService tokens;
+    private final WechatMemberNameSync nameSync;
 
     public record Result(RedisTokenService.IssuedToken token, MemberAuth.WechatMember member) {}
 
     WechatLoginService(WechatMiniProperties properties, MiniProgramClient mini, MemberAuth members,
-                       RedisTokenService tokens) {
+                       RedisTokenService tokens, WechatMemberNameSync nameSync) {
         this.properties = properties;
         this.mini = mini;
         this.members = members;
         this.tokens = tokens;
+        this.nameSync = nameSync;
     }
 
     public Result login(String code) {
@@ -51,8 +53,8 @@ public class WechatLoginService {
                 }
             };
         }
-        var member = members.loginByWechat(
-                new MemberAuth.WechatIdentity(properties.appId(), identity.openId(), identity.unionId()));
+        var member = nameSync.sync(members.loginByWechat(
+                new MemberAuth.WechatIdentity(properties.appId(), identity.openId(), identity.unionId())));
         var token = tokens.issueMiniToken(member.userId(), member.version(), properties.appId(), identity.openId());
         return new Result(token, member);
     }

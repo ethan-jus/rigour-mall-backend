@@ -48,4 +48,10 @@ public interface CheckoutCustomerReads {
 
     /** 仅在已核实原下单用户的请求重放中，按原俱乐部编码还原请求摘要所用的 ID，包含已停用档案。 */
     Long originalClubId(String clubCode);
+
+    /**
+     * 按已核验手机号查找当前启用俱乐部下有效的负责人或店长登记姓名。
+     * 跨俱乐部多条匹配时 OWNER 优先于 MANAGER，再按最新生效时间与主键倒序取一条。
+     */
+    String preferredMemberName(long userId, String verifiedPhone);
 }

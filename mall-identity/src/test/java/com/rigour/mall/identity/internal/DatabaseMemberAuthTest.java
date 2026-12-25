@@ -190,6 +190,17 @@ class DatabaseMemberAuthTest {
         verify(mapper, never()).findUserIdByPhone(any());
     }
 
+    @Test
+    void updatesDisplayNameWithTrimmedValuesAndValidatesInput() {
+        when(mapper.updateDisplayNameIfReplaceable(1001L, "张三", "微信用户8000")).thenReturn(1);
+
+        assertThat(auth.updateDisplayNameIfReplaceable(1001L, "  张三  ", "  微信用户8000  ")).isTrue();
+        assertThat(auth.updateDisplayNameIfReplaceable(1001L, "   ", "微信用户8000")).isFalse();
+        assertThat(auth.updateDisplayNameIfReplaceable(0L, "张三", null)).isFalse();
+        assertThat(auth.updateDisplayNameIfReplaceable(1001L, "a".repeat(129), null)).isFalse();
+        verify(mapper).updateDisplayNameIfReplaceable(1001L, "张三", "微信用户8000");
+    }
+
     private void prepareMerge(MemberAuthMapper.MemberRow current, MemberAuthMapper.MemberRow owner) {
         when(mapper.findUserIdByPhone(PHONE)).thenReturn(owner.id());
         when(mapper.lockUser(1001L)).thenReturn(current);
