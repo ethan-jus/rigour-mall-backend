@@ -45,6 +45,7 @@ public class AdminAccountRulesController {
     @PreAuthorize("hasAuthority('orders.accountRules')")
     @Operation(operationId = "orderAdminSaveAccountRules", summary = "订单支付方式与账期配置变更",
             description = "新信用档位省略termCode，后端分配编号及模板。缺席档位退役。现金0天，货到付款及信用档1至30天。"
+                    + "可先启用并设为默认，未绑定生效合同的非现金档位不参与实际结算。"
                     + "基础现金开关、折数、默认新开额度、提醒天数一并保存。配置不改已有授信、历史成交价或到期日。")
     AccountSettings save(@RequestAttribute Actor actor, HttpServletRequest request, @RequestBody PaymentTerms.Change value) {
         long id = ManageOrderSettings.require(actor, "orders.accountRules");

@@ -205,6 +205,8 @@
                a.issued_on, a.amount, b.amount AS total_amount,
                (SELECT SUM(c.amount) FROM finance_invoice_reversal_receipt c
                 WHERE c.blue_no = a.blue_no AND c.deleted = 0) AS credited,
+               (SELECT SUM(c.amount) FROM finance_invoice_reversal_receipt c
+                WHERE c.blue_no = a.blue_no AND c.blue_version &lt;= a.blue_version AND c.deleted = 0) AS credited_through_receipt,
                a.reason, a.original_digest IS NOT NULL AS has_file, a.reopened_request_no,
                (SELECT n.status FROM finance_invoice_request n
                 WHERE n.request_no = a.reopened_request_no AND n.deleted = 0) AS reopened_status,
