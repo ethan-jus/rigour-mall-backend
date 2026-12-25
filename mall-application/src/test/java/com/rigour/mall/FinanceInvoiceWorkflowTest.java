@@ -385,6 +385,12 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         var last = new com.rigour.mall.finance.api.invoice.InvoiceReversals.Receipt("TEST-PART-2", no, "DD3793",
                 row.invoiceNo(), row.printedNo(), invoices.find(no).version(), new BigDecimal("100.00"), LocalDate.now(BEIJING));
         redReceipts.accept(actor, last);
+        var history = admin.read(BASE + "/reversals?keyword=" + no);
+        assertThat(history.at("/0/creditedThroughReceipt").decimalValue()).isEqualByComparingTo("119.99");
+        assertThat(history.at("/1/creditedThroughReceipt").decimalValue()).isEqualByComparingTo("19.99");
+        var firstOnly = admin.read(BASE + "/reversals?keyword=TEST-PART-1");
+        assertThat(firstOnly.at("/0/creditedThroughReceipt").decimalValue()).isEqualByComparingTo("19.99");
+        assertThat(firstOnly.at("/0/credited").decimalValue()).isEqualByComparingTo("119.99");
         assertThat(admin.get(path).statusCode()).isEqualTo(404);
         assertThatThrownBy(() -> redReceipts.reopen(actor, first)).isInstanceOf(BizException.class);
         assertThat(invoices.reversedOrders(List.of("DD3793"))).containsExactly("DD3793");

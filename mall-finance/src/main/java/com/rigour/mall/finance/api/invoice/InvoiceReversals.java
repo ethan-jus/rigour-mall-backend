@@ -13,6 +13,7 @@ public interface InvoiceReversals {
                   String invoiceType, String taxRate, BigDecimal amount, String reopenedRequestNo) {}
     record History(String requestNo, String orderNo, String blueNo, String printedNo, String redNo, String receiptNo,
                    LocalDate issuedOn, BigDecimal amount, BigDecimal totalAmount, BigDecimal credited,
+                   BigDecimal creditedThroughReceipt,
                    String reason, boolean hasFile, String reopenedRequestNo, String reopenedStatus, boolean latest) {}
     java.util.List<History> history(String keyword, String redNo, long offset, int limit);
     Receipt receipt(String redNo);
