@@ -149,6 +149,7 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         String scope = "?warehouseId=" + warehouseId;
         var form = apply(Type.EXCHANGE, 1);
         String no = commands.apply(buyer, order, "private", form).afterSaleNo();
+        assertThat(reader.get(pathPrefix + "/" + no).statusCode()).isEqualTo(403);
         var view = reader.read(pathPrefix + "/" + no + scope);
         assertThat(view.get("allowedActions").size()).isOne();
         assertThat(view.path("customer").asString("")).isEmpty();
@@ -322,6 +323,8 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         var detail = queries.detail(local, order, no);
         assertThat(detail.items().getFirst().progress()).isEqualTo("DIFFERENCE");
         assertThat(detail.items().getFirst().received()).isEqualTo(2);
+        assertThat(admin.read("trade/orders/" + order).get("items").valueStream()
+                .allMatch(row -> row.get("returnedQty").isNull())).isTrue();
         assertThat(detail.history()).hasSize(4);
         assertThat(snapshot().ledger()).isEmpty();
         assertThatThrownBy(() -> commands.close(sales, order, no, "early", new Closure(4, "")))
@@ -385,7 +388,7 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
-    void exchangeRequiresOwnPhotoAndSeparateTracking() {
+    void exchangeRequiresOwnPhotoAndSeparateTracking() throws Exception {
         replenish();
         String no = commands.apply(local, order, "case", apply(Type.EXCHANGE, 1)).afterSaleNo();
         approveAndReturn(no);
@@ -408,6 +411,23 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThat(snapshot().balances().getFirst().availableQty()).isOne();
         var result = queries.detail(local, order, no);
         assertThat(result.history().getLast().photos()).containsExactly("https://example.invalid/new");
+        long unit = jdbc.queryForObject("SELECT iam_unit_id FROM supply_warehouse WHERE id=?", Long.class, warehouseId);
+        admin.write("POST", "system/roles", Map.of("code", "ORDER_VIEW_ONLY", "name", "仅查看本单售后",
+                "enabled", true, "grants", List.of(grant("orders", "ALL"))), 201);
+        admin.write("POST", "system/accounts", account("order-view-only", unit, "ORDER_VIEW_ONLY"), 201);
+        var reader = new Browser();
+        reader.login("order-view-only", EMPLOYEE_PASSWORD, 200);
+        var summary = reader.read("trade/orders/" + order);
+        assertThat(summary.get("items").valueStream().allMatch(row -> row.get("returnedQty").isNull())).isTrue();
+        assertThat(summary.at("/afterSales/0/allowedActions/0").asString()).isEqualTo("DETAIL");
+        var snapshot = reader.read(pathPrefix + "/" + no);
+        assertThat(snapshot.at("/allowedActions/0").asString()).isEqualTo("DETAIL");
+        assertThat(snapshot.get("allowedActions").size()).isOne();
+        assertThat(snapshot.get("history").toString()).contains("https://example.invalid/new");
+        assertThat(reader.get(pathPrefix + "/options").statusCode()).isEqualTo(403);
+        assertThat(reader.get(pathPrefix + "/" + no + "?warehouseId=" + warehouseId).statusCode()).isEqualTo(403);
+        assertThat(reader.get(pathPrefix + "/SH99999998").statusCode()).isEqualTo(404);
+        assertThat(reader.get("orders/DD99999998/after-sales/" + no).statusCode()).isEqualTo(404);
         assertThat(result.history().getLast().trackingNo()).isEqualTo("TEST-NEW");
         assertThat(result.items().getFirst().progress()).isEqualTo("SENT");
         assertThat(result.allowedActions()).containsExactly("DETAIL", "EXCHANGE_RECEIPT");

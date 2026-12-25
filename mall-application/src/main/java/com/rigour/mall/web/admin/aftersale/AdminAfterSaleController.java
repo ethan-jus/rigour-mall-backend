@@ -73,6 +73,7 @@ public class AdminAfterSaleController {
 
     @Operation(summary = "按授权查看明细、操作历史和临时图片链接")
     @ApiResponse(responseCode = "200", description = "成功", useReturnTypeSchema = true)
+    @PreAuthorize("hasAnyAuthority('orders','orders.afterSale','warehouseDetail.afterSale')")
     @GetMapping("/{no}")
     AfterSaleView detail(
             @RequestAttribute Actor actor,

@@ -14,7 +14,12 @@
     </sql>
     <select id="byOrder" resultType="com.rigour.mall.aftersale.api.OrderAfterSaleRead">
         SELECT a.id, a.aftersale_no AS after_sale_no, a.aftersale_type AS requested_type, a.status,
-               COALESCE(i.item_kind, 'SALE') AS item_kind, i.order_item_id, i.applied_qty AS quantity, a.return_tracking_no AS tracking_no, a.created_at, a.updated_at
+               COALESCE(i.item_kind, 'SALE') AS item_kind, i.order_item_id, i.applied_qty AS quantity, a.return_tracking_no AS tracking_no, a.created_at, a.updated_at,
+               CASE WHEN a.aftersale_type = 'RETURN_REFUND' AND a.status IN ('INSPECTING', 'COMPLETED')
+                     AND i.progress = 'DONE' AND i.acceptance_item_id IS NOT NULL AND i.item_kind = 'SALE'
+                     AND i.warehouse_received_qty > 0 AND i.warehouse_received_qty = i.approved_qty
+                     AND i.approved_qty &lt;= i.applied_qty
+                    THEN i.warehouse_received_qty END AS returned_qty
         FROM aftersale_request a
         LEFT JOIN aftersale_request_item i ON i.aftersale_no = a.aftersale_no
             AND i.deleted = 0

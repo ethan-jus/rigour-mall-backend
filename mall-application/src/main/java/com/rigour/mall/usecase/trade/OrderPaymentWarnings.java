@@ -13,6 +13,7 @@ import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.usecase.finance.ledger.CreditEvidence;
 import com.rigour.mall.usecase.finance.ledger.LedgerPolicy;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,12 @@ record OrderPaymentWarnings(Map<Long, OrderRefundSummary> refunds, Map<String, L
     }
 
     String describe(OrderHead order, String paymentStatus, OrderReceivableFact bill, Map<Long, OrderAgreementFact> agreements) {
+        return assess(order, paymentStatus, bill, agreements).warning();
+    }
+
+    record Assessment(String warning, BigDecimal originalPayment) {}
+
+    Assessment assess(OrderHead order, String paymentStatus, OrderReceivableFact bill, Map<Long, OrderAgreementFact> agreements) {
         var notes = new ArrayList<String>();
         boolean credit = order.settlementMode() == OrderSettlementMode.CREDIT;
         boolean paid = "PAID".equals(paymentStatus);
@@ -60,10 +67,11 @@ record OrderPaymentWarnings(Map<Long, OrderRefundSummary> refunds, Map<String, L
                 : channel.size() == 1 && matches(order, bill, receipt, channel.getFirst(), refunded, pending);
         if (pending) notes.add("退款处理中");
         // 先冲减再收款的账期单以核销实收为准。无唯一原支付或核销不符时，不能用订单原价推断全退。
-        boolean verifiedRefund = refunded && paid && matched && (!credit || receipt != null && bill != null
+        boolean verifiedOriginal = paid && matched && channel.size() == 1 && (!credit || receipt != null && bill != null
                 && receipt.accountNo().equals(bill.receivableNo()) && "PAID".equals(bill.status())
                 && receipt.paidAmount().compareTo(bill.receivedAmount()) == 0
                 && CreditEvidence.matchesBill(order, bill.clubCode(), bill.receivableAmount(), receipt.paidAmount()));
+        boolean verifiedRefund = refunded && verifiedOriginal;
         if (verifiedRefund) {
             int comparison = refund.refundedAmount().compareTo(channel.getFirst().amount());
             notes.add(comparison < 0 ? "已部分退款" : comparison == 0 ? "已全额退款" : "退款金额超出实付");
@@ -83,7 +91,8 @@ record OrderPaymentWarnings(Map<Long, OrderRefundSummary> refunds, Map<String, L
         } else if (!paid && !refunded && !pending) {
             notes.add("渠道已到账，尚未核销");
         }
-        return notes.isEmpty() ? null : String.join("；", notes);
+        return new Assessment(notes.isEmpty() ? null : String.join("；", notes),
+                verifiedOriginal ? channel.getFirst().amount() : null);
     }
 
     private static boolean matches(OrderHead order, OrderReceivableFact bill, LedgerBalance receipt,

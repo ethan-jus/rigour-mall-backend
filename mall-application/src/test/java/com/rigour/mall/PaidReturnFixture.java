@@ -13,6 +13,10 @@ abstract class PaidReturnFixture extends AdminHttpTestSupport {
     final Browser admin = new Browser();
 
     long paidOrder() throws Exception {
+        return paidOrder(false);
+    }
+
+    long paidOrder(boolean threeLines) throws Exception {
         admin.login("developer", BOOTSTRAP, 200);
         jdbc.update("""
                 INSERT INTO identity_user (id,user_no,display_name)
@@ -35,6 +39,20 @@ abstract class PaidReturnFixture extends AdminHttpTestSupport {
                 VALUES (45301,'DD45201','ZS41001','CHECK-A','CHECK-A','商品A','标准装',1,1,1,100,1,20,80),
                        (45302,'DD45201','ZS41002','CHECK-B','CHECK-B','商品B','标准装',1,1,1,200,1,40,160)
                 """);
+        if (threeLines) {
+            // 同一成交总额下，A、B、C 每行折后 80 元。A 分两次签收，C 与 A 同商品不同规格。
+            jdbc.update("""
+                    UPDATE trade_order_item SET unit_price=IF(id=45301,50,100),ordered_qty=IF(id=45301,2,1),
+                        shipped_qty=IF(id=45301,2,1),accepted_qty=IF(id=45301,2,1),sale_quantity=IF(id=45301,2,1),
+                        line_discount_amount=20,line_payable_amount=80,base_unit_snapshot='盒'
+                    WHERE order_no='DD45201'
+                    """);
+            jdbc.update("""
+                    INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,sku_code,spu_name_snapshot,sku_spec_snapshot,
+                        ordered_qty,shipped_qty,accepted_qty,unit_price,sale_quantity,line_discount_amount,line_payable_amount,base_unit_snapshot)
+                    VALUES (45303,'DD45201','ZS41003','CHECK-A','CHECK-C','商品C','加大装',1,1,1,100,1,20,80,'盒')
+                    """);
+        }
         jdbc.update("INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount) VALUES (45501,'AR45501','DD45201',240)");
         jdbc.update("""
                 INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,channel_txn_no,amount,status,paid_at,price_version_no)
@@ -45,6 +63,10 @@ abstract class PaidReturnFixture extends AdminHttpTestSupport {
         var warehouse = warehouse(admin, "退货验收仓").get("id").asLong();
         seed(45401, warehouse, 45301, 8101, "CHECK-A");
         seed(45402, warehouse, 45302, 8102, "CHECK-B");
+        if (threeLines) {
+            seed(45403, warehouse, 45303, 8103, "CHECK-C");
+            seed(45404, warehouse, 45301, 8101, "CHECK-A");
+        }
         return warehouse;
     }
 
