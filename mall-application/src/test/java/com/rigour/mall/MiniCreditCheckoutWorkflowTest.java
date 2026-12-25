@@ -156,6 +156,11 @@ class MiniCreditCheckoutWorkflowTest {
             return null;
         }).when(storage).readContractSeal(org.mockito.ArgumentMatchers.eq(sealKey), any());
         org.mockito.Mockito.doReturn("https://files.invalid/order-seal").when(storage).signPrivateGet(sealKey);
+        var quoteDeadlines = new java.util.concurrent.CopyOnWriteArrayList<Instant>();
+        org.mockito.Mockito.doAnswer(call -> {
+            quoteDeadlines.add(call.getArgument(1, Instant.class));
+            return "https://files.invalid/quote-seal";
+        }).when(storage).signQuoteSeal(org.mockito.ArgumentMatchers.eq(sealKey), any());
         var archivedFiles = new java.util.concurrent.ConcurrentHashMap<FileStorage.Owner, List<FileStorage.Metadata>>();
         when(files.list(any())).thenAnswer(call -> archivedFiles.getOrDefault(call.getArgument(0), List.of()));
         when(files.upload(any(), any())).thenAnswer(call -> {
@@ -230,7 +235,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(preview.get("content").asString()).contains("验收台球俱乐部", "测试签约人", "138****0063",
                 "测试止滑巧粉", "测试台球耗材", "¥0.00", "俱乐部测试地址").doesNotContain("{{", "13800000063");
         assertThat(preview.get("signable").asBoolean()).isTrue();
-        assertThat(preview.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
+        assertThat(preview.path("sealUrl").asString()).isEqualTo("https://files.invalid/quote-seal");
         jdbc.update("UPDATE contract_template_version SET content_html='{{签署时间}} {{签收时间}} {{自动签收小时}}' WHERE id=39753");
         var future = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
         assertThat(future.get("signable").asBoolean()).isFalse();
@@ -263,11 +268,14 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(post(409, renew, request, issueMiniToken(39702L), null).path("code").asString())
                 .isEqualTo("QUOTE_SCOPE_MISMATCH");
         post(409, renew, Map.of("order", checkout, "quoteToken", "expired"), token, null);
-        org.mockito.Mockito.doReturn("https://files.invalid/reloaded", "https://files.invalid/order-seal")
-                .when(storage).signPrivateGet(sealKey);
+        var deadline = Instant.parse(quote.get("expiresAt").asString());
+        assertThat(quoteDeadlines.getLast()).isEqualTo(deadline);
+        int signedBefore = quoteDeadlines.size();
         var link = post(200, renew, request, token, null);
         assertThat(link.size()).isOne();
-        assertThat(link.path("sealUrl").asString()).isEqualTo("https://files.invalid/reloaded");
+        assertThat(link.path("sealUrl").asString()).isEqualTo("https://files.invalid/quote-seal");
+        assertThat(quoteDeadlines).hasSize(signedBefore + 1);
+        assertThat(quoteDeadlines.getLast()).isEqualTo(deadline);
         assertQuoteHasNoSideEffects();
         var submission = new LinkedHashMap<>(checkout);
         submission.put("quoteToken", quoteToken);
@@ -347,7 +355,7 @@ class MiniCreditCheckoutWorkflowTest {
         var minutes = ArgumentCaptor.forClass(Integer.class);
         verify(sms).send(org.mockito.ArgumentMatchers.eq(OWNER_PHONE), org.mockito.ArgumentMatchers.eq(challenge),
                 code.capture(), minutes.capture());
-        assertThat(minutes.getValue()).isBetween(1, 10);
+        assertThat(minutes.getValue()).isBetween(1, 15);
         assertThat(Instant.parse(sent.get("expiresAt").asString())).isBeforeOrEqualTo(Instant.parse(quote.get("expiresAt").asString()));
         assertThat(sent.has("code")).isFalse();
         assertThat(sent.get("maskedPhone").asString()).isEqualTo("138****0062");

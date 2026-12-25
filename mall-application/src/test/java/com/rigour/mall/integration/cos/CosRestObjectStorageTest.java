@@ -190,6 +190,32 @@ class CosRestObjectStorageTest {
     }
 
     @Test
+    void quoteSealEndsAtTheOriginalDeadlineWithoutChangingPrivateFileLifetime() {
+        var http = mock(HttpClient.class);
+        var files = new CosBucketProperties(true, "mall-private-1234567890", "ap-beijing",
+                "private-test-id", "mock-private-secret", null, "dev/files", null);
+        var images = new CosBucketProperties(false, null, null, null, null, null, null, null);
+        var properties = new CosProperties(images, files, null, false, Set.of());
+        var start = Instant.parse("2026-12-25T06:00:00Z");
+        var clock = mock(Clock.class);
+        when(clock.instant()).thenReturn(start);
+        var storage = new CosRestObjectStorage(properties, http, clock);
+        String key = "dev/files/contract/2026/12/25/12345678-1234-1234-1234-123456789abc.png";
+        var end = start.plusSeconds(900);
+        assertThat(storage.signQuoteSeal(key, end)).contains("%3B" + end.getEpochSecond());
+        assertThat(storage.signPrivateGet(key)).contains("%3B" + start.plusSeconds(300).getEpochSecond());
+        assertThat(storage.signQuoteSeal(key, start.plusSeconds(600))).contains("%3B" + start.plusSeconds(600).getEpochSecond());
+        assertThatThrownBy(() -> storage.signQuoteSeal(key, end.plusSeconds(1))).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> storage.signQuoteSeal(key.replace("/contract/", "/contract_signed/"), end))
+                .isInstanceOf(BizException.class);
+        when(clock.instant()).thenReturn(start.plusSeconds(450));
+        assertThat(storage.signQuoteSeal(key, end)).contains("%3B" + end.getEpochSecond());
+        when(clock.instant()).thenReturn(end);
+        assertThatThrownBy(() -> storage.signQuoteSeal(key, end)).isInstanceOf(BizException.class);
+        verifyNoInteractions(http);
+    }
+
+    @Test
     void readsOnlyPrivateContractSealsFromThisDeployment() throws Exception {
         var http = mock(HttpClient.class);
         var files = new CosBucketProperties(true, "mall-private-1234567890", "ap-beijing",

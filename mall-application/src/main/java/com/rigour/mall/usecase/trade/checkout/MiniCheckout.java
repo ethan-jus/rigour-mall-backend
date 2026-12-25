@@ -120,6 +120,7 @@ public class MiniCheckout {
         var terms = facts.credit();
         var items = quotedItems(pricing, units);
         CreditContractPreview preview = null;
+        String sealKey = null;
         Long orderId = terms == null ? null : ids.nextId();
         if (terms != null) {
             var text = contracts.preview(facts.template());
@@ -127,11 +128,14 @@ public class MiniCheckout {
                 throw TradeError.CHECKOUT_CONTRACT_CHANGED.exception();
             }
             var authority = contracts.authority(facts.club().clubCode(), facts.buyer().userNo(), false);
-            var sealUrl = authority == null ? null : contractFiles.sealUrl(text.sealFileKey());
-            preview = CreditContractPreview.of(facts, text, now, orderId, authority, signingReady(), tickets, units, sealUrl);
+            if (authority != null) sealKey = text.sealFileKey();
+            preview = CreditContractPreview.of(facts, text, now, orderId, authority, signingReady(), tickets, units);
         }
         var ticket = tickets.issue(intent, facts, now.toInstant(ZoneOffset.UTC), orderId,
                 preview == null ? null : preview.agreementDigest(), selectedRevision);
+        if (preview != null && sealKey != null) {
+            preview = preview.withSealUrl(contractFiles.quoteSealUrl(sealKey, ticket.expiresAt()));
+        }
         return new OrderQuote(ticket.token(), ticket.expiresAt(), items, pricing.goods(), pricing.discount(),
                 pricing.freight(), pricing.payable(), intent.termCode(), terms == null ? null : terms.termName(),
                 terms == null ? null : terms.days(), facts.club() != null, pricing.options(), List.of(),
@@ -154,9 +158,9 @@ public class MiniCheckout {
         if (requested.settlementMode() != OrderSettlementMode.CREDIT) {
             throw TradeError.CHECKOUT_QUOTE_REQUIRED.exception();
         }
-        var page = checkOpenQuote(requested, quoteToken).signing();
-        if (page == null) throw TradeError.CHECKOUT_QUOTE_REQUIRED.exception();
-        return contractFiles.sealUrl(page.sealFileKey());
+        var checked = checkOpenQuote(requested, quoteToken);
+        if (checked.signing() == null) throw TradeError.CHECKOUT_QUOTE_REQUIRED.exception();
+        return contractFiles.quoteSealUrl(checked.signing().sealFileKey(), checked.approval().expiresAt());
     }
 
     private record CheckedQuote(ApprovalQuote approval, SigningPage signing) {}
@@ -224,7 +228,7 @@ public class MiniCheckout {
         var authority = contracts.authority(facts.club().clubCode(), facts.buyer().userNo(), lock);
         // 内部复核按原始对象键绑定签署内容，无需再次签发图片地址。
         var current = CreditContractPreview.of(facts, text, now, ticket.orderId(), authority,
-                signingReady(), tickets, dictionaries.productUnits(), null);
+                signingReady(), tickets, dictionaries.productUnits());
         if (!current.signable()) throw TradeError.SIGNING_BLOCKED.exception(current.signBlockReason());
         if (!current.agreementDigest().equals(ticket.agreementDigest())) {
             throw TradeError.SIGNING_AGREEMENT_CHANGED.exception();

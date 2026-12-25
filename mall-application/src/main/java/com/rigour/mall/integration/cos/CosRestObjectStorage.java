@@ -15,6 +15,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -219,6 +220,11 @@ final class CosRestObjectStorage implements CosObjectStorage {
 
     @Override
     public void readContractSeal(String objectKey, OutputStream target) {
+        requireContractSeal(objectKey);
+        getFile(Bucket.PRIVATE, objectKey, target);
+    }
+
+    private void requireContractSeal(String objectKey) {
         if (!privateFilesConfigured()) {
             throw unavailable();
         }
@@ -227,7 +233,6 @@ final class CosRestObjectStorage implements CosObjectStorage {
                 || !FILE_NAME.matcher(objectKey.substring(prefix.length())).matches()) {
             throw BizException.stateConflict("合同电子章引用无效，请联系管理员");
         }
-        getFile(Bucket.PRIVATE, objectKey, target);
     }
 
     String fileUrl(Bucket bucket, String key) {
@@ -300,6 +305,21 @@ final class CosRestObjectStorage implements CosObjectStorage {
 
     @Override
     public String signPrivateGet(String objectKey) {
+        return privateGet(objectKey, clock.instant(), SIGN_LIFETIME_SECONDS);
+    }
+
+    @Override
+    public String signQuoteSeal(String objectKey, Instant quoteExpiresAt) {
+        requireContractSeal(objectKey);
+        var now = clock.instant();
+        long seconds = quoteExpiresAt.getEpochSecond() - now.getEpochSecond();
+        if (seconds <= 0 || seconds > 900) {
+            throw BizException.stateConflict("账期报价有效期异常，请重新预结算");
+        }
+        return privateGet(objectKey, now, seconds);
+    }
+
+    private String privateGet(String objectKey, Instant now, long seconds) {
         if (privateEndpoint == null) {
             throw unavailable();
         }
@@ -307,7 +327,7 @@ final class CosRestObjectStorage implements CosObjectStorage {
         requireKey(objectKey, bucket);
         URI uri = objectUri(privateEndpoint, objectKey);
         String signature = CosSigning.presignedGetQuery("/" + objectKey, uri.getHost(), bucket,
-                clock.instant(), SIGN_LIFETIME_SECONDS);
+                now, seconds);
         return uri.toASCIIString() + "?" + signature;
     }
 
