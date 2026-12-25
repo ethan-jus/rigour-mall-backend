@@ -86,6 +86,7 @@ public class MiniOrderContractQueries {
                 agreement.templateCode(), agreement.versionNo(), agreement.title(), content.text(), content.missing(),
                 agreement.status(), agreement.creditDays(), agreement.dueDate(), agreement.amount(),
                 order.createdAt().toInstant(ZoneOffset.UTC), agreement.signedAt(),
+                files.sealUrl(agreement.sealFileKey()),
                 files.signedContract(agreement.status(), agreement.signedPdfKey()));
     }
 

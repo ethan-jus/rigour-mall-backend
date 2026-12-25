@@ -6,6 +6,10 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -94,6 +98,13 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         assertThat(removed.at("/risk/basis").asString()).isEqualTo("AGING");
         assertThat(client.read(TEMPLATES + "/" + template).get("readOnly").asBoolean()).isTrue();
         client.write("POST", TEMPLATES + "/" + template + "/versions",Map.of("version",1,"content","退役不可写"),409);
+        var rebuilt = client.write("PUT", SETTINGS, Map.of("version", removed.get("version").asLong(),
+                "modes", List.of(cash,cod,net15,net30,seven)), 200);
+        var replacement = rebuilt.at("/modes/2/templateCode").asString();
+        assertThat(replacement).isNotBlank().isNotEqualTo(template);
+        assertThat(client.read(TEMPLATES + "/" + replacement).get("active").isNull()).isTrue();
+        assertThat(client.read(TEMPLATES + "/" + template).at("/active/content").asString())
+                .isEqualTo("账期 {{账期天数}} 天");
     }
 
     @Test
@@ -154,5 +165,85 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var configured = client.read(SETTINGS);
         assertThat(configured.get("contractReadyTerms").valueStream().map(v -> v.asString()).toList())
                 .contains("COD", "NET15", "NET30");
+        verifyConcurrentRevisions(client);
+    }
+
+    /** 两位操作员基于同一主档版本确认。新草稿只替换待生效版，发布后原生效版仍可查。 */
+    private void verifyConcurrentRevisions(Browser first) throws Exception {
+        first.write("POST", "system/roles", Map.of("code", "TEMPLATE_EDITOR", "name", "合同配置复核",
+                "enabled", true, "grants", List.of(grant("orders", "ALL"), grant("orders.contractTemplates", "ALL"))), 201);
+        first.write("POST", "system/accounts", account("template-editor", 1, "TEMPLATE_EDITOR"), 201);
+        var second = new Browser();
+        second.login("template-editor", EMPLOYEE_PASSWORD, 200);
+        String path = TEMPLATES + "/CT-15";
+        String versions = path + "/versions";
+        var before = first.read(path);
+        int version = before.get("version").asInt();
+        assertThat(second.read(path).get("version").asInt()).isEqualTo(version);
+        race(() -> first.send(versions, "POST", Map.of("version", version, "content", "修订甲")).statusCode(),
+                () -> second.send(versions, "POST", Map.of("version", version, "content", "修订乙")).statusCode());
+        var saved = first.read(path);
+        assertThat(saved.get("version").asInt()).isEqualTo(version + 1);
+        assertThat(saved.at("/active/versionId")).isEqualTo(before.at("/active/versionId"));
+        assertThat(saved.at("/candidate/content").asString()).isIn("修订甲", "修订乙");
+        assertThat(templateStates()).containsExactly("RETIRED", "ACTIVE", "RETIRED", "DRAFT");
+        var retired = versions + "/" + before.at("/candidate/versionId").asString();
+        assertThat(first.read(retired).path("status").asString()).isEqualTo("RETIRED");
+        var publish = versions + "/" + saved.at("/candidate/versionId").asString() + "/publication";
+        first.write("POST", retired + "/publication", Map.of("version", version + 1), 409);
+        assertThat(first.read(path)).isEqualTo(saved);
+        race(() -> first.send(publish, "POST", Map.of("version", version + 1)).statusCode(),
+                () -> second.send(publish, "POST", Map.of("version", version + 1)).statusCode());
+        second.write("POST", publish, Map.of("version", version + 1), 409);
+        assertThat(templateStates()).containsExactly("RETIRED", "RETIRED", "RETIRED", "ACTIVE");
+        var historical = first.read(versions + "/" + before.at("/active/versionId").asString());
+        assertThat(historical.path("content")).isEqualTo(before.at("/active/content"));
+        String text = "合同 A&B\n<b>条款</b> {{订单编号}} {{账期天数}}";
+        String full = text + "文".repeat(50000 - text.length());
+        for (String invalid : List.of("  ", full + "文", "{{订单编号")) {
+            first.write("POST", versions, Map.of("version", version + 2, "content", invalid), 400);
+        }
+        var max = first.write("POST", versions, Map.of("version", version + 2, "content", full), 200);
+        assertThat(max.at("/candidate/content").asString()).isEqualTo(full);
+        var target = versions + "/" + max.at("/candidate/versionId").asString() + "/publication";
+        var other = first.read(TEMPLATES + "/CT-30");
+        race(() -> first.send(target, "POST", Map.of("version", version + 3)).statusCode(),
+                () -> second.send(versions, "POST", Map.of("version", version + 3, "content", "交错确认")).statusCode());
+        var result = first.read(path);
+        assertThat(result.get("version").asInt()).isEqualTo(version + 4);
+        assertThat(first.read(TEMPLATES + "/CT-30")).isEqualTo(other);
+        assertThat(templateStates()).containsOnlyOnce("ACTIVE");
+        if (result.get("candidate").isNull()) {
+            assertThat(result.at("/active/content").asString()).isEqualTo(full);
+            assertThat(templateStates()).doesNotContain("DRAFT");
+        } else {
+            assertThat(result.at("/active/versionId")).isEqualTo(max.at("/active/versionId"));
+            assertThat(result.at("/candidate/content").asString()).isEqualTo("交错确认");
+            assertThat(templateStates()).containsOnlyOnce("DRAFT");
+        }
+    }
+
+    /** 每次仅允许一个写请求成功，失败方必须重新读版本。 */
+    private static void race(Callable<Integer> one, Callable<Integer> two) throws Exception {
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var left = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return one.call();
+            });
+            var right = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return two.call();
+            });
+            assertThat(List.of(left.get(15, TimeUnit.SECONDS), right.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+    }
+
+    private List<String> templateStates() {
+        return jdbc.queryForList("""
+                SELECT status FROM contract_template_version
+                WHERE template_code='CT-15' AND deleted=0 ORDER BY version_no
+                """, String.class);
     }
 }

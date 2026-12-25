@@ -22,4 +22,5 @@ public record MiniOrderContract(
         @Schema(description = "冻结合同金额（元）。") BigDecimal amount,
         @Schema(description = "约定生效起点，取订单创建时间（UTC），不表示签署成功。") Instant effectiveAt,
         @Schema(description = "实际签署时间（UTC），未签为空。") Instant signedAt,
+        @Schema(description = "本人订单在签署时留存的电子章短时链接。未签、缺档或链接暂不可用时为空，不使用当前模板章。") String sealUrl,
         @Schema(description = "本人签署的原件及本次请求短期地址，未签或无文件时为空。") OrderFileReference contractFile) {}

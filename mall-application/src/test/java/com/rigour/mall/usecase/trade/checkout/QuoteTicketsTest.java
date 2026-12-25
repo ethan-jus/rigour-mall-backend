@@ -37,7 +37,7 @@ class QuoteTicketsTest {
         var midnight = Instant.parse("2026-12-31T16:00:00Z");
         assertThat(QuoteTickets.expiresAt(quote, quote, true)).isEqualTo(midnight);
         assertThat(QuoteTickets.expiresAt(quote, quote, false)).isEqualTo(quote.plusSeconds(600));
-        assertThat(QuoteTickets.expiresAt(midnight, midnight, true)).isEqualTo(midnight.plusSeconds(600));
+        assertThat(QuoteTickets.expiresAt(midnight, midnight, true)).isEqualTo(midnight.plusSeconds(900));
         assertThatThrownBy(() -> QuoteTickets.expiresAt(midnight, quote, true)).isInstanceOf(BizException.class);
         var utc = LocalDateTime.parse("2026-12-17T15:59:59");
         assertThat(CreditContractPreview.dueDate(utc, 7)).isEqualTo(LocalDate.parse("2026-12-24"));

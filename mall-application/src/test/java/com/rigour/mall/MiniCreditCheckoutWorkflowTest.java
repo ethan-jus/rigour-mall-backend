@@ -11,7 +11,9 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.rigour.mall.contract.api.CheckoutContracts;
+import com.rigour.mall.contract.api.TemplateManagement;
 import com.rigour.mall.foundation.FileStorage;
+import com.rigour.mall.integration.cos.CosObjectStorage;
 import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -121,6 +123,7 @@ class MiniCreditCheckoutWorkflowTest {
     @Autowired OrderFulfillmentDispatcher dispatcher;
     @Autowired TradeOrderAdministration orderCommands;
     @Autowired CheckoutContracts checkoutContracts;
+    @Autowired TemplateManagement templates;
     @Autowired TradeCheckoutOrders checkoutOrders;
     @Autowired TradeCheckoutOrders.SignedCreditVerification signatures;
     @Autowired TransactionTemplate tx;
@@ -129,6 +132,7 @@ class MiniCreditCheckoutWorkflowTest {
     @MockitoBean CreditReminderDelivery.Channel messages;
     @Autowired CreditReminderDelivery reminders;
     @MockitoBean FileStorage files;
+    @MockitoSpyBean CosObjectStorage storage;
     @MockitoSpyBean SignedContractArchive archive;
     @MockitoSpyBean com.rigour.mall.usecase.trade.CreditReminderCalendar reminderCalendar;
     @MockitoSpyBean com.rigour.mall.credit.api.PaymentTerms paymentTerms;
@@ -138,7 +142,25 @@ class MiniCreditCheckoutWorkflowTest {
     void bindsOnlyValidApprovalAndRollsBackCreditAndCartUntilOrderIsCreated() throws Exception {
         seed();
         when(sms.ready()).thenReturn(true);
-        org.mockito.Mockito.doReturn(true).when(archive).ready();
+        // 给本次报价绑定有章的版本。仅替换隔离环境的对象存储，仍走真实签署归档和合同接口。
+        String sealKey = "contract/2026/12/16/test.png";
+        jdbc.update("UPDATE contract_template_version SET seal_image=JSON_OBJECT('file_key',?,'url','') WHERE id=39753", sealKey);
+        org.mockito.Mockito.doReturn(true).when(storage).privateFilesConfigured();
+        var stamp = new BufferedImage(160, 160, BufferedImage.TYPE_INT_ARGB);
+        var pen = stamp.createGraphics();
+        pen.setColor(java.awt.Color.RED);
+        pen.drawOval(10, 10, 140, 140);
+        pen.dispose();
+        org.mockito.Mockito.doAnswer(call -> {
+            ImageIO.write(stamp, "png", call.getArgument(1, java.io.OutputStream.class));
+            return null;
+        }).when(storage).readContractSeal(org.mockito.ArgumentMatchers.eq(sealKey), any());
+        org.mockito.Mockito.doReturn("https://files.invalid/order-seal").when(storage).signPrivateGet(sealKey);
+        var quoteDeadlines = new java.util.concurrent.CopyOnWriteArrayList<Instant>();
+        org.mockito.Mockito.doAnswer(call -> {
+            quoteDeadlines.add(call.getArgument(1, Instant.class));
+            return "https://files.invalid/quote-seal";
+        }).when(storage).signQuoteSeal(org.mockito.ArgumentMatchers.eq(sealKey), any());
         var archivedFiles = new java.util.concurrent.ConcurrentHashMap<FileStorage.Owner, List<FileStorage.Metadata>>();
         when(files.list(any())).thenAnswer(call -> archivedFiles.getOrDefault(call.getArgument(0), List.of()));
         when(files.upload(any(), any())).thenAnswer(call -> {
@@ -151,6 +173,8 @@ class MiniCreditCheckoutWorkflowTest {
                     upload.originalName(), upload.mimeType(), bytes.length,
                     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), upload.uploader(),
                     upload.uploaderId(), Instant.EPOCH);
+            org.mockito.Mockito.doReturn("https://files.invalid/archive/" + saved.sha256())
+                    .when(storage).signPrivateGet(saved.objectKey());
             archivedFiles.computeIfAbsent(upload.owner(), ignored -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(saved);
             return saved;
         });
@@ -211,6 +235,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(preview.get("content").asString()).contains("验收台球俱乐部", "测试签约人", "138****0063",
                 "测试止滑巧粉", "测试台球耗材", "¥0.00", "俱乐部测试地址").doesNotContain("{{", "13800000063");
         assertThat(preview.get("signable").asBoolean()).isTrue();
+        assertThat(preview.path("sealUrl").asString()).isEqualTo("https://files.invalid/quote-seal");
         jdbc.update("UPDATE contract_template_version SET content_html='{{签署时间}} {{签收时间}} {{自动签收小时}}' WHERE id=39753");
         var future = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
         assertThat(future.get("signable").asBoolean()).isFalse();
@@ -237,10 +262,26 @@ class MiniCreditCheckoutWorkflowTest {
         assertQuoteHasNoSideEffects();
 
         String quoteToken = quote.get("quoteToken").asString();
+        String renew = ORDERS + "/quote/contract-seal";
+        var request = Map.of("order", checkout, "quoteToken", quoteToken);
+        post(401, renew, request, null, null);
+        assertThat(post(409, renew, request, issueMiniToken(39702L), null).path("code").asString())
+                .isEqualTo("QUOTE_SCOPE_MISMATCH");
+        post(409, renew, Map.of("order", checkout, "quoteToken", "expired"), token, null);
+        var deadline = Instant.parse(quote.get("expiresAt").asString());
+        assertThat(quoteDeadlines.getLast()).isEqualTo(deadline);
+        int signedBefore = quoteDeadlines.size();
+        var link = post(200, renew, request, token, null);
+        assertThat(link.size()).isOne();
+        assertThat(link.path("sealUrl").asString()).isEqualTo("https://files.invalid/quote-seal");
+        assertThat(quoteDeadlines).hasSize(signedBefore + 1);
+        assertThat(quoteDeadlines.getLast()).isEqualTo(deadline);
+        assertQuoteHasNoSideEffects();
         var submission = new LinkedHashMap<>(checkout);
         submission.put("quoteToken", quoteToken);
         // 提交时必须重查成员资格。区分资格未生效和已具资格但未完成负责人验证。
         jdbc.update("UPDATE customer_club_purchase_role SET effective_at=UTC_TIMESTAMP(6) + INTERVAL 1 DAY WHERE id=39711");
+        assertThat(post(403, renew, request, token, null).path("detail").asString()).contains("账期权限");
         var notEffective = post(403, ORDERS, submission, token, ORDER_KEY);
         assertThat(notEffective.get("code").asString()).isEqualTo("FORBIDDEN");
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isZero();
@@ -269,7 +310,10 @@ class MiniCreditCheckoutWorkflowTest {
         assertQuoteHasNoSideEffects();
         jdbc.update("UPDATE contract_signing_authority SET status='REVOKED' WHERE id=39780");
         post(409, ORDERS, submission, token, ORDER_KEY);
-        assertThat(post(200, ORDERS + "/quote", checkout, token, null).at("/contractPreview/signable").asBoolean()).isFalse();
+        post(409, renew, request, token, null);
+        var revoked = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
+        assertThat(revoked.get("signable").asBoolean()).isFalse();
+        assertThat(revoked.get("sealUrl").isNull()).isTrue();
         jdbc.update("UPDATE contract_signing_authority SET status='VERIFIED' WHERE id=39780");
         jdbc.update("UPDATE contract_template_version SET title='新合同' WHERE id=39753");
         post(409, ORDERS, submission, token, ORDER_KEY);
@@ -311,7 +355,7 @@ class MiniCreditCheckoutWorkflowTest {
         var minutes = ArgumentCaptor.forClass(Integer.class);
         verify(sms).send(org.mockito.ArgumentMatchers.eq(OWNER_PHONE), org.mockito.ArgumentMatchers.eq(challenge),
                 code.capture(), minutes.capture());
-        assertThat(minutes.getValue()).isBetween(1, 10);
+        assertThat(minutes.getValue()).isBetween(1, 15);
         assertThat(Instant.parse(sent.get("expiresAt").asString())).isBeforeOrEqualTo(Instant.parse(quote.get("expiresAt").asString()));
         assertThat(sent.has("code")).isFalse();
         assertThat(sent.get("maskedPhone").asString()).isEqualTo("138****0062");
@@ -332,6 +376,35 @@ class MiniCreditCheckoutWorkflowTest {
         resultFor(token, ORDER_KEY, 404);
         // 洛阳无同城仓，总部仓在报价后暂停。允许按已确认的金额下单，不挪用郑州仓。
         jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
+        // 报价后出现待生效版仍能进入签署。模拟文件归档期间换版，建单事务必须拒绝旧报价并清理本次文件。
+        jdbc.update("""
+                INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status)
+                VALUES (39791,'MB39751',2,'修订版','第二版正文','DRAFT')
+                """);
+        org.mockito.Mockito.doAnswer(call -> {
+            var stored = call.callRealMethod();
+            jdbc.update("UPDATE contract_template_version SET status='RETIRED' WHERE id=39753");
+            jdbc.update("""
+                    UPDATE contract_template_version SET status='ACTIVE',activated_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND
+                    WHERE id=39791
+                    """);
+            return stored;
+        }).when(archive).store(any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any(), any(), any(), any());
+        post(409, ORDERS, submission, token, ORDER_KEY);
+        verify(archive).discard(any(), any());
+        assertNoCommittedOrder();
+        assertThat(cartQuantity()).isEqualTo(3);
+        post(409, renew, request, token, null);
+        var nextQuote = post(200, ORDERS + "/quote", checkout, token, null);
+        var refreshed = nextQuote.path("contractPreview");
+        assertThat(post(200, renew, Map.of("order", checkout, "quoteToken", nextQuote.path("quoteToken").asString()),
+                token, null).path("sealUrl").isNull()).isTrue();
+        assertThat(refreshed.path("templateVersion").asInt()).isEqualTo(2);
+        assertThat(refreshed.path("content").asString()).contains("第二版正文");
+        assertThat(refreshed.path("sealUrl").isNull()).isTrue();
+        jdbc.update("UPDATE contract_template_version SET status='RETIRED' WHERE id=39791");
+        jdbc.update("UPDATE contract_template_version SET status='ACTIVE' WHERE id=39753");
+        org.mockito.Mockito.clearInvocations(archive);
         // 模拟上传期间另一订单占用额度。归档完成后必须重新锁定复核并在事务结束后补偿。
         org.mockito.Mockito.doAnswer(call -> {
             var files = call.callRealMethod();
@@ -359,6 +432,7 @@ class MiniCreditCheckoutWorkflowTest {
         post(409, ORDERS, changed, token, ORDER_KEY);
         assertThat(created.at("/paymentDeadlineAt").isNull()).isTrue();
         assertThat(post(200, ORDERS, submission, token, ORDER_KEY)).isEqualTo(created);
+        assertThat(post(409, renew, request, token, null).get("detail").asString()).contains("已提交");
         var confirmedClub = new LinkedHashMap<>(submission);
         confirmedClub.put("clubId", "39710");
         jdbc.update("UPDATE customer_club_purchase_role SET status='REVOKED', revoked_at=UTC_TIMESTAMP(6) WHERE id=39711");
@@ -409,7 +483,22 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(jdbc.queryForObject("SELECT status FROM contract_order_agreement WHERE order_no=?", String.class, orderNo))
                 .isEqualTo("SIGNED");
         verifySignedContractRequired(orderNo, orderId, quoteToken);
-        jdbc.update("UPDATE contract_template_version SET title='修改后的标题',content_html='已改正文',status='RETIRED' WHERE id=39753");
+        // 旧合同可能只有模板引用。原版即使有章，也不能将模板图片当作客户签约时留存的章。
+        assertThat(templates.agreement(orderNo).sealFileKey()).isEqualTo(sealKey);
+        tx.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            assertThat(jdbc.update("""
+                    UPDATE contract_order_agreement SET signed_snapshot=NULL,signed_seal_image=NULL
+                    WHERE order_no=?
+                    """, orderNo)).isOne();
+            var historical = templates.agreement(orderNo);
+            assertThat(historical.signedSnapshot()).isFalse();
+            assertThat(historical.content()).isNotBlank();
+            assertThat(historical.sealFileKey()).isNull();
+        });
+        assertThat(jdbc.queryForObject("SELECT signed_seal_image->>'$.file_key' FROM contract_order_agreement WHERE order_no=?",
+                String.class, orderNo)).isEqualTo(sealKey);
+        jdbc.update("UPDATE contract_template_version SET title='修改后的标题',content_html='已改正文',seal_image=NULL,status='RETIRED' WHERE id=39753");
         var evidence = json.readTree(jdbc.queryForObject("SELECT signed_snapshot FROM contract_order_agreement WHERE order_no=?", String.class, orderNo));
         var verifyReceipt = java.security.Signature.getInstance("Ed25519");
         verifyReceipt.initVerify(KEYS.getPublic());
@@ -420,17 +509,28 @@ class MiniCreditCheckoutWorkflowTest {
         bytes[0]++;
         verifyReceipt.update(bytes);
         assertThat(verifyReceipt.verify(proof)).isFalse();
+        post(403, renew, request, token, null);
         var signedContract = get(200, ORDERS + "/" + orderNo + "/contract", token);
         assertThat(signedContract.path("content")).isEqualTo(quote.at("/contractPreview/content"));
         assertThat(signedContract.path("title").asString()).isEqualTo("验收账期合同");
         assertThat(signedContract.path("content").asString()).contains(orderNo, "测试采购主体", "测试销售主体", "测试签约人", "QA-CREDIT-SKU");
         get(404, ORDERS + "/" + orderNo + "/contract", issueMiniToken(39702L));
         assertThat(signedContract.has("signatureUrl")).isFalse();
+        assertThat(signedContract.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
+        assertThat(signedContract.has("sealFileKey")).isFalse();
+        org.mockito.Mockito.doReturn("https://files.invalid/same-order", "https://files.invalid/order-seal")
+                .when(storage).signPrivateGet(sealKey);
+        var reloaded = get(200, ORDERS + "/" + orderNo + "/contract", token);
+        assertThat(reloaded.path("sealUrl").asString()).isEqualTo("https://files.invalid/same-order");
+        assertThat(reloaded.path("content")).isEqualTo(signedContract.path("content"));
         var staff = post(200, "/api/admin/v1/auth/login", Map.of("username", "qa-credit-checkout", "password", PASSWORD),
                 null, null).path("accessToken").asString();
         String adminPath = "/api/admin/v1/trade/orders/" + orderNo;
         var recorded = get(200, adminPath + "/contract", staff);
         assertThat(recorded.path("hasSignature").asBoolean()).isTrue();
+        assertThat(recorded.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
+        assertThat(recorded.path("signatureUrl").asString()).isEqualTo("https://files.invalid/archive/" + evidence.get("signature_sha256").asString());
+        assertThat(recorded.at("/contractFile/url").asString()).isEqualTo("https://files.invalid/archive/" + evidence.get("document_sha256").asString());
         assertThat(recorded.path("partyAName").asString()).isEqualTo("测试采购主体");
         assertThat(recorded.path("partyBName").asString()).isEqualTo("测试销售主体");
         assertThat(recorded.path("signerName").asString()).isEqualTo("测试签约人");
@@ -1061,6 +1161,9 @@ class MiniCreditCheckoutWorkflowTest {
             request.header("Idempotency-Key", key);
         }
         var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        if (expected == 200 && path.endsWith("/quote/contract-seal")) {
+            assertThat(response.headers().firstValue("Cache-Control")).hasValue("private, no-store");
+        }
         var result = json.readTree(response.body());
         assertThat(response.statusCode()).as("HTTP trace %s, %s, %s", response.headers().firstValue("X-Trace-Id"),
                 result.path("code").asString(""), result.path("detail").asString("")).isEqualTo(expected);

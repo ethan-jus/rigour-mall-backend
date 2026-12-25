@@ -24,7 +24,8 @@ import tools.jackson.databind.node.ObjectNode;
 /** Redis 仅保存每份报价独立的短期密钥和摘要，避免在客户端暴露地址或会员信息。 */
 @Component
 final class QuoteTickets {
-    private static final Duration TTL = Duration.ofMinutes(10);
+    private static final Duration CASH_TTL = Duration.ofMinutes(10);
+    private static final Duration CREDIT_TTL = Duration.ofMinutes(15);
     private static final String PREFIX = "rigour:mall:trade:quote:";
     private static final Pattern FORMAT = Pattern.compile("[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}");
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -39,7 +40,7 @@ final class QuoteTickets {
 
     /** 账期预览的到期日与报价日绑定，跨北京自然日须重新报价，现金保持原时长。 */
     static Instant expiresAt(Instant issuedAt, Instant quotedAt, boolean credit) {
-        Instant expiry = issuedAt.truncatedTo(ChronoUnit.SECONDS).plus(TTL);
+        Instant expiry = issuedAt.truncatedTo(ChronoUnit.SECONDS).plus(credit ? CREDIT_TTL : CASH_TTL);
         if (!credit) return expiry;
         var beijing = ZoneId.of("Asia/Shanghai");
         var midnight = quotedAt.atZone(beijing).toLocalDate().plusDays(1).atStartOfDay(beijing).toInstant();
@@ -60,7 +61,9 @@ final class QuoteTickets {
         if (selectedRevision != null) bound = selectedRevision + "~" + bound;
         String state = expiry.getEpochSecond() + ":" + digest(intent) + ":" + bound + ":" + gift;
         String token = nonce + "." + sign(key, nonce, state);
-        redis.opsForValue().set(PREFIX + nonce, key + ":" + state, TTL);
+        var remaining = Duration.between(Instant.now(), expiry);
+        if (remaining.toMillis() <= 0) throw changed();
+        redis.opsForValue().set(PREFIX + nonce, key + ":" + state, remaining);
         return new QuoteTicket(token, expiry, gift.isEmpty() ? null : gift, terms, orderId, agreementDigest, selectedRevision);
     }
 
@@ -94,7 +97,7 @@ final class QuoteTickets {
     }
 
     void verify(QuoteTicket ticket, CheckoutFacts current) {
-        // 发布前签发、尚在十分钟有效期内的报价仍可按原版完整摘要校验。
+        // 发布前签发、尚在原有效期内的报价仍可按原版完整摘要校验。
         if (!Instant.now().isBefore(ticket.expiresAt()) || (!ticket.termsHash().equals(terms(current, false))
                 && !ticket.termsHash().equals(terms(current, true)))) {
             throw changed();

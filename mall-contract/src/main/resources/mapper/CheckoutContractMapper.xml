@@ -117,7 +117,9 @@
         IF(a.signed_snapshot IS NULL, v.title, a.signed_snapshot->>'$.title') AS title,
         IF(a.signed_snapshot IS NULL, v.content_html, a.signed_snapshot->>'$.content') AS content,
         a.status, a.credit_days, a.due_date, a.contract_amount AS amount, a.signed_at,
-        IF(a.status = 'SIGNED', a.signed_pdf->>'$.file_key', NULL) AS signed_pdf_key
+        IF(a.status = 'SIGNED', a.signed_pdf->>'$.file_key', NULL) AS signed_pdf_key,
+        IF(a.status='SIGNED' AND a.signed_at IS NOT NULL AND a.signed_snapshot IS NOT NULL,
+           a.signed_seal_image->>'$.file_key', NULL) AS seal_file_key
     </sql>
     <sql id="historicalTemplate">
         LEFT JOIN contract_template_version v ON a.signed_snapshot IS NULL
@@ -132,7 +134,7 @@
               AND CAST(a.signer_user_no AS BINARY) = CAST(#{userNo} AS BINARY)))
     </sql>
     <select id="forBuyer" resultType="com.rigour.mall.contract.api.OrderContractView">
-        SELECT <include refid="agreementFields"/>, NULL AS seal_file_key, a.signed_snapshot IS NOT NULL AS signed_snapshot,
+        SELECT <include refid="agreementFields"/>, a.signed_snapshot IS NOT NULL AS signed_snapshot,
                NULL AS party_a_name, NULL AS party_b_name, NULL AS signer_name,
                NULL AS signature_file_key, NULL AS signature_digest
         FROM contract_order_agreement a

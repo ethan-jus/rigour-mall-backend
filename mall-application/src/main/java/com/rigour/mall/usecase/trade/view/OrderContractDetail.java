@@ -20,7 +20,7 @@ import java.util.List;
  * @param dueDate 按下单日期确定的到期日。
  * @param amount 合同金额，单位为元。
  * @param signedAt 合同签署时间。
- * @param sealUrl 当前合同版本电子章的临时地址，只有授权人员可查看。
+ * @param sealUrl 本单签署时留存的电子章临时地址，未留档或未授权时为空。
  * @param contractFile 私桶已签文件及本次请求的短期地址，未签署时为空。
  * @param partyAName 甲方签约主体快照。
  * @param partyBName 乙方签约主体快照。

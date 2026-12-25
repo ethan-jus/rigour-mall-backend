@@ -18,7 +18,7 @@ import java.time.LocalDate;
  * @param dueDate 北京时间口径的到期日期。
  * @param amount 签约金额，人民币元。
  * @param signedPdfKey 私桶已签合同的对象键，仅供授权后的应用服务签名。
- * @param sealFileKey 订单冻结版本的印章对象键。
+ * @param sealFileKey 本单签署快照留存的章，不能用模板章补填。
  * @param signedAt 签署时间，未签署时为空。
  * @param signedSnapshot 已冻结签署原文时为真，不可再次展开变量。
  * @param partyAName 已签快照中的采购主体，不取当前主档。
