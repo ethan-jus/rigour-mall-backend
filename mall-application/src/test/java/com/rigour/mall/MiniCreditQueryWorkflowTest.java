@@ -164,6 +164,7 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         doReturn("https://test.invalid/one", "https://test.invalid/two").when(storage).signPrivateGet(PDF);
         var signed = get(manager, CONTRACT, 200);
         assertThat(signed.path("status").asString()).isEqualTo("SIGNED");
+        assertThat(signed.path("sealUrl").isNull()).isTrue();
         assertThat(signed.at("/contractFile/url").asString()).isEqualTo("https://test.invalid/one");
         assertThat(get(manager, CONTRACT, 200).at("/contractFile/url").asString()).isEqualTo("https://test.invalid/two");
         verifyContractStages(manager);
@@ -219,6 +220,13 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         assertThat(settled.at("/counts/expired").asInt()).isZero();
         assertThat(settled.at("/counts/settled").asInt()).isEqualTo(2);
         assertThat(settled.get("items").size()).isEqualTo(2);
+        String path = "/orders/DD48143/contract";
+        var archive = get(manager, path, 200);
+        assertThat(archive.path("content").asString()).isEqualTo("签署正文");
+        assertThat(archive.path("sealUrl").isNull()).isTrue();
+        jdbc.update("UPDATE trade_order SET status='CANCELLED',cancelled_at=UTC_TIMESTAMP(6) WHERE id=48143");
+        assertThat(get(manager, path, 200)).isEqualTo(archive);
+        jdbc.update("UPDATE trade_order SET status='COMPLETED',cancelled_at=NULL WHERE id=48143");
         jdbc.update("UPDATE finance_receivable SET received_amount=76 WHERE id=48146");
         assertThat(get(manager, CONTRACTS, 200).at("/counts/review").asInt()).isOne();
     }

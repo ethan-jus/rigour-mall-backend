@@ -230,6 +230,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(preview.get("content").asString()).contains("验收台球俱乐部", "测试签约人", "138****0063",
                 "测试止滑巧粉", "测试台球耗材", "¥0.00", "俱乐部测试地址").doesNotContain("{{", "13800000063");
         assertThat(preview.get("signable").asBoolean()).isTrue();
+        assertThat(preview.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
         jdbc.update("UPDATE contract_template_version SET content_html='{{签署时间}} {{签收时间}} {{自动签收小时}}' WHERE id=39753");
         var future = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
         assertThat(future.get("signable").asBoolean()).isFalse();
@@ -288,7 +289,9 @@ class MiniCreditCheckoutWorkflowTest {
         assertQuoteHasNoSideEffects();
         jdbc.update("UPDATE contract_signing_authority SET status='REVOKED' WHERE id=39780");
         post(409, ORDERS, submission, token, ORDER_KEY);
-        assertThat(post(200, ORDERS + "/quote", checkout, token, null).at("/contractPreview/signable").asBoolean()).isFalse();
+        var revoked = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
+        assertThat(revoked.get("signable").asBoolean()).isFalse();
+        assertThat(revoked.get("sealUrl").isNull()).isTrue();
         jdbc.update("UPDATE contract_signing_authority SET status='VERIFIED' WHERE id=39780");
         jdbc.update("UPDATE contract_template_version SET title='新合同' WHERE id=39753");
         post(409, ORDERS, submission, token, ORDER_KEY);
@@ -351,6 +354,31 @@ class MiniCreditCheckoutWorkflowTest {
         resultFor(token, ORDER_KEY, 404);
         // 洛阳无同城仓，总部仓在报价后暂停。允许按已确认的金额下单，不挪用郑州仓。
         jdbc.update("UPDATE supply_warehouse SET status='DISABLED' WHERE warehouse_code='QA-CREDIT-HQ'");
+        // 报价后出现待生效版仍能进入签署。模拟文件归档期间换版，建单事务必须拒绝旧报价并清理本次文件。
+        jdbc.update("""
+                INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status)
+                VALUES (39791,'MB39751',2,'修订版','第二版正文','DRAFT')
+                """);
+        org.mockito.Mockito.doAnswer(call -> {
+            var stored = call.callRealMethod();
+            jdbc.update("UPDATE contract_template_version SET status='RETIRED' WHERE id=39753");
+            jdbc.update("""
+                    UPDATE contract_template_version SET status='ACTIVE',activated_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND
+                    WHERE id=39791
+                    """);
+            return stored;
+        }).when(archive).store(any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any(), any(), any(), any());
+        post(409, ORDERS, submission, token, ORDER_KEY);
+        verify(archive).discard(any(), any());
+        assertNoCommittedOrder();
+        assertThat(cartQuantity()).isEqualTo(3);
+        var refreshed = post(200, ORDERS + "/quote", checkout, token, null).path("contractPreview");
+        assertThat(refreshed.path("templateVersion").asInt()).isEqualTo(2);
+        assertThat(refreshed.path("content").asString()).contains("第二版正文");
+        assertThat(refreshed.path("sealUrl").isNull()).isTrue();
+        jdbc.update("UPDATE contract_template_version SET status='RETIRED' WHERE id=39791");
+        jdbc.update("UPDATE contract_template_version SET status='ACTIVE' WHERE id=39753");
+        org.mockito.Mockito.clearInvocations(archive);
         // 模拟上传期间另一订单占用额度。归档完成后必须重新锁定复核并在事务结束后补偿。
         org.mockito.Mockito.doAnswer(call -> {
             var files = call.callRealMethod();
@@ -460,6 +488,8 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(signedContract.path("content").asString()).contains(orderNo, "测试采购主体", "测试销售主体", "测试签约人", "QA-CREDIT-SKU");
         get(404, ORDERS + "/" + orderNo + "/contract", issueMiniToken(39702L));
         assertThat(signedContract.has("signatureUrl")).isFalse();
+        assertThat(signedContract.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
+        assertThat(signedContract.has("sealFileKey")).isFalse();
         var staff = post(200, "/api/admin/v1/auth/login", Map.of("username", "qa-credit-checkout", "password", PASSWORD),
                 null, null).path("accessToken").asString();
         String adminPath = "/api/admin/v1/trade/orders/" + orderNo;

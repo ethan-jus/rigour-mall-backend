@@ -98,6 +98,13 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         assertThat(removed.at("/risk/basis").asString()).isEqualTo("AGING");
         assertThat(client.read(TEMPLATES + "/" + template).get("readOnly").asBoolean()).isTrue();
         client.write("POST", TEMPLATES + "/" + template + "/versions",Map.of("version",1,"content","退役不可写"),409);
+        var rebuilt = client.write("PUT", SETTINGS, Map.of("version", removed.get("version").asLong(),
+                "modes", List.of(cash,cod,net15,net30,seven)), 200);
+        var replacement = rebuilt.at("/modes/2/templateCode").asString();
+        assertThat(replacement).isNotBlank().isNotEqualTo(template);
+        assertThat(client.read(TEMPLATES + "/" + replacement).get("active").isNull()).isTrue();
+        assertThat(client.read(TEMPLATES + "/" + template).at("/active/content").asString())
+                .isEqualTo("账期 {{账期天数}} 天");
     }
 
     @Test

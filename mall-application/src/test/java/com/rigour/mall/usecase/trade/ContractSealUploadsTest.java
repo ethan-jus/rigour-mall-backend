@@ -31,11 +31,12 @@ class ContractSealUploadsTest {
     @Test
     void privateUrlsAreRenewedOnEveryRead() {
         var storage = mock(CosObjectStorage.class);
-        when(storage.signPrivateGet("seal.png")).thenReturn("first", "second");
+        when(storage.signPrivateGet("dev/contract/seal.png")).thenReturn("first", "second");
         var files = new OrderContractFiles(storage);
         assertThat(files.sealUrl(null)).isNull();
-        assertThat(files.sealUrl("seal.png")).isEqualTo("first");
-        assertThat(files.sealUrl("seal.png")).isEqualTo("second");
+        assertThat(files.sealUrl("dev/contract_signed/seal.png")).isNull();
+        assertThat(files.sealUrl("dev/contract/seal.png")).isEqualTo("first");
+        assertThat(files.sealUrl("dev/contract/seal.png")).isEqualTo("second");
     }
 
     private MockMultipartFile file(String name, byte[] bytes) {

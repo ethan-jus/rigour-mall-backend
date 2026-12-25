@@ -11,6 +11,7 @@ import com.rigour.mall.contract.api.SignedCheckoutAgreement;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.trade.api.OrderFulfillmentStatus;
 import com.rigour.mall.trade.api.TradeOrderApprovals;
+import com.rigour.mall.usecase.trade.OrderContractFiles;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.time.Instant;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -67,6 +68,7 @@ public class MiniCheckout {
     private final IdGenerator ids;
     private final TradeOrderApprovals approvals;
     private final SignedContractArchive archive;
+    private final OrderContractFiles contractFiles;
     private final OrderFulfillmentRelease release;
     private final TransactionTemplate transaction;
     private final ContractReceipts receipts;
@@ -79,7 +81,8 @@ public class MiniCheckout {
             SystemDictionaries dictionaries, OrderReceivables receivables, IdGenerator ids,
             TradeOrderApprovals approvals, SignedContractArchive archive, OrderFulfillmentRelease release,
             PlatformTransactionManager manager, ContractReceipts receipts, ApprovalChannel channel,
-            ApplicationEventPublisher events) {
+            ApplicationEventPublisher events, OrderContractFiles contractFiles) {
+        this.contractFiles = contractFiles;
         this.events = events;
         this.channel = channel;
         this.receipts = receipts;
@@ -123,7 +126,9 @@ public class MiniCheckout {
             if (text == null) {
                 throw TradeError.CHECKOUT_CONTRACT_CHANGED.exception();
             }
-            preview = preview(facts, text, now, orderId, false, units);
+            var authority = contracts.authority(facts.club().clubCode(), facts.buyer().userNo(), false);
+            var sealUrl = authority == null ? null : contractFiles.sealUrl(text.sealFileKey());
+            preview = CreditContractPreview.of(facts, text, now, orderId, authority, signingReady(), tickets, units, sealUrl);
         }
         var ticket = tickets.issue(intent, facts, now.toInstant(ZoneOffset.UTC), orderId,
                 preview == null ? null : preview.agreementDigest(), selectedRevision);
@@ -133,10 +138,8 @@ public class MiniCheckout {
                 club == null ? null : Long.toString(club.clubId()), preview, intent.settlementMode(), pricing.rate());
     }
 
-    private CreditContractPreview preview(CheckoutFacts facts, CheckoutContracts.TemplateText text,
-            LocalDateTime now, long id, boolean lock, ProductUnitLabels units) {
-        var authority = contracts.authority(facts.club().clubCode(), facts.buyer().userNo(), lock);
-        return CreditContractPreview.of(facts, text, now, id, authority, channel.ready() && archive.ready() && receipts.ready(), tickets, units);
+    private boolean signingReady() {
+        return channel.ready() && archive.ready() && receipts.ready();
     }
 
     /** 仅对未成交、本会员的俱乐部报价发起验证。服务端选择收件人。 */
@@ -197,7 +200,10 @@ public class MiniCheckout {
         var text = contracts.preview(facts.template());
         if (text == null || ticket.orderId() == null) throw TradeError.CHECKOUT_QUOTE_REQUIRED.exception();
         // 正文与报价共用字典展示名，签约前有相关单位更名时要求重新阅读，现金提交无需读合同字典。
-        var current = preview(facts, text, now, ticket.orderId(), lock, dictionaries.productUnits());
+        var authority = contracts.authority(facts.club().clubCode(), facts.buyer().userNo(), lock);
+        // 内部复核按原始对象键绑定签署内容，无需再次签发图片地址。
+        var current = CreditContractPreview.of(facts, text, now, ticket.orderId(), authority,
+                signingReady(), tickets, dictionaries.productUnits(), null);
         if (!current.signable()) throw TradeError.SIGNING_BLOCKED.exception(current.signBlockReason());
         if (!current.agreementDigest().equals(ticket.agreementDigest())) {
             throw TradeError.SIGNING_AGREEMENT_CHANGED.exception();

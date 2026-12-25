@@ -23,6 +23,7 @@ public record CreditContractPreview(
         @Schema(description = "报价绑定的模板业务版本号。") int templateVersion,
         @Schema(description = "生效合同标题。") String title,
         @Schema(description = "签约信息、原文和成交明细，按纯文本完整展示。编号预分配，尚未建单。") String content,
+        @Schema(description = "本次生效模板的电子章短时链接，未核验签约授权、无章或链接暂不可用时为空。") String sealUrl,
         @Schema(description = "缺乏依据的变量名。非空禁止签署。") List<String> unresolvedVariables,
         @Schema(description = "北京时间下单日加账期自然日数，账期报价不能跨日。") LocalDate estimatedDueDate,
         @Schema(description = "仅可签时返回。本次合同及附件摘要，手签时原样回传。") String agreementDigest,
@@ -34,7 +35,7 @@ public record CreditContractPreview(
     }
 
     static CreditContractPreview of(CheckoutFacts facts, TemplateText text, LocalDateTime now, long id,
-            SigningAuthority authority, boolean signingReady, QuoteTickets tickets, ProductUnitLabels units) {
+            SigningAuthority authority, boolean signingReady, QuoteTickets tickets, ProductUnitLabels units, String sealUrl) {
         var template = facts.template();
         var days = facts.credit().days();
         var due = dueDate(now, days);
@@ -71,7 +72,7 @@ public record CreditContractPreview(
         String content = (authority == null ? "" : parties(authority)) + "合同编号 " + contractNo + "  订单编号 " + orderNo
                 + "\n" + facts.credit().termName() + "  到期日 " + due + "\n\n" + body.text() + "\n\n" + details(price, units);
         String digest = reason == null ? tickets.digest(template, text.title(), content, text.sealFileKey()) : null;
-        return new CreditContractPreview(template.templateCode(), template.versionNo(), text.title(), content,
+        return new CreditContractPreview(template.templateCode(), template.versionNo(), text.title(), content, sealUrl,
                 body.missing(), due, digest, reason == null, reason);
     }
 

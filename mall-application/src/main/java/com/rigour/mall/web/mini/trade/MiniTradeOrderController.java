@@ -20,6 +20,7 @@ import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
@@ -62,11 +63,12 @@ class MiniTradeOrderController {
 
     @PostMapping("/quote")
     @Operation(operationId = "orderShopQuote", summary = "商城订单预结算",
-            description = "已核验手机号的会员按在售规格询价。唯一俱乐部可默认使用，多俱乐部必须明确选择。报价有效期最长 10 分钟，账期报价不跨北京自然日。账期预结算返回所选生效版本的合同预览和预计到期日。预览不建单、不占额、不代表签署。")
+            description = "已核验手机号的会员按在售规格询价。唯一俱乐部可默认使用，多俱乐部必须明确选择。报价有效期最长 10 分钟，账期报价不跨北京自然日。账期预结算返回所选生效版本的合同预览和预计到期日。核验签约授权后可返回电子章短时链接，链接过期重新预结算。预览不建单、不占额、不代表签署。")
     @ApiResponse(responseCode = "200", description = "本次有效确认报价",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = OrderQuote.class)))
     OrderQuote quote(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @Valid @RequestBody QuoteOrderRequest body,
-            HttpServletRequest request) {
+            HttpServletRequest request, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "private, no-store");
         var scope = intent(buyer, body.clubId(), body.addressId(), body.settlementMode(), body.termCode(),
                 body.source(), body.items());
         var ids = body.promotionSelectionIds();

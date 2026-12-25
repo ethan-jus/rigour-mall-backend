@@ -8,14 +8,18 @@ import org.springframework.stereotype.Component;
 
 /** 在订单授权和合同归属校验完成后，为本次请求解析已签文件，不缓存私桶地址。 */
 @Component
-final class OrderContractFiles {
+public final class OrderContractFiles {
     private final CosObjectStorage storage;
 
     OrderContractFiles(CosObjectStorage storage) {
         this.storage = storage;
     }
 
-    String sealUrl(String key) {
+    /** 只允许合同章专属目录。手签、PDF 和其他业务附件不能作为章返回。 */
+    public String sealUrl(String key) {
+        if (key == null || !key.matches("(?:[a-zA-Z0-9_-]+/)*contract/(?:[0-9]{4}/[0-9]{2}/[0-9]{2}/)?[a-zA-Z0-9_-]+[.]png")) {
+            return null;
+        }
         return signedUrl(key);
     }
 
