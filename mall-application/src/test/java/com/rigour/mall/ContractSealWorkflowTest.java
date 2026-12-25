@@ -37,11 +37,12 @@ class ContractSealWorkflowTest extends AdminHttpTestSupport {
         var bytes = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB), "png", bytes);
         var png = bytes.toByteArray();
+        var key = new java.util.concurrent.atomic.AtomicReference<>(KEY);
         when(files.upload(any(), any())).thenAnswer(call -> {
             var upload = call.getArgument(0, FileStorage.Upload.class);
             assertThat(upload.owner().domain()).isEqualTo("contract");
             assertThat(upload.bucket()).isEqualTo(FileStorage.Bucket.PRIVATE);
-            return new FileStorage.Metadata(10L, upload.bucket(), KEY, "seal.png", "image/png",
+            return new FileStorage.Metadata(10L, upload.bucket(), key.get(), "seal.png", "image/png",
                     png.length, "digest", upload.uploader(), upload.uploaderId(), Instant.EPOCH);
         });
         var invalid = json.readTree(upload(token, version, new byte[] {1, 2, 3}, "测试合同", 400));
@@ -68,6 +69,23 @@ class ContractSealWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("UPDATE contract_template_version SET created_by=0 WHERE id=?", candidate.get("versionId").asString());
         assertThat(client.read(original).path("confirmedAt").isNull()).isTrue();
         upload(token, version, png, "版本冲突", 409);
+        var noSeal = publish(client, cleared);
+        assertThat(noSeal.at("/active/sealFileKey").isNull()).isTrue();
+        assertThat(noSeal.at("/candidate").isNull()).isTrue();
+        key.set("contract/2026/12/16/replacement.png");
+        upload(token, noSeal.get("version").asInt(), png, "新正文 {{账期天数}} 天", 200);
+        var saved = client.read(TEMPLATE);
+        assertThat(saved.at("/active/sealFileKey").isNull()).isTrue();
+        assertThat(saved.at("/candidate/sealFileKey").asString()).isEqualTo(key.get());
+        var changed = publish(client, saved);
+        assertThat(changed.at("/active/sealFileKey").asString()).isEqualTo(key.get());
+        assertThat(changed.at("/active/content").asString()).isEqualTo("新正文 {{账期天数}} 天");
+        assertThat(client.read(original).get("sealFileKey").asString()).isEqualTo(KEY);
+    }
+
+    private tools.jackson.databind.JsonNode publish(Browser client, tools.jackson.databind.JsonNode saved) throws Exception {
+        return client.write("POST", VERSIONS + "/" + saved.at("/candidate/versionId").asString() + "/publication",
+                Map.of("version", saved.get("version").asInt()), 200);
     }
 
     private String upload(String token, int version, byte[] png, String content, int expected) throws Exception {

@@ -61,7 +61,8 @@
 
     <select id="agreement" resultType="com.rigour.mall.contract.api.OrderContractView">
         SELECT <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.agreementFields"/>,
-               IF(a.signed_snapshot IS NULL, v.seal_image->>'$.file_key', a.signed_seal_image->>'$.file_key') AS seal_file_key,
+               IF(a.status='SIGNED' AND a.signed_at IS NOT NULL AND a.signed_snapshot IS NOT NULL,
+                  a.signed_seal_image->>'$.file_key', NULL) AS seal_file_key,
                a.signed_snapshot IS NOT NULL AS signed_snapshot,
                a.signed_snapshot->>'$.buyer_name' AS party_a_name,
                a.signed_snapshot->>'$.seller_name' AS party_b_name,

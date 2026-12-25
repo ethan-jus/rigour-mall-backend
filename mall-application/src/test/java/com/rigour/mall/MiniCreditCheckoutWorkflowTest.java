@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.rigour.mall.contract.api.CheckoutContracts;
+import com.rigour.mall.contract.api.TemplateManagement;
 import com.rigour.mall.foundation.FileStorage;
 import com.rigour.mall.integration.cos.CosObjectStorage;
 import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
@@ -122,6 +123,7 @@ class MiniCreditCheckoutWorkflowTest {
     @Autowired OrderFulfillmentDispatcher dispatcher;
     @Autowired TradeOrderAdministration orderCommands;
     @Autowired CheckoutContracts checkoutContracts;
+    @Autowired TemplateManagement templates;
     @Autowired TradeCheckoutOrders checkoutOrders;
     @Autowired TradeCheckoutOrders.SignedCreditVerification signatures;
     @Autowired TransactionTemplate tx;
@@ -426,6 +428,19 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(jdbc.queryForObject("SELECT status FROM contract_order_agreement WHERE order_no=?", String.class, orderNo))
                 .isEqualTo("SIGNED");
         verifySignedContractRequired(orderNo, orderId, quoteToken);
+        // 旧合同可能只有模板引用。原版即使有章，也不能将模板图片当作客户签约时留存的章。
+        assertThat(templates.agreement(orderNo).sealFileKey()).isEqualTo(sealKey);
+        tx.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            assertThat(jdbc.update("""
+                    UPDATE contract_order_agreement SET signed_snapshot=NULL,signed_seal_image=NULL
+                    WHERE order_no=?
+                    """, orderNo)).isOne();
+            var historical = templates.agreement(orderNo);
+            assertThat(historical.signedSnapshot()).isFalse();
+            assertThat(historical.content()).isNotBlank();
+            assertThat(historical.sealFileKey()).isNull();
+        });
         assertThat(jdbc.queryForObject("SELECT signed_seal_image->>'$.file_key' FROM contract_order_agreement WHERE order_no=?",
                 String.class, orderNo)).isEqualTo(sealKey);
         jdbc.update("UPDATE contract_template_version SET title='修改后的标题',content_html='已改正文',seal_image=NULL,status='RETIRED' WHERE id=39753");
