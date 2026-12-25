@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -172,19 +173,8 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var before = first.read(path);
         int version = before.get("version").asInt();
         assertThat(second.read(path).get("version").asInt()).isEqualTo(version);
-        var start = new CyclicBarrier(2);
-        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var left = executor.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
-                return first.send(versions, "POST", Map.of("version", version, "content", "修订甲")).statusCode();
-            });
-            var right = executor.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
-                return second.send(versions, "POST", Map.of("version", version, "content", "修订乙")).statusCode();
-            });
-            assertThat(List.of(left.get(15, TimeUnit.SECONDS), right.get(15, TimeUnit.SECONDS)))
-                    .containsExactlyInAnyOrder(200, 409);
-        }
+        race(() -> first.send(versions, "POST", Map.of("version", version, "content", "修订甲")).statusCode(),
+                () -> second.send(versions, "POST", Map.of("version", version, "content", "修订乙")).statusCode());
         var saved = first.read(path);
         assertThat(saved.get("version").asInt()).isEqualTo(version + 1);
         assertThat(saved.at("/active/versionId")).isEqualTo(before.at("/active/versionId"));
@@ -193,11 +183,54 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var retired = versions + "/" + before.at("/candidate/versionId").asString();
         assertThat(first.read(retired).path("status").asString()).isEqualTo("RETIRED");
         var publish = versions + "/" + saved.at("/candidate/versionId").asString() + "/publication";
-        first.write("POST", publish, Map.of("version", version + 1), 200);
+        first.write("POST", retired + "/publication", Map.of("version", version + 1), 409);
+        assertThat(first.read(path)).isEqualTo(saved);
+        race(() -> first.send(publish, "POST", Map.of("version", version + 1)).statusCode(),
+                () -> second.send(publish, "POST", Map.of("version", version + 1)).statusCode());
         second.write("POST", publish, Map.of("version", version + 1), 409);
         assertThat(templateStates()).containsExactly("RETIRED", "RETIRED", "RETIRED", "ACTIVE");
         var historical = first.read(versions + "/" + before.at("/active/versionId").asString());
         assertThat(historical.path("content")).isEqualTo(before.at("/active/content"));
+        String text = "合同 A&B\n<b>条款</b> {{订单编号}} {{账期天数}}";
+        String full = text + "文".repeat(50000 - text.length());
+        for (String invalid : List.of("  ", full + "文", "{{订单编号")) {
+            first.write("POST", versions, Map.of("version", version + 2, "content", invalid), 400);
+        }
+        var max = first.write("POST", versions, Map.of("version", version + 2, "content", full), 200);
+        assertThat(max.at("/candidate/content").asString()).isEqualTo(full);
+        var target = versions + "/" + max.at("/candidate/versionId").asString() + "/publication";
+        var other = first.read(TEMPLATES + "/CT-30");
+        race(() -> first.send(target, "POST", Map.of("version", version + 3)).statusCode(),
+                () -> second.send(versions, "POST", Map.of("version", version + 3, "content", "交错确认")).statusCode());
+        var result = first.read(path);
+        assertThat(result.get("version").asInt()).isEqualTo(version + 4);
+        assertThat(first.read(TEMPLATES + "/CT-30")).isEqualTo(other);
+        assertThat(templateStates()).containsOnlyOnce("ACTIVE");
+        if (result.get("candidate").isNull()) {
+            assertThat(result.at("/active/content").asString()).isEqualTo(full);
+            assertThat(templateStates()).doesNotContain("DRAFT");
+        } else {
+            assertThat(result.at("/active/versionId")).isEqualTo(max.at("/active/versionId"));
+            assertThat(result.at("/candidate/content").asString()).isEqualTo("交错确认");
+            assertThat(templateStates()).containsOnlyOnce("DRAFT");
+        }
+    }
+
+    /** 每次仅允许一个写请求成功，失败方必须重新读版本。 */
+    private static void race(Callable<Integer> one, Callable<Integer> two) throws Exception {
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var left = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return one.call();
+            });
+            var right = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return two.call();
+            });
+            assertThat(List.of(left.get(15, TimeUnit.SECONDS), right.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
     }
 
     private List<String> templateStates() {
