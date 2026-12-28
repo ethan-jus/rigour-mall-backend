@@ -38,5 +38,6 @@ public record OrderAfterSale(
             @Schema(description = "成交规格编码。") String skuCode,
             @Schema(description = "成交规格。") String skuSpec,
             @Schema(description = "本次申请基础件数。") Integer appliedQty,
-            @Schema(description = "本次实购退货已核收的基础件数，不含换货和仅退款。") Integer returnedQty) {}
+            @Schema(description = "本次实购退货已核收的基础件数，不含换货和仅退款。") Integer returnedQty,
+            @Schema(description = "该售后行完成补发签收的换货基础件数，未核实为空。") Integer exchangedQty) {}
 }

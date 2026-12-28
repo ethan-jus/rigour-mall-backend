@@ -524,7 +524,7 @@ public class ManageOrderQueries {
                     line.lineDiscountAmount(), line.subtotal(), supplierName == null ? List.of() : List.of(supplierName), warehouseNames,
                     line.itemKind(), chosen == null ? null : afterSaleStatus(chosen), Long.toUnsignedString(line.id()),
                     lineStatus(order, line, related), chosen == null ? null : chosen.afterSaleNo(),
-                    returnedQty(line, related), saleSnapshot(line, baseUnit, display));
+                    returnedQty(line, related), exchangedQty(line, related), saleSnapshot(line, baseUnit, display));
         }).toList();
     }
 
@@ -540,6 +540,20 @@ public class ManageOrderQueries {
                 continue;
             }
             if ("COMPLETED".equals(row.status()) || "INSPECTING".equals(row.status())) total += row.returnedQty();
+        }
+        return total > 0 && total <= line.quantity() ? (int) total : null;
+    }
+
+    static Integer exchangedQty(OrderReadLine line, List<OrderAfterSaleRead> related) {
+        long total = 0;
+        for (var row : related) {
+            if (!"EXCHANGE".equals(row.requestedType()) || !Objects.equals(line.itemKind(), row.itemKind())
+                    || !Objects.equals(line.id(), row.orderItemId())) continue;
+            if (!"COMPLETED".equals(row.status()) && !"INSPECTING".equals(row.status())) continue;
+            if (row.exchangedQty() == null && "INSPECTING".equals(row.status())) continue;
+            if (row.exchangedQty() == null || row.exchangedQty() <= 0 || row.quantity() == null
+                    || row.exchangedQty() > row.quantity()) return null;
+            total += row.exchangedQty();
         }
         return total > 0 && total <= line.quantity() ? (int) total : null;
     }
@@ -667,7 +681,8 @@ public class ManageOrderQueries {
                         return new OrderAfterSale.Line(row.itemKind(), String.valueOf(row.orderItemId()),
                                 line == null ? null : line.productName(), line == null ? null : line.skuCode(),
                                 line == null ? null : line.skuSpec(), row.quantity(),
-                                line == null ? null : returnedQty(line, List.of(row)));
+                                line == null ? null : returnedQty(line, List.of(row)),
+                                line == null ? null : exchangedQty(line, List.of(row)));
                     }).toList());
         }).toList();
     }

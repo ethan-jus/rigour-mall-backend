@@ -19,7 +19,28 @@
                      AND i.progress = 'DONE' AND i.acceptance_item_id IS NOT NULL AND i.item_kind = 'SALE'
                      AND i.warehouse_received_qty > 0 AND i.warehouse_received_qty = i.approved_qty
                      AND i.approved_qty &lt;= i.applied_qty
-                    THEN i.warehouse_received_qty END AS returned_qty
+                    THEN i.warehouse_received_qty END AS returned_qty,
+               CASE WHEN a.aftersale_type = 'EXCHANGE' AND a.status IN ('INSPECTING', 'COMPLETED')
+                     AND i.progress = 'DONE' AND i.acceptance_item_id IS NOT NULL
+                     AND i.item_kind IN ('SALE','GIFT') AND i.approved_qty BETWEEN 1 AND i.applied_qty
+                     AND i.warehouse_received_qty = i.approved_qty
+                     AND EXISTS (
+                         SELECT 1 FROM aftersale_event e
+                         JOIN aftersale_event_item x ON x.event_id = e.id AND x.deleted = 0
+                         WHERE e.aftersale_no = a.aftersale_no AND x.request_item_id = i.id AND e.deleted = 0
+                           AND e.event_type IN ('WAREHOUSE_CHECK','EXCHANGE_SHIP','EXCHANGE_RECEIPT')
+                         GROUP BY x.request_item_id
+                         HAVING COUNT(*) = 3 AND COUNT(DISTINCT e.event_type) = 3
+                            AND COUNT(e.operator_id) = 3 AND COUNT(x.processed_qty) = 3
+                            AND MIN(x.processed_qty) = i.approved_qty AND MAX(x.processed_qty) = i.approved_qty
+                            AND MAX(e.event_type = 'WAREHOUSE_CHECK' AND x.quality_result = 'QUALIFIED') = 1
+                            AND MAX(e.event_type = 'EXCHANGE_SHIP' AND (e.delivery_mode = 'SELF'
+                                OR (e.delivery_mode = 'EXPRESS' AND TRIM(e.tracking_no) != ''))
+                                AND EXISTS (SELECT 1 FROM aftersale_evidence p WHERE p.event_id = e.id
+                                    AND p.aftersale_no = e.aftersale_no AND p.stage = 'EXCHANGE_SHIP'
+                                    AND p.file_id IS NOT NULL AND p.deleted = 0)) = 1
+                            AND MAX(e.event_type = 'EXCHANGE_RECEIPT' AND TRIM(e.remark) != '') = 1
+                     ) THEN i.approved_qty END AS exchanged_qty
         FROM aftersale_request a
         LEFT JOIN aftersale_request_item i ON i.aftersale_no = a.aftersale_no
             AND i.deleted = 0
