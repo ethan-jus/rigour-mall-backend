@@ -63,6 +63,14 @@ class HomeCacheTest {
     }
 
     @Test
+    void delayedRedisWriteCannotExtendSalesFreshness() {
+        cache.sales(now, () -> Map.of("a", 2L));
+        // 模拟写入延迟，五分钟后 Redis 仍返回原值。
+        var refreshed = cache.sales(now.plusMinutes(5), () -> Map.of("a", 3L));
+        assertThat(refreshed).containsEntry("a", 3L);
+    }
+
+    @Test
     void cachedCandidatesRespectStartAndEndWithoutReloading() {
         var banner = new Banner(2, "轮播", null, null, "ARTICLE", null, null, now,
                 now.plusMinutes(1), 3L, "image", false, true, now, 1, 1, now, 2L, true);

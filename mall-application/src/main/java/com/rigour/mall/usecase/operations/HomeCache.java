@@ -28,7 +28,9 @@ class HomeCache {
     static final String NOTICES = PREFIX + "notices";
     private static final String SALES = PREFIX + "sales";
     private static final Duration CANDIDATE_TTL = Duration.ofSeconds(30);
-    private static final TypeReference<Map<String, Long>> COUNTS = new TypeReference<>() {};
+    private static final TypeReference<SalesSnapshot> COUNTS = new TypeReference<>() {};
+
+    private record SalesSnapshot(LocalDateTime expiresAt, Map<String, Long> counts) {}
 
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
@@ -57,11 +59,18 @@ class HomeCache {
             return current.join();
         }
         try {
-            var counts = read(SALES, COUNTS);
-            if (counts == null) {
+            var snapshot = read(SALES, COUNTS);
+            // Redis 相对 TTL 从写入时算起，序列化和网络耗时不能延长成交数的有效期。
+            Map<String, Long> counts;
+            if (snapshot != null && snapshot.expiresAt() != null && snapshot.counts() != null
+                    && started.isBefore(snapshot.expiresAt())
+                    && LocalDateTime.now(ZoneOffset.UTC).isBefore(snapshot.expiresAt())) {
+                counts = snapshot.counts();
+            } else {
                 counts = load.get();
-                var remaining = Duration.between(LocalDateTime.now(ZoneOffset.UTC), started.plusMinutes(5));
-                write(SALES, counts, remaining);
+                var expiresAt = started.plusMinutes(5);
+                var remaining = Duration.between(LocalDateTime.now(ZoneOffset.UTC), expiresAt);
+                write(SALES, new SalesSnapshot(expiresAt, counts), remaining);
             }
             pending.complete(counts);
             return counts;
