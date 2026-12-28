@@ -24,12 +24,14 @@ class OrderRequestLogFilterTest {
     @Test
     void distinguishesPrepaymentAndCancellationFromReadOnlyDetail(CapturedOutput out) throws Exception {
         trace("POST", MINI + "DD123/payments", 409);
+        trace("POST", MINI + "DD123/repayments", 200);
         trace("POST", MINI + "DD123/cancel", 204);
         trace("GET", MINI + "credit-summary", 200);
         trace("PUT", "/api/admin/v1/credit/account-rules", 200);
         trace("GET", "/api/admin/v1/credit/account-rules", 200);
         assertThat(out.getOut()).contains("operation=发起微信预支付", "operation=取消现金订单", "orderNo=DD123",
                         "operation=查询会员账期汇总", "httpStatus=409", "httpStatus=204")
+                .contains("operation=发起微信账期还款")
                 .contains("operation=查询支付与账期", "operation=保存支付与账期")
                 .doesNotContain("operation=订单详情", "取消未支付订单");
     }

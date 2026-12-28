@@ -35,6 +35,16 @@ class DatabaseCreditRepayments implements CreditRepayments {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public int release(List<Payment> payments, long actor) {
+        return releaseBatch(payments, actor);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void releaseAutomatic(Payment payment) {
+        releaseBatch(List.of(payment), null);
+    }
+
+    private int releaseBatch(List<Payment> payments, Long actor) {
         if (payments == null) throw mismatch();
         if (payments.isEmpty()) return 0;
         var orders = new HashMap<String, Payment>();

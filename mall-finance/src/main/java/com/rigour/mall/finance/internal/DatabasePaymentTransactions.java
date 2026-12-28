@@ -20,6 +20,16 @@ class DatabasePaymentTransactions implements PaymentTransactions {
     }
 
     @Override
+    public LocalDateTime repaymentExpiry(String txnNo) {
+        return mapper.repaymentExpiry(txnNo);
+    }
+
+    @Override
+    public List<Txn> expiredRepayments(long afterId, int limit) {
+        return mapper.expiredRepayments(afterId, limit);
+    }
+
+    @Override
     public List<Txn> all(String orderNo) {
         if (orderNo == null || orderNo.isBlank()) {
             throw FinanceError.CASH_ORDER_INVALID.exception();

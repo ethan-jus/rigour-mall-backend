@@ -16,6 +16,7 @@
 
 ## 1. 核心设计要点
 
+- 新微信账期还款流水的 `repayment_expire_at` 为独立支付截止时间（UTC），不改变合同到期日。历史及现金流水留空。索引 `idx_payment_repayment_expiry` 用于过期查单。
 - `finance_payment_txn` 通过 `biz_type` 区分销售订单和鹰眼续约。销售订单存在报价版本时，用 `order_no` 与 `price_version_no` 共同定位该次报价。渠道流水号唯一防重，旧价扣款、关单后扣款或重复扣款需留痕供财务核对并原路退回。
 - **客户应收与核销**：`finance_receivable` 与 `finance_receivable_part` 记录应收及到期明细，账期单按冲减后的全部剩余应收一次付清；`finance_receipt` + `finance_receipt_allocation` 记录线下/线上收款及逐单核销，支持全额冲回留痕。
 - **补齐供应商应付闭环（1207 原型 16 供应商账款）**：`finance_supplier_payable`（应付主单）+ `finance_supplier_payment`（分批/全额付款）+ `finance_supplier_payment_voucher`（付款凭证）+ `finance_supplier_invoice`（进项发票原件）。

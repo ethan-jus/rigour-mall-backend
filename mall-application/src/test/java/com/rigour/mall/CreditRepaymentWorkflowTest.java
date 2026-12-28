@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 真实 HTTP、MySQL 和 Redis 验证财务全额核销、原单占额释放与重复请求。 */
@@ -26,7 +27,7 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
     void settlementIsAtomicAndCreditsEachRemainingReservationOnce() throws Exception {
         var auth = new Browser().write("POST", "auth/login", Map.of("username", "developer", "password", BOOTSTRAP), 200);
         String token = auth.get("accessToken").asString();
-        seed();
+        seed(jdbc);
         var items = List.of(item(2, 90), item(3, 120), item(1, 120), item(4, 120));
         var request = Map.of("items", items);
         // 最后一个账户只有 119，第二个账户失败时整批收款与第一个账户都必须回滚。
@@ -108,7 +109,7 @@ class CreditRepaymentWorkflowTest extends AdminHttpTestSupport {
                 .isInstanceOf(BizException.class).hasMessageContaining("授信占额");
     }
 
-    private void seed() {
+    static void seed(JdbcTemplate jdbc) {
         jdbc.update("""
                 INSERT INTO credit_account(id,club_code,credit_limit,used_amount,frozen_amount,status)
                 VALUES(79401,'RC-1',800,260,10,'FROZEN'),(79402,'RC-2',500,119,10,'FROZEN')

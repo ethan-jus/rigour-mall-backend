@@ -78,6 +78,9 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             return method + " 订单售后";
         }
         if (REFUND_RETRY.matcher(path).matches()) return "重试失败退款";
+        if (path.startsWith(MINI + "/") && path.endsWith("/repayments")) {
+            return "发起微信账期还款";
+        }
         if (path.startsWith(MINI + "/") && path.endsWith("/payments")) return "发起微信预支付";
         if (resource(path, "/api/mini/v1/trade/cart")) return method + " 购物车";
         if (path.startsWith(MINI + "/") && path.endsWith("/refunds/estimate")) return "试算订单退款金额";
