@@ -92,7 +92,8 @@ class DatabaseLogistics implements Logistics {
     @Override
     public Trace refresh(Parcel parcel) {
         var bill = db.find(parcel);
-        if (client.enabled && bill != null && !"UNAVAILABLE".equals(bill.subscription())) {
+        if (client.enabled && bill != null && !"UNAVAILABLE".equals(bill.subscription())
+                && !"CLOSED".equals(bill.subscription())) {
             if (!sync(bill, true)) {
                 throw BizException.stateConflict("近期已同步，请十分钟后再刷新");
             }

@@ -92,6 +92,15 @@ class Kuaidi100Test {
     }
 
     @Test
+    void closedRefreshOnlyReadsLocalCache() {
+        var current = new Bill(7, "shunfeng", "SF123456", "1234", "CLOSED", 0, null, "SIGNED", null,
+                null, "[]", null, 2);
+        when(db.find(parcel)).thenReturn(current);
+        assertThat(service.refresh(parcel).state()).isEqualTo("SIGNED");
+        verify(db, never()).claim(any(), anyBoolean());
+    }
+
+    @Test
     void disabledDoesNotQueueHistoricalShipmentsOrAcceptPushes() {
         var disabled = new Kuaidi100(json, false, "", "", "", "");
         var offline = new DatabaseLogistics(db, new IdGenerator(2), json, disabled, null);
