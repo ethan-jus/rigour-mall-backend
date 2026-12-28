@@ -72,6 +72,16 @@ class MallApiDocumentationTest {
                 assertThat(transit.path("description").asString()).contains("含拒收");
                 assertThat(transit.path("items").has("$ref")).isTrue();
             }
+            for (var spec : new JsonNode[]{all, mini}) {
+                var profile = spec.path("paths").path("/api/mini/v1/profile");
+                assertThat(profile.path("get").path("responses").has("200")).isTrue();
+                assertThat(profile.path("patch").path("responses").has("204")).isTrue();
+                assertThat(spec.path("paths").path("/api/mini/v1/profile/avatar").path("post")
+                        .at("/requestBody/content").has("multipart/form-data")).isTrue();
+                assertThat(spec.at("/components/schemas/ProfileChanges/properties").propertyNames())
+                        .containsExactlyInAnyOrder("displayName", "bio", "gender", "birthday",
+                                "province", "city", "district", "primaryClubId");
+            }
             var renewals = mini.path("paths").path("/api/mini/v1/hawk/renewal-orders");
             assertThat(renewals.path("post").path("requestBody").path("required").asBoolean()).isTrue();
             assertThat(renewals.has("get")).isTrue();

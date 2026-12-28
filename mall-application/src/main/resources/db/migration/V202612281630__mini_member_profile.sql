@@ -1,0 +1,7 @@
+ALTER TABLE identity_user
+    ADD COLUMN bio VARCHAR(200) NULL COMMENT '个人简介',
+    ADD COLUMN gender VARCHAR(16) NULL COMMENT '性别 MALE/FEMALE，空为未设置',
+    ADD COLUMN birthday DATE NULL COMMENT '出生日期',
+    ADD COLUMN province VARCHAR(64) NULL COMMENT '个人所在地省份',
+    ADD COLUMN city VARCHAR(64) NULL COMMENT '个人所在地城市',
+    ADD COLUMN district VARCHAR(64) NULL COMMENT '个人所在地区县';
