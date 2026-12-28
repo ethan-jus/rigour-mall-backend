@@ -64,7 +64,11 @@ class InventoryController {
     record SourceView(@JsonUnwrapped Inventory.Source source, String operatorName, List<String> photoKeys) {}
     record InventoryView(List<Inventory.Balance> balances, List<Inventory.Lot> lots,
                          List<Inventory.Transfer> transfers, List<EntryView> ledger,
-                         List<Product> skus, List<WarehouseActivity.Row> activities) {}
+                         List<Product> skus, List<WarehouseActivity.Row> activities,
+                         @Schema(description = "本仓未验完的采购发货行。skuId 为规格，planNo 为计划号，deliveryNo 为发货批次，"
+                                 + "carrierName 为承运商，trackingNo 为运单号，shippedOn 为发货日期。"
+                                 + "在途件数为 shippedQty 发货件数减 inspectedQty 已验件数（含拒收）。")
+                         List<Inventory.PurchaseTransit> purchaseTransit) {}
     record Input(@NotNull @Schema(type = "string") @Min(1) Long skuId,
                  @NotBlank @Pattern(regexp = "PIECE|BOX") String inputUnit,
                  @NotNull @Min(1) Integer inputQty, @Min(1) Integer packQty) {}
@@ -130,6 +134,7 @@ class InventoryController {
 
     @Operation(summary = "查询单仓余额、批次、流水、调拨和仓储活动",
             description = "采购发货、验收流水按本仓实际明细返回 sourcePlanNo，来源无法核实时为空。"
+                    + "purchaseTransit 仅包含本仓未验完的采购发货行。"
                     + "PENDING 按本仓未完成履约行返回 taskLine，历史无明细时为空。"
                     + "配送 qty 为实发件数，退货处理中为申请件数，退货完成为仓收件数。发票仅返回申请信息。")
     @ApiResponse(responseCode = "200", description = "查询成功", useReturnTypeSchema = true)
@@ -153,7 +158,7 @@ class InventoryController {
                 .map(Long::valueOf)
                 .toList();
         return new InventoryView(stock.balances(), stock.lots(), stock.transfers(), entries(stock.ledger()),
-                products.describe(skus.inventory(keys)), rows);
+                products.describe(skus.inventory(keys)), rows, stock.purchaseTransit());
     }
 
     private List<EntryView> entries(List<Inventory.Entry> ledger) {

@@ -67,6 +67,11 @@ class MallApiDocumentationTest {
             var mini = docs(mvc, "/mini");
             verifyGroup(all, admin, "admin");
             verifyGroup(all, mini, "mini");
+            for (var spec : new JsonNode[]{admin, all}) {
+                var transit = spec.at("/components/schemas/InventoryView/properties/purchaseTransit");
+                assertThat(transit.path("description").asString()).contains("含拒收");
+                assertThat(transit.path("items").has("$ref")).isTrue();
+            }
             var renewals = mini.path("paths").path("/api/mini/v1/hawk/renewal-orders");
             assertThat(renewals.path("post").path("requestBody").path("required").asBoolean()).isTrue();
             assertThat(renewals.has("get")).isTrue();
