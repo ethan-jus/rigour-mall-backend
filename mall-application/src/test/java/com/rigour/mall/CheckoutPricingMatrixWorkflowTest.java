@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderSettlementMode;
+import com.rigour.mall.usecase.trade.checkout.CartView;
 import com.rigour.mall.usecase.trade.checkout.CheckoutSource;
+import com.rigour.mall.usecase.trade.checkout.MiniCart;
 import com.rigour.mall.usecase.trade.checkout.MiniCheckout;
 import com.rigour.mall.usecase.trade.checkout.OrderIntention;
 import com.rigour.mall.usecase.trade.checkout.OrderQuote;
@@ -23,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
     @Autowired MiniCheckout checkout;
+    @Autowired MiniCart cart;
 
     @BeforeEach
     void prepareBuyerAndOffers() {
@@ -62,6 +65,60 @@ class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
                        (47822,'ZS47822','MINI_PROGRAM','BOX47811','BOX47812','测试整箱',20,'ON_SALE',
                         'CASE',3,3,'整箱购买',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                 """);
+    }
+
+    @ParameterizedTest(name = "七折一分商品各 {0} 件，购物车逆序也逐行与报价一致")
+    @CsvSource({"2,0.01,0.02,0.03", "3,0.02,0.02,0.04"})
+    void cartAndCashQuoteAllocateTheSameCentToEachOffer(
+            int quantity, BigDecimal firstDue, BigDecimal secondDue, BigDecimal payable) {
+        discounts(false, BigDecimal.TEN, null, null, new BigDecimal("0.70"));
+        jdbc.update("""
+                UPDATE catalog_sku SET base_price=0.01, min_sale_qty=1, sale_uom='PIECE'
+                WHERE sku_code IN ('CHECK-A','BOX47812')
+                """);
+        jdbc.update("UPDATE catalog_listing SET sale_unit_mode='SINGLE', box_qty=1 WHERE sale_product_no='ZS47822'");
+        var first = new PurchaseLine("ZS47821", "CHECK-A", quantity);
+        var second = new PurchaseLine("ZS47822", "BOX47812", quantity);
+        cart.add(47801L, 47802L, first, "cart-first-" + quantity);
+        var added = cart.add(47801L, 47802L, second, "cart-second-" + quantity);
+        var view = cart.get(47801L, 47802L);
+        assertThat(view).isEqualTo(added);
+        assertThat(view.discountRate()).isEqualByComparingTo("0.70");
+        assertThat(view.selectedQuantity()).isEqualTo(2L * quantity);
+        assertThat(view.items()).extracting(CartView.CartItem::offerId).containsExactly(second.offerId(), first.offerId());
+        var quote = checkout.quote(new OrderIntention(47801L, 47802L, 47804L, OrderSettlementMode.CASH,
+                null, CheckoutSource.CART, List.of(second, first)), null);
+        assertThat(quote.items().getFirst().linePayableAmount()).isEqualByComparingTo(firstDue);
+        assertThat(quote.items().getLast().linePayableAmount()).isEqualByComparingTo(secondDue);
+        assertThat(quote.payableAmount()).isEqualByComparingTo(payable);
+        assertThat(view.payableAmount()).isEqualByComparingTo(quote.payableAmount());
+        assertThat(view.discountAmount()).isEqualByComparingTo(quote.discountAmount());
+        for (var item : view.items()) {
+            var quoted = quote.items().stream().filter(q -> q.offerId().equals(item.offerId())).findFirst().orElseThrow();
+            assertThat(item.cashUnitPrice()).isEqualByComparingTo("0.01");
+            assertThat(item.cashLineAmount()).as(item.offerId()).isEqualByComparingTo(quoted.linePayableAmount());
+        }
+
+        // 去掉先分摊的商品，后一行按单独购买重新计价，勾选恢复后再次与报价逐行一致。
+        var row = view.items().getLast();
+        long id = Long.parseLong(row.itemId());
+        var reduced = cart.change(47801L, 47802L, List.of(
+                new MiniCart.Edit(id, Long.parseLong(row.version()), null, false)));
+        assertThat(reduced.items().getLast().cashLineAmount()).isNull();
+        assertThat(reduced.items().getFirst().cashLineAmount()).isEqualByComparingTo(firstDue);
+        assertThat(reduced.payableAmount()).isEqualByComparingTo(firstDue);
+        var restored = cart.change(47801L, 47802L, List.of(
+                new MiniCart.Edit(id, Long.parseLong(reduced.items().getLast().version()), null, true)));
+        assertThat(restored.items().getFirst().cashLineAmount()).isEqualByComparingTo(secondDue);
+        assertThat(restored.items().getLast().cashLineAmount()).isEqualByComparingTo(firstDue);
+        assertThat(restored.cartRevision()).isNotEqualTo(view.cartRevision());
+
+        var edits = restored.items().stream().map(line -> new MiniCart.Edit(
+                Long.parseLong(line.itemId()), Long.parseLong(line.version()), 3, null)).toList();
+        var changed = cart.change(47801L, 47802L, edits);
+        assertThat(changed.items()).extracting(CartView.CartItem::cashLineAmount)
+                .containsExactly(new BigDecimal("0.02"), new BigDecimal("0.02"));
+        assertThat(changed.payableAmount()).isEqualByComparingTo("0.04");
     }
 
     // 基础与等级择优，不叠加。即使地区授权命中且销售可选更低折扣，系统也不能自动套用它。
