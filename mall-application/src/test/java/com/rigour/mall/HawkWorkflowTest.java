@@ -188,7 +188,7 @@ class HawkWorkflowTest extends AdminHttpTestSupport {
         assertThat(basic.read("hawk/devices?clubId=10").get("total").asInt()).isZero();
         int before = CALLS.get();
         for (String path : List.of("users", "activities?userId=u-1", "activities?clubId=10&deviceId=101",
-                "users/export", "clubs/export")) {
+                "players?clubId=10&deviceId=101", "users/export", "clubs/export")) {
             assertThat(basic.get("hawk/" + path).statusCode()).as(path).isEqualTo(403);
         }
         assertThat(CALLS.get()).isEqualTo(before);
