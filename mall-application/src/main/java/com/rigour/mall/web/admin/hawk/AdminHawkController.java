@@ -4,6 +4,11 @@ import static com.rigour.mall.foundation.tabular.ExportColumns.column;
 
 import com.rigour.mall.foundation.tabular.ExportColumns;
 import com.rigour.mall.hawk.api.HawkDashboard;
+import com.rigour.mall.hawk.api.HawkDashboard.ClubFilter;
+import com.rigour.mall.hawk.api.HawkDashboard.UserFilter;
+import com.rigour.mall.hawk.api.HawkDashboard.Player;
+import com.rigour.mall.hawk.api.HawkDashboard.Renewal;
+import com.rigour.mall.hawk.api.HawkDashboard.StatusEvent;
 import com.rigour.mall.hawk.api.HawkDashboard.Activity;
 import com.rigour.mall.hawk.api.HawkDashboard.Club;
 import com.rigour.mall.hawk.api.HawkDashboard.HawkClubSummary;
@@ -25,6 +30,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.LocalDate;
 import java.util.List;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -57,10 +63,14 @@ public class AdminHawkController {
     @PreAuthorize("hasAuthority('hawkClubs')")
     public Page<Club, HawkClubSummary> clubs(
             @Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "省或市") @RequestParam(required = false) String region,
+            @Parameter(description = "有设备 YES、无设备 NO") @RequestParam(required = false) String hasDevices,
+            @Parameter(description = "当前设备名称或SN") @RequestParam(required = false) String device,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return hawk.clubs(actor.access().id(), keyword, page, size, false);
+        return hawk.clubs(actor.access().id(), keyword,
+                new ClubFilter(region, hasDevices, device), page, size, false);
     }
 
     @Operation(summary = "查询店内当前设备、最新租购台账和在线上报值")
@@ -82,10 +92,17 @@ public class AdminHawkController {
     @PreAuthorize("hasAuthority('hawkUsers')")
     public Page<User, HawkUserSummary> users(
             @Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "用户姓名") @RequestParam(required = false) String userName,
+            @Parameter(description = "完整11位手机号") @RequestParam(required = false) String phone,
+            @Parameter(description = "最近活动俱乐部") @RequestParam(required = false) String latestClub,
+            @Parameter(description = "最近活动设备名称或SN") @RequestParam(required = false) String device,
+            @Parameter(description = "最近活动起始日，含当天") @RequestParam(required = false) LocalDate fromDate,
+            @Parameter(description = "最近活动截止日，含当天") @RequestParam(required = false) LocalDate toDate,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
-        var result = hawk.users(actor.access().id(), keyword, page, size, false);
+        var result = hawk.users(actor.access().id(), keyword,
+                new UserFilter(userName, phone, latestClub, device, fromDate, toDate), page, size, false);
         staff.record(actor, "鹰眼设备", "查询用户状态", "返回 " + result.items().size() + " 行", true);
         return result;
     }
@@ -112,43 +129,58 @@ public class AdminHawkController {
         return result;
     }
 
-    @Operation(summary = "按店名筛选导出最多 5000 家台球俱乐部")
+    @Operation(summary = "按当前筛选导出最多 5000 家台球俱乐部")
     @ApiResponse(responseCode = "200", description = "UTF-8 CSV 俱乐部列表",
             content = @Content(mediaType = "text/csv", schema = @Schema(type = "string", format = "binary")))
     @GetMapping(path = "/clubs/export", produces = "text/csv;charset=UTF-8")
     @PreAuthorize("hasAuthority('hawkClubs') and hasAuthority('hawkClubs.export')")
     public void exportClubs(
             @Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,
+            @Parameter(description = "省或市") @RequestParam(required = false) String region,
+            @Parameter(description = "有设备 YES、无设备 NO") @RequestParam(required = false) String hasDevices,
+            @Parameter(description = "当前设备名称或SN") @RequestParam(required = false) String device,
             @RequestParam(required = false) String keyword) throws IOException {
-        var rows = hawk.clubs(actor.access().id(), keyword, 1, 100, true).items();
+        var rows = hawk.clubs(actor.access().id(), keyword,
+                new ClubFilter(region, hasDevices, device), 1, 100, true).items();
         var fields = new ExportColumns<Club>(List.of(
                 column("俱乐部编号", Club::clubId), column("俱乐部", Club::clubName),
                 column("省", Club::province), column("市", Club::city),
                 column("当前设备", Club::deviceCount), column("采购", Club::purchaseCount),
                 column("租用含续租", Club::rentCount), column("租购未知", Club::unknownOwnershipCount),
-                column("上报在线", Club::onlineCount)));
+                column("上报在线", Club::onlineCount), column("离线", Club::offlineCount),
+                column("维修", Club::repairCount), column("打球人数", Club::playerCount),
+                column("最近活动", row -> row.lastPlayedAt() == null ? "" : DISPLAY_TIME.format(row.lastPlayedAt()))));
         download(response, "hawk-clubs.csv", CsvExport.encode(fields, rows));
         staff.record(actor, "鹰眼设备", "导出俱乐部", rows.size() + " 行", true);
     }
 
-    @Operation(summary = "按姓名或手机号筛选导出最多 5000 名台球用户，手机号脱敏")
+    @Operation(summary = "按当前筛选导出最多 5000 名台球用户，手机号脱敏")
     @ApiResponse(responseCode = "200", description = "UTF-8 CSV 用户状态",
             content = @Content(mediaType = "text/csv", schema = @Schema(type = "string", format = "binary")))
     @GetMapping(path = "/users/export", produces = "text/csv;charset=UTF-8")
     @PreAuthorize("hasAuthority('hawkUsers') and hasAuthority('hawkUsers.export')")
     public void exportUsers(
             @Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,
+            @Parameter(description = "用户姓名") @RequestParam(required = false) String userName,
+            @Parameter(description = "完整11位手机号") @RequestParam(required = false) String phone,
+            @Parameter(description = "最近活动俱乐部") @RequestParam(required = false) String latestClub,
+            @Parameter(description = "最近活动设备名称或SN") @RequestParam(required = false) String device,
+            @Parameter(description = "最近活动起始日，含当天") @RequestParam(required = false) LocalDate fromDate,
+            @Parameter(description = "最近活动截止日，含当天") @RequestParam(required = false) LocalDate toDate,
             @RequestParam(required = false) String keyword) throws IOException {
-        var rows = hawk.users(actor.access().id(), keyword, 1, 100, true).items();
+        var rows = hawk.users(actor.access().id(), keyword,
+                new UserFilter(userName, phone, latestClub, device, fromDate, toDate), 1, 100, true).items();
         var fields = new ExportColumns<User>(List.of(
                 column("用户编号", User::userId), column("用户", User::userName),
                 column("脱敏手机号", User::maskedPhone),
                 column("最近活动结束时间", u -> u.latestActivityAt() == null ? "" : DISPLAY_TIME.format(u.latestActivityAt())),
                 column("最近活动俱乐部", User::latestClubName),
-                column("AI", User::aiCount), column("手动", User::manualCount),
-                column("挑战", User::challengeCount), column("残局", User::endgameCount),
-                column("守擂", User::arenaCount), column("训练", User::trainingCount),
-                column("评定", User::gradingCount)));
+                column("最近设备", User::latestDeviceName), column("设备SN", User::latestDeviceSn),
+                column("已记录打球秒数", User::playedSeconds), column("缺失时长条数", User::missingDurationCount),
+                column("AI 参与人次", User::aiCount), column("手动 参与人次", User::manualCount),
+                column("挑战 参与人次", User::challengeCount), column("残局 参与人次", User::endgameCount),
+                column("守擂 参与人次", User::arenaCount), column("训练 参与人次", User::trainingCount),
+                column("评定 参与人次", User::gradingCount)));
         download(response, "hawk-users.csv", CsvExport.encode(fields, rows));
         staff.record(actor, "鹰眼设备", "导出用户状态", rows.size() + " 行", true);
     }
@@ -162,5 +194,53 @@ public class AdminHawkController {
         for (int offset = 0; offset < bytes.length; offset += chunk) {
             output.write(bytes, offset, Math.min(chunk, bytes.length - offset));
         }
+    }
+
+    @Operation(summary = "查询设备打球用户", description = "限设备当前所属门店在该店发生的记录")
+    @ApiResponse(responseCode = "200", description = "设备打球用户分页", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "404", description = "设备不属于当前店")
+    @GetMapping("/players")
+    @PreAuthorize("hasAuthority('hawkClubs') and hasAuthority('hawkUsers')")
+    public Page<Player, Void> players(
+            @Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "当前俱乐部编号") @RequestParam String clubId,
+            @Parameter(description = "设备编号") @RequestParam String deviceId,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        var result = hawk.players(actor.access().id(), clubId, deviceId, page, size);
+        staff.record(actor, "鹰眼设备", "查询设备打球用户", "返回 " + result.items().size() + " 行", true);
+        return result;
+    }
+
+    @Operation(summary = "查询设备状态变更流水", description = "限设备当前所属门店在该店发生的记录")
+    @ApiResponse(responseCode = "200", description = "设备状态变更流水分页", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "404", description = "设备不属于当前店")
+    @GetMapping("/status-events")
+    @PreAuthorize("hasAuthority('hawkClubs')")
+    public Page<StatusEvent, Void> statusEvents(
+            @Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "当前俱乐部编号") @RequestParam String clubId,
+            @Parameter(description = "设备编号") @RequestParam String deviceId,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        var result = hawk.statusEvents(actor.access().id(), clubId, deviceId, page, size);
+        staff.record(actor, "鹰眼设备", "查询设备状态变更流水", "返回 " + result.items().size() + " 行", true);
+        return result;
+    }
+
+    @Operation(summary = "查询设备已履约续租", description = "限设备当前所属门店在该店发生的记录")
+    @ApiResponse(responseCode = "200", description = "设备已履约续租分页", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "404", description = "设备不属于当前店")
+    @GetMapping("/renewals")
+    @PreAuthorize("hasAuthority('hawkClubs')")
+    public Page<Renewal, Void> renewals(
+            @Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "当前俱乐部编号") @RequestParam String clubId,
+            @Parameter(description = "设备编号") @RequestParam String deviceId,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        var result = hawk.renewals(actor.access().id(), clubId, deviceId, page, size);
+        staff.record(actor, "鹰眼设备", "查询设备已履约续租", "返回 " + result.items().size() + " 行", true);
+        return result;
     }
 }

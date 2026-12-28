@@ -192,4 +192,28 @@ class HawkClientTest {
     private String detail(String row) {
         return "{\"code\":0,\"data\":{\"total\":1,\"pageNum\":1,\"pageSize\":20,\"items\":[" + row + "]}}";
     }
+
+    @Test
+    void scopesDeviceTabsAndRejectsForeignRows() throws Exception {
+        reply = detail("""
+                {"deviceId":"101","clubId":"10","source":"TIMEOUT","newStatus":0,"previousStatus":1,
+                "changedAt":"2026-12-16T12:00:00+08:00"}
+                """);
+        assertThat(client.statusEvents(42, "10", "101", 1, 20).items().getFirst().source()).isEqualTo("TIMEOUT");
+        verifySignature("status-events", basic);
+        assertThatThrownBy(() -> client.statusEvents(42, "11", "101", 1, 20)).isInstanceOf(BizException.class);
+        reply = detail("""
+                {"deviceId":"101","clubId":"10","endDate":"2027-01-01"}
+                """);
+        assertThat(client.renewals(42, "10", "101", 1, 20).items()).hasSize(1);
+        verifySignature("renewals", basic);
+        reply = detail("""
+                {"deviceId":"101","clubId":"10","userId":"u-1","activityCount":2,
+                "lastPlayedAt":"2026-12-16T12:00:00+08:00","maskedPhone":"130****0000"}
+                """);
+        assertThat(client.players(42, "10", "101", 1, 20).items().getFirst().activityCount()).isEqualTo(2);
+        verifySignature("players", personal);
+        reply = reply.replace("130****0000", "13000000000");
+        assertThatThrownBy(() -> client.players(42, "10", "101", 1, 20)).isInstanceOf(BizException.class);
+    }
 }

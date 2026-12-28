@@ -50,7 +50,8 @@ public final class HawkTransport implements AutoCloseable {
     }
 
     public JsonNode post(String resource, long actorId, ObjectNode query) {
-        boolean personal = resource.equals("users") || resource.equals("activities") || resource.equals("renewal-records");
+        boolean personal = resource.equals("users") || resource.equals("players")
+                || resource.equals("activities") || resource.equals("renewal-records");
         String secret = personal ? personalSecret : serviceSecret;
         if (secret.equals(renewalSecret) || secret.isBlank() || secret.getBytes(UTF_8).length < 32 || serviceSecret.equals(personalSecret)) {
             throw unavailable();
@@ -116,7 +117,8 @@ public final class HawkTransport implements AutoCloseable {
             if (response.statusCode() == 404 && member) {
                 throw HawkError.MEMBER_CLUB_NOT_VISIBLE.exception();
             }
-            if (response.statusCode() == 404 && (resource.equals("devices") || resource.equals("activities"))) {
+            if (response.statusCode() == 404 && (resource.equals("devices") || resource.equals("activities")
+                    || resource.equals("players") || resource.equals("renewals") || resource.equals("status-events"))) {
                 throw BizException.notFound("查询对象不存在或关联已变更，请刷新列表");
             }
             if (response.statusCode() != 200) {

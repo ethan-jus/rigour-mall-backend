@@ -90,6 +90,13 @@ class MallApiDocumentationTest {
             assertThat(admin.at(statuses).isArray()).isTrue();
             assertThat(admin.at(statuses)).isEqualTo(all.at(statuses));
             for (var spec : new JsonNode[]{all, admin}) {
+                for (String endpoint : List.of("status-events", "renewals", "players")) {
+                    var responses = spec.path("paths").path("/api/admin/v1/hawk/" + endpoint).path("get").path("responses");
+                    assertThat(responses.has("200")).isTrue();
+                    assertThat(responses.has("404")).isTrue();
+                }
+                assertThat(spec.at("/components/schemas/StatusEvent/properties/source/description").asString())
+                        .contains("TIMEOUT");
                 verifyFile(spec, "master-data/clubs/import", "俱乐部模板");
                 verifyFile(spec, "master-data/products/import", "商品模板");
                 verifyFile(spec, "master-data/categories/import", "品类模板");
