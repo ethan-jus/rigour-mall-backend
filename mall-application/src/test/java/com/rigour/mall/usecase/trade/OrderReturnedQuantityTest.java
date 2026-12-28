@@ -33,6 +33,25 @@ class OrderReturnedQuantityTest {
         }
     }
 
+    @Test
+    void exchangesUseOnlySignedReplacementQuantitiesWithinTheSameLineAndKind() {
+        var source = line(1L, "SALE");
+        var rows = List.of(exchange(1, "SALE", "COMPLETED", 1), exchange(1, "GIFT", "COMPLETED", 2),
+                exchange(2, "SALE", "COMPLETED", 2), exchange(1, "SALE", "INSPECTING", null),
+                row(5, 1L, "SALE", "COMPLETED", 1));
+        assertThat(ManageOrderQueries.exchangedQty(source, rows)).isEqualTo(1);
+        assertThat(ManageOrderQueries.returnedQty(source, rows)).isEqualTo(1);
+        for (Integer qty : new Integer[] {null, 0, 3}) {
+            assertThat(ManageOrderQueries.exchangedQty(source, List.of(exchange(1, "SALE", "COMPLETED", qty)))).isNull();
+        }
+        assertThat(ManageOrderQueries.exchangedQty(source, List.of(exchange(1, "SALE", "COMPLETED", 2),
+                exchange(1, "SALE", "COMPLETED", 1)))).isNull();
+    }
+
+    private static OrderAfterSaleRead exchange(long item, String kind, String status, Integer signed) {
+        return new OrderAfterSaleRead(item, "SH" + item, "EXCHANGE", status, kind, item, 2, null, null, null, null, signed);
+    }
+
     private static OrderReadLine line(long id, String kind) {
         var line = mock(OrderReadLine.class);
         when(line.id()).thenReturn(id);
@@ -43,6 +62,6 @@ class OrderReturnedQuantityTest {
     }
 
     private static OrderAfterSaleRead row(long id, Long item, String kind, String status, Integer received) {
-        return new OrderAfterSaleRead(id, "SH" + id, "RETURN_REFUND", status, kind, item, 2, null, null, null, received);
+        return new OrderAfterSaleRead(id, "SH" + id, "RETURN_REFUND", status, kind, item, 2, null, null, null, received, null);
     }
 }

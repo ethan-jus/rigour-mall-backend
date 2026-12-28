@@ -16,6 +16,7 @@ import java.time.LocalDateTime;
  * @param createdAt 申请时间，UTC。
  * @param updatedAt 最近处理时间，UTC。
  * @param returnedQty 退货实物核收完成的基础件数，无可核实记录时为空。
+ * @param exchangedQty 同一售后行已核收且补发签收的基础件数，缺依据时为空。
  */
 public record OrderAfterSaleRead(
         long id,
@@ -28,4 +29,5 @@ public record OrderAfterSaleRead(
         String trackingNo,
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
-        Integer returnedQty) {}
+        Integer returnedQty,
+        Integer exchangedQty) {}
