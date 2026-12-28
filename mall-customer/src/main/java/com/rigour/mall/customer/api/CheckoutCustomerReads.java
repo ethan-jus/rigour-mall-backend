@@ -37,6 +37,9 @@ public interface CheckoutCustomerReads {
      */
     CheckoutAddress clubAddress(long userId, String verifiedPhone, long clubId, long addressId, boolean lock);
 
+    /** 读取所选俱乐部档案地址，收货人取本人在该店的有效采购角色。无权限或档案不完整返回 null，提交时加共享锁。 */
+    CheckoutAddress clubProfileAddress(long userId, String verifiedPhone, long clubId, boolean lock);
+
     /** 读取已核验会员当前可用的采购俱乐部，同一俱乐部有多个角色时仅保留优先角色。 */
     List<CheckoutClubOption> purchaseClubs(long userId, String verifiedPhone);
 

@@ -73,6 +73,15 @@ class MallApiDocumentationTest {
                 assertThat(transit.path("items").has("$ref")).isTrue();
             }
             for (var spec : new JsonNode[]{all, mini}) {
+                var addresses = spec.path("paths").path("/api/mini/v1/addresses");
+                assertThat(addresses.path("post").path("responses").has("201")).isTrue();
+                var address = spec.path("paths").path("/api/mini/v1/addresses/{addressId}");
+                assertThat(address.path("patch").path("responses").has("409")).isTrue();
+                assertThat(address.path("delete").path("responses").has("204")).isTrue();
+                assertThat(spec.at("/components/schemas/MiniOrderAddressOption/properties").propertyNames())
+                        .contains("addressId", "isDefault", "source", "editable", "version");
+                assertThat(spec.at("/components/schemas/ChangePersonalAddress/required").toString())
+                        .isEqualTo("[\"version\"]");
                 var profile = spec.path("paths").path("/api/mini/v1/profile");
                 assertThat(profile.path("get").path("responses").has("200")).isTrue();
                 assertThat(profile.path("patch").path("responses").has("204")).isTrue();

@@ -70,12 +70,13 @@ class MiniClubScopeContractTest {
 
     @Test
     void currentSelectionAndAddressesRejectRevokedOrExpiredMembership() {
-        for (String id : List.of("purchaseClubs", "club", "clubAddress", "clubAddresses")) {
+        for (String id : List.of("purchaseClubs", "club", "clubAddress", "clubAddresses", "clubProfileAddress")) {
             assertThat(sql(CUSTOMER + id, Map.of("lock", true))).as(id)
                     .contains("r.user_id = ?", "r.member_phone = ?", "r.status = 'ACTIVE'", "r.deleted = 0",
                             "r.effective_at <= UTC_TIMESTAMP(6)", "r.revoked_at > UTC_TIMESTAMP(6)",
                             "r.role_type IN ('OWNER', 'MANAGER')", "c.status = 'ENABLED'", "c.deleted = 0");
         }
+        assertThat(sql(CUSTOMER + "clubProfileAddress", Map.of("lock", true))).endsWith("FOR SHARE");
         assertThat(sql(CUSTOMER + "personalAddress", Map.of("lock", true)))
                 .contains("a.user_id = ?", "a.id = ?").doesNotContain("customer_club");
     }

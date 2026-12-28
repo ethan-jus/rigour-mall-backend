@@ -15,7 +15,7 @@ import java.util.List;
 public record QuoteOrderRequest(
         @Schema(description = "所选俱乐部ID。仅一个俱乐部时可省略，多个必须明确选择。")
         @Pattern(regexp = "[1-9][0-9]{0,18}", message = "俱乐部编号无效，请重新选择俱乐部") String clubId,
-        @Schema(description = "本人的收货地址 ID，俱乐部采购传该俱乐部的地址 ID。")
+        @Schema(description = "从当前采购主体地址选项原样回传 addressId，可选本人地址或所选俱乐部地址。")
         @NotNull(message = "请选择收货地址")
         @Pattern(regexp = "[1-9][0-9]{0,18}", message = "收货地址编号无效，请重新选择地址") String addressId,
         @Schema(description = "CASH 微信现金，CREDIT 俱乐部账期。")

@@ -60,6 +60,17 @@
         <include refid="preferredRole"/>
         <if test="lock">FOR SHARE</if>
     </select>
+    <!-- 档案直接读取后台门店地址，不为每个会员复制地址。用全库唯一的俱乐部主键标识此选项。 -->
+    <select id="clubProfileAddress" resultType="com.rigour.mall.customer.api.CheckoutAddress">
+        SELECT c.id AS address_id, r.member_name AS receiver_name, r.member_phone AS receiver_phone,
+               c.province_code, c.city_code, c.district_code, c.detail_address, c.version
+        FROM customer_club c
+        <include refid="currentClubMembership"/>
+          AND TRIM(c.province_code) != '' AND TRIM(c.city_code) != '' AND TRIM(c.district_code) != ''
+          AND TRIM(c.detail_address) != '' AND TRIM(r.member_name) != ''
+        <include refid="preferredRole"/>
+        <if test="lock">FOR SHARE</if>
+    </select>
     <select id="purchaseClubs" resultType="com.rigour.mall.customer.api.CheckoutClubOption">
         SELECT c.id AS club_id, c.club_code, c.name AS club_name,
                IF(MAX(r.role_type = 'OWNER') = 1, 'OWNER', 'MANAGER') AS purchase_role
@@ -72,7 +83,7 @@
     </select>
     <sql id="addressOptionFields">
         a.id AS address_id, a.receiver_name, a.receiver_phone, a.province_code,
-        a.city_code, a.district_code, a.detail_address, a.is_default AS default_address
+        a.city_code, a.district_code, a.detail_address, a.is_default AS default_address, a.version
     </sql>
     <select id="personalAddresses" resultType="com.rigour.mall.customer.api.CheckoutAddressOption">
         SELECT <include refid="addressOptionFields"/>

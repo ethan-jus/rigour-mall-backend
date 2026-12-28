@@ -54,7 +54,7 @@ class MiniCheckoutOptionsController {
 
     @GetMapping("/order-address-options")
     @Operation(operationId = "orderShopAddressOptions", summary = "采购主体收货地址查询",
-            description = "仅返回所选俱乐部或本人可用地址。唯一俱乐部可省略，多俱乐部必须明确选择。联系电话脱敏。")
+            description = "唯一俱乐部可省略，多俱乐部须选定一家。优先选中该店档案地址，同时列出俱乐部常用地址和本人地址。无俱乐部仅返回本人地址。电话脱敏，仅 editable 为 true 的地址可修改或删除。")
     @ApiResponse(responseCode = "200", description = "采购主体及有效地址",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = MiniOrderAddressOptions.class)))
     @ApiResponse(responseCode = "400", description = "俱乐部编号或主体选择无效")

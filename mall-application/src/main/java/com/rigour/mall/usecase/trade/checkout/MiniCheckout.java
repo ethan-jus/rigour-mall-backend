@@ -388,8 +388,7 @@ public class MiniCheckout {
         if (club != null && (club.ownerPhone() == null || club.ownerPhone().isBlank())) {
             throw TradeError.CLUB_APPROVER_MISSING.exception();
         }
-        var address = club == null ? customers.personalAddress(buyer.userId(), intent.addressId(), lock)
-                : customers.clubAddress(buyer.userId(), buyer.verifiedPhone(), club.clubId(), intent.addressId(), lock);
+        var address = subjects.address(buyer, club, intent.addressId(), lock);
         if (address == null) {
             throw TradeError.ADDRESS_NOT_FOUND.exception();
         }
