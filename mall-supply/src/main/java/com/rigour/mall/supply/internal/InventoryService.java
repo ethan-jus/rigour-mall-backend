@@ -102,7 +102,8 @@ class InventoryService implements Inventory {
             return new Transfer(header, keys(header.photosJson()), lines.getOrDefault(id, List.of()),
                     receipts.getOrDefault(id, List.of()));
         }).toList();
-        return new Snapshot(db.balances(warehouseId), db.lots(warehouseId), db.ledger(warehouseId), transfers);
+        return new Snapshot(db.balances(warehouseId), db.lots(warehouseId), db.ledger(warehouseId),
+                transfers, db.purchaseTransit(warehouseId));
     }
 
     private List<String> keys(String raw) {

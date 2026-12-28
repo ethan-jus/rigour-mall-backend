@@ -455,6 +455,29 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void partialRejectionReducesPurchaseTransitBeforeDeliveryCloses() throws Exception {
+        var admin = admin();
+        var local = warehouse(admin, "部分拒收追溯仓");
+        var sales = employee(admin, "partial-sales", local, "SALES");
+        String id = local.get("id").asString();
+        String path = create(sales, plan(id, box(1)));
+        String arrival = path.replace("stock-plans", "arrivals");
+        admin.write("POST", path + "/reviews", decision(1, "APPROVED", ""), 201);
+        String item = admin.read(path).at("/items/0/id").asString();
+        admin.write("POST", path + "/deliveries", shipment(2, item, 4), 201);
+        var line = admin.read(arrival).at("/deliveryItems/0");
+        String receive = receiptPath(arrival, line);
+        String inventory = "supply/warehouses/" + id + "/inventory";
+        admin.write("POST", receive, receipt(3, line, 1, 1, "破损"), 201);
+        var partial = admin.read(inventory);
+        assertThat(partial.at("/purchaseTransit/0/inspectedQty").asInt()).isEqualTo(2);
+        assertThat(partial.at("/balances/0/inTransitQty").asInt()).isEqualTo(2);
+        admin.write("POST", receive, receipt(4, line, 2, 0, ""), 201);
+        assertThat(admin.read(inventory).get("purchaseTransit").size()).isZero();
+        inventory(id, 3, 0);
+    }
+
+    @Test
     void purchaseLedgerLinksInTransitAndFullyRejectedGoodsWithoutLots() throws Exception {
         var admin = admin();
         var local = warehouse(admin, "在途追溯仓");
@@ -470,6 +493,11 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         String inventory = "supply/warehouses/" + id + "/inventory";
         var transit = admin.read(inventory);
         assertThat(transit.get("lots").size()).isZero();
+        assertThat(transit.at("/purchaseTransit/0/planNo").asString()).isEqualTo(number);
+        assertThat(transit.at("/purchaseTransit/0/shippedQty").asInt()).isEqualTo(4);
+        assertThat(transit.at("/purchaseTransit/0/inspectedQty").asInt()).isZero();
+        assertThat(admin.read("supply/warehouses/" + other.get("id").asString() + "/inventory")
+                .get("purchaseTransit").size()).isZero();
         assertThat(transit.at("/ledger/0/bizType").asString()).isEqualTo("PURCHASE_SHIP");
         assertThat(transit.at("/ledger/0/sourcePlanNo").asString()).isEqualTo(number);
 
@@ -477,6 +505,7 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         admin.write("POST", receiptPath(arrival, line), receipt(3, line, 0, 4, "全部拒收"), 201);
         var rejected = admin.read(inventory);
         assertThat(rejected.get("lots").size()).isZero();
+        assertThat(rejected.get("purchaseTransit").size()).isZero();
         assertThat(rejected.get("ledger").size()).isEqualTo(2);
         assertThat(rejected.at("/ledger/0/bizType").asString()).isEqualTo("PURCHASE_IN");
         assertThat(rejected.at("/ledger/0/sourcePlanNo").asString()).isEqualTo(number);
@@ -652,6 +681,10 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         rest.put("requestKey", key());
         inspector.write("POST", receiptPath(arrival, second), rest, 201);
         inventory(warehouseId, 75, 20);
+        var pending = admin.read(warehouse + "/inventory").get("purchaseTransit");
+        assertThat(pending.size()).isOne();
+        assertThat(pending.at("/0/shippedQty").asInt()).isEqualTo(40);
+        assertThat(pending.at("/0/inspectedQty").asInt()).isEqualTo(20);
         inspector.write("POST", receiptPath(arrival, second), receipt(6, second, 20, 0, ""), 201);
         inventory(warehouseId, 95, 0);
         admin.write("POST", send, shipment(7, item, 5), 201);

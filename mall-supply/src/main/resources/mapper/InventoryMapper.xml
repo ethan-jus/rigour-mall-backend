@@ -52,6 +52,25 @@
         LEFT JOIN supply_transfer_order_item ti ON ti.id = tri.transfer_item_id AND ti.transfer_order_id = t.id
         WHERE l.warehouse_id = #{warehouse} AND l.id = #{lot}
     </select>
+    <!-- 按发货行扣减本仓历次验收，拒收也结束该部分在途。 -->
+    <select id="purchaseTransit" resultType="com.rigour.mall.supply.api.Inventory$PurchaseTransit">
+        SELECT di.sku_id, p.plan_no, d.delivery_no, d.carrier_name, d.tracking_no, d.shipped_on,
+               di.shipped_qty, COALESCE(SUM(ri.qualified_qty + ri.rejected_qty), 0) AS inspected_qty
+        FROM supply_stock_plan_item pi
+        JOIN supply_stock_plan p ON p.id = pi.plan_id AND p.deleted = 0
+        JOIN supply_purchase_delivery_item di ON di.plan_item_id = pi.id AND di.sku_id = pi.sku_id AND di.deleted = 0
+        JOIN supply_purchase_delivery d ON d.id = di.delivery_id AND d.plan_id = p.id AND d.deleted = 0
+        LEFT JOIN supply_purchase_receipt r ON r.delivery_id = d.id AND r.warehouse_id = pi.receiving_warehouse_id
+            AND r.deleted = 0
+        LEFT JOIN supply_purchase_receipt_item ri ON ri.receipt_id = r.id AND ri.delivery_item_id = di.id
+            AND ri.sku_id = di.sku_id AND ri.deleted = 0
+        WHERE pi.receiving_warehouse_id = #{warehouse} AND pi.deleted = 0
+          AND d.status IN ('SHIPPED', 'PARTIAL_RECEIVED')
+        GROUP BY di.id, p.id, d.id
+        HAVING inspected_qty &lt; di.shipped_qty
+        ORDER BY d.id DESC, di.id
+    </select>
+
     <select id="balances" resultType="com.rigour.mall.supply.api.Inventory$Balance">
         SELECT sku_id, available_qty, reserved_qty, in_transit_qty, safety_stock_qty, version
         FROM supply_warehouse_inventory WHERE warehouse_id = #{warehouse} ORDER BY id DESC

@@ -56,7 +56,11 @@ public interface Inventory {
     /** 根据已授权仓库返回只读履约任务与发货行。 */
     List<Fulfillment> fulfillment(Set<Long> units, long warehouseId);
 
-    record Snapshot(List<Balance> balances, List<Lot> lots, List<Entry> ledger, List<Transfer> transfers) {}
+    /** 本仓仍待验收的采购发货行，已核数量含合格与拒收。 */
+    record PurchaseTransit(String skuId, String planNo, String deliveryNo, String carrierName, String trackingNo,
+                           LocalDate shippedOn, int shippedQty, int inspectedQty) {}
+    record Snapshot(List<Balance> balances, List<Lot> lots, List<Entry> ledger, List<Transfer> transfers,
+                    List<PurchaseTransit> purchaseTransit) {}
     record Shipment(long targetWarehouseId, String carrierName, String trackingNo,
                     List<String> photoKeys, List<Dispatch> items) {}
 
