@@ -65,11 +65,13 @@ public class BannerReads {
     private final Banners banners;
     private final ListingCatalog catalog;
     private final BannerImages images;
+    private final HomeCache cache;
 
-    public BannerReads(Banners banners, ListingCatalog catalog, BannerImages images) {
+    public BannerReads(Banners banners, ListingCatalog catalog, BannerImages images, HomeCache cache) {
         this.banners = banners;
         this.catalog = catalog;
         this.images = images;
+        this.cache = cache;
     }
 
     public List<Option> categories() {
@@ -127,7 +129,7 @@ public class BannerReads {
 
     public Home home() {
         LocalDateTime now = now();
-        var rows = banners.candidates(now);
+        var rows = cache.banners(now, () -> banners.candidates(now));
         var checked = check(rows, now);
         var cards = rows.stream().filter(row -> checked.get(row.id()).phase() == Phase.ACTIVE)
                 .map(row -> new Card(Long.toString(row.id()), row.title(), row.subtitle(),

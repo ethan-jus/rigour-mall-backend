@@ -24,7 +24,8 @@
         <include refid="live"/>
     </select>
     <select id="candidates" resultType="com.rigour.mall.operations.api.Announcements$Notice">
-        SELECT <include refid="columns"/> <include refid="live"/>
+        SELECT id, title, NULL AS content, start_at, end_at, enabled, status, first_published_at,
+               version, updated_at, updated_by <include refid="live"/>
           AND status = 'PUBLISHED' AND enabled = 1 AND end_at &gt; #{now}
         ORDER BY start_at, id
     </select>

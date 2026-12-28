@@ -74,13 +74,15 @@ public class HomeHotReads {
     private final ListingCatalog catalog;
     private final ListingImageLinks imageLinks;
     private final HotSalesStatistics statistics;
+    private final HomeCache cache;
 
     public HomeHotReads(HomeHot hot, ListingCatalog catalog, ListingImageLinks imageLinks,
-                        HotSalesStatistics statistics) {
+                        HotSalesStatistics statistics, HomeCache cache) {
         this.hot = hot;
         this.catalog = catalog;
         this.imageLinks = imageLinks;
         this.statistics = statistics;
+        this.cache = cache;
     }
 
     public ModeView mode() {
@@ -158,7 +160,7 @@ public class HomeHotReads {
             }
             return new Home(setting.mode(), instant(now), boundary(candidates, cards, now), items);
         }
-        var counts = statistics.countsBySaleProduct();
+        var counts = cache.sales(now, statistics::countsBySaleProduct);
         var thresholds = hot.thresholds().stream()
                 .collect(Collectors.toMap(Threshold::saleProductNo, Threshold::threshold, (a, b) -> a));
         var eligible = cards.values().stream()

@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import tools.jackson.databind.JsonNode;
 
 /** 真实 HTTP、权限、排期、事务和审计。 */
@@ -24,8 +26,12 @@ class AnnouncementWorkflowTest extends AdminHttpTestSupport {
     private final HttpClient client = HttpClient.newHttpClient();
     private String token;
 
+    private static final String CACHE_KEY = "rigour:mall:cache:home:v1:notices";
+    @Autowired StringRedisTemplate homeRedis;
+
     @BeforeEach
     void setup() throws Exception {
+        homeRedis.delete(CACHE_KEY);
         jdbc.update("DELETE FROM operations_announcement");
         token = admin.write("POST", "auth/login", Map.of("username", "developer", "password", BOOTSTRAP), 200)
                 .get("accessToken").asString();
@@ -61,6 +67,7 @@ class AnnouncementWorkflowTest extends AdminHttpTestSupport {
         assertThat(detail.get("firstPublishedAt").isNull()).isFalse();
         String firstPublishedAt = detail.get("firstPublishedAt").asString();
         var card = publicGet(HOME, 200);
+        assertThat(homeRedis.getExpire(CACHE_KEY)).isBetween(0L, 30L);
         assertThat(card.at("/items/0/id").asString()).isEqualTo(id);
         assertThat(card.at("/items/0/title").asString()).isEqualTo("试运营公告");
         assertThat(card.get("items").toString()).doesNotContain("content", "updatedBy", "version");
@@ -118,12 +125,14 @@ class AnnouncementWorkflowTest extends AdminHttpTestSupport {
 
         jdbc.update("UPDATE operations_announcement SET start_at=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR), "
                 + "end_at=DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE id=?", Long.parseLong(id));
+        homeRedis.delete(CACHE_KEY); // 直接改库模拟时间推进，绕过了应用提交事件。
         home = publicGet(HOME, 200);
         assertThat(home.get("items")).hasSize(1);
         assertThat(home.get("nextChangeAt").isNull()).isFalse();
         assertThat(publicGet(HOME + "/" + id, 200).get("title").asString()).isEqualTo("试运营公告");
         jdbc.update("UPDATE operations_announcement SET end_at=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 SECOND) WHERE id=?",
                 Long.parseLong(id));
+        homeRedis.delete(CACHE_KEY);
         assertThat(publicGet(HOME, 200).get("items")).isEmpty();
         publicGet(HOME + "/" + id, 404);
         assertThat(admin.read(ADMIN + "/" + id).get("displayPhase").asString()).isEqualTo("ENDED");
