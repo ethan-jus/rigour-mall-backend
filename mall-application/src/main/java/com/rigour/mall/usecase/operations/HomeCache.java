@@ -30,11 +30,16 @@ class HomeCache {
     private static final Duration CANDIDATE_TTL = Duration.ofSeconds(30);
     private static final TypeReference<SalesSnapshot> COUNTS = new TypeReference<>() {};
 
-    private record SalesSnapshot(LocalDateTime expiresAt, Map<String, Long> counts) {}
+    private record SalesSnapshot(LocalDateTime expiresAt, Map<String, Long> counts) {
+        boolean validAt(LocalDateTime requested) {
+            return expiresAt != null && counts != null && requested.isBefore(expiresAt)
+                    && LocalDateTime.now(ZoneOffset.UTC).isBefore(expiresAt);
+        }
+    }
 
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
-    private final AtomicReference<CompletableFuture<Map<String, Long>>> refreshing = new AtomicReference<>();
+    private final AtomicReference<CompletableFuture<SalesSnapshot>> refreshing = new AtomicReference<>();
 
     HomeCache(StringRedisTemplate redis, ObjectMapper json) {
         this.redis = redis;
@@ -53,32 +58,31 @@ class HomeCache {
 
     Map<String, Long> sales(LocalDateTime started, Supplier<Map<String, Long>> load) {
         // 在发起 Redis 查询前合并同一实例的并发请求，缓存不可用时也只执行一次全量统计。
-        var pending = new CompletableFuture<Map<String, Long>>();
-        var current = refreshing.compareAndExchange(null, pending);
-        if (current != null) {
-            return current.join();
+        var pending = new CompletableFuture<SalesSnapshot>();
+        CompletableFuture<SalesSnapshot> current;
+        while ((current = refreshing.compareAndExchange(null, pending)) != null) {
+            var shared = current.join();
+            if (shared.validAt(started)) {
+                return shared.counts();
+            }
+            // 等待期间跨过截止时间，重新竞争下一轮统计，不能复用上一轮结果。
+            refreshing.compareAndSet(current, null);
         }
         try {
             var snapshot = read(SALES, COUNTS);
             // Redis 相对 TTL 从写入时算起，序列化和网络耗时不能延长成交数的有效期。
-            Map<String, Long> counts;
-            if (snapshot != null && snapshot.expiresAt() != null && snapshot.counts() != null
-                    && started.isBefore(snapshot.expiresAt())
-                    && LocalDateTime.now(ZoneOffset.UTC).isBefore(snapshot.expiresAt())) {
-                counts = snapshot.counts();
-            } else {
-                counts = load.get();
-                var expiresAt = started.plusMinutes(5);
-                var remaining = Duration.between(LocalDateTime.now(ZoneOffset.UTC), expiresAt);
-                write(SALES, new SalesSnapshot(expiresAt, counts), remaining);
+            if (snapshot == null || !snapshot.validAt(started)) {
+                snapshot = new SalesSnapshot(started.plusMinutes(5), load.get());
+                var remaining = Duration.between(LocalDateTime.now(ZoneOffset.UTC), snapshot.expiresAt());
+                write(SALES, snapshot, remaining);
             }
-            pending.complete(counts);
-            return counts;
+            pending.complete(snapshot);
+            return snapshot.counts();
         } catch (RuntimeException | Error ex) {
             pending.completeExceptionally(ex);
             throw ex;
         } finally {
-            refreshing.set(null);
+            refreshing.compareAndSet(pending, null);
         }
     }
 

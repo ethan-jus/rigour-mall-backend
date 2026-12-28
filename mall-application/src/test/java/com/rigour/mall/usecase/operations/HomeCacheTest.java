@@ -102,6 +102,15 @@ class HomeCacheTest {
 
     @Test
     void concurrentSalesShareOneScanEvenWhenRedisIsOffline() throws Exception {
+        assertThat(concurrentRead(now)).isEqualTo(Map.of("a", 2L));
+    }
+
+    @Test
+    void followerCannotReuseAnExpiredInFlightScan() throws Exception {
+        assertThat(concurrentRead(now.plusMinutes(5))).isEqualTo(Map.of("a", 3L));
+    }
+
+    private Map<String, Long> concurrentRead(LocalDateTime requested) throws Exception {
         var entered = new CountDownLatch(1);
         var follower = new AtomicReference<Thread>();
         when(redis.opsForValue()).thenThrow(new RedisConnectionFailureException("offline"));
@@ -115,9 +124,10 @@ class HomeCacheTest {
             assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
             var second = pool.submit(() -> {
                 follower.set(Thread.currentThread());
-                return cache.sales(now, Map::of);
+                return cache.sales(requested, () -> Map.of("a", 3L));
             });
-            assertThat(first.get()).isEqualTo(second.get());
+            assertThat(first.get()).containsEntry("a", 2L);
+            return second.get();
         }
     }
 
