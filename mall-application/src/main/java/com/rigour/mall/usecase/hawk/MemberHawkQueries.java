@@ -31,7 +31,13 @@ public class MemberHawkQueries {
         return hawk.devices(memberId, verifiedPhone(memberId), clubId, keyword, page, size);
     }
 
-    private String verifiedPhone(long memberId) {
+    public MemberHawk.DevicePage devices(long memberId, String clubId, String keyword, String tab,
+                                         String deviceId, int page, int size) {
+        PageResponse.validate(page, size);
+        return hawk.devices(memberId, verifiedPhone(memberId), clubId, keyword, tab, deviceId, page, size);
+    }
+
+    String verifiedPhone(long memberId) {
         var buyer = buyers.findActiveBuyer(memberId);
         if (buyer == null) {
             throw BizException.unauthorized("登录已失效，请重新登录小程序");

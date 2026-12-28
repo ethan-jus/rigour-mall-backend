@@ -4,9 +4,14 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.usecase.hawk.HawkRenewals;
+import com.rigour.mall.usecase.hawk.MemberHawkQueries;
 import com.rigour.mall.foundation.ErrorCode;
 import com.rigour.mall.hawk.api.HawkError;
+import com.rigour.mall.identity.api.CheckoutBuyer;
+import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -137,6 +142,59 @@ class MemberHawkClientTest {
                     assertThat(e.httpStatus()).isEqualTo(502);
                     assertThat(e.getMessage()).doesNotContain("sensitive");
                 });
+    }
+
+    @Test
+    void renewalUsesIndependentKeyAndRefusesReadOnlyCredential() throws Exception {
+        var input = json.createObjectNode().put("phone", "13800000001").put("allDevices", true);
+        org.springframework.test.util.ReflectionTestUtils.setField(transport, "renewalSecret", basic);
+        assertThatThrownBy(() -> transport.renewal("quote", 42, input))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.httpStatus()).isEqualTo(503));
+        String secret = UUID.randomUUID().toString();
+        org.springframework.test.util.ReflectionTestUtils.setField(transport, "renewalSecret", secret);
+        reply = detail("", "orders");
+        transport.renewal("quote", 42, input);
+        verifySignature("renewal/quote", secret);
+        transport.post("renewal-records", 42, json.createObjectNode().put("clubId", 10));
+        verifySignature("renewal-records", personal);
+        status = 409;
+        assertThatThrownBy(() -> transport.renewal("create", 42, input))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.httpStatus()).isEqualTo(409));
+    }
+
+    @Test
+    void mallPaymentBindsSessionAndRefusesAnotherOrder() throws Exception {
+        String secret = UUID.randomUUID().toString();
+        org.springframework.test.util.ReflectionTestUtils.setField(transport, "renewalSecret", secret);
+        var readers = new CheckoutBuyerReads() {
+            @Override
+            public CheckoutBuyer findActiveBuyer(long id) {
+                return new CheckoutBuyer(id, "UY42", "13800000001", java.time.LocalDateTime.now(), 1L);
+            }
+
+            @Override
+            public CheckoutBuyer lockActiveBuyer(long id) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        var renewals = new HawkRenewals(new MemberHawkQueries(readers, client), transport, json);
+        String no = "DR" + "a".repeat(30);
+        var input = java.util.Map.of("orderNo", no);
+        var buyer = new MiniBuyerPrincipal(42, "mall-app", "mall-user");
+        assertThatThrownBy(() -> renewals.member(new MiniBuyerPrincipal(42), "pay", input, HawkRenewals.Payment.class))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.httpStatus()).isEqualTo(401));
+        reply = """
+                {"code":0,"data":{"outTradeNo":"%s","package":"prepay_id=demo","paySign":"demo",
+                 "timeStamp":"1234567890","nonceStr":"test","signType":"RSA"}}
+                """.formatted(no);
+        var result = renewals.member(buyer, "pay", input, HawkRenewals.Payment.class);
+        verifySignature("renewal/pay", secret);
+        assertThat(json.readTree(body).path("appId").asString()).isEqualTo("mall-app");
+        assertThat(json.readTree(body).path("openId").asString()).isEqualTo("mall-user");
+        assertThat(result.packageValue()).isEqualTo("prepay_id=demo");
+        reply = reply.replace(no, "DR" + "b".repeat(30));
+        assertThatThrownBy(() -> renewals.member(buyer, "pay", input, HawkRenewals.Payment.class))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.httpStatus()).isEqualTo(502));
     }
 
     private void verifySignature(String route, String secret) throws Exception {

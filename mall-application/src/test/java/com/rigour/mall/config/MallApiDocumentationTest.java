@@ -67,6 +67,13 @@ class MallApiDocumentationTest {
             var mini = docs(mvc, "/mini");
             verifyGroup(all, admin, "admin");
             verifyGroup(all, mini, "mini");
+            var renewals = mini.path("paths").path("/api/mini/v1/hawk/renewal-orders");
+            assertThat(renewals.path("post").path("requestBody").path("required").asBoolean()).isTrue();
+            assertThat(renewals.has("get")).isTrue();
+            assertThat(admin.path("paths").has("/api/admin/v1/hawk/renewal-orders")).isTrue();
+            assertThat(mini.at("/components/schemas/HawkQuoteRequest/properties/deviceIds/maxItems").asInt())
+                    .isEqualTo(100);
+            assertThat(mini.at("/components/schemas/HawkRenewalPayment/properties").has("package")).isTrue();
             for (String model : List.of("CartChanges", "QuoteOrderRequest", "SubmitOrderRequest")) {
                 String limit = "/components/schemas/" + model + "/properties/items/minItems";
                 assertThat(mini.at(limit).asInt()).isEqualTo(1);

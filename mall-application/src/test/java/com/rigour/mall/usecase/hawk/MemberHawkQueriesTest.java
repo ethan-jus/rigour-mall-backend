@@ -74,7 +74,7 @@ class MemberHawkQueriesTest {
 
             @Override
             public DevicePage devices(long memberId, String verifiedPhone, String clubId, String keyword,
-                                      int page, int size) {
+                              String tab, String deviceId, int page, int size) {
                 assertThat(memberId).isEqualTo(MEMBER);
                 phones.add(verifiedPhone);
                 return new DevicePage(List.of(), 0, page, size);

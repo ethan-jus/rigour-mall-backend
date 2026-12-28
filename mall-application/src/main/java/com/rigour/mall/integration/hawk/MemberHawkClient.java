@@ -44,11 +44,24 @@ final class MemberHawkClient implements MemberHawk {
     }
 
     @Override
-    public DevicePage devices(long memberId, String verifiedPhone, String clubId, String keyword, int page, int size) {
+    public DevicePage devices(long memberId, String verifiedPhone, String clubId, String keyword,
+                              String tab, String deviceId, int page, int size) {
         if (!validId(clubId)) {
             throw BizException.badRequest("请选择有效的俱乐部");
         }
         ObjectNode query = query(verifiedPhone, page, size).put("clubId", clubId);
+        if (tab != null) {
+            if (!List.of("purchase", "rent", "afterSale", "all").contains(tab)) {
+                throw BizException.badRequest("设备筛选无效");
+            }
+            query.put("tab", tab);
+        }
+        if (deviceId != null) {
+            if (!validId(deviceId)) {
+                throw BizException.badRequest("设备 ID 无效");
+            }
+            query.put("deviceId", deviceId);
+        }
         if (keyword != null && !keyword.isBlank()) {
             if (keyword.length() > KEYWORD_LIMIT || keyword.chars().anyMatch(Character::isISOControl)) {
                 throw BizException.badRequest("搜索词最多 64 字且不能含控制字符");
@@ -60,7 +73,7 @@ final class MemberHawkClient implements MemberHawk {
         List<Device> rows = rows(data, Device.class);
         for (Device row : rows) {
             // 只接受当前请求俱乐部的设备，避免上游串店或字段残缺时跨店展示。
-            if (!clubId.equals(row.clubId()) || !validId(row.deviceId())
+            if ((deviceId != null && !deviceId.equals(row.deviceId())) || !clubId.equals(row.clubId()) || !validId(row.deviceId())
                     || (row.status() != null && (row.status() < 0 || row.status() > 2))
                     || (row.onlineSeconds() != null && row.onlineSeconds() < 0)) {
                 throw failure();
