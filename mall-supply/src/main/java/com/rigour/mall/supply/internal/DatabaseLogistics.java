@@ -61,6 +61,9 @@ class DatabaseLogistics implements Logistics {
         }
         db.insert(ids.nextId(), owner, code, tracking, tail, error);
         db.link(ids.nextId(), parcel, owner, code, tracking);
+        if (parcel.kind() == Kind.CUSTOMER) {
+            db.projectLinked(ids.nextId(), parcel.no());
+        }
     }
 
     @Override

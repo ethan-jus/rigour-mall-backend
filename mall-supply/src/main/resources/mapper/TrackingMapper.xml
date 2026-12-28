@@ -96,6 +96,16 @@
         JOIN supply_shipment s ON s.shipment_no = r.biz_no AND s.deleted = 0
         WHERE r.biz_type = 'CUSTOMER' AND r.waybill_id = #{id} AND r.deleted = 0
     </select>
+    <!-- 同单后续批次可能晚于签收回调，关联时同步已有快照，不能依赖下一次推送。 -->
+    <insert id="projectLinked">
+        INSERT INTO supply_shipment_tracking
+            (id, shipment_id, carrier_code, tracking_no, latest_state, signed_at, synced_at)
+        SELECT #{id}, s.id, b.carrier_code, b.tracking_no, b.latest_state, b.signed_at, b.synced_at
+        FROM supply_shipment s
+        JOIN supply_logistics_relation r ON r.biz_type = 'CUSTOMER' AND r.biz_no = s.shipment_no AND r.deleted = 0
+        JOIN supply_logistics_waybill b ON b.id = r.waybill_id AND b.deleted = 0
+        WHERE s.shipment_no = #{shipmentNo} AND s.deleted = 0 AND b.synced_at IS NOT NULL
+    </insert>
     <insert id="project">
         INSERT INTO supply_shipment_tracking
             (id, shipment_id, carrier_code, tracking_no, latest_state, signed_at, synced_at)

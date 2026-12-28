@@ -37,5 +37,7 @@ interface TrackingMapper {
 
     List<Long> shipments(long id);
 
+    void projectLinked(long id, String shipmentNo);
+
     void project(long id, long shipment, long waybill);
 }
