@@ -189,9 +189,16 @@ class DatabaseLogistics implements Logistics {
         }
     }
 
-    static boolean older(Bill bill, Kuaidi100.Snapshot snapshot) {
-        return bill.latestAt() != null && (snapshot.latest().isBefore(bill.latestAt())
-                || (snapshot.latest().equals(bill.latestAt()) && "CLOSED".equals(bill.subscription())));
+    boolean older(Bill bill, Kuaidi100.Snapshot snapshot) {
+        if (bill.latestAt() == null || snapshot.latest().isAfter(bill.latestAt())) {
+            return false;
+        }
+        if (snapshot.latest().isBefore(bill.latestAt()) || "CLOSED".equals(bill.subscription())) {
+            return true;
+        }
+        // 同一秒可能有多个扫描节点，较短的旧快照不得抹去已经接收的历史。
+        var previous = List.of(json.readValue(bill.nodesJson(), Node[].class));
+        return !snapshot.nodes().containsAll(previous);
     }
 
     private boolean save(Bill bill, long version, Kuaidi100.Snapshot snapshot) {

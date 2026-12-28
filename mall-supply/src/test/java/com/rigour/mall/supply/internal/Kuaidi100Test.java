@@ -101,6 +101,17 @@ class Kuaidi100Test {
     }
 
     @Test
+    void shorterSnapshotAtSameTimeCannotEraseHistory() {
+        var data = json.readTree(EVENT).path("lastResult");
+        var full = Kuaidi100.parse(bill, data);
+        var current = new Bill(7, "shunfeng", "SF123456", "1234", "ACTIVE", 0, full.latest(),
+                "IN_TRANSIT", full.latest(), null, json.writeValueAsString(full.nodes()), null, 3);
+        var old = new Kuaidi100.Snapshot("COLLECTED", full.latest(), List.of(full.nodes().getFirst()));
+        assertThat(service.older(current, old)).isTrue();
+        assertThat(service.older(current, full)).isFalse();
+    }
+
+    @Test
     void disabledDoesNotQueueHistoricalShipmentsOrAcceptPushes() {
         var disabled = new Kuaidi100(json, false, "", "", "", "");
         var offline = new DatabaseLogistics(db, new IdGenerator(2), json, disabled, null);
