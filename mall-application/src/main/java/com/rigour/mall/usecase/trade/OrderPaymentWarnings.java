@@ -33,6 +33,19 @@ record OrderPaymentWarnings(Map<Long, OrderRefundSummary> refunds, Map<String, L
         return new OrderPaymentWarnings(refunds, payments, ledgers.confirmedByOrders(numbers));
     }
 
+    /** 仅认系统超时关闭的未付现金单。历史缺账、买家取消及关单后渠道回执不能据此补零。 */
+    boolean confirmedUnpaidTimeout(OrderHead order) {
+        return order.settlementMode() == OrderSettlementMode.CASH
+                && order.workflowStatus() == OrderWorkflowStatus.CLOSED
+                && "现金订单超时未支付".equals(order.cancelReason())
+                && order.paidAt() == null && order.paymentStage() == null
+                && order.closedAt() != null && order.payExpireAt() != null
+                && !order.closedAt().isBefore(order.payExpireAt())
+                && !confirmed.containsKey(order.orderNo())
+                && payments.getOrDefault(order.orderNo(), List.of()).isEmpty()
+                && !refunds.containsKey(order.id());
+    }
+
     String describe(OrderHead order, String paymentStatus, OrderReceivableFact bill, Map<Long, OrderAgreementFact> agreements) {
         return assess(order, paymentStatus, bill, agreements).warning();
     }
