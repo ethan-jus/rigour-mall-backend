@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 小程序鹰眼只读展示：按当前登录会员的已核验手机号查询台球系统中其有效管理的俱乐部与当前设备。
- * 仅展示台账，不提供会员个人活动记录；续租与售后由台球助手小程序办理。
+ * 不提供会员个人活动记录，续约由独立接口办理。
  */
 @RestController
 @RequestMapping("/api/mini/v1/hawk")
@@ -48,11 +48,24 @@ class MiniHawkController {
     record ManagedDevice(String clubId, String deviceId, String sn, String deviceName, String site,
                          Integer status, OffsetDateTime lastOnlineTime, Long onlineSeconds,
                          Integer cooperationType, LocalDate startDate, LocalDate endDate,
-                         boolean contractNeedsReview) {
+                         boolean contractNeedsReview,
+                         @io.swagger.v3.oas.annotations.media.Schema(description = "初筛可申请续约，最终以报价为准")
+                         boolean canRenew,
+                         @io.swagger.v3.oas.annotations.media.Schema(description = "不可续约原因，可申请时为空")
+                         String renewalBlockReason) {
         static ManagedDevice from(Device device) {
+            String reason = null;
+            if (Integer.valueOf(0).equals(device.cooperationType())) {
+                reason = "采购设备无需续租";
+            } else if (device.contractNeedsReview() || device.endDate() == null
+                    || (!Integer.valueOf(1).equals(device.cooperationType())
+                    && !Integer.valueOf(2).equals(device.cooperationType()))) {
+                reason = "租赁合同待核实";
+            }
             return new ManagedDevice(device.clubId(), device.deviceId(), device.sn(), device.deviceName(),
                     device.site(), device.status(), device.lastOnlineTime(), device.onlineSeconds(),
-                    device.cooperationType(), device.startDate(), device.endDate(), device.contractNeedsReview());
+                    device.cooperationType(), device.startDate(), device.endDate(), device.contractNeedsReview(),
+                    reason == null, reason);
         }
     }
 
@@ -87,10 +100,26 @@ class MiniHawkController {
     ManagedDevicePage devices(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                               @Parameter(description = "台球俱乐部 ID，十进制字符串") @PathVariable String clubId,
                               @Parameter(description = "设备名称或 SN 筛选词") @RequestParam(required = false) String keyword,
+                              @Parameter(description = "全部 all、采购 purchase、租用 rent、售后 afterSale")
+                              @RequestParam(required = false) String tab,
                               @RequestParam(defaultValue = "1") int page,
                               @RequestParam(defaultValue = "20") int size) {
-        var result = queries.devices(buyer.userId(), clubId, keyword, page, size);
+        var result = queries.devices(buyer.userId(), clubId, keyword, tab, null, page, size);
         return new ManagedDevicePage(result.items().stream().map(ManagedDevice::from).toList(),
                 result.total(), result.page(), result.size());
+    }
+
+    @GetMapping("/clubs/{clubId}/devices/{deviceId}")
+    @Operation(summary = "查询本人管理的单台设备", description = "核对俱乐部归属并返回租用期限和续约资格")
+    @ApiResponse(responseCode = "200", description = "当前设备台账", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "404", description = "设备或俱乐部不存在或无权查看")
+    ManagedDevice device(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
+                         @Parameter(description = "俱乐部 ID") @PathVariable String clubId,
+                         @Parameter(description = "设备 ID") @PathVariable String deviceId) {
+        var result = queries.devices(buyer.userId(), clubId, null, null, deviceId, 1, 1);
+        if (result.items().isEmpty()) {
+            throw com.rigour.mall.foundation.BizException.notFound("设备不存在或无权查看");
+        }
+        return ManagedDevice.from(result.items().getFirst());
     }
 }

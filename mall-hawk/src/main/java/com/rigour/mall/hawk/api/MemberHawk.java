@@ -37,5 +37,10 @@ public interface MemberHawk {
      * @param clubId 台球俱乐部 ID，十进制字符串
      * @param keyword 设备名称或 SN 筛选词，可为空
      */
-    DevicePage devices(long memberId, String verifiedPhone, String clubId, String keyword, int page, int size);
+    default DevicePage devices(long memberId, String verifiedPhone, String clubId, String keyword, int page, int size) {
+        return devices(memberId, verifiedPhone, clubId, keyword, null, null, page, size);
+    }
+
+    DevicePage devices(long memberId, String verifiedPhone, String clubId, String keyword,
+                       String tab, String deviceId, int page, int size);
 }

@@ -28,7 +28,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** 只向配置的台球服务发起请求，不转发商城令牌、上游错误正文或重定向。 */
 @Component
-final class HawkTransport implements AutoCloseable {
+public final class HawkTransport implements AutoCloseable {
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER)
@@ -37,6 +37,8 @@ final class HawkTransport implements AutoCloseable {
     private final String baseUrl;
     private final String serviceSecret;
     private final String personalSecret;
+    @Value("${MALL_HAWK_RENEWAL_SECRET:}")
+    private String renewalSecret;
 
     HawkTransport(ObjectMapper json, @Value("${mall.hawk.base-url}") String baseUrl,
                   @Value("${mall.hawk.service-secret}") String serviceSecret,
@@ -47,10 +49,11 @@ final class HawkTransport implements AutoCloseable {
         this.personalSecret = personalSecret;
     }
 
-    JsonNode post(String resource, long actorId, ObjectNode query) {
-        boolean personal = resource.equals("users") || resource.equals("players") || resource.equals("activities");
+    public JsonNode post(String resource, long actorId, ObjectNode query) {
+        boolean personal = resource.equals("users") || resource.equals("players")
+                || resource.equals("activities") || resource.equals("renewal-records");
         String secret = personal ? personalSecret : serviceSecret;
-        if (secret.isBlank() || secret.getBytes(UTF_8).length < 32 || serviceSecret.equals(personalSecret)) {
+        if (secret.equals(renewalSecret) || secret.isBlank() || secret.getBytes(UTF_8).length < 32 || serviceSecret.equals(personalSecret)) {
             throw unavailable();
         }
         return exchange("/internal/hawk/v1/" + resource, resource, actorId, secret, query,
@@ -59,11 +62,19 @@ final class HawkTransport implements AutoCloseable {
 
     /** 会员范围只读沿用基础服务密钥，路径与员工全量查询分离；手机号只在签名正文中传输。 */
     JsonNode postMember(String resource, long memberId, ObjectNode query) {
-        if (serviceSecret.isBlank() || serviceSecret.getBytes(UTF_8).length < 32
+        if (serviceSecret.equals(renewalSecret) || serviceSecret.isBlank() || serviceSecret.getBytes(UTF_8).length < 32
                 || serviceSecret.equals(personalSecret)) {
             throw unavailable();
         }
         return exchange("/internal/hawk/v1/member/" + resource, resource, memberId, serviceSecret, query, false, true);
+    }
+
+    public JsonNode renewal(String action, long actorId, ObjectNode query) {
+        if (renewalSecret == null || renewalSecret.isBlank() || renewalSecret.getBytes(UTF_8).length < 32
+                || renewalSecret.equals(serviceSecret) || renewalSecret.equals(personalSecret)) {
+            throw unavailable();
+        }
+        return exchange("/internal/hawk/v1/renewal/" + action, "renewal", actorId, renewalSecret, query, false, true);
     }
 
     private JsonNode exchange(String path, String resource, long actorId, String secret, ObjectNode query,
@@ -88,6 +99,15 @@ final class HawkTransport implements AutoCloseable {
         try {
             // 约束整个响应的耗时，包含收到响应头后仍在传输的正文。
             var response = pending.get(timeout, TimeUnit.SECONDS);
+            if ("renewal".equals(resource)) {
+                switch (response.statusCode()) {
+                    case 400 -> throw BizException.badRequest("请核对续约设备、套餐和目标年月");
+                    case 403 -> throw BizException.forbidden("请核对俱乐部管理权限及下单账号");
+                    case 404 -> throw BizException.notFound("续约订单不存在或已失效");
+                    case 409 -> throw BizException.stateConflict("报价或订单状态已变化，请刷新并核对支付结果");
+                    default -> { }
+                }
+            }
             if (response.statusCode() == 400) {
                 if (member) {
                     throw BizException.badRequest("请检查查询条件");
@@ -151,7 +171,7 @@ final class HawkTransport implements AutoCloseable {
         return new BizException(ErrorCode.HAWK_UNAVAILABLE, "鹰眼查询配置不可用，请联系管理员");
     }
 
-    static BizException failure() {
+    public static BizException failure() {
         return new BizException(ErrorCode.HAWK_UPSTREAM_FAILURE, "台球服务暂时不可用，请稍后重试");
     }
 
