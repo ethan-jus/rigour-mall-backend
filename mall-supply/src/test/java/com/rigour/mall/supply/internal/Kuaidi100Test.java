@@ -36,6 +36,12 @@ class Kuaidi100Test {
         @Override
         JsonNode post(String path, Map<String, String> fields) {
             var request = json.readTree(fields.get("param"));
+            if ("/query.do".equals(path)) {
+                assertThat(request.path("com").asString()).isEqualTo("shunfeng");
+                assertThat(request.path("phone").asString()).isEqualTo("1234");
+                assertThat(fields.get("sign")).matches("[A-F0-9]{32}");
+                return json.readTree(EVENT).path("lastResult");
+            }
             assertThat(request.at("/parameters/phone").asString()).isEqualTo("1234");
             assertThat(request.at("/parameters/callbackurl").asString()).isEqualTo(URL + "?id=7");
             salt = request.at("/parameters/salt").asString();
@@ -125,6 +131,32 @@ class Kuaidi100Test {
         }
         verify(db, times(2)).abort(7, 1);
         verify(db, never()).retry(anyLong(), anyLong(), anyString());
+    }
+
+    @Test
+    void activeRefreshCollectsRealTimeResultAndDeniesRepeatedCalls() {
+        var active = new Bill(7, "shunfeng", "SF123456", "1234", "ACTIVE", 0, null, null, null,
+                null, null, null, 2);
+        when(db.find(parcel)).thenReturn(active);
+        when(db.claim(active, true)).thenReturn(1, 0);
+        service.refresh(parcel);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.refresh(parcel))
+                .isInstanceOf(com.rigour.mall.foundation.BizException.class);
+        verify(db).update(eq(7L), eq(3L), eq("SIGNED"), any(), any(), anyString(), eq("CLOSED"), eq(true));
+    }
+
+    @Test
+    void subscriptionFailureSchedulesRetryWithoutLeakingDetails() {
+        var failed = new Kuaidi100(json, true, "key", "customer", URL, "x".repeat(32)) {
+            @Override
+            JsonNode post(String path, Map<String, String> fields) throws java.io.IOException {
+                throw new java.io.IOException("sensitive upstream message");
+            }
+        };
+        when(db.find(parcel)).thenReturn(bill);
+        when(db.claim(bill, true)).thenReturn(1);
+        new DatabaseLogistics(db, new IdGenerator(2), json, failed, null).refresh(parcel);
+        verify(db).retry(eq(7L), eq(2L), argThat(message -> !message.contains("sensitive")));
     }
 
     @Test
