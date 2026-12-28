@@ -1,0 +1,208 @@
+package com.rigour.mall.supply.internal;
+
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.supply.api.Logistics;
+import com.rigour.mall.supply.internal.TrackingMapper.Bill;
+import java.io.IOException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+
+@Service
+class DatabaseLogistics implements Logistics {
+    private final AtomicBoolean running = new AtomicBoolean();
+    private final TrackingMapper db;
+    private final IdGenerator ids;
+    private final ObjectMapper json;
+    private final Kuaidi100 client;
+    private final TransactionTemplate transaction;
+
+    DatabaseLogistics(TrackingMapper db, IdGenerator ids, ObjectMapper json, Kuaidi100 client,
+                      TransactionTemplate transaction) {
+        this.db = db;
+        this.ids = ids;
+        this.json = json;
+        this.client = client;
+        this.transaction = transaction;
+    }
+
+    void warehouse(Kind kind, String no, long warehouse, String carrier, String number) {
+        if (client.enabled) {
+            register(new Parcel(kind, no, 0), kind + ":" + no, carrier, number, db.phone(warehouse));
+        }
+    }
+
+    @Override
+    public void register(Parcel parcel, String owner, String carrier, String number, String phone) {
+        if (!client.enabled || number == null || number.isBlank()) {
+            return;
+        }
+        String code = Kuaidi100.code(carrier);
+        String tracking = number.strip();
+        boolean required = "shunfeng".equals(code) || "zhongtong".equals(code);
+        String tail = required && phone != null && phone.matches(".*[0-9]{4}")
+                ? phone.substring(phone.length() - 4) : null;
+        String error = null;
+        if (code.isEmpty()) {
+            error = "承运商暂不支持自动跟踪";
+        } else if (!tracking.matches("[A-Za-z0-9_-]{6,40}")) {
+            error = "该运单格式暂不支持自动跟踪";
+        } else if (required && tail == null) {
+            error = "缺少寄件或收件电话尾号";
+        }
+        db.insert(ids.nextId(), owner, code, tracking, tail, error);
+        db.link(ids.nextId(), parcel, owner, code, tracking);
+    }
+
+    @Override
+    public boolean visibleAtWarehouse(Parcel parcel, Set<Long> units) {
+        return !units.isEmpty() && switch (parcel.kind()) {
+            case CUSTOMER, TRANSFER, PURCHASE -> db.visible(parcel, units);
+            default -> false;
+        };
+    }
+
+    @Override
+    public Trace trace(Parcel parcel) {
+        var bill = db.find(parcel);
+        if (bill == null) {
+            return new Trace("UNAVAILABLE", null, null, null, List.of(), "暂无承运商轨迹");
+        }
+        var nodes = bill.nodesJson() == null ? List.<Node>of() : List.of(json.readValue(bill.nodesJson(), Node[].class));
+        return new Trace(bill.subscription(), bill.latestState(), instant(bill.syncedAt()), instant(bill.signedAt()),
+                nodes, bill.lastError());
+    }
+
+    private static Instant instant(LocalDateTime time) {
+        return time == null ? null : time.toInstant(ZoneOffset.UTC);
+    }
+
+    @Override
+    public Trace refresh(Parcel parcel) {
+        var bill = db.find(parcel);
+        if (client.enabled && bill != null && !"UNAVAILABLE".equals(bill.subscription())) {
+            if (!sync(bill, true)) {
+                throw BizException.stateConflict("近期已同步，请十分钟后再刷新");
+            }
+        }
+        return trace(parcel);
+    }
+
+    @Scheduled(initialDelay = 30000, fixedDelay = 30000)
+    void synchronize() {
+        if (!client.enabled || !running.compareAndSet(false, true)) {
+            return;
+        }
+        // 外部网络请求不能占用商城共用的调度线程。
+        Thread.startVirtualThread(() -> {
+            try {
+                for (var bill : db.due()) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        break;
+                    }
+                    sync(bill, false);
+                }
+            } finally {
+                running.set(false);
+            }
+        });
+    }
+
+    // 短租约跨实例抢占，网络请求不占用发货事务；迟到的查询响应不能覆盖期间收到的推送。
+    private boolean sync(Bill bill, boolean manual) {
+        if (db.claim(bill, manual) == 0) {
+            return false;
+        }
+        long version = bill.version() + 1;
+        try {
+            if ("PENDING".equals(bill.subscription())) {
+                if (client.subscribe(bill)) {
+                    db.subscribed(bill.id(), version);
+                } else {
+                    db.retry(bill.id(), version, "订阅失败，请核对承运商与单号或重试");
+                }
+            } else {
+                var snapshot = Kuaidi100.parse(bill, client.query(bill));
+                if (older(bill, snapshot)) {
+                    db.retry(bill.id(), version, "暂未获得更新的物流轨迹");
+                } else {
+                    save(bill, version, snapshot);
+                }
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            db.retry(bill.id(), version, "物流同步中断");
+        } catch (IOException | JacksonException | IllegalArgumentException | java.time.DateTimeException ex) {
+            db.retry(bill.id(), version, "暂未获取有效物流信息，请稍后重试");
+        }
+        return true;
+    }
+
+    @Override
+    public boolean callback(long id, String param, String sign) {
+        if (!client.valid(id, param, sign)) {
+            return false;
+        }
+        var bill = db.get(id);
+        if (bill == null || "UNAVAILABLE".equals(bill.subscription())) {
+            return false;
+        }
+        try {
+            var body = json.readTree(param);
+            String status = body.path("status").asString("");
+            if ("abort".equals(status)) {
+                var result = body.path("lastResult");
+                if (!bill.trackingNo().equalsIgnoreCase(result.path("nu").asString(""))
+                        || !bill.carrierCode().equals(result.path("com").asString(""))) {
+                    return false;
+                }
+                if (!"CLOSED".equals(bill.subscription())) {
+                    db.retry(id, bill.version(), "承运商监控中止，等待实时补查");
+                }
+                return true;
+            }
+            if (!"polling".equals(status) && !"shutdown".equals(status)) {
+                return false;
+            }
+            var snapshot = Kuaidi100.parse(bill, body.path("lastResult"));
+            if (older(bill, snapshot) || (snapshot.latest().equals(bill.latestAt())
+                    && snapshot.state().equals(bill.latestState())
+                    && snapshot.nodes().equals(List.of(json.readValue(bill.nodesJson(), Node[].class))))) {
+                return true;
+            }
+            return save(bill, bill.version(), snapshot);
+        } catch (JacksonException | IllegalArgumentException | java.time.DateTimeException ex) {
+            return false;
+        }
+    }
+
+    static boolean older(Bill bill, Kuaidi100.Snapshot snapshot) {
+        return bill.latestAt() != null && (snapshot.latest().isBefore(bill.latestAt())
+                || (snapshot.latest().equals(bill.latestAt()) && "CLOSED".equals(bill.subscription())));
+    }
+
+    private boolean save(Bill bill, long version, Kuaidi100.Snapshot snapshot) {
+        var signed = "SIGNED".equals(snapshot.state()) ? snapshot.latest() : null;
+        boolean terminal = signed != null || "RETURNED".equals(snapshot.state()) || "REJECTED".equals(snapshot.state());
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            if (db.update(bill.id(), version, snapshot.state(), snapshot.latest(), signed,
+                    json.writeValueAsString(snapshot.nodes()), terminal ? "CLOSED" : "ACTIVE", terminal) == 0) {
+                return false;
+            }
+            // 只投影到仓库物流缓存。严禁创建交易验收回执或推进入库。
+            for (long shipment : db.shipments(bill.id())) {
+                db.project(ids.nextId(), shipment, bill.id());
+            }
+            return true;
+        }));
+    }
+}

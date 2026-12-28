@@ -210,7 +210,7 @@
         ORDER BY e.occurred_at DESC, e.id DESC
     </select>
     <select id="deliveries" resultType="com.rigour.mall.usecase.dashboard.Overview$Delivery">
-        SELECT d.delivery_mode AS mode, COALESCE(d.carrier_name,c.name) AS carrier, d.tracking_no AS tracking,
+        SELECT d.shipment_no, d.delivery_mode AS mode, COALESCE(d.carrier_name,c.name) AS carrier, d.tracking_no AS tracking,
                d.shipped_at, a.accepted_at, t.latest_state AS state, t.synced_at,
                IF(#{delivery}, (SELECT GROUP_CONCAT(e.file_key ORDER BY e.id) FROM supply_evidence e
                    WHERE e.warehouse_id = d.warehouse_id AND e.biz_type = 'DELIVERY' AND e.deleted = 0

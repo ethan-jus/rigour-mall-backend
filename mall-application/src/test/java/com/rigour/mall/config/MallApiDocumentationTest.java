@@ -74,6 +74,12 @@ class MallApiDocumentationTest {
             assertThat(mini.at("/components/schemas/HawkQuoteRequest/properties/deviceIds/maxItems").asInt())
                     .isEqualTo(100);
             assertThat(mini.at("/components/schemas/HawkRenewalPayment/properties").has("package")).isTrue();
+            String push = "/api/callback/v1/kuaidi100/tracking";
+            assertThat(all.path("paths").has(push)).isTrue();
+            assertThat(admin.path("paths").has(push) || mini.path("paths").has(push)).isFalse();
+            assertThat(admin.path("paths").has("/api/admin/v1/logistics/{kind}/{no}")).isTrue();
+            assertThat(mini.path("paths").has("/api/mini/v1/trade/orders/{orderNo}/logistics/{shipmentNo}")).isTrue();
+            assertThat(mini.path("paths").has("/api/mini/v1/orders/{orderNo}/after-sales/{no}/logistics")).isTrue();
             String repayment = "/paths/~1api~1mini~1v1~1trade~1orders~1{orderNo}~1repayments/post";
             for (var spec : new JsonNode[]{all, mini}) {
                 assertThat(spec.at(repayment + "/summary").asString()).isEqualTo("发起账期订单微信还款");

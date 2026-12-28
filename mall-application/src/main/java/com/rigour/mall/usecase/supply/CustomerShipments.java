@@ -4,6 +4,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
+import com.rigour.mall.supply.api.Logistics;
 import com.rigour.mall.supply.api.WarehouseFulfillment;
 import com.rigour.mall.supply.api.WarehouseFulfillment.AcceptanceForm;
 import com.rigour.mall.supply.api.WarehouseFulfillment.Access;
@@ -31,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CustomerShipments {
+    private final Logistics tracking;
     private final WarehouseFulfillment warehouse;
     private final TradeOrderAdministration orders;
     private final Optional<TradeOrderShipments> trade;
@@ -41,7 +43,8 @@ public class CustomerShipments {
 
     CustomerShipments(WarehouseFulfillment warehouse, TradeOrderAdministration orders,
                       Optional<TradeOrderShipments> trade, StaffPlatform staff, TradeOrderReads reads,
-                      Optional<TradeOrderAcceptances> acceptances, CustomerAcceptanceFiles files) {
+                      Optional<TradeOrderAcceptances> acceptances, CustomerAcceptanceFiles files, Logistics tracking) {
+        this.tracking = tracking;
         this.warehouse = warehouse;
         this.orders = orders;
         this.trade = trade;
@@ -115,7 +118,7 @@ public class CustomerShipments {
         var units = SupplyAccess.units(actor, "warehouseDetail", "warehouseDetail.ship");
         String orderNo = warehouse.orderNo(units, id, taskNo);
         var writer = trade.orElseThrow(() -> BizException.stateConflict("交易实发接口尚未接入，不能出库"));
-        lockOrder(orderNo);
+        long orderId = lockOrder(orderNo);
         long actorId = actor.access().id();
         var result = warehouse.ship(units, actorId, id, orderNo, taskNo, form);
         var shipment = result.shipment();
@@ -124,6 +127,10 @@ public class CustomerShipments {
                     .map(l -> new ShippedLine(l.itemKind(), l.lineId(), l.shippedQty()))
                     .toList();
             writer.recordShipment(new Shipment(orderNo, shipment.shipmentNo(), shipment.shippedAt(), actorId, lines));
+            var address = reads.address(orderId);
+            tracking.register(new Logistics.Parcel(Logistics.Kind.CUSTOMER, shipment.shipmentNo(), 0),
+                    "ORDER:" + orderNo, form.carrierName(), form.trackingNo(),
+                    address == null ? null : address.receiverPhone());
             staff.record(actor, "仓库管理", "客户订单出库", shipment.shipmentNo(), true);
         }
         return shipment.shipmentNo();

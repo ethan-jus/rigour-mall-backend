@@ -330,6 +330,16 @@ public class MiniMemberOrders {
         return shipments(order, actor.userNo().equals(order.userNo()));
     }
 
+    /** 轨迹可能含投递地点，代管俱乐部的会员没有本人包裹查询权限。 */
+    public void requireOwnShipment(long buyerId, String no, String shipmentNo) {
+        var actor = buyer(buyerId);
+        var order = visible(actor, no);
+        if (!actor.userNo().equals(order.userNo()) || supply.shipments(no).stream()
+                .noneMatch(row -> shipmentNo.equals(row.shipmentNo()))) {
+            throw unavailable();
+        }
+    }
+
     private List<MiniOrderDetail.Shipment> shipments(OrderHead order, boolean mine) {
         var shipments = supply.shipments(order.orderNo());
         if (shipments.isEmpty()) return List.of();

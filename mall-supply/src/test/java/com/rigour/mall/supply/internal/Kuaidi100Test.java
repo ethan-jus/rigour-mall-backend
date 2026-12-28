@@ -1,0 +1,102 @@
+package com.rigour.mall.supply.internal;
+
+import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.supply.api.Logistics.Kind;
+import com.rigour.mall.supply.api.Logistics.Parcel;
+import com.rigour.mall.supply.internal.TrackingMapper.Bill;
+import java.security.MessageDigest;
+import java.time.LocalDateTime;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class Kuaidi100Test {
+    private static final String URL = "https://test.invalid/api/callback/v1/kuaidi100/tracking";
+    private static final String EVENT = """
+            {"status":"shutdown","lastResult":{"status":"200","com":"shunfeng","nu":"SF123456","state":"3",
+            "data":[{"ftime":"2026-12-20 10:00:00","context":"揽收"},
+                    {"time":"2026-12-20 13:00:00","context":"签收 13800000000"}]}}
+            """;
+    private final ObjectMapper json = new ObjectMapper();
+    private final TrackingMapper db = mock(TrackingMapper.class);
+    private final Parcel parcel = new Parcel(Kind.CUSTOMER, "PS1", 0);
+    private final Bill bill = new Bill(7, "shunfeng", "SF123456", "1234", "PENDING",
+            0, null, null, null, null, null, null, 1);
+    private final Kuaidi100 client = new Kuaidi100(json, true, "key", "customer", URL, "x".repeat(32)) {
+        @Override
+        JsonNode post(String path, Map<String, String> fields) {
+            var request = json.readTree(fields.get("param"));
+            assertThat(request.at("/parameters/phone").asString()).isEqualTo("1234");
+            assertThat(request.at("/parameters/callbackurl").asString()).isEqualTo(URL + "?id=7");
+            salt = request.at("/parameters/salt").asString();
+            return json.readTree("{\"returnCode\":\"200\"}");
+        }
+    };
+    private String salt;
+    private final DatabaseLogistics service = new DatabaseLogistics(db, new IdGenerator(1), json, client,
+            new TransactionTemplate(mock(PlatformTransactionManager.class)));
+
+    private String sign(String body) throws Exception {
+        return HexFormat.of().withUpperCase().formatHex(MessageDigest.getInstance("MD5")
+                .digest((body + salt).getBytes(UTF_8)));
+    }
+
+    @Test
+    void subscriptionAndSignedPushOnlyUpdateLogistics() throws Exception {
+        when(db.find(parcel)).thenReturn(bill);
+        when(db.claim(bill, true)).thenReturn(1);
+        service.refresh(parcel);
+        verify(db).subscribed(7, 2);
+        when(db.get(7)).thenReturn(bill);
+        when(db.shipments(7)).thenReturn(List.of(19L, 20L));
+        var utc = LocalDateTime.of(2026, 12, 20, 5, 0);
+        when(db.update(eq(7L), eq(1L), eq("SIGNED"), eq(utc), eq(utc),
+                anyString(), eq("CLOSED"), eq(true))).thenReturn(1);
+        assertThat(service.callback(7, EVENT, "invalid")).isFalse();
+        assertThat(service.callback(8, EVENT, sign(EVENT))).isFalse();
+        String wrong = EVENT.replace("SF123456", "SF123457");
+        assertThat(service.callback(7, wrong, sign(wrong))).isFalse();
+        verify(db, never()).shipments(anyLong());
+        assertThat(service.callback(7, EVENT, sign(EVENT))).isTrue();
+        verify(db).project(anyLong(), eq(19L), eq(7L));
+        verify(db).project(anyLong(), eq(20L), eq(7L));
+        var snapshot = Kuaidi100.parse(bill, json.readTree(EVENT).path("lastResult"));
+        assertThat(snapshot.nodes().getFirst().context()).startsWith("签收").doesNotContain("13800000000");
+        var saved = new Bill(7, "shunfeng", "SF123456", "1234", "CLOSED", 0, utc, "SIGNED", utc, utc,
+                json.writeValueAsString(snapshot.nodes()), null, 3);
+        when(db.get(7)).thenReturn(saved);
+        assertThat(service.callback(7, EVENT, sign(EVENT))).isTrue();
+        String old = EVENT.replace("13:00", "11:00").replace("\"state\":\"3\"", "\"state\":\"0\"");
+        assertThat(service.callback(7, old, sign(old))).isTrue();
+        verify(db, times(1)).shipments(anyLong());
+    }
+
+    @Test
+    void unknownCarrierAndMissingPhoneAreLocalOnly() {
+        service.register(parcel, "ORDER:1", "线下专车", "CAR123", "13800001234");
+        verify(db).insert(anyLong(), eq("ORDER:1"), eq(""), eq("CAR123"), isNull(), contains("承运商"));
+        service.register(parcel, "ORDER:2", "顺丰", "SF000001", null);
+        verify(db).insert(anyLong(), eq("ORDER:2"), eq("shunfeng"), eq("SF000001"), isNull(), contains("电话"));
+        service.register(parcel, "ORDER:3", "顺丰速运", "SF000002", "13800001234");
+        verify(db).insert(anyLong(), eq("ORDER:3"), eq("shunfeng"), eq("SF000002"), eq("1234"), isNull());
+    }
+
+    @Test
+    void disabledDoesNotQueueHistoricalShipmentsOrAcceptPushes() {
+        var disabled = new Kuaidi100(json, false, "", "", "", "");
+        var offline = new DatabaseLogistics(db, new IdGenerator(2), json, disabled, null);
+        offline.register(parcel, "ORDER:1", "顺丰", "SF000002", "1234");
+        assertThat(offline.callback(7, EVENT, "invalid")).isFalse();
+        verifyNoInteractions(db);
+    }
+}
