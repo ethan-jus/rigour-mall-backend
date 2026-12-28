@@ -455,6 +455,29 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void partialRejectionReducesPurchaseTransitBeforeDeliveryCloses() throws Exception {
+        var admin = admin();
+        var local = warehouse(admin, "部分拒收追溯仓");
+        var sales = employee(admin, "partial-sales", local, "SALES");
+        String id = local.get("id").asString();
+        String path = create(sales, plan(id, box(1)));
+        String arrival = path.replace("stock-plans", "arrivals");
+        admin.write("POST", path + "/reviews", decision(1, "APPROVED", ""), 201);
+        String item = admin.read(path).at("/items/0/id").asString();
+        admin.write("POST", path + "/deliveries", shipment(2, item, 4), 201);
+        var line = admin.read(arrival).at("/deliveryItems/0");
+        String receive = receiptPath(arrival, line);
+        String inventory = "supply/warehouses/" + id + "/inventory";
+        admin.write("POST", receive, receipt(3, line, 1, 1, "破损"), 201);
+        var partial = admin.read(inventory);
+        assertThat(partial.at("/purchaseTransit/0/inspectedQty").asInt()).isEqualTo(2);
+        assertThat(partial.at("/balances/0/inTransitQty").asInt()).isEqualTo(2);
+        admin.write("POST", receive, receipt(4, line, 2, 0, ""), 201);
+        assertThat(admin.read(inventory).get("purchaseTransit").size()).isZero();
+        inventory(id, 3, 0);
+    }
+
+    @Test
     void purchaseLedgerLinksInTransitAndFullyRejectedGoodsWithoutLots() throws Exception {
         var admin = admin();
         var local = warehouse(admin, "在途追溯仓");
