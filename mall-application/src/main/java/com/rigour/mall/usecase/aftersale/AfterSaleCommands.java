@@ -174,6 +174,9 @@ public class AfterSaleCommands {
             var event = new Event(ids.nextId(), no, "RETURN_SHIP", access.employee(), form.remark(),
                     form.mode().name(), express ? form.carrier() : null, express ? form.trackingNo() : null,
                     null, null, null, null);
+            if (express) {
+                events.publishEvent(new AfterSaleTracking.Dispatch(event, context.order().id()));
+            }
             return record(context, event, "RETURNING", form.fileIds());
         });
     }
@@ -239,6 +242,9 @@ public class AfterSaleCommands {
             var event = new Event(ids.nextId(), no, "EXCHANGE_SHIP", access.id(), form.remark(), form.mode().name(),
                     express ? form.carrier() : null, express ? form.trackingNo() : null,
                     item.id(), item.received(), null, null);
+            if (express) {
+                events.publishEvent(new AfterSaleTracking.Dispatch(event, context.order().id()));
+            }
             return record(context, event, "INSPECTING", form.fileIds());
         });
     }

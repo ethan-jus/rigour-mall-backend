@@ -2,6 +2,7 @@ package com.rigour.mall.supply.internal;
 
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.supply.api.Logistics;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.supply.api.StockPlans;
 import java.time.YearMonth;
@@ -24,12 +25,14 @@ class DatabaseStockPlans implements StockPlans {
 
     private final StockPlanMapper mapper;
     private final IdGenerator ids;
+    private final DatabaseLogistics tracking;
     private final ObjectMapper json;
     private final InventoryService inventory;
     private final WarehouseMapper warehouses;
 
     DatabaseStockPlans(StockPlanMapper mapper, IdGenerator ids, ObjectMapper json, InventoryService inventory,
-                       WarehouseMapper warehouses) {
+                       WarehouseMapper warehouses, DatabaseLogistics tracking) {
+        this.tracking = tracking;
         this.mapper = mapper;
         this.ids = ids;
         this.json = json;
@@ -230,6 +233,7 @@ class DatabaseStockPlans implements StockPlans {
         String number = "FH" + deliveryId;
         mapper.insertDelivery(deliveryId, id, access, number, dispatch,
                 json.writeValueAsString(dispatch.photoKeys()));
+        tracking.warehouse(Logistics.Kind.PURCHASE, number, warehouseId, dispatch.carrierName(), dispatch.trackingNo());
         for (var row : rows) {
             Item item = row.item();
             long lineId = ids.nextId();

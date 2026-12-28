@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.supply.internal.TrackingMapper">
+    <select id="phone" resultType="string">
+        SELECT RIGHT(contact_phone, 4) FROM supply_warehouse WHERE id = #{warehouse} AND deleted = 0
+    </select>
+    <insert id="insert">
+        INSERT INTO supply_logistics_waybill
+            (id, owner_key, carrier_code, tracking_no, phone_tail, subscription, next_at, last_error)
+        VALUES (#{id}, #{owner}, #{code}, #{number}, #{tail},
+                IF(#{error} IS NULL, 'PENDING', 'UNAVAILABLE'),
+                IF(#{error} IS NULL, UTC_TIMESTAMP(6), NULL), #{error})
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+    <insert id="link">
+        INSERT INTO supply_logistics_relation (id, waybill_id, biz_type, biz_no, item_id)
+        SELECT #{id}, id, #{parcel.kind}, #{parcel.no}, #{parcel.itemId}
+        FROM supply_logistics_waybill WHERE owner_key = #{owner} AND carrier_code = #{code}
+          AND tracking_no = #{number} AND deleted = 0
+    </insert>
+    <select id="visible" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM supply_warehouse w WHERE w.deleted = 0 AND w.status = 'ENABLED'
+            AND w.iam_unit_id IN
+            <foreach collection="units" item="unit" open="(" separator="," close=")">#{unit}</foreach>
+            AND EXISTS (
+                <choose>
+                    <when test="parcel.kind.name() == 'CUSTOMER'">
+                        SELECT 1 FROM supply_shipment WHERE shipment_no = #{parcel.no}
+                        AND warehouse_id = w.id AND deleted = 0
+                    </when>
+                    <when test="parcel.kind.name() == 'TRANSFER'">
+                        SELECT 1 FROM supply_transfer_order WHERE transfer_no = #{parcel.no}
+                        AND w.id IN (from_warehouse_id, to_warehouse_id) AND deleted = 0
+                    </when>
+                    <otherwise>
+                        SELECT 1 FROM supply_purchase_delivery d
+                        JOIN supply_purchase_delivery_item i ON i.delivery_id = d.id AND i.deleted = 0
+                        JOIN supply_stock_plan_item p ON p.id = i.plan_item_id AND p.deleted = 0
+                        WHERE d.delivery_no = #{parcel.no} AND d.deleted = 0 AND p.receiving_warehouse_id = w.id
+                    </otherwise>
+                </choose>
+            )
+        )
+    </select>
+    <sql id="columns">
+        b.id, b.carrier_code, b.tracking_no, b.phone_tail, b.subscription, b.attempts,
+        b.synced_at, b.latest_state, b.latest_at, b.signed_at, b.nodes_json, b.last_error, b.version
+    </sql>
+    <select id="find" resultType="com.rigour.mall.supply.internal.TrackingMapper$Bill">
+        SELECT <include refid="columns"/> FROM supply_logistics_relation r
+        JOIN supply_logistics_waybill b ON b.id = r.waybill_id AND b.deleted = 0
+        WHERE r.biz_type = #{kind} AND r.biz_no = #{no}
+          AND r.item_id = #{itemId} AND r.deleted = 0
+    </select>
+    <select id="get" resultType="com.rigour.mall.supply.internal.TrackingMapper$Bill">
+        SELECT <include refid="columns"/> FROM supply_logistics_waybill b WHERE id = #{id} AND deleted = 0
+    </select>
+    <select id="due" resultType="com.rigour.mall.supply.internal.TrackingMapper$Bill">
+        SELECT <include refid="columns"/> FROM supply_logistics_waybill b
+        WHERE next_at &lt;= UTC_TIMESTAMP(6) AND deleted = 0 ORDER BY next_at, id LIMIT 20
+    </select>
+    <update id="claim">
+        UPDATE supply_logistics_waybill
+        SET version = version + 1, next_at = UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE, refreshed_at = UTC_TIMESTAMP(6)
+        WHERE id = #{bill.id} AND version = #{bill.version} AND deleted = 0
+        <choose>
+            <when test="manual">
+                AND (refreshed_at IS NULL OR refreshed_at &lt; UTC_TIMESTAMP(6) - INTERVAL 10 MINUTE)
+            </when>
+            <otherwise>AND next_at &lt;= UTC_TIMESTAMP(6)</otherwise>
+        </choose>
+    </update>
+    <update id="abort">
+        UPDATE supply_logistics_waybill
+        SET subscription = 'POLL_ONLY', last_error = '承运商监控中止，等待实时补查',
+            next_at = UTC_TIMESTAMP(6) + INTERVAL 15 MINUTE, attempts = 0, version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0 AND subscription IN ('ACTIVE', 'PENDING')
+    </update>
+    <update id="retry">
+        UPDATE supply_logistics_waybill
+        SET last_error = #{error}, next_at = IF(attempts >= 5, NULL,
+                TIMESTAMPADD(MINUTE, 15 * POW(2, attempts), UTC_TIMESTAMP(6))),
+            attempts = attempts + 1, version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
+    <update id="subscribed">
+        UPDATE supply_logistics_waybill SET subscription = 'ACTIVE', last_error = NULL,
+            next_at = UTC_TIMESTAMP(6) + INTERVAL 24 HOUR, attempts = 0, version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
+    <update id="update">
+        UPDATE supply_logistics_waybill SET latest_state = #{state}, latest_at = #{latest},
+            signed_at = #{signed}, nodes_json = #{nodes}, synced_at = UTC_TIMESTAMP(6),
+            subscription = #{subscription}, attempts = 0, last_error = NULL, version = version + 1,
+            next_at = IF(#{terminal} OR created_at &lt; UTC_TIMESTAMP(6) - INTERVAL 30 DAY,
+                         NULL, UTC_TIMESTAMP(6) + INTERVAL 24 HOUR)
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
+    <select id="shipments" resultType="long">
+        SELECT s.id FROM supply_logistics_relation r
+        JOIN supply_shipment s ON s.shipment_no = r.biz_no AND s.deleted = 0
+        WHERE r.biz_type = 'CUSTOMER' AND r.waybill_id = #{id} AND r.deleted = 0
+    </select>
+    <!-- 同单后续批次可能晚于签收回调，关联时同步已有快照，不能依赖下一次推送。 -->
+    <insert id="projectLinked">
+        INSERT INTO supply_shipment_tracking
+            (id, shipment_id, carrier_code, tracking_no, latest_state, signed_at, synced_at)
+        SELECT #{id}, s.id, b.carrier_code, b.tracking_no, b.latest_state, b.signed_at, b.synced_at
+        FROM supply_shipment s
+        JOIN supply_logistics_relation r ON r.biz_type = 'CUSTOMER' AND r.biz_no = s.shipment_no AND r.deleted = 0
+        JOIN supply_logistics_waybill b ON b.id = r.waybill_id AND b.deleted = 0
+        WHERE s.shipment_no = #{shipmentNo} AND s.deleted = 0 AND b.synced_at IS NOT NULL
+    </insert>
+    <insert id="project">
+        INSERT INTO supply_shipment_tracking
+            (id, shipment_id, carrier_code, tracking_no, latest_state, signed_at, synced_at)
+        SELECT #{id}, #{shipment}, carrier_code, tracking_no, latest_state, signed_at, synced_at
+        FROM supply_logistics_waybill WHERE id = #{waybill}
+        ON DUPLICATE KEY UPDATE latest_state = VALUES(latest_state), signed_at = VALUES(signed_at),
+            synced_at = VALUES(synced_at), carrier_code = VALUES(carrier_code), tracking_no = VALUES(tracking_no)
+    </insert>
+</mapper>

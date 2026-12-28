@@ -2,6 +2,7 @@ package com.rigour.mall.supply.internal;
 
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
+import com.rigour.mall.supply.api.Logistics;
 import com.rigour.mall.supply.api.EvidenceStore;
 import com.rigour.mall.supply.api.Inventory;
 import com.rigour.mall.supply.api.WarehouseDirectory.Option;
@@ -23,11 +24,13 @@ class InventoryService implements Inventory {
     private final WarehouseMapper warehouses;
     private final FulfillmentMapper fulfillment;
     private final IdGenerator ids;
+    private final DatabaseLogistics tracking;
     private final EvidenceStore evidence;
     private final ObjectMapper json;
 
     InventoryService(InventoryMapper db, WarehouseMapper warehouses, IdGenerator ids,
-                     EvidenceStore evidence, ObjectMapper json, FulfillmentMapper fulfillment) {
+                     EvidenceStore evidence, ObjectMapper json, FulfillmentMapper fulfillment, DatabaseLogistics tracking) {
+        this.tracking = tracking;
         this.fulfillment = fulfillment;
         this.db = db;
         this.warehouses = warehouses;
@@ -292,6 +295,7 @@ class InventoryService implements Inventory {
         String no = "DB" + id;
         db.dispatch(id, op.actor(), op.requestKey(), no, fromId < toId ? first : last,
                 fromId < toId ? last : first, shipment, json.writeValueAsString(shipment.photoKeys()));
+        tracking.warehouse(Logistics.Kind.TRANSFER, no, toId, shipment.carrierName(), shipment.trackingNo());
         evidence.bind(op.actor(), shipment.photoKeys(), "TRANSFER", id, fromId);
         var selected = new HashSet<Long>();
         for (var row : shipment.items()) {

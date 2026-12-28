@@ -30,7 +30,7 @@ public record Overview(Instant syncedAt, Orders orders, Receipts receipts, Long 
                            Instant inboundAt, String sourceType, String plan, String delivery,
                            String sourceLot, String transfer) {}
     public record AfterSale(String number, String type, int quantity, String status) {}
-    public record Delivery(String mode, String carrier, String tracking, Instant shippedAt, Instant acceptedAt,
+    public record Delivery(String shipmentNo, String mode, String carrier, String tracking, Instant shippedAt, Instant acceptedAt,
                            String state, Instant syncedAt, String deliveryPhotos, String acceptancePhotos) {}
     public record Detail(Warehouse warehouse, Pending row, Goods goods, List<String> images,
                          List<Receipt> receipts, List<Invoice> invoices, List<Movement> history,

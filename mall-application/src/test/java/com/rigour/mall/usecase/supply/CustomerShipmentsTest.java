@@ -5,6 +5,7 @@ import com.rigour.mall.identity.api.StaffPlatform;
 import com.rigour.mall.identity.api.StaffPlatform.Access;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.identity.api.StaffPlatform.Scope;
+import com.rigour.mall.supply.api.Logistics;
 import com.rigour.mall.supply.api.WarehouseFulfillment;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
@@ -30,7 +31,8 @@ class CustomerShipmentsTest {
         var staff = mock(StaffPlatform.class);
         var reads = mock(TradeOrderReads.class);
         var files = mock(CustomerAcceptanceFiles.class);
-        var workflow = new CustomerShipments(warehouse, orders, Optional.empty(), staff, reads, Optional.empty(), files);
+        var workflow = new CustomerShipments(warehouse, orders, Optional.empty(), staff, reads, Optional.empty(),
+                files, mock(Logistics.class));
         var units = Set.of(7L);
         var actor = new Actor(new Access(5, "operator", "仓管", 1, false, List.of(), units, units,
                 Map.of("warehouseDetail", Scope.UNIT, "warehouseDetail.ship", Scope.UNIT,
