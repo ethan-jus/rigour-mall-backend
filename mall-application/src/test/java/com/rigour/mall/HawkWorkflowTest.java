@@ -188,18 +188,19 @@ class HawkWorkflowTest extends AdminHttpTestSupport {
         assertThat(basic.read("hawk/devices?clubId=10").get("total").asInt()).isZero();
         int before = CALLS.get();
         for (String path : List.of("users", "activities?userId=u-1", "activities?clubId=10&deviceId=101",
-                "users/export", "clubs/export")) {
+                "users/export", "clubs/export", "renewal-orders?clubId=10")) {
             assertThat(basic.get("hawk/" + path).statusCode()).as(path).isEqualTo(403);
         }
         assertThat(CALLS.get()).isEqualTo(before);
 
         admin.write("POST", "system/roles", Map.of("code", "HAWK_READER", "name", "鹰眼测试角色",
                 "enabled", true, "grants", List.of(grant("hawkUsers", "ALL"), grant("hawkClubs", "ALL"),
-                        grant("hawkClubs.export", "ALL"))), 201);
+                        grant("hawkClubs.export", "ALL"), grant("hawkClubs.renewals", "ALL"))), 201);
         admin.write("POST", "system/accounts", account("hawk-reader", 1L, "HAWK_READER"), 201);
         var reader = new Browser();
         reader.login("hawk-reader", EMPLOYEE_PASSWORD, 200);
         assertThat(reader.read("hawk/users").toString()).contains("130****0000");
+        assertThat(reader.read("hawk/renewal-orders?clubId=10").path("total").asInt()).isZero();
         reader.read("hawk/activities?userId=u-1&mode=AI");
         reader.read("hawk/activities?clubId=10&deviceId=101");
         assertThat(reader.get("hawk/activities?deviceId=101").statusCode()).isEqualTo(400);
@@ -220,6 +221,9 @@ class HawkWorkflowTest extends AdminHttpTestSupport {
         try {
             assertThat(reader.get("hawk/activities?clubId=10&deviceId=101").statusCode()).isEqualTo(403);
             assertThat(reader.get("hawk/clubs/export").statusCode()).isEqualTo(403);
+            int disabled = CALLS.get();
+            assertThat(reader.get("hawk/renewal-orders?clubId=10").statusCode()).isEqualTo(403);
+            assertThat(CALLS.get()).isEqualTo(disabled);
             assertThat(basic.get("hawk/clubs").statusCode()).isEqualTo(403);
             reader.read("hawk/activities?userId=u-1");
         } finally {
