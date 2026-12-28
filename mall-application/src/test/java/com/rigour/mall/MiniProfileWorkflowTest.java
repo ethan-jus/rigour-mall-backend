@@ -1,8 +1,11 @@
 package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rigour.mall.config.RedisTokenService;
+import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.identity.api.UserDirectory;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -15,6 +18,7 @@ import tools.jackson.databind.JsonNode;
 
 class MiniProfileWorkflowTest extends AdminHttpTestSupport {
     @Autowired RedisTokenService tokens;
+    @Autowired UserDirectory users;
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Test
@@ -64,6 +68,21 @@ class MiniProfileWorkflowTest extends AdminHttpTestSupport {
         var cleared = call(member, null, 200);
         assertThat(cleared.hasNonNull("birthday") || cleared.hasNonNull("bio") || cleared.hasNonNull("gender")).isFalse();
         assertThat(cleared.path("displayName").asString()).hasSize(24);
+    }
+
+    @Test
+    void staleAdminFormCannotOverwriteMemberChanges() throws Exception {
+        jdbc.update("INSERT INTO identity_user (id, user_no, display_name) VALUES (61810, 'PROFILE-10', '原名字')");
+        var old = users.get(61810).user();
+        String member = tokens.issueMiniToken(61810, old.version(), "app", "user10").accessToken();
+        call(member, Map.of("displayName", "新名字"), 204);
+        var stale = new UserDirectory.UserUpdateCommand(old.displayName(), null, null, null, "改备注");
+        assertThatThrownBy(() -> users.update(61810, old.version(), stale, 1))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.httpStatus()).isEqualTo(409));
+        assertThat(call(member, null, 200).path("displayName").asString()).isEqualTo("新名字");
+        var fresh = users.get(61810).user();
+        var edit = new UserDirectory.UserUpdateCommand(fresh.displayName(), null, null, null, "改备注");
+        assertThat(users.update(61810, fresh.version(), edit, 1).user().remark()).isEqualTo("改备注");
     }
 
     private JsonNode call(String token, Map<String, String> patch, int expected) throws Exception {

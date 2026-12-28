@@ -12,7 +12,11 @@
     <!-- version 同时用于会话校验，资料更新由行锁串行化，避免让当前令牌失效。 -->
     <update id="update">
         UPDATE identity_user
-        SET display_name = #{p.displayName}, bio = #{p.bio}, gender = #{p.gender},
+        <!-- MySQL 从左到右赋值，必须在覆盖名字和俱乐部之前按原值判断。 -->
+        SET profile_revision = profile_revision + IF(
+                CAST(display_name AS BINARY) &lt;=> CAST(#{p.displayName} AS BINARY)
+                AND primary_club_id &lt;=> #{p.primaryClubId}, 0, 1),
+            display_name = #{p.displayName}, bio = #{p.bio}, gender = #{p.gender},
             birthday = #{p.birthday}, province = #{p.province}, city = #{p.city},
             district = #{p.district}, primary_club_id = #{p.primaryClubId}, avatar_key = #{p.avatarKey}
         WHERE id = #{id} AND deleted = 0 AND status = 'ACTIVE'
