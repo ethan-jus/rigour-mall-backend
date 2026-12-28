@@ -22,6 +22,7 @@ import com.rigour.mall.identity.api.MemberProfiles.Profile;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionSystemException;
@@ -60,6 +61,15 @@ class MiniProfilesTest {
         var image = prepare();
         doThrow(new TransactionSystemException("提交结果未知")).when(manager).commit(any());
         assertThatThrownBy(() -> service.replaceAvatar(18, image)).isInstanceOf(TransactionSystemException.class);
+        verify(files, never()).delete(owner, 1);
+        verify(files, never()).delete(owner, 2);
+    }
+
+    @Test
+    void lostCommitAcknowledgementKeepsBothObjects() {
+        var image = prepare();
+        doThrow(new DataAccessResourceFailureException("提交时连接中断")).when(manager).commit(any());
+        assertThatThrownBy(() -> service.replaceAvatar(18, image)).isInstanceOf(DataAccessResourceFailureException.class);
         verify(files, never()).delete(owner, 1);
         verify(files, never()).delete(owner, 2);
     }

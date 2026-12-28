@@ -12,11 +12,11 @@ import com.rigour.mall.usecase.media.UploadType;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -82,19 +82,22 @@ public class MiniProfiles {
         // 事务内只切换引用。并发替换时仅回收自己替换掉的旧头像，不能清空整个会员目录。
         String url;
         String previous;
+        var readyToCommit = new AtomicBoolean();
         try {
             url = files.downloadUrl(owner, uploaded.id());
             previous = transactions.execute(status -> {
                 var current = profiles.get(userId, true);
                 profiles.save(userId, current.withAvatar(uploaded.objectKey()));
+                readyToCommit.set(true);
                 return current.avatarKey();
             });
-        } catch (TransactionSystemException unknown) {
-            // 提交结果未知时保留文件，避免误删已生效的头像。
-            log.warn("头像事务结果待核实 fileId={}", uploaded.id());
-            throw unknown;
         } catch (RuntimeException failure) {
-            discard(owner, uploaded.objectKey());
+            // 回调完成后连接中断也可能已提交，不能仅凭异常类型判断是否可删。
+            if (readyToCommit.get()) {
+                log.warn("头像事务结果待核实 fileId={}", uploaded.id());
+            } else {
+                discard(owner, uploaded.objectKey());
+            }
             throw failure;
         }
         discard(owner, previous);
