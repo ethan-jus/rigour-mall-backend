@@ -87,7 +87,8 @@ class MiniHawkRenewalController {
 
     @PostMapping("/renewal-orders")
     @Operation(operationId = "miniHawkRenewalCreate", summary = "生成待付款续约单", description = "按报价生成订单，不调起微信")
-    @ApiResponse(responseCode = "200", description = "按报价生成订单，不调起微信", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "201", description = "按报价生成订单，不调起微信", useReturnTypeSchema = true)
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CREATED)
     HawkRenewals.Order create(
             @Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
             @Valid @RequestBody HawkOrderRequest input) {

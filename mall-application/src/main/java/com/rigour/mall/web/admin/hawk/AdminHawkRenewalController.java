@@ -38,11 +38,11 @@ class AdminHawkRenewalController {
             @Schema(description = "生效状态") @Pattern(regexp = "PENDING|SUCCESS|ERROR") String fulfillStatus,
             @Schema(description = "起始下单日期") LocalDate fromDate,
             @Schema(description = "截止下单日期，含当天") LocalDate toDate,
-            @Schema(description = "页码，默认 1") @Min(1) Integer pageNum,
-            @Schema(description = "每页条数，默认 10") @Min(1) @Max(100) Integer pageSize) {
+            @Schema(description = "页码，默认 1") @Min(1) Integer page,
+            @Schema(description = "每页条数，默认 20") @Min(1) @Max(100) Integer size) {
         HawkRenewalFilters {
-            pageNum = pageNum == null ? 1 : pageNum;
-            pageSize = pageSize == null ? 10 : pageSize;
+            page = page == null ? 1 : page;
+            size = size == null ? 20 : size;
         }
     }
 

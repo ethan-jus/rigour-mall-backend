@@ -1,13 +1,19 @@
 package com.rigour.mall.usecase.hawk;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.integration.hawk.HawkTransport;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -66,7 +72,12 @@ public class HawkRenewals {
             @Schema(description = "套餐ID") String packageId,
             @Schema(description = "设备数") int deviceCount,
             @Schema(description = "合计（元）") BigDecimal totalAmount,
-            @Schema(description = "逐台报价") List<Line> lines) {}
+            @Schema(description = "逐台报价") List<Line> lines) {
+        public Quote {
+            quoteExpiresAt = timestamp(quoteExpiresAt);
+            lines = lines == null ? List.of() : List.copyOf(lines);
+        }
+    }
 
     @Schema(name = "HawkRenewalOrder")
     public record Order(
@@ -89,14 +100,22 @@ public class HawkRenewals {
             @Schema(description = "本人下单") boolean isOwner,
             @Schema(description = "商城可支付") boolean canPay,
             @Schema(description = "商城可取消") boolean canCancel,
-            @Schema(description = "详情逐台明细") List<Line> lines) {}
+            @Schema(description = "详情逐台明细") List<Line> lines) {
+        public Order {
+            createdAt = timestamp(createdAt);
+            expiresAt = timestamp(expiresAt);
+            paidAt = timestamp(paidAt);
+            fulfilledAt = timestamp(fulfilledAt);
+            lines = lines == null ? List.of() : List.copyOf(lines);
+        }
+    }
 
     @Schema(name = "HawkRenewalOrders")
     public record Orders(
-            @Schema(description = "续约订单") List<Order> records,
+            @Schema(description = "续约订单") @JsonAlias("records") List<Order> items,
             @Schema(description = "总数") long total,
-            @Schema(description = "当前页") int pageNum,
-            @Schema(description = "分页大小") int pageSize) {}
+            @Schema(description = "当前页") @JsonAlias("pageNum") int page,
+            @Schema(description = "分页大小") @JsonAlias("pageSize") int size) {}
 
     @Schema(name = "HawkRenewalPayment")
     public record Payment(
@@ -106,7 +125,11 @@ public class HawkRenewals {
             @Schema(description = "随机串") String nonceStr,
             @Schema(description = "预支付参数") @JsonProperty("package") String packageValue,
             @Schema(description = "RSA签名类型") String signType,
-            @Schema(description = "支付签名") String paySign) {}
+            @Schema(description = "支付签名") String paySign) {
+        public Payment {
+            expiresAt = timestamp(expiresAt);
+        }
+    }
 
     @Schema(name = "HawkRenewalAdminRecord")
     public record AdminRecord(
@@ -122,14 +145,29 @@ public class HawkRenewals {
             @Schema(description = "付款时间") String paidAt,
             @Schema(description = "生效时间") String fulfilledAt,
             @Schema(description = "异常代码") String errorCode,
-            @Schema(description = "按订单号查询时返回逐台明细") List<Line> lines) {}
+            @Schema(description = "按订单号查询时返回逐台明细") List<Line> lines) {
+        public AdminRecord {
+            createdAt = timestamp(createdAt);
+            paidAt = timestamp(paidAt);
+            fulfilledAt = timestamp(fulfilledAt);
+            lines = lines == null ? List.of() : List.copyOf(lines);
+        }
+    }
 
     @Schema(name = "HawkRenewalAdminPage")
     public record AdminPage(
             @Schema(description = "订单记录") List<AdminRecord> items,
             @Schema(description = "条数") long total,
-            @Schema(description = "当前页") int pageNum,
-            @Schema(description = "每页大小") int pageSize) {}
+            @Schema(description = "当前页") @JsonAlias("pageNum") int page,
+            @Schema(description = "每页大小") @JsonAlias("pageSize") int size) {}
+
+    private static String timestamp(String value) {
+        if (value == null) {
+            return null;
+        }
+        return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                .atZone(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+    }
 
     public <T> T member(MiniBuyerPrincipal buyer, String action, Object inputs, Class<T> type) {
         ObjectNode body = json.valueToTree(inputs);
@@ -141,7 +179,7 @@ public class HawkRenewals {
             body.put("openId", buyer.openId()).put("appId", buyer.appId());
         }
         var data = transport.renewal(action, buyer.userId(), body);
-        T value = json.treeToValue(data, type);
+        T value = decode(data, type);
         if (value instanceof Payment payment && (payment.paySign() == null || payment.paySign().isBlank()
                 || payment.packageValue() == null || !payment.packageValue().startsWith("prepay_id=")
                 || !"RSA".equals(payment.signType()) || payment.timeStamp() == null || payment.nonceStr() == null
@@ -157,6 +195,18 @@ public class HawkRenewals {
 
     public AdminPage records(long staffId, Object filters) {
         ObjectNode body = json.valueToTree(filters);
-        return json.treeToValue(transport.post("renewal-records", staffId, body), AdminPage.class);
+        body.put("pageNum", body.path("page").asInt());
+        body.put("pageSize", body.path("size").asInt());
+        body.remove("page");
+        body.remove("size");
+        return decode(transport.post("renewal-records", staffId, body), AdminPage.class);
+    }
+
+    private <T> T decode(JsonNode data, Class<T> type) {
+        try {
+            return json.treeToValue(data, type);
+        } catch (JacksonException ex) {
+            throw HawkTransport.failure();
+        }
     }
 }

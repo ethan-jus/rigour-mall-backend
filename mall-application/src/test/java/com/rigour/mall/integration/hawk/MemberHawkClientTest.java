@@ -197,6 +197,22 @@ class MemberHawkClientTest {
                 .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.httpStatus()).isEqualTo(502));
     }
 
+    @Test
+    void staffRecordsUseMallPagingAndShanghaiOffset() throws Exception {
+        var renewals = new HawkRenewals(null, transport, json);
+        reply = """
+                {"code":0,"data":{"pageNum":2,"pageSize":20,"total":21,"items":[
+                 {"clubId":10,"createdAt":"2026-12-28 16:30:00","orderSource":"BILLIARDS_MINI",
+                  "deviceCount":2,"totalAmount":1200.00,"payStatus":"PAID","fulfillStatus":"SUCCESS"}]}}
+                """;
+        var page = renewals.records(42, java.util.Map.of("page", 2, "size", 20));
+        verifySignature("renewal-records", personal);
+        assertThat(json.readTree(body).path("pageNum").asInt()).isEqualTo(2);
+        assertThat(page.page()).isEqualTo(2);
+        assertThat(page.size()).isEqualTo(20);
+        assertThat(page.items().getFirst().createdAt()).isEqualTo("2026-12-28T16:30:00+08:00");
+    }
+
     private void verifySignature(String route, String secret) throws Exception {
         String path = "/internal/hawk/v1/" + route;
         assertThat(requestPath).isEqualTo("/app" + path);
