@@ -1,5 +1,6 @@
 package com.rigour.mall.usecase.trade.view;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -29,6 +30,14 @@ public record OrderPayment(
         @Schema(description = "累计已退金额，仅计成功回执。无法核定时为空。") BigDecimal refundedAmount,
         @Schema(description = "退款中金额，尚未扣减净实收。无法核定时为空。") BigDecimal refundingAmount,
         @Schema(description = "净实收，按本单原实收减已成功退款，不含红冲和应收冲减。无法核定时为空。") BigDecimal netReceivedAmount) {
+
+    /** 无退款时合计为零。原支付无法核对时只标明金额待核，不披露被过滤的流水。 */
+    @JsonProperty("refundAmountUnverified")
+    @Schema(description = "本单存在无法核实的退款金额。为真时已退金额和净实收均待核。")
+    public boolean refundAmountUnverified() {
+        return refundedAmount == null;
+    }
+
     /** 只有渠道或财务核实成功的记录才可计入实退。 */
     @Schema(name = "SalesOrderRefund")
     public record Refund(

@@ -392,17 +392,22 @@ public class ManageOrderQueries {
         var receivable = finance.receivablesOnPage(orderKey).stream().findFirst().orElse(null);
         String paymentStatus = OrderPaymentMatch.paymentStatus(order.settlementMode(), order.paymentStage(), order.paidAt(),
                 OrderPaymentMatch.matchesCash(order, cash), receivable, order.payableAmount()).name();
+        boolean hasCashRecord = cash != null;
         // 异常流水只留在渠道对账中，不作为本单实收或支付时间。
         if (!"PAID".equals(paymentStatus)) cash = null;
 
         BigDecimal received = receipts == null ? (cash == null ? null : cash.paidAmount()) : receipts.receivedAmount();
-        BigDecimal outstanding = remaining(order, receipts, received);
         Instant due = receipts != null && receipts.dueDate() != null
                 ? receipts.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant()
                 : agreement != null && agreement.dueDate() != null
                         ? agreement.dueDate().atStartOfDay(BUSINESS_ZONE).toInstant() : utc(order.payExpireAt());
         var warnings = OrderPaymentWarnings.onPage(finance, ledgers, orderKey);
         boolean confirmed = warnings.confirmed().containsKey(order.orderNo());
+        // 未付款超时后原应收已关闭，不能用应付减零重新生成欠款。
+        boolean expiredUnpaid = receipts == null && receivable == null && !hasCashRecord
+                && warnings.confirmedUnpaidTimeout(order);
+        if (expiredUnpaid) received = BigDecimal.ZERO;
+        BigDecimal outstanding = expiredUnpaid ? BigDecimal.ZERO : remaining(order, receipts, received);
         Instant paidAt = null;
         if ("PAID".equals(paymentStatus) && confirmed) {
             if (OrderPaymentMatch.matchesCash(order, cash)) paidAt = utc(cash.paidAt());
