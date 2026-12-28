@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import tools.jackson.databind.JsonNode;
 
@@ -43,8 +44,12 @@ class BannerWorkflowTest extends BannerStorageSupport {
     @Autowired BannerCleanup cleanup;
     @MockitoSpyBean StaffPlatform staff;
 
+    private static final String CACHE_KEY = "rigour:mall:cache:home:v1:banners";
+    @Autowired StringRedisTemplate homeRedis;
+
     @BeforeEach
     void setup() throws Exception {
+        homeRedis.delete(CACHE_KEY);
         jdbc.update("DELETE FROM operations_banner");
         jdbc.update("DELETE FROM sys_outbox_event WHERE event_type='BANNER_IMAGE_CLEANUP'");
         jdbc.update("DELETE FROM sys_file_object WHERE biz_domain='banner'");
@@ -84,6 +89,7 @@ class BannerWorkflowTest extends BannerStorageSupport {
         jdbc.update("UPDATE catalog_sku SET base_price=10 WHERE sku_code='CHECK-A'");
         visibility(id, 1, true, 204);
         var card = publicGet(HOME, 200).at("/items/0");
+        assertThat(homeRedis.getExpire(CACHE_KEY)).isBetween(0L, 30L);
         assertThat(card.get("id").asString()).isEqualTo(id);
         assertThat(card.toString()).doesNotContain("content", "fileId", "updatedBy", "imageKey");
         assertThat(publicGet(HOME + "/" + id, 200).at("/target/saleProductNo").asString()).isEqualTo(NUMBER);

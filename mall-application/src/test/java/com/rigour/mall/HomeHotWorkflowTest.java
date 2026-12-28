@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import tools.jackson.databind.JsonNode;
 
 /** 真实 HTTP、权限、排期、模式切换、自动统计、事务和审计。 */
@@ -29,8 +31,12 @@ class HomeHotWorkflowTest extends AdminHttpTestSupport {
     private final HttpClient client = HttpClient.newHttpClient();
     private String token;
 
+    private static final String CACHE_KEY = "rigour:mall:cache:home:v1:sales";
+    @Autowired StringRedisTemplate homeRedis;
+
     @BeforeEach
     void setup() throws Exception {
+        homeRedis.delete(CACHE_KEY);
         jdbc.update("DELETE FROM operations_hot_recommendation");
         jdbc.update("UPDATE operations_home_setting SET hot_recommend_mode='AUTO', default_sales_threshold=0, version=1 "
                 + "WHERE deleted=0");
@@ -130,6 +136,7 @@ class HomeHotWorkflowTest extends AdminHttpTestSupport {
         assertPrice(items.get(2).get("priceFrom"), "30");
 
         var home = publicHome(200);
+        assertThat(homeRedis.getExpire(CACHE_KEY)).isBetween(0L, 300L);
         assertThat(home.get("nextChangeAt").isNull()).isTrue();
         assertThat(home.get("items")).hasSize(3);
         assertThat(home.at("/items/0/saleProductNo").asString()).isEqualTo("ZS88101");

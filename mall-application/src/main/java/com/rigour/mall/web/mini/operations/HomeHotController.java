@@ -21,7 +21,8 @@ class HomeHotController {
     }
 
     @GetMapping
-    @Operation(summary = "读取首页热销推荐商品：手动模式返回生效且在排期内的两列排位，自动模式按成交订单数倒序两列排位")
+    @Operation(summary = "读取首页热销推荐商品：手动模式返回生效且在排期内的两列排位，自动模式按成交订单数倒序两列排位",
+            description = "自动模式成交数及排名最多延迟 5 分钟，商品可售性与推荐配置实时判断。")
     @ApiResponse(responseCode = "200", description = "无推荐商品时 items 为空数组", useReturnTypeSchema = true)
     Home home() {
         return reads.home();

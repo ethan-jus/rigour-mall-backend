@@ -24,9 +24,10 @@ public class ManageBanners {
     private final StaffPlatform staff;
     private final IdGenerator ids;
     private final TransactionTemplate transaction;
+    private final HomeCache cache;
 
     public ManageBanners(Banners banners, BannerReads reads, BannerImages images, BannerCleanup cleanup,
-                         StaffPlatform staff, IdGenerator ids, TransactionTemplate transaction) {
+                         StaffPlatform staff, IdGenerator ids, TransactionTemplate transaction, HomeCache cache) {
         this.banners = banners;
         this.reads = reads;
         this.images = images;
@@ -34,6 +35,7 @@ public class ManageBanners {
         this.staff = staff;
         this.ids = ids;
         this.transaction = transaction;
+        this.cache = cache;
     }
 
     @Transactional(propagation = Propagation.NEVER)
@@ -48,7 +50,7 @@ public class ManageBanners {
                 // 上传期间可能停售，写入前复核。唯一索引兜住并发重复请求。
                 reads.validate(draft);
                 banners.create(staffId, id, key, draft, uploaded);
-                audit(actor, "新增", id, draft.title());
+                auditAndInvalidate(actor, "新增", id, draft.title());
             });
         } catch (RuntimeException failure) {
             cleanup.compensate(id, uploaded, failure);
@@ -71,7 +73,7 @@ public class ManageBanners {
                 reads.validate(draft);
                 Image saved = uploaded == null ? retained(current) : uploaded;
                 banners.edit(staffId, id, version, draft, saved);
-                audit(actor, uploaded == null ? "编辑" : "编辑并换图", id, draft.title());
+                auditAndInvalidate(actor, uploaded == null ? "编辑" : "编辑并换图", id, draft.title());
                 return uploaded == null ? null : cleanup.retire(old);
             });
             cleanup.process(job);
@@ -98,20 +100,20 @@ public class ManageBanners {
             reads.requirePublishable(row);
         }
         banners.visibility(actor.access().id(), row, enabled);
-        audit(actor, enabled ? "上架" : "下架", id, row.title());
+        auditAndInvalidate(actor, enabled ? "上架" : "下架", id, row.title());
     }
 
     @Transactional
     public void move(Actor actor, long id, long version, Direction direction, long neighborId, long neighborVersion) {
         var row = banners.move(actor.access().id(), id, version, direction, neighborId, neighborVersion);
-        audit(actor, direction == Direction.UP ? "上移" : "下移", id, row.title() + " · 相邻 " + neighborId);
+        auditAndInvalidate(actor, direction == Direction.UP ? "上移" : "下移", id, row.title() + " · 相邻 " + neighborId);
     }
 
     @Transactional(propagation = Propagation.NEVER)
     public void delete(Actor actor, long id, long version) {
         var job = transaction.execute(status -> {
             var old = banners.delete(actor.access().id(), id, version);
-            audit(actor, "删除", id, old.title());
+            auditAndInvalidate(actor, "删除", id, old.title());
             return cleanup.retire(old);
         });
         cleanup.process(job);
@@ -126,7 +128,8 @@ public class ManageBanners {
         staff.record(actor, "首页 Banner", "修改轮播间隔", seconds + " 秒", true);
     }
 
-    private void audit(Actor actor, String action, long id, String title) {
+    private void auditAndInvalidate(Actor actor, String action, long id, String title) {
+        cache.invalidateAfterCommit(HomeCache.BANNERS);
         staff.record(actor, "首页 Banner", action, id + " · " + title, true);
     }
 }

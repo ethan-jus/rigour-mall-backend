@@ -40,9 +40,11 @@ public class AnnouncementReads {
     public record Article(String id, String title, String content, Instant startAt, Instant endAt) {}
 
     private final Announcements announcements;
+    private final HomeCache cache;
 
-    public AnnouncementReads(Announcements announcements) {
+    public AnnouncementReads(Announcements announcements, HomeCache cache) {
         this.announcements = announcements;
+        this.cache = cache;
     }
 
     public Page page(int page, int size) {
@@ -70,7 +72,7 @@ public class AnnouncementReads {
 
     public Home home() {
         LocalDateTime now = now();
-        var rows = announcements.candidates(now);
+        var rows = cache.notices(now, () -> announcements.candidates(now));
         var items = rows.stream().filter(row -> row.active(now))
                 .map(row -> new Card(Long.toString(row.id()), row.title())).toList();
         return new Home(instant(now), boundary(rows, now), items);
