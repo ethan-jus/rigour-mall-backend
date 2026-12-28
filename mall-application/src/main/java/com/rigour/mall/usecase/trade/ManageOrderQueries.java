@@ -521,7 +521,8 @@ public class ManageOrderQueries {
             }
             var cover = line.coverFileKey() == null ? null : new OrderFileReference(
                     line.coverFileKey(), storage.publicImageUrl(line.coverFileKey()).orElse(null));
-            String unit = ref == null ? line.baseUnitSnapshot() : ref.baseUnit();
+            // 旧单可参考当前分类，但今天的计量单位不能用于换算已成交的数量。
+            String unit = line.baseUnitSnapshot();
             String baseUnit = unit == null ? null : display.label("product_unit", unit);
             String supplierName = supplier == null ? line.supplierNameSnapshot() : supplier.name();
             return new OrderItemView(cover, line.productName(), ref == null ? line.categoryNameSnapshot() : ref.categoryName(),
