@@ -365,8 +365,11 @@ public class ManageOrderQueries {
         var party = party(order);
         var lines = trade.lines(id);
         var itemsById = index(lines, line -> new OrderLineKey(line.itemKind(), line.id()));
-        var requests = afterSaleViews(relatedAfterSales, itemsById, relatedAfterSales.isEmpty()
-                ? Map.of() : saleQueries.summary(AfterSaleAccess.admin(actor, null), order));
+        var actions = relatedAfterSales.isEmpty() ? Map.<String, List<String>>of()
+                : saleQueries.summary(AfterSaleAccess.admin(actor, null), order);
+        var shipping = actions.isEmpty() ? List.<OrderAfterSaleReads.ShippingEvent>of()
+                : afterSale.shipping(order.orderNo(), order.userNo());
+        var requests = afterSaleViews(relatedAfterSales, itemsById, actions, shipping);
         var pendingAfterSale = relatedAfterSales.stream().anyMatch(record -> AFTER_SALE_PENDING.contains(record.status()));
         var tasks = supply.tasks(orderKey);
         var shipments = supply.shipments(order.orderNo());
@@ -518,7 +521,8 @@ public class ManageOrderQueries {
             }
             var cover = line.coverFileKey() == null ? null : new OrderFileReference(
                     line.coverFileKey(), storage.publicImageUrl(line.coverFileKey()).orElse(null));
-            String unit = ref == null ? line.baseUnitSnapshot() : ref.baseUnit();
+            // 旧单可参考当前分类，但今天的计量单位不能用于换算已成交的数量。
+            String unit = line.baseUnitSnapshot();
             String baseUnit = unit == null ? null : display.label("product_unit", unit);
             String supplierName = supplier == null ? line.supplierNameSnapshot() : supplier.name();
             return new OrderItemView(cover, line.productName(), ref == null ? line.categoryNameSnapshot() : ref.categoryName(),
@@ -664,14 +668,22 @@ public class ManageOrderQueries {
 
     private static List<OrderAfterSale> afterSaleViews(List<OrderAfterSaleRead> requests,
                                                        Map<OrderLineKey, OrderReadLine> items,
-                                                       Map<String, List<String>> actions) {
+                                                       Map<String, List<String>> actions,
+                                                       List<OrderAfterSaleReads.ShippingEvent> shipping) {
+        var events = shipping.stream()
+                .filter(e -> actions.getOrDefault(e.afterSaleNo(), List.of()).contains("DETAIL"))
+                .filter(e -> "RETURN_SHIP".equals(e.eventType()) || (e.orderItemId() != null
+                        && items.containsKey(new OrderLineKey(e.itemKind(), e.orderItemId()))))
+                .collect(Collectors.groupingBy(OrderAfterSaleReads.ShippingEvent::afterSaleNo,
+                        Collectors.mapping(ManageOrderQueries::shippingView, Collectors.toList())));
         return requests.stream().collect(Collectors.groupingBy(OrderAfterSaleRead::id,
                         java.util.LinkedHashMap::new, Collectors.toList())).values().stream().map(rows -> {
             var first = rows.getFirst();
             String type = first.requestedType().equals("EXCHANGE") ? "EXCHANGE" : "RETURN";
             String stage = switch (first.status()) {
                 case "COMPLETED" -> "DONE";
-                case "REJECTED", "CANCELLED" -> "REJECTED";
+                case "REJECTED" -> "REJECTED";
+                case "CANCELLED" -> null;
                 default -> "PENDING";
             };
             String names = rows.stream().filter(row -> row.orderItemId() != null)
@@ -679,17 +691,27 @@ public class ManageOrderQueries {
                     .collect(Collectors.joining("、"));
             return new OrderAfterSale(first.afterSaleNo(), names.isEmpty() ? null : names,
                     rows.stream().map(OrderAfterSaleRead::quantity).filter(Objects::nonNull).mapToInt(Integer::intValue).sum(),
-                    type, afterSaleStatus(first), stage, stage.equals("DONE") ? type : null, first.trackingNo(),
+                    type, afterSaleStatus(first), stage, "DONE".equals(stage) ? type : null, first.trackingNo(),
                     null, actions.getOrDefault(first.afterSaleNo(), List.of()),
+                    first.status(), events.getOrDefault(first.afterSaleNo(), List.of()),
                     rows.stream().filter(row -> row.orderItemId() != null).map(row -> {
                         var line = items.get(new OrderLineKey(row.itemKind(), row.orderItemId()));
                         return new OrderAfterSale.Line(row.itemKind(), String.valueOf(row.orderItemId()),
                                 line == null ? null : line.productName(), line == null ? null : line.skuCode(),
                                 line == null ? null : line.skuSpec(), row.quantity(),
                                 line == null ? null : returnedQty(line, List.of(row)),
+                                line != null && actions.getOrDefault(row.afterSaleNo(), List.of()).contains("DETAIL")
+                                        ? row.differenceReceivedQty() : null,
                                 line == null ? null : exchangedQty(line, List.of(row)));
                     }).toList());
         }).toList();
+    }
+
+    private static OrderAfterSale.Shipping shippingView(OrderAfterSaleReads.ShippingEvent e) {
+        boolean express = "EXPRESS".equals(e.mode());
+        return new OrderAfterSale.Shipping(e.eventType(), e.itemKind(),
+                e.orderItemId() == null ? null : Long.toUnsignedString(e.orderItemId()), e.mode(),
+                express ? e.carrier() : null, express ? e.trackingNo() : null, utc(e.occurredAt()));
     }
 
     private static String afterSaleStatus(OrderAfterSaleRead row) {
@@ -836,7 +858,7 @@ public class ManageOrderQueries {
         }
         for (var request : requests) {
             services.add(new OrderTimelineNode("售后 " + request.afterSaleNo(),
-                    request.stage().equals("PENDING") ? "CURRENT" : "DONE", null, request.goods(), null));
+                    "PENDING".equals(request.stage()) ? "CURRENT" : "DONE", null, request.goods(), null));
         }
         return new OrderStatusNodes(current, List.copyOf(steps), List.copyOf(services));
     }

@@ -353,6 +353,7 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThat(snapshot().balances()).singleElement().satisfies(b -> assertThat(b.availableQty()).isEqualTo(3));
         assertThat(snapshot().ledger()).extracting(Inventory.Entry::bizType).containsExactly("AFTERSALE_IN");
         var inspected = admin.read("trade/orders/" + order).at("/afterSales/0/lines");
+        assertThat(inspected.get(0).path("differenceReceivedQty").isNull()).isTrue();
         assertThat(inspected.get(0).path("returnedQty").asInt()).isEqualTo(3);
         assertThat(inspected.get(1).path("returnedQty").isNull()).isTrue();
         assertThat(updated.items().getLast().received()).isZero();
@@ -385,6 +386,7 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThat(detail.items().getFirst().received()).isEqualTo(2);
         var shortage = admin.read("trade/orders/" + order).at("/afterSales/0/lines/0");
         assertThat(shortage.path("appliedQty").asInt()).isEqualTo(3);
+        assertThat(shortage.path("differenceReceivedQty").asInt()).isEqualTo(2);
         assertThat(shortage.path("returnedQty").isNull()).isTrue();
         assertThat(admin.read("trade/orders/" + order).get("items").valueStream()
                 .allMatch(row -> row.get("returnedQty").isNull())).isTrue();
@@ -473,7 +475,12 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThat(snapshot().balances().getFirst().reservedQty()).isZero();
         assertThat(snapshot().balances().getFirst().availableQty()).isOne();
         var result = queries.detail(local, order, no);
-        assertThat(result.history().getLast().photos()).containsExactly("https://example.invalid/new");
+        // 容器和应用时钟可以有偏差。按同一售后单的明细和动作定位凭证，不靠时间排序猜测。
+        assertThat(result.history()).filteredOn(e -> "EXCHANGE_SHIP".equals(e.stage())
+                && Long.valueOf(id).equals(e.itemId())).singleElement().satisfies(event -> {
+                    assertThat(event.photos()).containsExactly("https://example.invalid/new");
+                    assertThat(event.trackingNo()).isEqualTo("TEST-NEW");
+                });
         long unit = jdbc.queryForObject("SELECT iam_unit_id FROM supply_warehouse WHERE id=?", Long.class, warehouseId);
         admin.write("POST", "system/roles", Map.of("code", "ORDER_VIEW_ONLY", "name", "仅查看本单售后",
                 "enabled", true, "grants", List.of(grant("orders", "ALL"))), 201);
@@ -492,12 +499,23 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThat(reader.get(pathPrefix + "/" + no + "?warehouseId=" + warehouseId).statusCode()).isEqualTo(403);
         assertThat(reader.get(pathPrefix + "/SH99999998").statusCode()).isEqualTo(404);
         assertThat(reader.get("orders/DD99999998/after-sales/" + no).statusCode()).isEqualTo(404);
-        assertThat(result.history().getLast().trackingNo()).isEqualTo("TEST-NEW");
+        assertThat(summary.at("/afterSales/0/shipping").valueStream()
+                .filter(e -> "EXCHANGE_SHIP".equals(e.path("eventType").asString())).toList())
+                .singleElement().satisfies(e -> {
+                    assertThat(e.path("trackingNo").asString()).isEqualTo("TEST-NEW");
+                    assertThat(e.path("mode").asString()).isEqualTo("EXPRESS");
+                    assertThat(e.path("occurredAt").isString()).isTrue();
+                    assertThat(e.path("orderItemId").asString())
+                            .isEqualTo(summary.at("/afterSales/0/lines/0/orderItemId").asString());
+                });
+        assertThat(summary.at("/afterSales/0/shipping").toString()).doesNotContain("EXCHANGE_RECEIPT");
         assertThat(result.items().getFirst().progress()).isEqualTo("SENT");
         assertThat(result.allowedActions()).containsExactly("DETAIL", "EXCHANGE_RECEIPT");
         assertThatThrownBy(() -> commands.close(sales, order, no, "early", new Closure(5, "")))
                 .isInstanceOf(BizException.class);
-        assertThat(queries.detail(buyer, order, no).history().getLast().photos()).isEmpty();
+        assertThat(queries.detail(buyer, order, no).history())
+                .filteredOn(e -> "EXCHANGE_SHIP".equals(e.stage()) && Long.valueOf(id).equals(e.itemId()))
+                .singleElement().satisfies(e -> assertThat(e.photos()).isEmpty());
         assertThatThrownBy(() -> commands.ship(local, order, no, "again", ship)).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> commands.receipt(sales, order, no, "empty", new Receipt(5, id, " ")))
                 .isInstanceOf(BizException.class);
@@ -530,9 +548,12 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
         assertThat(closed.version()).isEqualTo(7);
         assertThat(closed.allowedActions()).containsExactly("DETAIL");
         assertThat(closed.settlement()).isNull();
-        assertThat(closed.history().getLast().stage()).isEqualTo("CLOSE");
+        assertThat(closed.history()).filteredOn(e -> "CLOSE".equals(e.stage())).hasSize(1);
         var detail = reader.read("trade/orders/" + order);
         assertThat(detail.get("items").valueStream().filter(row -> row.get("exchangedQty").asInt(0) == 1).count()).isOne();
+        assertThat(detail.at("/afterSales/0/workflowStatus").asString()).isEqualTo("COMPLETED");
+        assertThat(detail.at("/afterSales/0/shipping").valueStream().map(e -> e.path("eventType").asString()))
+                .containsExactlyInAnyOrder("RETURN_SHIP", "EXCHANGE_SHIP", "EXCHANGE_RECEIPT");
         assertThat(detail.at("/afterSales/0/lines/0/exchangedQty").asInt()).isOne();
         assertThat(detail.at("/afterSales/0/lines/0/returnedQty").isNull()).isTrue();
         assertThat(queries.options(buyer, order).items().getFirst().available()).isEqualTo(4);

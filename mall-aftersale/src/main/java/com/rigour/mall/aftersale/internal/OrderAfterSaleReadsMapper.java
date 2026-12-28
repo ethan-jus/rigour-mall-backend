@@ -13,6 +13,9 @@ interface OrderAfterSaleReadsMapper extends OrderAfterSaleReads {
     List<OrderAfterSaleRead> byOrder(@Param("orderNo") String orderNo);
 
     @Override
+    List<ShippingEvent> shipping(@Param("orderNo") String orderNo, @Param("userNo") String userNo);
+
+    @Override
     List<Long> pendingOrders(@Param("orders") Map<Long, String> orders);
 
     @Override
