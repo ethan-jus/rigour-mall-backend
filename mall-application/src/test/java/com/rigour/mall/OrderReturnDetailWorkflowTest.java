@@ -65,6 +65,10 @@ class OrderReturnDetailWorkflowTest extends PaidReturnFixture {
         }
         for (var request : detail.get("afterSales")) {
             assertThat(request.path("lines").size()).isOne();
+            assertThat(request.path("shipping").size()).isOne();
+            assertThat(request.at("/shipping/0/mode").asString()).isEqualTo("PICKUP");
+            assertThat(request.at("/shipping/0/trackingNo").isNull()).isTrue();
+            assertThat(request.at("/shipping/0/eventType").asString()).isEqualTo("RETURN_SHIP");
             assertThat(request.at("/lines/0/appliedQty").asInt()).isOne();
             assertThat(request.at("/lines/0/returnedQty").asInt()).isOne();
         }

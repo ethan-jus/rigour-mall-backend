@@ -49,7 +49,7 @@ class OrderReturnedQuantityTest {
     }
 
     private static OrderAfterSaleRead exchange(long item, String kind, String status, Integer signed) {
-        return new OrderAfterSaleRead(item, "SH" + item, "EXCHANGE", status, kind, item, 2, null, null, null, null, signed);
+        return new OrderAfterSaleRead(item, "SH" + item, "EXCHANGE", status, kind, item, 2, null, null, null, null, null, signed);
     }
 
     private static OrderReadLine line(long id, String kind) {
@@ -62,6 +62,6 @@ class OrderReturnedQuantityTest {
     }
 
     private static OrderAfterSaleRead row(long id, Long item, String kind, String status, Integer received) {
-        return new OrderAfterSaleRead(id, "SH" + id, "RETURN_REFUND", status, kind, item, 2, null, null, null, received, null);
+        return new OrderAfterSaleRead(id, "SH" + id, "RETURN_REFUND", status, kind, item, 2, null, null, null, received, null, null);
     }
 }
