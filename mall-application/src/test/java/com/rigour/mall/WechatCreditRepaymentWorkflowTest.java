@@ -29,6 +29,13 @@ class WechatCreditRepaymentWorkflowTest extends AdminHttpTestSupport {
     @Test
     void netRepaymentBlocksManualCollectionAndReleasesOnlyOnce() throws Exception {
         CreditRepaymentWorkflowTest.seed(jdbc);
+        jdbc.update("""
+                INSERT INTO aftersale_request(id,aftersale_no,order_no,user_no,club_code,aftersale_type,status,reason_code)
+                VALUES (79910,'SH-RC-1','DD79501','RC-USER','RC-1','RETURN_REFUND','PENDING_REVIEW','QA')
+                """);
+        var returning = orders.find("DD79501");
+        assertThatThrownBy(() -> tx.execute(status -> credit.lockAmount(returning)))
+                .isInstanceOf(BizException.class).hasMessageContaining("退货申请处理中");
         var order = orders.find("DD79502");
         var paid = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", LocalDateTime.class);
         tx.executeWithoutResult(status -> {
