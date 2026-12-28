@@ -19,6 +19,7 @@ import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.finance.ledger.CreditWechatSettlement;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -41,7 +42,7 @@ class WechatPaymentSettlementTest {
     private final OrderFulfillmentRelease release = mock(OrderFulfillmentRelease.class);
     private final OrderReceivables receivables = mock(OrderReceivables.class);
     private final WechatPaymentSettlement settlement = new WechatPaymentSettlement(writes, orders, payments, release,
-            receivables, noopTx());
+            receivables, mock(CreditWechatSettlement.class), noopTx());
 
     @BeforeEach
     void setUp() {

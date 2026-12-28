@@ -37,7 +37,7 @@ interface CreditRepaymentMapper {
     List<Reservation> reservations(@Param("orders") List<String> orders);
     boolean hasReservationHistory(@Param("orders") List<String> orders);
     List<Account> accounts(@Param("clubs") List<String> clubs);
-    int releaseAccounts(@Param("balances") List<Balance> balances, @Param("actor") long actor);
-    int closeReservations(@Param("rows") List<Movement> rows, @Param("actor") long actor);
-    int append(@Param("rows") List<Movement> rows, @Param("actor") long actor);
+    int releaseAccounts(@Param("balances") List<Balance> balances, @Param("actor") Long actor);
+    int closeReservations(@Param("rows") List<Movement> rows, @Param("actor") Long actor);
+    int append(@Param("rows") List<Movement> rows, @Param("actor") Long actor);
 }

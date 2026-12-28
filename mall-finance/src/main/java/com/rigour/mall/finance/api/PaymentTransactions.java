@@ -23,7 +23,13 @@ public interface PaymentTransactions {
 
     /** 新建待支付流水；主键与 ZF 业务单号由调用方按同一雪花 ID 生成。 */
     record NewTxn(long id, String txnNo, String orderNo, String channel, String currency, int priceVersion,
-                  BigDecimal amount) {}
+                  BigDecimal amount, LocalDateTime repaymentExpireAt) {}
+
+    /** 仅新账期还款有支付窗口。 */
+    LocalDateTime repaymentExpiry(String txnNo);
+
+    /** 轮询超过支付窗口的待查还款和到账未核销流水。 */
+    List<Txn> expiredRepayments(long afterId, int limit);
 
     /** 按订单号读取全部流水（任意状态、任意版本），按主键升序。 */
     List<Txn> all(String orderNo);
