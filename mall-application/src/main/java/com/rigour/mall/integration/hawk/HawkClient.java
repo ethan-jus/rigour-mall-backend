@@ -25,9 +25,24 @@ final class HawkClient implements HawkDashboard {
         this.json = json;
     }
 
+    Page<Club, HawkClubSummary> clubs(long actorId, String keyword, int page, int size, boolean export) {
+        return clubs(actorId, keyword, null, page, size, export);
+    }
+
     @Override
-    public Page<Club, HawkClubSummary> clubs(long actorId, String keyword, int page, int size, boolean export) {
+    public Page<Club, HawkClubSummary> clubs(long actorId, String keyword, ClubFilter filter,
+            int page, int size, boolean export) {
         var query = query(keyword, page, size, export);
+        if (filter != null) {
+            optional(query, "region", filter.region());
+            optional(query, "device", filter.device());
+            optional(query, "hasDevices", filter.hasDevices());
+            String hasDevices = query.path("hasDevices").asString("");
+            if ((!hasDevices.isEmpty() && !List.of("YES", "NO").contains(hasDevices))
+                    || ("NO".equals(hasDevices) && query.has("device"))) {
+                throw BizException.badRequest("设备筛选条件不合法");
+            }
+        }
         var result = load("clubs", actorId, query, Club.class, HawkClubSummary.class);
         if (result.summary().clubCount() != result.total()
                 || result.items().stream().anyMatch(c -> !validId(c.clubId()))) {
@@ -53,9 +68,32 @@ final class HawkClient implements HawkDashboard {
         return result;
     }
 
+    Page<User, HawkUserSummary> users(long actorId, String keyword, int page, int size, boolean export) {
+        return users(actorId, keyword, null, page, size, export);
+    }
+
     @Override
-    public Page<User, HawkUserSummary> users(long actorId, String keyword, int page, int size, boolean export) {
+    public Page<User, HawkUserSummary> users(long actorId, String keyword, UserFilter filter,
+            int page, int size, boolean export) {
         var query = query(keyword, page, size, export);
+        if (filter != null) {
+            optional(query, "userName", filter.userName());
+            optional(query, "phone", filter.phone());
+            optional(query, "latestClub", filter.latestClub());
+            optional(query, "device", filter.device());
+            if (query.has("phone") && !query.get("phone").asString().matches("[0-9]{11}")) {
+                throw BizException.badRequest("请输入完整11位手机号");
+            }
+            if (filter.fromDate() != null && filter.toDate() != null && filter.fromDate().isAfter(filter.toDate())) {
+                throw BizException.badRequest("开始日期不得晚于结束日期");
+            }
+            if (filter.fromDate() != null) {
+                query.put("fromDate", filter.fromDate().toString());
+            }
+            if (filter.toDate() != null) {
+                query.put("toDate", filter.toDate().toString());
+            }
+        }
         var result = load("users", actorId, query, User.class, HawkUserSummary.class);
         if (result.summary().userCount() != result.total()) {
             throw failure();
@@ -92,6 +130,15 @@ final class HawkClient implements HawkDashboard {
             }
         }
         return result;
+    }
+
+    private void optional(ObjectNode query, String key, String value) {
+        if (value != null && !value.isBlank()) {
+            if (value.length() > 64 || value.chars().anyMatch(Character::isISOControl)) {
+                throw BizException.badRequest("筛选项最多 64 字且不能含控制字符");
+            }
+            query.put(key, value.strip());
+        }
     }
 
     private boolean validId(String value) {
@@ -149,5 +196,54 @@ final class HawkClient implements HawkDashboard {
         } catch (JacksonException e) {
             throw failure();
         }
+    }
+
+    @Override
+    public Page<Player, Void> players(long actorId, String clubId, String deviceId, int page, int size) {
+        if (!validId(clubId) || !validId(deviceId)) {
+            throw BizException.badRequest("请选择有效门店与设备");
+        }
+        var query = query(null, page, size, false).put("clubId", clubId).put("deviceId", deviceId);
+        var result = load("players", actorId, query, Player.class, Void.class);
+        for (var row : result.items()) {
+            if (!clubId.equals(row.clubId()) || !deviceId.equals(row.deviceId()) || !validUser(row.userId())
+                    || (row.maskedPhone() != null && !row.maskedPhone().matches("[0-9]{3}[*]{4}[0-9]{4}"))
+                    || row.activityCount() == null || row.activityCount() < 1 || row.lastPlayedAt() == null) {
+                throw failure();
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public Page<StatusEvent, Void> statusEvents(long actorId, String clubId, String deviceId, int page, int size) {
+        if (!validId(clubId) || !validId(deviceId)) {
+            throw BizException.badRequest("请选择有效门店与设备");
+        }
+        var query = query(null, page, size, false).put("clubId", clubId).put("deviceId", deviceId);
+        var result = load("status-events", actorId, query, StatusEvent.class, Void.class);
+        for (var row : result.items()) {
+            if (!clubId.equals(row.clubId()) || !deviceId.equals(row.deviceId())
+                    || row.changedAt() == null || row.newStatus() == null || row.newStatus() < 0 || row.newStatus() > 3
+                    || (!"REPORT".equals(row.source()) && !"TIMEOUT".equals(row.source()))) {
+                throw failure();
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public Page<Renewal, Void> renewals(long actorId, String clubId, String deviceId, int page, int size) {
+        if (!validId(clubId) || !validId(deviceId)) {
+            throw BizException.badRequest("请选择有效门店与设备");
+        }
+        var query = query(null, page, size, false).put("clubId", clubId).put("deviceId", deviceId);
+        var result = load("renewals", actorId, query, Renewal.class, Void.class);
+        for (var row : result.items()) {
+            if (!clubId.equals(row.clubId()) || !deviceId.equals(row.deviceId())) {
+                throw failure();
+            }
+        }
+        return result;
     }
 }
