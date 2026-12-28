@@ -28,6 +28,8 @@ interface TrackingMapper {
 
     int claim(Bill bill, boolean manual);
 
+    int abort(long id, long version);
+
     int retry(long id, long version, String error);
 
     int subscribed(long id, long version);

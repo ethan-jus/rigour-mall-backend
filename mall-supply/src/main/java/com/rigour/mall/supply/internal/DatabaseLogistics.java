@@ -169,10 +169,15 @@ class DatabaseLogistics implements Logistics {
                         || !bill.carrierCode().equals(result.path("com").asString(""))) {
                     return false;
                 }
-                if (!"CLOSED".equals(bill.subscription())) {
-                    db.retry(id, bill.version(), "承运商监控中止，等待实时补查");
+                // 监控中止只切换一次同步方式。回调重放不计入实际补查失败次数。
+                if ("CLOSED".equals(bill.subscription()) || "POLL_ONLY".equals(bill.subscription())) {
+                    return true;
                 }
-                return true;
+                if (bill.latestAt() != null && result.path("data").isArray()
+                        && !result.path("data").isEmpty() && older(bill, Kuaidi100.parse(bill, result))) {
+                    return true;
+                }
+                return db.abort(id, bill.version()) == 1;
             }
             if (!"polling".equals(status) && !"shutdown".equals(status)) {
                 return false;
@@ -204,9 +209,10 @@ class DatabaseLogistics implements Logistics {
     private boolean save(Bill bill, long version, Kuaidi100.Snapshot snapshot) {
         var signed = "SIGNED".equals(snapshot.state()) ? snapshot.latest() : null;
         boolean terminal = signed != null || "RETURNED".equals(snapshot.state()) || "REJECTED".equals(snapshot.state());
+        String ongoing = "POLL_ONLY".equals(bill.subscription()) ? "POLL_ONLY" : "ACTIVE";
         return Boolean.TRUE.equals(transaction.execute(status -> {
             if (db.update(bill.id(), version, snapshot.state(), snapshot.latest(), signed,
-                    json.writeValueAsString(snapshot.nodes()), terminal ? "CLOSED" : "ACTIVE", terminal) == 0) {
+                    json.writeValueAsString(snapshot.nodes()), terminal ? "CLOSED" : ongoing, terminal) == 0) {
                 return false;
             }
             // 只投影到仓库物流缓存。严禁创建交易验收回执或推进入库。

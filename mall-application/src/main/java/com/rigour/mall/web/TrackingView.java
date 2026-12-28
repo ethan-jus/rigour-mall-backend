@@ -7,7 +7,7 @@ import java.util.List;
 
 @Schema(description = "承运商轨迹，不代表客户或仓库验收结果")
 public record TrackingView(
-        @Schema(description = "订阅状态", allowableValues = {"PENDING", "ACTIVE", "CLOSED", "UNAVAILABLE"})
+        @Schema(description = "订阅状态", allowableValues = {"PENDING", "ACTIVE", "POLL_ONLY", "CLOSED", "UNAVAILABLE"})
         String subscription,
         @Schema(description = "物流状态，尚无轨迹时为空", example = "IN_TRANSIT") String state,
         @Schema(description = "最近成功同步时间，UTC") Instant syncedAt,

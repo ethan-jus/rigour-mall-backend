@@ -71,6 +71,12 @@
             <otherwise>AND next_at &lt;= UTC_TIMESTAMP(6)</otherwise>
         </choose>
     </update>
+    <update id="abort">
+        UPDATE supply_logistics_waybill
+        SET subscription = 'POLL_ONLY', last_error = '承运商监控中止，等待实时补查',
+            next_at = UTC_TIMESTAMP(6) + INTERVAL 15 MINUTE, attempts = 0, version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0 AND subscription IN ('ACTIVE', 'PENDING')
+    </update>
     <update id="retry">
         UPDATE supply_logistics_waybill
         SET last_error = #{error}, next_at = IF(attempts >= 5, NULL,

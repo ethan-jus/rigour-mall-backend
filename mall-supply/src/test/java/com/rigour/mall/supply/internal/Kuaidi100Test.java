@@ -112,6 +112,22 @@ class Kuaidi100Test {
     }
 
     @Test
+    void abortBeforeSubscriptionReplyDoesNotSpendRetriesOrAcknowledgeLostUpdates() throws Exception {
+        client.subscribe(bill);
+        String abort = EVENT.replace("shutdown", "abort");
+        var stopped = new Bill(7, "shunfeng", "SF123456", "1234", "POLL_ONLY", 0, null, null, null,
+                null, null, null, 2);
+        when(db.get(7)).thenReturn(bill, bill, stopped);
+        when(db.abort(7, 1)).thenReturn(0, 1);
+        assertThat(service.callback(7, abort, sign(abort))).isFalse();
+        for (int n = 0; n < 6; n++) {
+            assertThat(service.callback(7, abort, sign(abort))).isTrue();
+        }
+        verify(db, times(2)).abort(7, 1);
+        verify(db, never()).retry(anyLong(), anyLong(), anyString());
+    }
+
+    @Test
     void disabledDoesNotQueueHistoricalShipmentsOrAcceptPushes() {
         var disabled = new Kuaidi100(json, false, "", "", "", "");
         var offline = new DatabaseLogistics(db, new IdGenerator(2), json, disabled, null);
