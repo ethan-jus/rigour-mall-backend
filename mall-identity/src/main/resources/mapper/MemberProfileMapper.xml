@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.identity.internal.MemberProfileMapper">
+    <select id="find" resultType="com.rigour.mall.identity.api.MemberProfiles$Profile">
+        SELECT id, display_name, verified_phone, phone_verified_at, bio, gender, birthday,
+               province, city, district, primary_club_id, avatar_key
+        FROM identity_user
+        WHERE id = #{id} AND deleted = 0 AND status = 'ACTIVE'
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <!-- version 同时用于会话校验，资料更新由行锁串行化，避免让当前令牌失效。 -->
+    <update id="update">
+        UPDATE identity_user
+        SET display_name = #{p.displayName}, bio = #{p.bio}, gender = #{p.gender},
+            birthday = #{p.birthday}, province = #{p.province}, city = #{p.city},
+            district = #{p.district}, primary_club_id = #{p.primaryClubId}, avatar_key = #{p.avatarKey}
+        WHERE id = #{id} AND deleted = 0 AND status = 'ACTIVE'
+    </update>
+</mapper>
