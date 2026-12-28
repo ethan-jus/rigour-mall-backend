@@ -11,6 +11,7 @@ import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.finance.ledger.CreditWechatSettlement;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -39,11 +40,13 @@ public class WechatPaymentSettlement {
     private final PaymentTransactions payments;
     private final OrderFulfillmentRelease release;
     private final OrderReceivables receivables;
+    private final CreditWechatSettlement credit;
     private final TransactionTemplate tx;
 
     WechatPaymentSettlement(TradeOrderAdministration writes, TradeOrderReads orders, PaymentTransactions payments,
                             OrderFulfillmentRelease release, OrderReceivables receivables,
-                            PlatformTransactionManager transactions) {
+                            CreditWechatSettlement credit, PlatformTransactionManager transactions) {
+        this.credit = credit;
         this.writes = writes;
         this.orders = orders;
         this.payments = payments;
@@ -173,6 +176,15 @@ public class WechatPaymentSettlement {
 
     private void settleOrder(String orderNo, String txnNo, String channelTxnNo, LocalDateTime paidAt) {
         Long orderId = writes.lockOrder(orderNo);
+        var expiry = payments.repaymentExpiry(txnNo);
+        if (expiry != null) {
+            var head = orderId == null ? null : orders.find(orderNo);
+            if (head == null || head.settlementMode() != OrderSettlementMode.CREDIT || paidAt.isAfter(expiry)) {
+                throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
+            }
+            credit.settle(head, txnNo, channelTxnNo);
+            return;
+        }
         if (orderId == null) {
             // 已逻辑删除或不可见的已关单仍要通过已关单到账留痕，绝不放行。
             release.releaseCash(orderNo, channelTxnNo);
@@ -181,6 +193,10 @@ public class WechatPaymentSettlement {
         OrderHead order = orders.find(orderNo);
         if (order == null) {
             release.releaseCash(orderNo, channelTxnNo);
+            return;
+        }
+        if (order.settlementMode() == OrderSettlementMode.CREDIT) {
+            // 历史账期渠道流水继续由财务人工核对。
             return;
         }
         boolean pendingCash = order.settlementMode() == OrderSettlementMode.CASH

@@ -18,6 +18,10 @@ interface PaymentTransactionMapper {
     PaymentTransactions.Txn findOccupant(@Param("channel") String channel,
                                          @Param("channelTxnNo") String channelTxnNo);
 
+    LocalDateTime repaymentExpiry(@Param("txnNo") String txnNo);
+
+    List<PaymentTransactions.Txn> expiredRepayments(@Param("afterId") long afterId, @Param("limit") int limit);
+
     int insert(@Param("txn") PaymentTransactions.NewTxn txn);
 
     int claim(@Param("id") long id, @Param("orderNo") String orderNo, @Param("txnNo") String txnNo,

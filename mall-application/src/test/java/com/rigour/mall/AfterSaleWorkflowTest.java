@@ -138,6 +138,51 @@ class AfterSaleWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void pendingRepaymentBlocksNewStaffReturnButNotExchange() {
+        jdbc.update("""
+                UPDATE trade_order SET order_type='CLUB',pay_mode='CREDIT',club_code='QA-CLUB',paid_at=NULL,
+                    current_price_version_no=1,freight_amount=0,credit_term_code='NET30',credit_term_days=30 WHERE id=?
+                """, orderId);
+        jdbc.update("UPDATE trade_order_item SET sale_quantity=5,line_discount_amount=0 WHERE order_no=?", order);
+        jdbc.update("""
+                INSERT INTO trade_order_price_version(id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
+                VALUES (?,?,1,'SYSTEM_QUOTE',50,1,50)
+                """, orderId, order);
+        jdbc.update("""
+                INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,due_date)
+                SELECT id,?,order_no,club_code,50,DATE(created_at + INTERVAL 8 HOUR) + INTERVAL 30 DAY
+                FROM trade_order WHERE id=?
+                """, "AR" + orderId, orderId);
+        jdbc.update("""
+                INSERT INTO contract_order_agreement(id,contract_no,order_no,club_code,template_code,template_version_no,
+                    contract_amount,credit_days,due_date,status,signed_at,signer_user_no,sign_mode,signature_image,signed_pdf)
+                SELECT id,?,order_no,club_code,'CT-30',1,50,30,DATE(created_at + INTERVAL 8 HOUR) + INTERVAL 30 DAY,
+                    'SIGNED',created_at,user_no,'HANDWRITING',JSON_OBJECT('file_key','test/example.png'),
+                    JSON_OBJECT('file_key','test/example.pdf') FROM trade_order WHERE id=?
+                """, "HT" + orderId, orderId);
+        jdbc.update("""
+                INSERT INTO finance_payment_txn(id,txn_no,order_no,channel,amount,status,price_version_no,repayment_expire_at)
+                VALUES (?, ?, ?, 'WECHAT', 50, 'PENDING', 1, UTC_TIMESTAMP(6) + INTERVAL 15 MINUTE)
+                """, orderId, "ZF" + orderId, order);
+        jdbc.update("INSERT INTO credit_account(id,club_code,credit_limit,used_amount) VALUES (?,'QA-CLUB',100,50)",
+                orderId);
+        jdbc.update("INSERT INTO credit_reservation(id,account_id,order_no,reserved_amount) VALUES (?,?,?,50)",
+                orderId, orderId, order);
+        var refund = apply(Type.RETURN_REFUND, 1);
+        for (String state : List.of("PENDING", "SUCCEEDED", "RECONCILE_NEEDED")) {
+            jdbc.update("UPDATE finance_payment_txn SET status=? WHERE order_no=?", state, order);
+            assertThatThrownBy(() -> commands.apply(sales, order, "pending-repay", refund))
+                    .isInstanceOfSatisfying(BizException.class,
+                            error -> assertThat(error.reason().number()).isEqualTo("72000248"));
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM aftersale_request WHERE order_no=?",
+                    Integer.class, order)).isZero();
+        }
+        assertThat(commands.apply(sales, order, "exchange-repay", apply(Type.EXCHANGE, 1)).afterSaleNo()).isNotBlank();
+        jdbc.update("UPDATE finance_payment_txn SET status='CLOSED' WHERE order_no=?", order);
+        assertThat(commands.apply(sales, order, "pending-repay", refund).afterSaleNo()).isNotBlank();
+    }
+
+    @Test
     void warehouseViewerCannotProbeOrdersViaSalesOperations() throws Exception {
         long unit = jdbc.queryForObject("SELECT iam_unit_id FROM supply_warehouse WHERE id=?", Long.class, warehouseId);
         admin.write("POST", "system/roles", Map.of("code", "AF_READ", "name", "本仓售后查看",

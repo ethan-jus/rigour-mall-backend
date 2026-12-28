@@ -28,6 +28,7 @@ import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.finance.ledger.CreditWechatSettlement;
 import com.rigour.mall.usecase.trade.CashPaymentPreparation;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -63,16 +64,93 @@ class WechatPrepaymentTest {
     private final TradeOrderReads orders = mock(TradeOrderReads.class);
     private final WechatPaymentSettlement settlement = mock(WechatPaymentSettlement.class);
     private final IdGenerator ids = mock(IdGenerator.class);
+    private final CreditWechatSettlement credit = mock(CreditWechatSettlement.class);
     private WechatPrepayment prepayment;
 
     @BeforeEach
     void setUp() {
         prepayment = new WechatPrepayment(READY, preparation, payments, client, members, buyers, orders,
-                settlement, ids, CLOCK, noopTx());
+                settlement, ids, credit, CLOCK, noopTx());
         when(members.ownsBinding(1001L, "wx-app", "oOpen_1")).thenReturn(true);
         when(buyers.findActiveBuyer(1001L)).thenReturn(
                 new CheckoutBuyer(1001L, "UY1001", "13800138000", LocalDateTime.of(2026, 12, 1, 0, 0), 2));
         when(orders.find("DD1")).thenReturn(order(OrderWorkflowStatus.PENDING_PAY));
+    }
+
+    @Test
+    void repaymentUsesLockedNetAmountAndIndependentExpiry() {
+        var order = creditOrder();
+        when(orders.find("DD1")).thenReturn(order);
+        when(credit.lockAmount(order)).thenReturn(9000L);
+        when(ids.nextId()).thenReturn(9001L);
+        when(payments.insert(any())).thenReturn(1);
+        var params = new WechatPayClient.JsapiPay("wx-app", "1700000000", "nonce", "prepay_id=wx1", "RSA", "sign");
+        when(client.prepay(any())).thenReturn(params);
+
+        assertThat(prepayment.repay(1001L, "wx-app", "oOpen_1", "DD1", 1)).isEqualTo(params);
+        verify(payments).insert(new PaymentTransactions.NewTxn(9001L, "ZF9001", "DD1", "WECHAT", "CNY",
+                1, new BigDecimal("90.00"), LocalDateTime.ofInstant(NOW.plusSeconds(900), ZoneOffset.UTC)));
+        verify(client).prepay(new WechatPayClient.JsapiOrder("ZF9001", "商城账期还款 DD1", 9000L,
+                NOW.plusSeconds(900), "oOpen_1"));
+        verifyNoInteractions(preparation);
+    }
+
+    @Test
+    void repaymentRejectsCashAndOtherBuyersBeforePaymentLookup() {
+        assertThatThrownBy(() -> prepayment.repay(1001L, "wx-app", "oOpen_1", "DD1", 1))
+                .isInstanceOf(BizException.class);
+        var order = creditOrder();
+        when(orders.find("DD1")).thenReturn(order);
+        when(order.userNo()).thenReturn("OTHER");
+        assertThatThrownBy(() -> prepayment.repay(1001L, "wx-app", "oOpen_1", "DD1", 1))
+                .isInstanceOf(BizException.class);
+        verifyNoInteractions(payments, client, credit);
+    }
+
+    @Test
+    void missingWechatOrderDuringCreationCannotRaceAnotherRepayment() {
+        var order = creditOrder();
+        when(orders.find("DD1")).thenReturn(order);
+        var pending = txn("ZF1", "PENDING", 1);
+        when(payments.all("DD1")).thenReturn(List.of(pending));
+        when(payments.repaymentExpiry("ZF1")).thenReturn(DEADLINE.atOffset(ZoneOffset.UTC).toLocalDateTime());
+        when(client.query("ZF1")).thenReturn(new WechatPayClient.PaymentStatus("NOT_EXIST", null, null, null, null));
+
+        assertThatThrownBy(() -> prepayment.repay(1001L, "wx-app", "oOpen_1", "DD1", 1))
+                .isInstanceOf(BizException.class);
+        verify(payments, never()).close(any(), any());
+        verify(payments, never()).insert(any());
+        verify(client, never()).prepay(any());
+        prepayment.recoverExpired(pending);
+        verify(payments).close("DD1", "ZF1");
+    }
+
+    @Test
+    void recoveryQueriesPendingAndReplaysUnfinishedSettlementWithoutNewCharge() {
+        var pending = txn("ZF1", "PENDING", 1);
+        var paid = LocalDateTime.ofInstant(NOW, ZoneOffset.UTC);
+        var recorded = new PaymentTransactions.Txn(2L, "ZF2", "DD2", "WECHAT", "4200002", 1,
+                BigDecimal.TEN, "SUCCEEDED", paid, 2);
+        when(payments.expiredRepayments(0, 20)).thenReturn(List.of(pending, recorded));
+        when(client.query("ZF1")).thenReturn(new WechatPayClient.PaymentStatus("SUCCESS", "4200001",
+                NOW, 12345, "CNY"));
+
+        new CreditRepaymentRecovery(READY, payments, prepayment).recover();
+
+        verify(settlement).confirmPaid("DD1", "ZF1", "4200001", paid);
+        verify(settlement).confirmPaid("DD2", "ZF2", "4200002", paid);
+        verify(client, never()).prepay(any());
+        verify(payments, never()).insert(any());
+    }
+
+    private static OrderHead creditOrder() {
+        var order = mock(OrderHead.class);
+        when(order.orderNo()).thenReturn("DD1");
+        when(order.userNo()).thenReturn("UY1001");
+        when(order.settlementMode()).thenReturn(OrderSettlementMode.CREDIT);
+        when(order.pricingVersion()).thenReturn(1);
+        when(order.payableAmount()).thenReturn(new BigDecimal("123.45"));
+        return order;
     }
 
     @Test
@@ -91,7 +169,7 @@ class WechatPrepaymentTest {
         var newTxn = ArgumentCaptor.forClass(PaymentTransactions.NewTxn.class);
         verify(payments).insert(newTxn.capture());
         assertThat(newTxn.getValue()).isEqualTo(new PaymentTransactions.NewTxn(9001L, "ZF9001", "DD1",
-                "WECHAT", "CNY", 1, new BigDecimal("123.45")));
+                "WECHAT", "CNY", 1, new BigDecimal("123.45"), null));
         var requested = ArgumentCaptor.forClass(WechatPayClient.JsapiOrder.class);
         verify(client).prepay(requested.capture());
         assertThat(requested.getValue()).isEqualTo(
@@ -313,7 +391,7 @@ class WechatPrepaymentTest {
         var disabled = new WechatPrepayment(new WechatPayProperties(false, "wx-app", "1900000109", "k".repeat(32),
                 "MERCHANT_SERIAL_1", "private", "public", "PUB_KEY_ID_TEST", READY.notifyUrl(), READY.refundNotifyUrl(),
                 "https://api.mch.weixin.qq.com", 1, 2), preparation, payments, client, members, buyers, orders,
-                settlement, ids, CLOCK, noopTx());
+                settlement, ids, credit, CLOCK, noopTx());
         assertThatThrownBy(() -> disabled.prepay(1001L, "wx-app", "oOpen_1", "DD1", 1))
                 .isInstanceOf(BizException.class)
                 .satisfies(error -> assertThat(((BizException) error).reason())

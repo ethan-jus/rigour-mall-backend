@@ -28,12 +28,26 @@
         WHERE channel = #{channel} AND channel_txn_no = #{channelTxnNo}
         ORDER BY id LIMIT 1
     </select>
+    <select id="repaymentExpiry" resultType="java.time.LocalDateTime">
+        SELECT repayment_expire_at FROM finance_payment_txn
+        WHERE txn_no = #{txnNo} AND biz_type = 'SALES_ORDER' AND channel = 'WECHAT' AND deleted = 0
+    </select>
+    <select id="expiredRepayments" resultType="com.rigour.mall.finance.api.PaymentTransactions$Txn">
+        SELECT <include refid="columns"/>
+        FROM finance_payment_txn p
+        WHERE p.id > #{afterId} AND p.biz_type = 'SALES_ORDER' AND p.deleted = 0 AND p.channel = 'WECHAT'
+          AND p.repayment_expire_at &lt; UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE
+          AND (p.status = 'PENDING' OR (p.status = 'SUCCEEDED' AND EXISTS (
+              SELECT 1 FROM finance_receivable r WHERE r.order_no = p.order_no AND r.deleted = 0 AND r.status = 'OPEN'
+          )))
+        ORDER BY p.id LIMIT #{limit}
+    </select>
     <insert id="insert">
         INSERT INTO finance_payment_txn
-            (id, txn_no, biz_type, order_no, price_version_no, channel, currency, amount, status)
+            (id, txn_no, biz_type, order_no, price_version_no, channel, currency, amount, status, repayment_expire_at)
         VALUES
             (#{txn.id}, #{txn.txnNo}, 'SALES_ORDER', #{txn.orderNo}, #{txn.priceVersion}, #{txn.channel},
-             #{txn.currency}, #{txn.amount}, 'PENDING')
+             #{txn.currency}, #{txn.amount}, 'PENDING', #{txn.repaymentExpireAt})
     </insert>
     <update id="claim">
         UPDATE finance_payment_txn

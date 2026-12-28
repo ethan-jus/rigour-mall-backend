@@ -67,6 +67,13 @@ class MallApiDocumentationTest {
             var mini = docs(mvc, "/mini");
             verifyGroup(all, admin, "admin");
             verifyGroup(all, mini, "mini");
+            String repayment = "/paths/~1api~1mini~1v1~1trade~1orders~1{orderNo}~1repayments/post";
+            for (var spec : new JsonNode[]{all, mini}) {
+                assertThat(spec.at(repayment + "/summary").asString()).isEqualTo("发起账期订单微信还款");
+                assertThat(spec.at(repayment + "/responses/409").isObject()).isTrue();
+                assertThat(spec.at(repayment + "/requestBody/required").asBoolean()).isTrue();
+            }
+            assertThat(admin.at(repayment).isMissingNode()).isTrue();
             for (String model : List.of("CartChanges", "QuoteOrderRequest", "SubmitOrderRequest")) {
                 String limit = "/components/schemas/" + model + "/properties/items/minItems";
                 assertThat(mini.at(limit).asInt()).isEqualTo(1);

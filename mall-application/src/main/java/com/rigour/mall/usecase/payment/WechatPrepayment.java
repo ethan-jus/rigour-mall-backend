@@ -14,12 +14,14 @@ import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.finance.ledger.CreditWechatSettlement;
 import com.rigour.mall.usecase.trade.CashPaymentPreparation;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import org.slf4j.Logger;
@@ -31,7 +33,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 小程序现金单微信预支付编排。
+ * 小程序现金单和账期还款微信预支付编排。
  * 外部查单/关单/下单均在数据库事务外执行；同一订单 + 报价版本至多一条有效流水，
  * 并发预支付由订单锁串行化并在锁内复核流水，订单提交以先落 PENDING 流水再调渠道保证可追溯。
  */
@@ -39,10 +41,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class WechatPrepayment {
     private static final Logger LOG = LoggerFactory.getLogger(WechatPrepayment.class);
     private static final int MAX_ROUNDS = 3;
+    private static final long REPAYMENT_WINDOW_SECONDS = 15 * 60;
     private static final long MIN_REMAINING_SECONDS = 60;
 
     private final WechatPayProperties properties;
     private final CashPaymentPreparation preparation;
+    private final CreditWechatSettlement credit;
     private final PaymentTransactions payments;
     private final WechatPayClient client;
     private final MemberAuth members;
@@ -61,15 +65,17 @@ public class WechatPrepayment {
     WechatPrepayment(WechatPayProperties properties, CashPaymentPreparation preparation,
                      PaymentTransactions payments, WechatPayClient client, MemberAuth members,
                      CheckoutBuyerReads buyers, TradeOrderReads orders, WechatPaymentSettlement settlement,
-                     IdGenerator ids, PlatformTransactionManager transactions) {
+                     IdGenerator ids, CreditWechatSettlement credit, PlatformTransactionManager transactions) {
         this(properties, preparation, payments, client, members, buyers, orders, settlement, ids,
-                Clock.systemUTC(), transactions);
+                credit, Clock.systemUTC(), transactions);
     }
 
     WechatPrepayment(WechatPayProperties properties, CashPaymentPreparation preparation,
                      PaymentTransactions payments, WechatPayClient client, MemberAuth members,
                      CheckoutBuyerReads buyers, TradeOrderReads orders, WechatPaymentSettlement settlement,
-                     IdGenerator ids, Clock clock, PlatformTransactionManager transactions) {
+                     IdGenerator ids, CreditWechatSettlement credit, Clock clock,
+                     PlatformTransactionManager transactions) {
+        this.credit = credit;
         this.properties = properties;
         this.preparation = preparation;
         this.payments = payments;
@@ -90,6 +96,17 @@ public class WechatPrepayment {
      */
     public WechatPayClient.JsapiPay prepay(long buyerId, String appId, String openId, String orderNo,
                                            int pricingVersion) {
+        return start(buyerId, appId, openId, orderNo, pricingVersion, OrderSettlementMode.CASH);
+    }
+
+    /** 仅本人单笔还款，不能以现金支付入口代替。 */
+    public WechatPayClient.JsapiPay repay(long buyerId, String appId, String openId, String orderNo,
+                                          int pricingVersion) {
+        return start(buyerId, appId, openId, orderNo, pricingVersion, OrderSettlementMode.CREDIT);
+    }
+
+    private WechatPayClient.JsapiPay start(long buyerId, String appId, String openId, String orderNo,
+                                           int pricingVersion, OrderSettlementMode mode) {
         if (!properties.ready()) {
             throw FinanceError.WECHAT_PAY_DISABLED.exception();
         }
@@ -111,14 +128,14 @@ public class WechatPrepayment {
         if (order == null || !orderNo.equals(order.orderNo()) || !buyer.userNo().equals(order.userNo())) {
             throw TradeError.ORDER_INVISIBLE.exception();
         }
-        if (order.settlementMode() != OrderSettlementMode.CASH) {
+        if (order.settlementMode() != mode) {
             throw TradeError.PAYMENT_NOT_ALLOWED.exception();
         }
         if (!Objects.equals(order.pricingVersion(), pricingVersion)
                 || order.payableAmount() == null || order.payableAmount().signum() <= 0) {
             throw TradeError.PAYMENT_PRICE_CHANGED.exception();
         }
-        String description = description(order);
+        String description = mode == OrderSettlementMode.CREDIT ? "商城账期还款 " + orderNo : description(order);
 
         for (int round = 0; round < MAX_ROUNDS; round++) {
             var txns = payments.all(orderNo);
@@ -142,7 +159,7 @@ public class WechatPrepayment {
                 }
                 var active = pending.getFirst();
                 verifyPayment(order, active);
-                var outcome = resolvePending(active);
+                var outcome = resolvePending(active, mode == OrderSettlementMode.CREDIT);
                 if (outcome == Outcome.PAID) {
                     throw TradeError.PAYMENT_NOT_ALLOWED.exception();
                 }
@@ -151,7 +168,7 @@ public class WechatPrepayment {
                 }
                 continue;
             }
-            Created created = create(buyerId, orderNo, pricingVersion);
+            Created created = create(buyerId, order, pricingVersion);
             if (created == null) {
                 continue;
             }
@@ -168,9 +185,13 @@ public class WechatPrepayment {
     }
 
     /** 在已锁定订单的读已提交事务内复核并登记待支付流水；并发已有有效流水时返回空。 */
-    private Created create(long buyerId, String orderNo, int pricingVersion) {
+    private Created create(long buyerId, OrderHead order, int pricingVersion) {
+        String orderNo = order.orderNo();
         return tx.execute(status -> {
-            var payable = preparation.lockPayable(buyerId, orderNo, pricingVersion);
+            var payable = order.settlementMode() == OrderSettlementMode.CREDIT
+                    ? new CashPaymentPreparation.Payable(orderNo, pricingVersion, credit.lockAmount(order),
+                            clock.instant().plusSeconds(REPAYMENT_WINDOW_SECONDS).truncatedTo(ChronoUnit.SECONDS))
+                    : preparation.lockPayable(buyerId, orderNo, pricingVersion);
             if (payable.paymentDeadlineAt() == null
                     || !payable.paymentDeadlineAt().isAfter(clock.instant().plusSeconds(MIN_REMAINING_SECONDS))) {
                 throw TradeError.PAYMENT_DEADLINE_PASSED.exception();
@@ -186,7 +207,8 @@ public class WechatPrepayment {
             var amount = BigDecimal.valueOf(payable.amountFen(), 2);
             if (payments.insert(new PaymentTransactions.NewTxn(id, txnNo, orderNo,
                     PaymentTransactions.CHANNEL_WECHAT, PaymentTransactions.CURRENCY_CNY,
-                    payable.pricingVersion(), amount)) != 1) {
+                    payable.pricingVersion(), amount,
+                    order.settlementMode() == OrderSettlementMode.CREDIT ? utc(payable.paymentDeadlineAt()) : null)) != 1) {
                 throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
             }
             return new Created(orderNo, txnNo, payable.amountFen(), payable.paymentDeadlineAt());
@@ -194,18 +216,33 @@ public class WechatPrepayment {
     }
 
     /** 订单与流水分次读取。期间若另一端调价并发起付款，旧请求不得查询、关闭或核销新流水。 */
-    private static void verifyPayment(OrderHead order, PaymentTransactions.Txn txn) {
+    private void verifyPayment(OrderHead order, PaymentTransactions.Txn txn) {
         if (!order.orderNo().equals(txn.orderNo()) || !PaymentTransactions.CHANNEL_WECHAT.equals(txn.channel())
                 || txn.txnNo() == null || txn.txnNo().isBlank()) {
             throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
         }
+        if (order.settlementMode() == OrderSettlementMode.CREDIT && payments.repaymentExpiry(txn.txnNo()) == null) {
+            throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
+        }
         if (!order.pricingVersion().equals(txn.priceVersion())
-                || txn.amount() == null || order.payableAmount().compareTo(txn.amount()) != 0) {
+                || txn.amount() == null || txn.amount().signum() <= 0
+                || (order.settlementMode() == OrderSettlementMode.CASH
+                    ? order.payableAmount().compareTo(txn.amount()) != 0
+                    : order.payableAmount().compareTo(txn.amount()) < 0)) {
             throw TradeError.PAYMENT_PRICE_CHANGED.exception();
         }
     }
 
-    private Outcome resolvePending(PaymentTransactions.Txn txn) {
+    /** 超过还款窗口后补查，未创建的微信单此时也已无法再用原截止时间下单。 */
+    void recoverExpired(PaymentTransactions.Txn txn) {
+        if (PaymentTransactions.STATUS_SUCCEEDED.equals(txn.status())) {
+            settlement.confirmPaid(txn.orderNo(), txn.txnNo(), txn.channelTxnNo(), txn.paidAt());
+        } else {
+            resolvePending(txn, false);
+        }
+    }
+
+    private Outcome resolvePending(PaymentTransactions.Txn txn, boolean activeCredit) {
         WechatPayClient.PaymentStatus status;
         try {
             status = client.query(txn.txnNo());
@@ -217,6 +254,10 @@ public class WechatPrepayment {
             return Outcome.WAIT;
         }
         if (conflictingAmount(txn, status)) {
+            return Outcome.WAIT;
+        }
+        // 另一请求可能刚提交本地流水、尚未发出微信请求，此时查无此单不能换号重下。
+        if (activeCredit && ("NOT_EXIST".equals(status.tradeState()) || "USERPAYING".equals(status.tradeState()))) {
             return Outcome.WAIT;
         }
         return switch (status.tradeState()) {
@@ -334,7 +375,7 @@ public class WechatPrepayment {
             throw FinanceError.PAYMENT_TXN_STATE_CONFLICT.exception();
         }
         verifyPayment(order, txn);
-        var outcome = resolvePending(txn);
+        var outcome = resolvePending(txn, order.settlementMode() == OrderSettlementMode.CREDIT);
         if (outcome == Outcome.PAID) {
             throw TradeError.PAYMENT_NOT_ALLOWED.exception();
         }

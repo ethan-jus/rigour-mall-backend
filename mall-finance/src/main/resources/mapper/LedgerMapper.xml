@@ -226,6 +226,7 @@
 
     <sql id="settleablePayment">
         p.biz_type = 'SALES_ORDER' AND p.status = 'SUCCEEDED' AND p.deleted = 0
+        AND (p.repayment_expire_at IS NULL OR p.paid_at &lt;= p.repayment_expire_at)
         AND p.currency = 'CNY' AND p.paid_at IS NOT NULL AND TRIM(p.channel_txn_no) != ''
         AND NOT EXISTS (SELECT 1 FROM finance_refund_txn f
                         WHERE f.payment_txn_no = p.txn_no AND f.order_no = p.order_no
@@ -237,7 +238,7 @@
         FROM finance_payment_txn p
         JOIN finance_receivable r ON r.order_no = p.order_no AND r.deleted = 0
         WHERE p.paid_at >= #{since} AND p.paid_at &lt;= UTC_TIMESTAMP(6) AND p.created_at >= #{since}
-          AND p.channel = 'WECHAT' AND p.price_version_no IS NOT NULL
+          AND p.repayment_expire_at IS NULL AND p.channel = 'WECHAT' AND p.price_version_no IS NOT NULL
           AND <include refid="settleablePayment"/>
           AND r.status = 'OPEN' AND r.received_amount = 0 AND p.amount > 0
           AND p.amount = r.receivable_amount - r.adjusted_amount

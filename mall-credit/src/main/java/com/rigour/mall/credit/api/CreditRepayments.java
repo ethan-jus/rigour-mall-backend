@@ -8,6 +8,9 @@ public interface CreditRepayments {
     /** 返回实际释放的订单数。原本未占额的历史订单不补造流水。 */
     int release(List<Payment> payments, long actor);
 
+    /** 微信自动核销沿用系统审计身份，不冒用员工。 */
+    void releaseAutomatic(Payment payment);
+
     /**
      * @param orderNo 已核销的销售订单号
      * @param clubCode 下单俱乐部编码
