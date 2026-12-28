@@ -54,7 +54,8 @@
          FROM finance_invoice_request iv
          WHERE iv.user_no = u.user_no AND iv.deleted = 0) AS invoiceCount,
         u.last_login_at AS lastLoginAt,
-        u.version,
+        <!-- 后台表单同时检测账号变更和会员自行编辑的共用字段，不改变会员会话版本。 -->
+        u.version + u.profile_revision AS version,
         u.created_at AS createdAt,
         u.updated_at AS updatedAt
     </sql>
@@ -138,7 +139,7 @@
             remark = #{remark},
             version = version + 1,
             updated_by = #{operatorId}
-        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+        WHERE id = #{id} AND version + profile_revision = #{expectedVersion} AND deleted = 0
         <if test="directoryReady">AND directory_deleted_at IS NULL</if>
     </update>
 
@@ -146,7 +147,7 @@
     <update id="deleteByVersion">
         UPDATE identity_user
         SET directory_deleted_at = UTC_TIMESTAMP(6), updated_by = #{operatorId}
-        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0 AND directory_deleted_at IS NULL
+        WHERE id = #{id} AND version + profile_revision = #{expectedVersion} AND deleted = 0 AND directory_deleted_at IS NULL
     </update>
 
     <update id="updateStatusByVersion">
@@ -154,7 +155,7 @@
         SET status = #{status},
             version = version + 1,
             updated_by = #{operatorId}
-        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+        WHERE id = #{id} AND version + profile_revision = #{expectedVersion} AND deleted = 0
         <if test="directoryReady">AND directory_deleted_at IS NULL</if>
     </update>
 
