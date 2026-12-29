@@ -151,7 +151,7 @@ class DatabaseStockPlans implements StockPlans {
             }
             StockPlanRules.requireDate(item.expectedOn());
             int qty = StockPlanRules.pieces(item.unitMode(), item.inputQty(), item.packQty());
-            mapper.insertItem(ids.nextId(), id, item, qty);
+            mapper.insertItem(ids.nextId(), id, item, qty, 0);
         }
     }
 
