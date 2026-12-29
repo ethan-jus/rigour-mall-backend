@@ -52,7 +52,9 @@ class AdminCashOrderRuleController {
         this.regions = regions;
     }
 
-    @Operation(operationId = "orderCashRuleList", summary = "现金折扣周期规则列表")
+    @Operation(operationId = "orderCashRuleList", summary = "现金折扣周期规则列表",
+            description = "按名称和启用开关筛选。已生效数 activeCount 统计筛选后所有页中 enabled 为 true 的规则，"
+                    + "包括未开始和已过期的规则。销售改价另行校验有效期、授权范围及订单条件。")
     @GetMapping
     CashOrderRulePage list(@RequestAttribute Actor actor, @RequestParam(required = false) String name,
                            @RequestParam(required = false) Boolean enabled, @RequestParam(defaultValue = "1") int page,

@@ -17,8 +17,6 @@ interface CashOrderRuleMapper extends BaseMapper<CashOrderRuleRow> {
 
     long count(@Param("name") String name, @Param("enabled") Boolean enabled);
 
-    long activeCount(@Param("name") String name, @Param("enabled") Boolean enabled, @Param("now") LocalDateTime now);
-
     List<CashOrderRuleRow> activeSalesRules(@Param("now") LocalDateTime now, @Param("lock") boolean lock);
 
     int updateRule(@Param("row") CashOrderRuleRow row);

@@ -24,11 +24,6 @@
     <select id="count" resultType="long">
         SELECT COUNT(*) FROM catalog_cash_discount_rule WHERE <include refid="filter"/>
     </select>
-    <select id="activeCount" resultType="long">
-        SELECT COUNT(*) FROM catalog_cash_discount_rule WHERE <include refid="filter"/>
-          AND enabled = 1 AND sales_min_rate_bps IS NOT NULL AND sales_max_rate_bps IS NOT NULL
-          AND valid_from &lt;= #{now} AND (valid_to IS NULL OR valid_to &gt; #{now})
-    </select>
     <select id="activeSalesRules" resultType="com.rigour.mall.catalog.internal.model.CashOrderRuleRow">
         SELECT <include refid="columns"/> FROM catalog_cash_discount_rule
         WHERE deleted = 0 AND enabled = 1 AND sales_min_rate_bps IS NOT NULL AND sales_max_rate_bps IS NOT NULL

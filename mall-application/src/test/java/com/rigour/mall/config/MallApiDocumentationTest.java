@@ -98,6 +98,12 @@ class MallApiDocumentationTest {
             assertThat(mini.at("/components/schemas/HawkQuoteRequest/properties/deviceIds/maxItems").asInt())
                     .isEqualTo(100);
             assertThat(mini.at("/components/schemas/HawkRenewalPayment/properties").has("package")).isTrue();
+            for (var spec : List.of(admin, all)) {
+                assertThat(spec.at("/components/schemas/CashOrderRulePage/properties/activeCount/description").asString())
+                        .contains("所有页", "已启用", "不按有效期过滤");
+                assertThat(spec.path("paths").path("/api/admin/v1/trade/order-cash-discount-rules")
+                        .path("get").path("description").asString()).contains("enabled", "销售改价另行校验有效期");
+            }
             assertThat(admin.path("paths").path("/api/admin/v1/trade/orders/{orderNo}/price-adjustments")
                     .path("post").path("description").asString()).contains("严格降价", "恢复首次确认金额");
             assertThat(mini.path("paths").path("/api/mini/v1/trade/orders/{orderNo}/payments")

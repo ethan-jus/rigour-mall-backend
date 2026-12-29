@@ -43,9 +43,11 @@ class DatabaseCashOrderRules implements CashOrderRules {
         if (keyword != null && keyword.length() > 120) {
             throw SaleError.SALES_DISCOUNT_NAME_TOO_LONG.field("name");
         }
-        return new CashOrderRulePage(mapper.page(keyword, enabled, (long) (page - 1) * size, size).stream()
-                .map(this::view).toList(), mapper.count(keyword, enabled), page, size,
-                mapper.activeCount(keyword, enabled, utc(Instant.now())));
+        long total = mapper.count(keyword, enabled);
+        // 列表的“已生效”与行开关一致，实际改价另由 activeSalesRules 校验有效期。
+        long activeCount = enabled == null ? mapper.count(keyword, true) : (enabled ? total : 0);
+        var items = mapper.page(keyword, enabled, (long) (page - 1) * size, size).stream().map(this::view).toList();
+        return new CashOrderRulePage(items, total, page, size, activeCount);
     }
 
     @Override
