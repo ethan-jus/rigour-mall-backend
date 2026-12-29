@@ -25,6 +25,7 @@ import java.util.List;
  * @param sealUnavailable 已获授权的本单电子章暂时无法加载。
  * @param sealUrl 本单签署时留存的电子章临时地址，未留档或未授权时为空。
  * @param contractFile 私桶已签文件及本次请求的短期地址，未签署时为空。
+ * @param creditLimit 签约时的本店额度上限，历史未留存时为空。
  * @param partyAName 甲方签约主体快照。
  * @param partyBName 乙方签约主体快照。
  * @param signerName 甲方签署人快照。
@@ -38,4 +39,5 @@ public record OrderContractDetail(
         @Schema(description = "账期合同约定生效起点，取本单创建时间（UTC），不代表已签署。") Instant effectiveAt,
         @Schema(description = "实际签署时间（UTC），未签署时为空。") Instant signedAt,
         OrderFileReference contractFile, String sealUrl, boolean sealUnavailable, String partyAName, String partyBName,
+        @Schema(description = "本单签署时的俱乐部额度上限（元），历史未留存时为空。") BigDecimal creditLimit,
         String signerName, boolean hasSignature, String signatureUrl) {}

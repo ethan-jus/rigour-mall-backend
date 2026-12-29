@@ -76,7 +76,7 @@ public class ManageOrderSettings {
                 order.createdAt().toInstant(ZoneOffset.UTC), row.signedAt(),
                 files.signedContract(row.status(), row.signedPdfKey()),
                 sealUrl, sealKey != null && !sealKey.isBlank() && sealUrl == null,
-                row.partyAName(), row.partyBName(), row.signerName(), hasSignature,
+                row.partyAName(), row.partyBName(), row.creditLimit(), row.signerName(), hasSignature,
                 hasSignature ? files.signedUrl(row.signatureFileKey()) : null);
     }
 }

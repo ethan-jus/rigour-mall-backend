@@ -17,6 +17,9 @@ interface CheckoutCustomerMapper {
     CheckoutClub club(@Param("userId") long userId, @Param("verifiedPhone") String verifiedPhone,
                       @Param("clubId") long clubId, @Param("lock") boolean lock);
 
+    String purchaseName(@Param("userId") long userId, @Param("verifiedPhone") String verifiedPhone,
+                        @Param("clubId") long clubId, @Param("lock") boolean lock);
+
     CheckoutAddress clubAddress(@Param("userId") long userId, @Param("verifiedPhone") String verifiedPhone,
                                 @Param("clubId") long clubId, @Param("addressId") long addressId,
                                 @Param("lock") boolean lock);

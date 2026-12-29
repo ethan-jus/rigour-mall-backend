@@ -201,12 +201,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(selectedAddresses.at("/items/0/receiverPhone").asString()).isEqualTo("138****0063");
         get(404, addresses + "?clubId=39799", token);
 
-        jdbc.update("""
-                INSERT INTO contract_signing_authority (id,club_code,signer_user_no,buyer_name,buyer_code,seller_name,
-                      seller_code,signer_name,authorization_no,status,verified_at)
-                VALUES (39780,'QA-CREDIT-CLUB','QA-CREDIT-BUYER','测试采购主体','QA-B','测试销售主体',
-                      'QA-S','测试签约人','QA-A','VERIFIED',UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
-                """);
+        // 当次授权由本人报价和负责人验证码确定，独立长期授权表不预置资料。
         verifyPublishedTermQuotes(token, checkout);
         post(409, ORDERS + "/quote", checkout, token, null);
         // 已发布但未到生效时间的合同同样不可用。有效样本和边界留出明确间隔。
@@ -237,7 +232,7 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE contract_template_version SET content_html=? WHERE id=39753",
                 "{{俱乐部名称}} {{用户姓名}} {{联系电话}} {{商品明细}} {{商品数量}} {{品类}} {{已收金额}} {{未付金额}} {{收货地址}}");
         var preview = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
-        assertThat(preview.get("content").asString()).contains("验收台球俱乐部", "测试签约人", "138****0063",
+        assertThat(preview.get("content").asString()).contains("验收台球俱乐部", "测试采购员", "138****0063",
                 "测试止滑巧粉", "测试台球耗材", "¥0.00", "俱乐部测试地址").doesNotContain("{{", "13800000063");
         assertThat(preview.get("signable").asBoolean()).isTrue();
         assertThat(preview.path("sealUrl").asString()).isEqualTo("https://files.invalid/quote-seal");
@@ -322,14 +317,17 @@ class MiniCreditCheckoutWorkflowTest {
         submission.put("creditSignature", Map.of("agreementDigest", digest, "signaturePngBase64", "invalid"));
         post(400, ORDERS, submission, token, ORDER_KEY);
         assertQuoteHasNoSideEffects();
-        jdbc.update("UPDATE contract_signing_authority SET status='REVOKED' WHERE id=39780");
+        // 本店签署人缺失时不得用其他店的姓名或收货人代签，旧验证码和签名也不能沿用。
+        jdbc.update("UPDATE customer_club_purchase_role SET member_name=' ' WHERE id=39711");
         post(409, ORDERS, submission, token, ORDER_KEY);
         post(409, renew, request, token, null);
         var revoked = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
         assertThat(revoked.get("signable").asBoolean()).isFalse();
         assertThat(revoked.get("sealUnavailable").asBoolean()).isFalse();
         assertThat(revoked.get("sealUrl").isNull()).isTrue();
-        jdbc.update("UPDATE contract_signing_authority SET status='VERIFIED' WHERE id=39780");
+        jdbc.update("UPDATE customer_club_purchase_role SET member_name='变更后经办人' WHERE id=39711");
+        post(409, ORDERS, submission, token, ORDER_KEY);
+        jdbc.update("UPDATE customer_club_purchase_role SET member_name='测试采购员' WHERE id=39711");
         jdbc.update("UPDATE contract_template_version SET title='新合同' WHERE id=39753");
         post(409, ORDERS, submission, token, ORDER_KEY);
         jdbc.update("UPDATE contract_template_version SET title='验收账期合同' WHERE id=39753");
@@ -529,7 +527,7 @@ class MiniCreditCheckoutWorkflowTest {
         var signedContract = get(200, ORDERS + "/" + orderNo + "/contract", token);
         assertThat(signedContract.path("content")).isEqualTo(quote.at("/contractPreview/content"));
         assertThat(signedContract.path("title").asString()).isEqualTo("验收账期合同");
-        assertThat(signedContract.path("content").asString()).contains(orderNo, "测试采购主体", "测试销售主体", "测试签约人", "QA-CREDIT-SKU");
+        assertThat(signedContract.path("content").asString()).contains(orderNo, "验收台球俱乐部", "瑞盖体育商城", "测试采购员", "QA-CREDIT-SKU");
         get(404, ORDERS + "/" + orderNo + "/contract", issueMiniToken(39702L));
         assertThat(signedContract.has("signatureUrl")).isFalse();
         assertThat(signedContract.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
@@ -556,9 +554,14 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(recorded.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
         assertThat(recorded.path("signatureUrl").asString()).isEqualTo("https://files.invalid/archive/" + evidence.get("signature_sha256").asString());
         assertThat(recorded.at("/contractFile/url").asString()).isEqualTo("https://files.invalid/archive/" + evidence.get("document_sha256").asString());
-        assertThat(recorded.path("partyAName").asString()).isEqualTo("测试采购主体");
-        assertThat(recorded.path("partyBName").asString()).isEqualTo("测试销售主体");
-        assertThat(recorded.path("signerName").asString()).isEqualTo("测试签约人");
+        assertThat(signedContract.path("partyAName").asString()).isEqualTo("验收台球俱乐部");
+        assertThat(signedContract.path("partyBName").asString()).isEqualTo("瑞盖体育商城");
+        assertThat(signedContract.path("signerName").asString()).isEqualTo("测试采购员");
+        assertThat(signedContract.path("creditLimit").decimalValue()).isEqualByComparingTo("150");
+        assertThat(recorded.path("effectiveAt")).isEqualTo(signedContract.path("effectiveAt"));
+        assertThat(recorded.path("partyAName").asString()).isEqualTo("验收台球俱乐部");
+        assertThat(recorded.path("partyBName").asString()).isEqualTo("瑞盖体育商城");
+        assertThat(recorded.path("signerName").asString()).isEqualTo("测试采购员");
         assertThat(recorded.toString()).doesNotContain("signatureFileKey", "signatureDigest", "signature.png");
         var signedOwner = new FileStorage.Owner("contract_signed", orderId);
         var stored = archivedFiles.remove(signedOwner);
@@ -776,7 +779,6 @@ class MiniCreditCheckoutWorkflowTest {
             if (!cash) order.put("termCode", code);
             else {
                 jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=1,cash_discount=7 WHERE policy_version='ORDER-WARNING'");
-                jdbc.update("UPDATE contract_signing_authority SET status='REVOKED' WHERE id=39780");
                 org.mockito.Mockito.doReturn(false).when(archive).ready();
                 var options = get(200, "/api/mini/v1/trade/order-credit-options?clubId=39710", token);
                 assertThat(options.path("signingReady").asBoolean()).isFalse();

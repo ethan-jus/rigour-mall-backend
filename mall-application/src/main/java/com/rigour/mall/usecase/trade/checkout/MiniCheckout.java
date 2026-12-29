@@ -129,9 +129,9 @@ public class MiniCheckout {
             if (text == null) {
                 throw TradeError.CHECKOUT_CONTRACT_CHANGED.exception();
             }
-            var authority = contracts.authority(facts.club().clubCode(), facts.buyer().userNo(), false);
-            if (authority != null) sealKey = text.sealFileKey();
-            preview = CreditContractPreview.of(facts, text, now, orderId, authority, signingReady(), tickets, units);
+            var parties = subjects.parties(buyer, facts.club(), terms.creditLimit(), false);
+            if (parties != null) sealKey = text.sealFileKey();
+            preview = CreditContractPreview.of(facts, text, now, orderId, parties, signingReady(), tickets, units);
         }
         var ticket = tickets.issue(intent, facts, now.toInstant(ZoneOffset.UTC), orderId,
                 preview == null ? null : preview.agreementDigest(), selectedRevision);
@@ -226,22 +226,23 @@ public class MiniCheckout {
         return result(receipt, true, agreement != null && agreement.signedSnapshot()).order();
     }
 
-    private record SigningPage(CreditContractPreview preview, String sealFileKey, String userNo, long id) {}
+    private record SigningPage(CreditContractPreview preview, String sealFileKey, String userNo, long id,
+                               CheckoutContracts.OrderParties parties) {}
     private record Step(CheckoutResult completed, SigningPage signing) {}
 
     private SigningPage signingPage(CheckoutFacts facts, QuoteTicket ticket, LocalDateTime now, boolean lock) {
         var text = contracts.preview(facts.template());
         if (text == null || ticket.orderId() == null) throw TradeError.CHECKOUT_QUOTE_REQUIRED.exception();
         // 正文与报价共用字典展示名，签约前有相关单位更名时要求重新阅读，现金提交无需读合同字典。
-        var authority = contracts.authority(facts.club().clubCode(), facts.buyer().userNo(), lock);
+        var parties = subjects.parties(facts.buyer(), facts.club(), facts.credit().creditLimit(), lock);
         // 内部复核按原始对象键绑定签署内容，无需再次签发图片地址。
-        var current = CreditContractPreview.of(facts, text, now, ticket.orderId(), authority,
+        var current = CreditContractPreview.of(facts, text, now, ticket.orderId(), parties,
                 signingReady(), tickets, dictionaries.productUnits());
         if (!current.signable()) throw TradeError.SIGNING_BLOCKED.exception(current.signBlockReason());
         if (!current.agreementDigest().equals(ticket.agreementDigest())) {
             throw TradeError.SIGNING_AGREEMENT_CHANGED.exception();
         }
-        return new SigningPage(current, text.sealFileKey(), facts.buyer().userNo(), ticket.orderId());
+        return new SigningPage(current, text.sealFileKey(), facts.buyer().userNo(), ticket.orderId(), parties);
     }
 
     /** 现金单只进一次交易事务。账期先校验并归档，再锁定复核，避免持有数据库锁等待存储服务。 */
@@ -317,6 +318,7 @@ public class MiniCheckout {
         var facts = resolve(intent, buyer, club, ticket.selectionId(), now, true, ProductUnitLabels.CODES);
         verifyQuote(intent, ticket, facts);
         var prices = facts.pricing();
+        CheckoutContracts.OrderParties parties = null;
         if (facts.credit() != null) {
             approvals.requireVerified(buyer.userNo(), club.clubCode(), club.ownerPhone(), tokenHash, approvalHash);
             var page = signingPage(facts, ticket, now, true);
@@ -324,6 +326,7 @@ public class MiniCheckout {
                 throw TradeError.CHECKOUT_SIGNATURE_REQUIRED.exception();
             }
             if (signed == null) return new Step(null, page);
+            parties = page.parties();
             if (!signed.content().equals(page.preview().content()) || !signed.signerUserNo().equals(buyer.userNo())) {
                 throw TradeError.SIGNATURE_CHANGED.exception();
             }
@@ -347,7 +350,7 @@ public class MiniCheckout {
         if (term != null) {
             long id = ticket.orderId();
             contracts.createSigned(facts.template(), SalesOrderNumber.fromId(id), ContractNumber.fromOrderId(id),
-                    club.clubCode(), prices.payable(), term.days(), dueDate, signed);
+                    club.clubCode(), prices.payable(), term.days(), dueDate, parties, signed);
         }
         var receipt = orders.create(draft);
         // 验证凭证、购物车扣减、额度、已签合同和放行共享同一提交点，任何环节失败均无建单副作用。
