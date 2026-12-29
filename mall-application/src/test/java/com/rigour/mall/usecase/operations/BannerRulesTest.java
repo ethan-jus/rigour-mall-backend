@@ -67,7 +67,7 @@ class BannerRulesTest {
                     .isInstanceOf(BannerFieldError.class);
         }
         var oversized = new MockMultipartFile("image", new byte[8 * 1024 * 1024 + 1]);
-        assertThatThrownBy(() -> new BannerImages(null, null).upload(1, 2, oversized))
+        assertThatThrownBy(() -> new BannerImages(null).upload(1, 2, oversized))
                 .isInstanceOf(BannerFieldError.class).hasMessageContaining("8 MiB");
     }
 }

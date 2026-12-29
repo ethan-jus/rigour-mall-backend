@@ -26,6 +26,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -44,7 +45,7 @@ class CosFileStorageTest {
             new CosBucketProperties(true, "public-1234567890", "ap-beijing", "public-id", "mock-public",
                     null, "dev/catalog/listings", "https://media.example.test"),
             new CosBucketProperties(true, "private-1234567890", "ap-beijing", "private-id", "mock-private",
-                    "private-token", "dev/mall/private", null), "dev/public", false, Set.of("help")),
+                    "private-token", "dev/mall/private", null), "dev/public", false),
             http, Clock.systemUTC()), mapper, new IdGenerator(2));
 
     @ParameterizedTest
@@ -91,6 +92,30 @@ class CosFileStorageTest {
                 .isInstanceOf(DataAccessResourceFailureException.class);
         assertThat(requests).extracting(HttpRequest::method).containsExactly("PUT", "DELETE");
         assertThat(requests.getLast().uri()).isEqualTo(requests.getFirst().uri());
+    }
+
+    @Test
+    void publicLookupRequiresMatchingModuleBusinessIdAndPublicKey() {
+        var owner = new Owner("promo_2027", 1);
+        var privateOwner = new Owner(owner.domain(), 2);
+        var other = new Owner(owner.domain(), 3);
+        String name = "12345678-1111-4111-8111-123456789012.png";
+        when(mapper.references(eq(owner.domain()), any())).thenReturn(List.of(
+                reference(1, 10, "dev/public/promo_2027/" + name),
+                reference(2, 20, "dev/mall/private/promo_2027/" + name),
+                reference(3, 30, "dev/public/banner/" + name),
+                reference(4, 40, "dev/public/promo_2027/" + name)));
+        var result = files.publicFiles(owner.domain(), Map.of(owner, 10L, privateOwner, 20L, other, 30L,
+                new Owner(owner.domain(), 5), 40L));
+        assertThat(result).containsOnlyKeys(owner);
+        assertThat(result.get(owner).url()).isEqualTo("https://media.example.test/dev/public/promo_2027/" + name);
+        assertThatThrownBy(() -> files.publicFiles("../banner", Map.of(owner, 10L))).isInstanceOf(BizException.class);
+        verifyNoInteractions(http);
+    }
+
+    private FileObjectMapper.Reference reference(long businessId, long id, String key) {
+        return new FileObjectMapper.Reference(businessId, id, key, "海报.png", "image/png", CONTENT.length,
+                "digest", Uploader.STAFF, 1L, Instant.now());
     }
 
     @Test

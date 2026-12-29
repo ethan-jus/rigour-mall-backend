@@ -73,7 +73,40 @@ IDEA 同步 Maven 后，使用 `local` 或 `dev` 配置启动应用。访问 [Kn
 
 ## 商城文件联调
 
-后端业务模块通过构造器注入 [`FileStorage`](mall-foundation/src/main/java/com/rigour/mall/foundation/FileStorage.java)，用业务域、单据 ID 和文件 ID 操作公有或私有文件。支持上传、查元数据、列附件、生成下载地址、流式下载、单个和批量删除。[接入示例与权限说明](docs/development/file-storage.md)包含配置、迁移和失败重试方式。
+后端通过构造器注入 [`FileStorage`](mall-foundation/src/main/java/com/rigour/mall/foundation/FileStorage.java)。新增业务时，在服务端选定 `Bucket`，用 `Owner(模块名, 业务ID)` 指定归属。组件自动生成目录和文件名，无需在 COS 建目录、登记模块或修改部署配置。
+
+| 文件用途 | 服务端选择 | 开发环境父目录 | 生产环境父目录 | 读取方式 |
+| --- | --- | --- | --- | --- |
+| 轮播图、活动海报等公开素材 | `Bucket.PUBLIC` | `dev/public/` | `prod/public/` | 持有链接即可读取 |
+| 证照、合同、凭证等受限附件 | `Bucket.PRIVATE` | `dev/mall/private/` | `prod/mall/private/` | 业务鉴权后签发 5 分钟链接，或由服务端下载 |
+
+例如活动海报会写入 `dev/public/campaign/yyyy/MM/dd/<UUID>.png`。模块名须匹配 `[a-z][a-z0-9_-]{0,47}`，业务 ID 为正整数。模块名和可见性由后端固定，禁止直接使用前端传入的桶、路径或身份。敏感文件只用私桶。
+
+```java
+import com.rigour.mall.foundation.FileStorage;
+import com.rigour.mall.foundation.FileStorage.*;
+
+// 用例已注入 FileStorage files，已校验员工权限、业务归属、图片内容和大小。
+var owner = new Owner("campaign", campaignId);
+var upload = new Upload(Bucket.PUBLIC, owner, Uploader.STAFF, staffId,
+        "poster.png", "image/png", image.getSize());
+long fileId;
+try (var input = image.getInputStream()) {
+    fileId = files.upload(upload, input).id();
+}
+String url = files.downloadUrl(owner, fileId);
+
+// 私有附件同样调用 files.upload，按实际文件校验类型和大小。
+var proofOwner = new Owner("payment_proof", paymentId);
+var proofUpload = new Upload(Bucket.PRIVATE, proofOwner, Uploader.STAFF, staffId,
+        "proof.pdf", "application/pdf", proof.getSize());
+try (var input = proof.getInputStream()) {
+    long proofId = files.upload(proofUpload, input).id();
+    // 业务表保存 proofId，预览时重新鉴权并调用 files.downloadUrl(proofOwner, proofId)。
+}
+```
+
+文件传输在数据库事务外执行。会员上传用 `Uploader.CUSTOMER` 和登录会员 ID。读取、下载和删除前均须校验业务权限，可调用 `files.metadata(owner, fileId)`、`files.list(owner)`、`files.download(owner, fileId, outputStream)` 和 `files.delete(owner, fileId)`。私有签名地址不入库、不写日志。已有商品图沿用 `<环境>/catalog/listings/`，历史文件不用移动。详见[父目录授权、批量删除与失败重试](docs/development/file-storage.md)。
 
 前端同事可以使用已配置 COS 的共享开发 API。在管理 Web 仓库将 `MALL_API_TARGET` 设为团队的开发后台地址，再启动 `npm run dev`。在售商品页通过 `POST /api/admin/v1/catalog/listing-images` 上传，须用有在售商品新增或编辑权限的员工账号登录。浏览器无需腾讯云密钥。
 
