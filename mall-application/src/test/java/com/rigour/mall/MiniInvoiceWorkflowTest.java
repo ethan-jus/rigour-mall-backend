@@ -68,6 +68,15 @@ class MiniInvoiceWorkflowTest extends AdminHttpTestSupport {
                 """);
         recovery.retry();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_receipt WHERE created_by IS NULL", Long.class)).isEqualTo(4);
+        // 即使已有核销数据，未付款的订单状态也不得被直接申请接口绕过。
+        jdbc.update("UPDATE trade_order SET status='PENDING_PAY',paid_at=NULL WHERE order_no='DD3922'");
+        checkListInvoice(member, "DD3922", "NOT_APPLIED", false);
+        String reason = "订单尚未确认付款，请在支付成功并全部签收后申请开票";
+        assertThat(orderDetail(member, "DD3922").path("invoiceBlockReason").asString()).isEqualTo(reason);
+        assertThat(apply(member, List.of("DD3922"), 409)).isEqualTo(reason);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finance_invoice_order WHERE order_no='DD3922'",
+                Long.class)).isZero();
+        jdbc.update("UPDATE trade_order SET status='TO_SHIP',paid_at=UTC_TIMESTAMP(6) WHERE order_no='DD3922'");
         assertThat(apply(member, List.of("DD3922"), 409))
                 .isEqualTo("订单尚未全部签收，请在全部商品签收后申请开票");
         seedOrder(3926, "MINI-INV-A");

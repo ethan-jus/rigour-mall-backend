@@ -28,7 +28,7 @@ public record OrderQuote(
         String termName,
         @Schema(description = "账期自然天数，现金为空。")
         Integer creditTermDays,
-        @Schema(description = "是否需要负责人验证码核验凭证。")
+        @Schema(description = "仅账期 CREDIT 为 true，现金 CASH 直接提交，无需负责人验证码。")
         boolean approvalRequired,
         @Schema(description = "可选赠品与门槛差额。")
         List<PromotionChoice> promotionOptions,

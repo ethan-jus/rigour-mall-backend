@@ -31,7 +31,7 @@ public record SubmitOrderRequest(
         @Schema(description = "预结算凭据，包含当次确认的赠品选择。")
         @NotBlank(message = "缺少预结算凭证，请重新预结算")
         @Size(max = 512, message = "预结算凭证过长，请重新预结算") String quoteToken,
-        @Schema(description = "报价要求负责人确认时必填，必须与本次预结算绑定。")
+        @Schema(description = "仅账期必填，必须与本次预结算绑定。现金不传。")
         @Size(max = 512, message = "负责人验证凭证过长，请重新验证") String approvalToken,
         @Schema(description = "买家备注，最多 500 字。")
         @Size(max = 500, message = "买家备注不能超过 500 个字符") String buyerNote,
