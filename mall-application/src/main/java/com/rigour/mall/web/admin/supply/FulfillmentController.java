@@ -41,7 +41,9 @@ class FulfillmentController {
     @Schema(name = "CustomerDispatch", description = "本仓备齐后可先行快递出库，数量来自本仓已预占的成交行")
     record Body(@NotBlank @Pattern(regexp = "[!-~]{1,128}") String requestKey,
                 @NotNull @Min(1) Long version, @NotBlank @Size(max = 100) String carrierName,
-                @NotBlank @Size(max = 64) String trackingNo) {}
+                @NotBlank @Size(max = 64) String trackingNo,
+                @Schema(description = "顺丰、中通面单电话尾号，选填，省略时使用默认联系电话", example = "0123")
+                @Pattern(regexp = "[0-9]{4}") String phoneTail) {}
 
     record ShippedBatch(String shipmentNo) {}
 
@@ -88,7 +90,8 @@ class FulfillmentController {
     @ResponseStatus(HttpStatus.CREATED)
     ShippedBatch ship(@RequestAttribute Actor actor, @PathVariable long id, @PathVariable String taskNo,
                       @Valid @RequestBody Body body) {
-        var form = new Dispatch(body.requestKey(), body.version(), body.carrierName().strip(), body.trackingNo().strip());
+        var form = new Dispatch(body.requestKey(), body.version(), body.carrierName().strip(),
+                body.trackingNo().strip(), body.phoneTail());
         return new ShippedBatch(shipments.ship(actor, id, taskNo, form));
     }
 

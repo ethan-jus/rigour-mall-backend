@@ -175,7 +175,7 @@ public class AfterSaleCommands {
                     form.mode().name(), express ? form.carrier() : null, express ? form.trackingNo() : null,
                     null, null, null, null);
             if (express) {
-                events.publishEvent(new AfterSaleTracking.Dispatch(event, context.order().id()));
+                events.publishEvent(new AfterSaleTracking.Dispatch(event, context.order().id(), form.phoneTail()));
             }
             return record(context, event, "RETURNING", form.fileIds());
         });
@@ -243,7 +243,7 @@ public class AfterSaleCommands {
                     express ? form.carrier() : null, express ? form.trackingNo() : null,
                     item.id(), item.received(), null, null);
             if (express) {
-                events.publishEvent(new AfterSaleTracking.Dispatch(event, context.order().id()));
+                events.publishEvent(new AfterSaleTracking.Dispatch(event, context.order().id(), form.phoneTail()));
             }
             return record(context, event, "INSPECTING", form.fileIds());
         });

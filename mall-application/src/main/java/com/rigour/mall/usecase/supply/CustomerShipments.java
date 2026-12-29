@@ -127,10 +127,10 @@ public class CustomerShipments {
                     .map(l -> new ShippedLine(l.itemKind(), l.lineId(), l.shippedQty()))
                     .toList();
             writer.recordShipment(new Shipment(orderNo, shipment.shipmentNo(), shipment.shippedAt(), actorId, lines));
-            var address = reads.address(orderId);
+            var address = form.phoneTail() == null ? reads.address(orderId) : null;
             tracking.register(new Logistics.Parcel(Logistics.Kind.CUSTOMER, shipment.shipmentNo(), 0),
                     "ORDER:" + orderNo, form.carrierName(), form.trackingNo(),
-                    address == null ? null : address.receiverPhone());
+                    address == null ? form.phoneTail() : address.receiverPhone());
             staff.record(actor, "仓库管理", "客户订单出库", shipment.shipmentNo(), true);
         }
         return shipment.shipmentNo();

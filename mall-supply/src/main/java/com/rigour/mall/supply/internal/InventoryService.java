@@ -296,7 +296,8 @@ class InventoryService implements Inventory {
         String no = "DB" + id;
         db.dispatch(id, op.actor(), op.requestKey(), no, fromId < toId ? first : last,
                 fromId < toId ? last : first, shipment, json.writeValueAsString(shipment.photoKeys()));
-        tracking.warehouse(Logistics.Kind.TRANSFER, no, toId, shipment.carrierName(), shipment.trackingNo());
+        tracking.warehouse(Logistics.Kind.TRANSFER, no, toId, shipment.carrierName(),
+                shipment.trackingNo(), shipment.phoneTail());
         evidence.bind(op.actor(), shipment.photoKeys(), "TRANSFER", id, fromId);
         var selected = new HashSet<Long>();
         for (var row : shipment.items()) {

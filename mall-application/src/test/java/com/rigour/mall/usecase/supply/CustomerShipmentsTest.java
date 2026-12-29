@@ -38,7 +38,7 @@ class CustomerShipmentsTest {
                 Map.of("warehouseDetail", Scope.UNIT, "warehouseDetail.ship", Scope.UNIT,
                         "warehouseDetail.accept", Scope.UNIT)), "127.0.0.1");
         when(warehouse.orderNo(units, 10, "CK1")).thenReturn("DD1");
-        var form = new WarehouseFulfillment.Dispatch("key", 1, "模拟物流", "SIM");
+        var form = new WarehouseFulfillment.Dispatch("key", 1, "模拟物流", "SIM", null);
         assertThatThrownBy(() -> workflow.ship(actor, 10, "CK1", form))
                 .isInstanceOf(BizException.class).hasMessageContaining("交易实发接口尚未接入");
         verify(warehouse).orderNo(units, 10, "CK1");

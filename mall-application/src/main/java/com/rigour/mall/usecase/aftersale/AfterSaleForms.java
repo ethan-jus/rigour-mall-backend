@@ -1,11 +1,13 @@
 package com.rigour.mall.usecase.aftersale;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.util.List;
@@ -36,7 +38,14 @@ public final class AfterSaleForms {
     public record Return(@Positive long version, @NotNull ReturnMode mode, @Size(max = 80) String carrier,
                          @Size(max = 64) String trackingNo, @Size(max = 500) String remark,
                          @ArraySchema(schema = @Schema(implementation = String.class))
-                         @NotNull @Size(max = 10) List<@NotNull @Positive Long> fileIds) {}
+                         @NotNull @Size(max = 10) List<@NotNull @Positive Long> fileIds,
+                         @Schema(description = "顺丰、中通面单电话尾号，省略时使用订单联系人", example = "0123")
+                         @Pattern(regexp = "[0-9]{4}") @JsonInclude(JsonInclude.Include.NON_NULL) String phoneTail) {
+        public Return(long version, ReturnMode mode, String carrier, String trackingNo, String remark,
+                      List<Long> fileIds) {
+            this(version, mode, carrier, trackingNo, remark, fileIds, null);
+        }
+    }
 
     @Schema(name = "AfterSaleCheck", description = "按明细登记本次实物核收，差异需说明，拒收时实收为零")
     public record Check(@Positive long version,
@@ -51,7 +60,14 @@ public final class AfterSaleForms {
                        @Size(max = 80) String carrier, @Size(max = 64) String trackingNo,
                        @Size(max = 500) String remark,
                        @ArraySchema(schema = @Schema(implementation = String.class))
-                       @NotNull @Size(min = 1, max = 10) List<@NotNull @Positive Long> fileIds) {}
+                       @NotNull @Size(min = 1, max = 10) List<@NotNull @Positive Long> fileIds,
+                       @Schema(description = "顺丰、中通面单电话尾号，省略时使用订单联系人", example = "0123")
+                       @Pattern(regexp = "[0-9]{4}") @JsonInclude(JsonInclude.Include.NON_NULL) String phoneTail) {
+        public Ship(long version, long itemId, DeliveryMode mode, String carrier, String trackingNo,
+                    String remark, List<Long> fileIds) {
+            this(version, itemId, mode, carrier, trackingNo, remark, fileIds, null);
+        }
+    }
 
     @Schema(name = "AfterSaleReserve", description = "补货后重新尝试预占本仓同规格商品")
     public record Reserve(@Positive long version, @Schema(type = "string") @Positive long itemId) {}

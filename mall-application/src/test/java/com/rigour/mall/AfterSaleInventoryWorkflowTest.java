@@ -170,7 +170,7 @@ class AfterSaleInventoryWorkflowTest extends AdminHttpTestSupport {
         var units = Set.of(from.unitId(), to.unitId());
         var lot = snapshot(from).lots().stream().filter(item -> item.remainingQty() == 1).findFirst().orElseThrow();
         var dispatch = new Inventory.Dispatch(Long.parseLong(lot.id()), lot.version(), 1);
-        var shipment = new Inventory.Shipment(to.warehouseId(), "测试物流", key, List.of(), List.of(dispatch));
+        var shipment = new Inventory.Shipment(to.warehouseId(), "测试物流", key, null, List.of(), List.of(dispatch));
         var no = inventory.dispatch(new Inventory.Operator(actor, units, "send-" + key), from.warehouseId(), shipment);
         var order = snapshot(to).transfers().stream().filter(t -> no.equals(t.header().transferNo()))
                 .findFirst().orElseThrow();

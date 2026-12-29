@@ -1,6 +1,7 @@
 package com.rigour.mall.supply.internal;
 
 import com.rigour.mall.supply.api.Logistics.Parcel;
+import com.rigour.mall.supply.api.Logistics.Shipment;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
@@ -11,6 +12,12 @@ interface TrackingMapper {
     record Bill(long id, String carrierCode, String trackingNo, String phoneTail, String subscription,
                 int attempts, LocalDateTime syncedAt, String latestState, LocalDateTime latestAt,
                 LocalDateTime signedAt, String nodesJson, String lastError, long version) {}
+
+    Shipment shipment(String no);
+
+    int claimCorrection(Bill bill);
+
+    int requirePhone(long id, long version, String error);
 
     String phone(long warehouse);
 
@@ -35,7 +42,7 @@ interface TrackingMapper {
     int subscribed(long id, long version);
 
     int update(long id, long version, String state, LocalDateTime latest, LocalDateTime signed,
-               String nodes, String subscription, boolean terminal);
+               String nodes, String subscription, boolean terminal, String phoneTail);
 
     List<Long> shipments(long id);
 
