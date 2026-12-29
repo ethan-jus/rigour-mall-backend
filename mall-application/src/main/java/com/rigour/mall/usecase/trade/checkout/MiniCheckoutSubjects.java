@@ -12,6 +12,7 @@ import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.trade.checkout.MiniOrderAddressOption.Source;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -57,19 +58,33 @@ public class MiniCheckoutSubjects {
                         mask(profile.receiverPhone()), profile.provinceCode(), profile.cityCode(), profile.districtCode(),
                         profile.detailAddress(), true, Source.CLUB_PROFILE, false, null));
             }
-            append(items, customers.clubAddresses(buyerId, buyer.verifiedPhone(), club.clubId()), Source.CLUB);
+            for (var row : customers.clubAddresses(buyerId, buyer.verifiedPhone(), club.clubId())) {
+                if (profile == null || !matchesProfile(profile, row)) {
+                    append(items, row, Source.CLUB);
+                }
+            }
         }
-        append(items, customers.personalAddresses(buyerId), Source.PERSONAL);
+        for (var row : customers.personalAddresses(buyerId)) {
+            append(items, row, Source.PERSONAL);
+        }
         return new MiniOrderAddressOptions(club == null ? null : Long.toString(club.clubId()), List.copyOf(items));
     }
 
-    private static void append(List<MiniOrderAddressOption> items, List<CheckoutAddressOption> rows, Source source) {
+    // 仅合并与档案完全相同的门店常用地址。必须在手机号脱敏前比较，本人地址保留独立的修改和删除入口。
+    private static boolean matchesProfile(CheckoutAddress profile, CheckoutAddressOption row) {
+        return Objects.equals(profile.receiverName(), row.receiverName())
+                && Objects.equals(profile.receiverPhone(), row.receiverPhone())
+                && Objects.equals(profile.provinceCode(), row.provinceCode())
+                && Objects.equals(profile.cityCode(), row.cityCode())
+                && Objects.equals(profile.districtCode(), row.districtCode())
+                && Objects.equals(profile.detailAddress(), row.detailAddress());
+    }
+
+    private static void append(List<MiniOrderAddressOption> items, CheckoutAddressOption row, Source source) {
         boolean personal = source == Source.PERSONAL;
-        for (var row : rows) {
-            items.add(new MiniOrderAddressOption(Long.toString(row.addressId()), row.receiverName(),
-                    mask(row.receiverPhone()), row.provinceCode(), row.cityCode(), row.districtCode(),
-                    row.detailAddress(), items.isEmpty(), source, personal, personal ? Long.toString(row.version()) : null));
-        }
+        items.add(new MiniOrderAddressOption(Long.toString(row.addressId()), row.receiverName(),
+                mask(row.receiverPhone()), row.provinceCode(), row.cityCode(), row.districtCode(),
+                row.detailAddress(), items.isEmpty(), source, personal, personal ? Long.toString(row.version()) : null));
     }
 
     /** 调用前已通过 select 复核本次采购身份。更换配送地址不改变采购归属、授信或审批人。 */
