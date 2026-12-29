@@ -5,10 +5,12 @@ import com.rigour.mall.catalog.api.cash.CashOrderRule;
 import com.rigour.mall.catalog.api.cash.CashOrderRules;
 import com.rigour.mall.contract.api.OrderContractReads;
 import com.rigour.mall.finance.api.OrderFinanceReads;
+import com.rigour.mall.finance.api.OrderReceivableFact;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.supply.api.OrderSupplyReads;
 import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.OrderHead;
+import com.rigour.mall.trade.api.OrderPriceApproval;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.usecase.trade.view.OrderDiscountInfo;
@@ -18,6 +20,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -49,31 +52,69 @@ class OrderOperatingPolicy {
         this.rules = rules;
     }
 
-    Set<Long> blocked(Actor actor, Map<Long, String> orders) {
-        if (orders.isEmpty() || !AdminOrderPermissions.allowed(actor, AdminOrderPermissions.ADJUST)
-                && !AdminOrderPermissions.allowed(actor, AdminOrderPermissions.DELETE)) {
-            return Set.of();
+    /** 审批记录始终阻止删除。销售的降价额度只取本次下单时持久化的原始授权。 */
+    record Review(Set<Long> downstream, Map<Long, OrderPriceApproval> approvals,
+                  Map<Long, OrderReceivableFact> bills) {
+        boolean blocksDeletion(long id) {
+            return downstream.contains(id) || approvals.containsKey(id);
         }
-        return activityOrders(orders);
+
+        BigDecimal limit(long id) {
+            var approval = approvals.get(id);
+            return approval == null ? null : approval.cashLimit();
+        }
+
+        boolean allowsClubPricing(OrderHead order) {
+            var limit = limit(order.id());
+            var bill = bills.get(order.id());
+            return limit != null && order.payableAmount().compareTo(limit) <= 0
+                    && bill != null && order.clubCode() != null && order.clubCode().equals(bill.clubCode())
+                    && order.payableAmount().compareTo(bill.receivableAmount()) == 0;
+        }
     }
 
-    /** 后台改价或删除时，已核验的下单授权也须保留原交易条件。 */
-    Set<Long> activityOrders(Map<Long, String> orders) {
-        return activityOrders(orders, true);
+    Review review(Actor actor, Map<Long, String> orders) {
+        boolean adjust = AdminOrderPermissions.allowed(actor, AdminOrderPermissions.ADJUST);
+        if (orders.isEmpty() || !adjust && !AdminOrderPermissions.allowed(actor, AdminOrderPermissions.DELETE)) {
+            return new Review(Set.of(), Map.of(), Map.of());
+        }
+        var downstream = activityOrders(orders);
+        var approvals = new HashMap<Long, OrderPriceApproval>();
+        var candidates = new HashMap<Long, String>();
+        for (var approval : trade.priceApprovals(List.copyOf(orders.keySet()))) {
+            long id = approval.orderId();
+            approvals.put(id, approval);
+            if (adjust && approval.cashLimit() != null && !downstream.contains(id)) {
+                candidates.put(id, orders.get(id));
+            }
+        }
+        var bills = new HashMap<Long, OrderReceivableFact>();
+        if (!candidates.isEmpty()) {
+            // 失败或关闭的支付也锁定改价，不影响取消、重新支付和超时关闭的原有判断。
+            finance.cashPaymentAttempts(candidates).forEach(candidates::remove);
+        }
+        if (!candidates.isEmpty()) {
+            var seen = new HashSet<Long>();
+            for (var bill : finance.receivablesOnPage(candidates)) {
+                if (seen.add(bill.orderId())) bills.put(bill.orderId(), bill);
+                else bills.remove(bill.orderId());
+            }
+        }
+        return new Review(downstream, approvals, bills);
     }
 
     /** 发起付款、下单人撤销未付现金单、超时关闭均保留客户原始授权。下单前的短信授权不等同于支付、签约或发货。 */
     boolean hasSettlementActivity(OrderHead head) {
-        return !activityOrders(Map.of(head.id(), head.orderNo()), false).isEmpty();
+        return !activityOrders(Map.of(head.id(), head.orderNo())).isEmpty();
     }
 
-    private Set<Long> activityOrders(Map<Long, String> orders, boolean includeApproval) {
+    private Set<Long> activityOrders(Map<Long, String> orders) {
         var orderIds = List.copyOf(orders.keySet());
         var blocked = new HashSet<>(finance.financialActivityOrders(orders));
         blocked.addAll(supply.operationalOrders(orders));
         blocked.addAll(afterSale.activityOrders(orders));
         contracts.agreementsOnPage(orders).forEach(row -> blocked.add(row.orderId()));
-        blocked.addAll(includeApproval ? trade.activityOrders(orderIds) : trade.fulfillmentActivityOrders(orderIds));
+        blocked.addAll(trade.fulfillmentActivityOrders(orderIds));
         return blocked;
     }
 
@@ -82,21 +123,21 @@ class OrderOperatingPolicy {
                 ? rules.activeSalesRules(now, lock) : List.of();
     }
 
-    OrderDiscountInfo discount(Actor actor, OrderHead order, boolean related, List<CashOrderRule> activeRules, Instant now) {
+    OrderDiscountInfo discount(Actor actor, OrderHead order, Review review, List<CashOrderRule> activeRules, Instant now) {
         if (!AdminOrderPermissions.allowed(actor, AdminOrderPermissions.ADJUST)) {
             return new OrderDiscountInfo(false, false, "缺少订单销售折扣权限", List.of());
         }
-        String invalid = priceBlock(order, related, now);
+        String invalid = priceBlock(order, review, now);
         if (invalid != null) {
             return new OrderDiscountInfo(false, false, invalid, List.of());
         }
-        var matching = activeRules.stream().filter(rule -> covers(order, rule)).toList();
+        var matching = activeRules.stream().filter(rule -> current(rule, now) && covers(order, rule)).toList();
         var options = new ArrayList<OrderDiscountOption>();
         for (int rate = MIN_SALES_RATE; rate <= MAX_SALES_RATE && !matching.isEmpty(); rate += SALES_STEP) {
             for (var rule : matching) {
                 if (authorizes(rule, rate)) {
                     var amount = payable(order, rate);
-                    if (amount.compareTo(freight(order)) > 0) {
+                    if (validPrice(order, amount)) {
                         options.add(new OrderDiscountOption(rate, rule.id(), rule.ruleName(), amount,
                                 rule.ruleCode(), rule.minOrderAmount()));
                     }
@@ -104,14 +145,16 @@ class OrderOperatingPolicy {
                 }
             }
         }
-        boolean restore = "SALES_ADJUST".equals(order.discountVersionSource());
+        boolean restore = "SALES_ADJUST".equals(order.discountVersionSource())
+                && (!club(order) || !matching.isEmpty() && order.payableAmount().compareTo(review.limit(order.id())) < 0);
         String reason = null;
         if (activeRules.isEmpty()) {
             reason = "暂无已生效且当前处于有效期的现金折扣规则。";
         } else if (matching.isEmpty()) {
             reason = "订单未满足当前规则的最低消费金额或收货地区条件。";
         } else if (options.isEmpty()) {
-            reason = "没有可用的销售折扣，请核对规则授权区间和折后应付金额。";
+            reason = club(order) && restore ? "当前没有更低的可选金额，可恢复至首次确认金额。"
+                    : "没有可用的销售折扣，请核对规则授权区间和折后应付金额。";
         }
         return new OrderDiscountInfo(!options.isEmpty(), restore, reason, List.copyOf(options));
     }
@@ -138,12 +181,13 @@ class OrderOperatingPolicy {
                     || order.workflowStatus() == OrderWorkflowStatus.CLOSED || order.workflowStatus() == OrderWorkflowStatus.CANCELLED);
     }
 
-    CashOrderRule selectedRule(OrderHead order, List<CashOrderRule> activeRules, String ruleId, int rate) {
+    CashOrderRule selectedRule(OrderHead order, List<CashOrderRule> activeRules, String ruleId, int rate, Instant now) {
         if (rate < MIN_SALES_RATE || rate > MAX_SALES_RATE || rate % SALES_STEP != 0
-                || payable(order, rate).compareTo(freight(order)) <= 0) {
+                || !validPrice(order, payable(order, rate))) {
             return null;
         }
-        return activeRules.stream().filter(rule -> rule.id().equals(ruleId) && covers(order, rule) && authorizes(rule, rate))
+        return activeRules.stream().filter(rule -> rule.id().equals(ruleId) && current(rule, now)
+                        && covers(order, rule) && authorizes(rule, rate))
                 .findFirst().orElse(null);
     }
 
@@ -167,6 +211,18 @@ class OrderOperatingPolicy {
         return order.freightAmount() == null ? BigDecimal.ZERO : order.freightAmount();
     }
 
+    static boolean club(OrderHead order) {
+        return "CLUB".equals(order.orderType()) || order.clubCode() != null;
+    }
+
+    static boolean validPrice(OrderHead order, BigDecimal amount) {
+        return amount.compareTo(freight(order)) > 0 && (!club(order) || amount.compareTo(order.payableAmount()) < 0);
+    }
+
+    static boolean current(CashOrderRule rule, Instant now) {
+        return rule.enabled() && !now.isBefore(rule.validFrom()) && (rule.validTo() == null || now.isBefore(rule.validTo()));
+    }
+
     private static boolean authorizes(CashOrderRule rule, int rate) {
         return rule.salesMinRateBps() != null && rule.salesMaxRateBps() != null
                 && rate >= rule.salesMinRateBps() && rate <= rule.salesMaxRateBps();
@@ -178,15 +234,18 @@ class OrderOperatingPolicy {
                 && (rule.cityCodes().isEmpty() || order.cityCode() != null && rule.cityCodes().contains(order.cityCode()));
     }
 
-    private static String priceBlock(OrderHead order, boolean related, Instant now) {
+    private static String priceBlock(OrderHead order, Review review, Instant now) {
         if (order.settlementMode() != OrderSettlementMode.CASH) {
             return "账期订单不支持销售折扣";
         }
         if (order.workflowStatus() != OrderWorkflowStatus.PENDING_PAY || order.paidAt() != null) {
             return "仅待支付的现金订单可以调价，请刷新订单核对支付状态";
         }
-        if (related) {
+        if (review.downstream().contains(order.id()) || !club(order) && review.approvals().containsKey(order.id())) {
             return "订单已有关联业务，不能调价，请核对下单授权、支付或履约等记录";
+        }
+        if (club(order) && (order.payExpireAt() == null || !review.allowsClubPricing(order))) {
+            return "俱乐部订单缺少有效的降价授权或匹配的未收应收，或已有支付尝试";
         }
         if (order.payExpireAt() != null && !order.payExpireAt().toInstant(ZoneOffset.UTC).isAfter(now)) {
             return "订单支付期限已过，不能修改成交金额";

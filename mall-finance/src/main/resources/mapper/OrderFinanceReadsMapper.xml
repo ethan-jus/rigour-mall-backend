@@ -207,4 +207,9 @@
         UNION
         SELECT o.order_id FROM authorized o JOIN finance_invoice_document_order f ON <include refid="matchOrder"/>
     </select>
+    <select id="cashPaymentAttempts" resultType="long">
+        <include refid="authorizedOrders"/>
+        SELECT DISTINCT o.order_id FROM authorized o
+        JOIN finance_payment_txn f ON f.order_no = o.order_no AND f.biz_type = 'SALES_ORDER'
+    </select>
 </mapper>

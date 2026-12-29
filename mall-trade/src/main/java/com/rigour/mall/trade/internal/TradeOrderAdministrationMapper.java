@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.rigour.mall.trade.api.AdminOrderRequestFact;
 import com.rigour.mall.trade.api.ExpiringCash;
 import com.rigour.mall.trade.api.OrderInitialPrice;
+import com.rigour.mall.trade.api.OrderPriceApproval;
 import com.rigour.mall.trade.api.OrderPriceBaseLine;
 import com.rigour.mall.trade.api.OrderPriceEvent;
 import com.rigour.mall.trade.api.OrderSalesAdjustment;
@@ -56,7 +57,7 @@ interface TradeOrderAdministrationMapper extends BaseMapper<AdminOrderPriceVersi
 
     void recordRemoval(@Param("id") long id, @Param("orderId") long orderId, @Param("actorId") long actorId);
 
-    List<Long> activityOrders(@Param("orderIds") List<Long> orderIds);
+    List<OrderPriceApproval> priceApprovals(@Param("orderIds") List<Long> orderIds);
 
     List<OrderPriceEvent> priceEvents(@Param("orderId") long orderId);
 

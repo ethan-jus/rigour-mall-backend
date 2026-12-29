@@ -50,7 +50,11 @@ class DatabaseOrderReceivables implements OrderReceivables {
 
     private void change(String orderNo, String clubCode, BigDecimal previous, BigDecimal amount, Long actorId) {
         Long version = mapper.lockVersion(orderNo);
-        if (version == null) return;
+        if (version == null) {
+            // 新俱乐部现金单必须同步改应收，保留历史个人单和关闭流程原有的容错。
+            if (amount != null && clubCode != null) throw FinanceError.RECEIVABLE_CHANGED.exception();
+            return;
+        }
         if (mapper.change(orderNo, clubCode, previous, amount, version, actorId) != 1) {
             throw FinanceError.RECEIVABLE_CHANGED.exception();
         }

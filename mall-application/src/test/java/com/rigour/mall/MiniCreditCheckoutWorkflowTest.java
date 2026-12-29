@@ -128,6 +128,8 @@ class MiniCreditCheckoutWorkflowTest {
     @Autowired TradeCheckoutOrders checkoutOrders;
     @Autowired TradeCheckoutOrders.SignedCreditVerification signatures;
     @Autowired TransactionTemplate tx;
+    @Autowired com.rigour.mall.usecase.trade.CashPaymentPreparation cashPayments;
+    @MockitoSpyBean com.rigour.mall.finance.api.ledger.OrderReceivables cashBills;
     @MockitoBean OrderFulfillment warehouse;
     @MockitoBean OrderApprovalSms sms;
     @MockitoBean CreditReminderDelivery.Channel messages;
@@ -773,6 +775,7 @@ class MiniCreditCheckoutWorkflowTest {
             order.put("items", List.of(Map.of("offerId", OFFER, "skuCode", "QA-CREDIT-SKU", "quantity", 1)));
             if (!cash) order.put("termCode", code);
             else {
+                jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=1,cash_discount=7 WHERE policy_version='ORDER-WARNING'");
                 jdbc.update("UPDATE contract_signing_authority SET status='REVOKED' WHERE id=39780");
                 org.mockito.Mockito.doReturn(false).when(archive).ready();
                 var options = get(200, "/api/mini/v1/trade/order-credit-options?clubId=39710", token);
@@ -821,6 +824,7 @@ class MiniCreditCheckoutWorkflowTest {
             assertThat(result.get("nextAction").asString()).isEqualTo(cash ? "PAY" : "VIEW_ORDER");
             if (cash) {
                 assertThat(result.get("contractNo").isNull()).isTrue();
+                verifyApprovedCashPricing(token, result.get("orderNo").asString());
             } else {
                 if ("NET30".equals(code)) {
                     // 已签合同必须保留原单位，不能跟随字典更名。
@@ -844,7 +848,133 @@ class MiniCreditCheckoutWorkflowTest {
         verifyClubCashCancellation(token, resultFor(token, "submit-CASH", 200).get("orderNo").asString());
     }
 
-    /** 短信验证只授权创建订单，不能阻塞下单人撤销未付款现金单，也不能让负责人代为撤单。 */
+    /** 复用真实报价、负责人核验和下单链路。付款检查只取本地锁，不调用渠道。 */
+    private void verifyApprovedCashPricing(String buyer, String no) throws Exception {
+        var login = post(200, "/api/admin/v1/auth/login", Map.of("username", "qa-credit-checkout", "password", PASSWORD), null, null);
+        String staff = login.get("accessToken").asString();
+        String path = "/api/admin/v1/trade/orders/" + no;
+        String change = path + "/price-adjustments";
+        jdbc.update("""
+                INSERT INTO catalog_cash_discount_rule
+                    (id,rule_code,name,province_codes_json,city_codes_json,min_order_amount,
+                     sales_min_rate_bps,sales_max_rate_bps,valid_from,valid_to,enabled)
+                VALUES (39899,'CD39899','现金调价',JSON_ARRAY('410000'),JSON_ARRAY('410300'),20,5000,8000,
+                        UTC_TIMESTAMP(6) - INTERVAL 1 DAY,UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1)
+                """);
+        assertThat(jdbc.queryForObject("SELECT approved_cash_amount FROM trade_club_order_verification WHERE order_no=?",
+                BigDecimal.class, no)).isEqualByComparingTo("14.00");
+        assertThat(count("SELECT COUNT(*) FROM trade_club_order_verification WHERE approved_cash_amount IS NOT NULL")).isOne();
+        var detail = get(200, path, staff);
+        assertThat(detail.at("/order/allowedActions").valueStream().map(JsonNode::asString))
+                .contains("SET_SALES_DISCOUNT").doesNotContain("DELETE_ORDER");
+        assertThat(detail.at("/salesDiscount/options").valueStream().map(row -> row.get("rateBps").asInt()))
+                .hasSize(20).contains(5000, 6000, 6900).doesNotContain(7000, 8000);
+        var delete = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path + "?version=1"))
+                .header("Authorization", "Bearer " + staff).header("Idempotency-Key", "club-delete").DELETE().build();
+        assertThat(http.send(delete, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(409);
+
+        var apply = salesRate(1, 6000);
+        for (int rate : List.of(7000, 8000, 4900)) {
+            post(409, change, salesRate(1, rate), staff, "blocked-" + rate);
+        }
+        jdbc.update("UPDATE trade_club_order_verification SET approved_cash_amount=NULL WHERE order_no=?", no);
+        assertThat(get(200, path, staff).at("/salesDiscount/eligible").asBoolean()).isFalse();
+        post(409, change, apply, staff, "old-club");
+        jdbc.update("UPDATE trade_club_order_verification SET approved_cash_amount=14 WHERE order_no=?", no);
+        jdbc.update("UPDATE finance_receivable SET deleted=1 WHERE order_no=?", no);
+        post(409, change, apply, staff, "no-bill");
+        jdbc.update("UPDATE finance_receivable SET deleted=0,receivable_amount=13 WHERE order_no=?", no);
+        post(409, change, apply, staff, "wrong-bill");
+        jdbc.update("UPDATE finance_receivable SET receivable_amount=14 WHERE order_no=?", no);
+        jdbc.update("UPDATE catalog_cash_discount_rule SET min_order_amount=20.01 WHERE id=39899");
+        post(409, change, apply, staff, "min-goods");
+        jdbc.update("UPDATE catalog_cash_discount_rule SET min_order_amount=20,city_codes_json=JSON_ARRAY('410100') WHERE id=39899");
+        post(409, change, apply, staff, "wrong-city");
+        jdbc.update("UPDATE catalog_cash_discount_rule SET city_codes_json=JSON_ARRAY('410300') WHERE id=39899");
+        assertCashPrice(no, buyer, 1, 14);
+        // 明细和订单已更新后模拟应收乐观锁冲突，回滚后可以用原键重试。
+        tx.executeWithoutResult(ignored -> org.mockito.Mockito.doThrow(com.rigour.mall.finance.api.FinanceError.RECEIVABLE_CHANGED.exception())
+                .doCallRealMethod().when(cashBills).reprice(org.mockito.ArgumentMatchers.eq(no), any(), any(), any(),
+                        org.mockito.ArgumentMatchers.anyLong()));
+        post(409, change, apply, staff, "club-price");
+        assertCashPrice(no, buyer, 1, 14);
+        var adjusted = post(200, change, apply, staff, "club-price");
+        assertThat(post(200, change, apply, staff, "club-price")).isEqualTo(adjusted);
+        assertThat(adjusted.get("discountSource").asString()).isEqualTo("SALES_OVERRIDE");
+        assertCashPrice(no, buyer, 2, 12);
+        assertThat(resultFor(buyer, "submit-CASH", 200).get("orderNo").asString()).isEqualTo(no);
+        post(409, change, apply, staff, "old-version");
+        post(409, change, salesRate(2, 6500), staff, "below-limit-but-higher");
+        post(409, change, salesRate(2, 6000), staff, "same-amount");
+        var parallel = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + change))
+                .header("Authorization", "Bearer " + staff).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(salesRate(2, 5000))));
+        var first = http.sendAsync(parallel.setHeader("Idempotency-Key", "lower-first").build(),
+                HttpResponse.BodyHandlers.discarding());
+        var second = http.sendAsync(parallel.setHeader("Idempotency-Key", "lower-second").build(),
+                HttpResponse.BodyHandlers.discarding());
+        assertThat(List.of(first.join().statusCode(), second.join().statusCode())).containsExactlyInAnyOrder(200, 409);
+        assertCashPrice(no, buyer, 3, 10);
+        var restore = Map.of("version", 3, "action", "RESTORE");
+        var lowest = get(200, path, staff).get("salesDiscount");
+        assertThat(lowest.get("eligible").asBoolean()).isFalse();
+        assertThat(lowest.get("canRestore").asBoolean()).isTrue();
+        assertThat(lowest.get("reason").asString()).contains("可恢复至首次确认金额");
+        assertThat(lowest.get("originalPayableAmount").asInt()).isEqualTo(14);
+        jdbc.update("UPDATE catalog_cash_discount_rule SET enabled=0 WHERE id=39899");
+        post(409, change, restore, staff, "no-rule");
+        jdbc.update("UPDATE catalog_cash_discount_rule SET enabled=1,valid_to=UTC_TIMESTAMP(6) - INTERVAL 1 HOUR WHERE id=39899");
+        post(409, change, restore, staff, "expired-rule");
+        jdbc.update("UPDATE catalog_cash_discount_rule SET valid_to=UTC_TIMESTAMP(6) + INTERVAL 1 DAY WHERE id=39899");
+        jdbc.update("UPDATE trade_order_item SET shipped_qty=1 WHERE order_no=?", no);
+        post(409, change, restore, staff, "shipped");
+        jdbc.update("UPDATE trade_order_item SET shipped_qty=0 WHERE order_no=?", no);
+        for (String status : List.of("FAILED", "CLOSED", "PENDING")) {
+            jdbc.update("""
+                    INSERT INTO finance_payment_txn (id,txn_no,order_no,channel,amount,status,price_version_no)
+                    VALUES (39898,'ZF39898',?,'WECHAT',10,?,3)
+                    """, no, status);
+            post(409, change, restore, staff, "started-" + status);
+            jdbc.update("DELETE FROM finance_payment_txn WHERE id=39898");
+        }
+        jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=0 WHERE policy_version='ORDER-WARNING'");
+        post(200, change, restore, staff, "restore-club");
+        assertCashPrice(no, buyer, 4, 14);
+        assertThat(get(200, path, staff).at("/salesDiscount/history").size()).isEqualTo(3);
+        verify(warehouse, times(4)).getFulfillmentProgress(no);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_club_order_verification WHERE order_no=?",
+                Long.class, no)).isOne();
+    }
+
+    private Map<String, Object> salesRate(int version, int rate) {
+        return Map.of("version", version, "action", "APPLY", "ruleId", "39899", "rateBps", rate);
+    }
+
+    private void assertCashPrice(String no, String buyer, int version, int expected) throws Exception {
+        var detail = get(200, ORDERS + "/" + no, buyer).get("order");
+        assertThat(detail.get("pricingVersion").asInt()).isEqualTo(version);
+        assertThat(detail.get("payableAmount").asInt()).isEqualTo(expected);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM trade_order o
+                JOIN finance_receivable r ON r.order_no=o.order_no AND r.deleted=0
+                JOIN trade_order_price_version p ON p.order_no=o.order_no AND p.is_active=1
+                WHERE o.order_no=? AND o.payable_amount=? AND o.current_price_version_no=?
+                  AND o.payable_amount=p.adjusted_amount AND p.version_no=o.current_price_version_no
+                  AND r.receivable_amount=o.payable_amount AND r.received_amount=0 AND r.status='OPEN'
+                  AND o.payable_amount=(SELECT SUM(line_payable_amount) FROM trade_order_item WHERE order_no=o.order_no)
+                  AND o.discount_amount=(SELECT SUM(line_discount_amount) FROM trade_order_item WHERE order_no=o.order_no)
+                """, Long.class, no, expected, version)).isOne();
+        var attempt = new TransactionTemplate(tx.getTransactionManager());
+        attempt.setIsolationLevel(TransactionTemplate.ISOLATION_READ_COMMITTED);
+        if (version > 1) {
+            assertThatThrownBy(() -> attempt.execute(s -> cashPayments.lockPayable(BUYER, no, 1)))
+                    .isInstanceOf(BizException.class);
+        }
+        var current = attempt.execute(s -> cashPayments.lockPayable(BUYER, no, version));
+        assertThat(current.amountFen()).isEqualTo(expected * 100L);
+    }
+
+    /** 短信验证保留下单授权，不能阻塞下单人撤销未付款现金单，也不能让负责人代为撤单。 */
     private void verifyClubCashCancellation(String buyer, String no) throws Exception {
         String path = ORDERS + "/" + no;
         String owner = issueMiniToken(39702L);

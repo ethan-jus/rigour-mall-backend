@@ -52,4 +52,7 @@ interface OrderFinanceReadsMapper extends OrderFinanceReads {
 
     @Override
     List<Long> financialActivityOrders(@Param("orders") Map<Long, String> orders);
+
+    @Override
+    List<Long> cashPaymentAttempts(@Param("orders") Map<Long, String> orders);
 }

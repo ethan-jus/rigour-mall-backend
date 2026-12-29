@@ -74,7 +74,8 @@ class MiniPaymentController {
     }
 
     @Operation(summary = "发起微信小程序预支付",
-            description = "提交当前订单报价版本；已存在待支付流水时先查单决定，不重复下单；结果不明时请稍后重试，禁止换单号重下。")
+            description = "提交最新订单详情的 pricingVersion。销售调价或恢复后即使金额相同也须刷新并重新确认。"
+                    + "已有待支付流水时先查单，结果不明时稍后重试，禁止换单号重下。")
     @ApiResponse(responseCode = "200", description = "返回 wx.requestPayment 调起参数")
     @PostMapping("/{orderNo}/payments")
     PrepayResponse prepay(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @PathVariable String orderNo,

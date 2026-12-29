@@ -303,7 +303,7 @@ public class ManageOrderQueries {
         var warnings = OrderPaymentWarnings.onPage(finance, ledgers, numbers);
         var candidates = orders.stream().filter(row -> row.settlementMode() == OrderSettlementMode.CASH && row.paidAt() == null)
                 .collect(Collectors.toMap(OrderHead::id, OrderHead::orderNo));
-        var blocked = operations.blocked(actor, candidates);
+        var review = operations.review(actor, candidates);
         Instant now = Instant.now();
         var rules = candidates.isEmpty() ? List.<CashOrderRule>of()
                 : operations.activeRules(actor, now, false);
@@ -313,8 +313,8 @@ public class ManageOrderQueries {
             var club = clubs.get(row);
             var category = first == null ? null : references.get(first);
             String status = enumName(row.displayStatus());
-            boolean related = blocked.contains(row.id());
-            var discount = operations.discount(actor, row, related, rules, now);
+            boolean related = review.blocksDeletion(row.id());
+            var discount = operations.discount(actor, row, review, rules, now);
             var payment = payments.get(row.orderNo());
             var receivable = payment.receivable();
             var invoice = invoices.get(row.id());
@@ -436,9 +436,10 @@ public class ManageOrderQueries {
         var invoiceView = invoiceView(invoice, decision, invoice == null
                 && invoiceEligibility.reversedOrders(List.of(order.orderNo())).contains(order.orderNo()));
         String status = enumName(order.displayStatus());
-        boolean related = operations.blocked(actor, orderKey).contains(id);
+        var review = operations.review(actor, orderKey);
+        boolean related = review.blocksDeletion(id);
         Instant now = Instant.now();
-        var discount = operations.discount(actor, order, related, operations.activeRules(actor, now, false), now);
+        var discount = operations.discount(actor, order, review, operations.activeRules(actor, now, false), now);
         var events = trade.events(id);
         // 无销售调价授权的查看者不读取内部调整原因、确认人和规则快照。
         var prices = AdminOrderPermissions.allowed(actor, AdminOrderPermissions.ADJUST)
