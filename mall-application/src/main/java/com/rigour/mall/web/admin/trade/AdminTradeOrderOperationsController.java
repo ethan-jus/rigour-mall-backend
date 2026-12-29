@@ -98,7 +98,8 @@ class AdminTradeOrderOperationsController {
     }
 
     @Operation(operationId = "orderAdminAdjustPrice", summary = "销售订单折扣调整",
-            description = "订单编辑仅保存销售设置。订单必须为无关联交易事实且未超过支付期限的待支付现金订单。可设置或恢复订单销售折扣。")
+            description = "仅限权限和有效期内的待支付现金单。新俱乐部现金单只可严格降价或恢复首次确认金额，"
+                    + "无需再次短信核验。历史俱乐部单、已有支付尝试或其他下游业务的俱乐部单不可操作。个人单沿用原规则。")
     @ApiResponse(responseCode = "200", description = "当前价格版本及金额", content = @Content(
             mediaType = "application/json", schema = @Schema(implementation = OrderAdjustmentResult.class)))
     @ApiResponse(responseCode = "409", description = "订单、规则或请求状态冲突")

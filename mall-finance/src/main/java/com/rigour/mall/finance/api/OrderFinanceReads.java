@@ -44,4 +44,7 @@ public interface OrderFinanceReads {
     /** 批查已有款项、支付尝试、发票或退款事实的订单，供后台保护成交资料。 */
     List<Long> financialActivityOrders(Map<Long, String> orders);
 
+    /** 只读改价校验，包含已经关闭和失败的销售订单支付尝试。 */
+    List<Long> cashPaymentAttempts(Map<Long, String> orders);
+
 }

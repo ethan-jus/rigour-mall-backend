@@ -4,6 +4,7 @@ import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.trade.api.AdminOrderRequestFact;
 import com.rigour.mall.trade.api.ExpiringCash;
 import com.rigour.mall.trade.api.OrderInitialPrice;
+import com.rigour.mall.trade.api.OrderPriceApproval;
 import com.rigour.mall.trade.api.OrderPriceBaseLine;
 import com.rigour.mall.trade.api.OrderPriceEvent;
 import com.rigour.mall.trade.api.OrderSalesAdjustment;
@@ -139,8 +140,8 @@ class DatabaseTradeOrderAdministration implements TradeOrderAdministration {
     }
 
     @Override
-    public List<Long> activityOrders(List<Long> orderIds) {
-        return mapper.activityOrders(orderIds);
+    public List<OrderPriceApproval> priceApprovals(List<Long> orderIds) {
+        return mapper.priceApprovals(orderIds);
     }
 
     @Override

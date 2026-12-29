@@ -61,7 +61,7 @@ public class ManageOrderOperations {
         idempotency.run(actor.access().id(), "ORDER_DELETE", key, List.of(orderNo, version),
                 Boolean.class, () -> {
                     var order = lock(orderNo, version);
-                    boolean related = policy.blocked(actor, Map.of(order.id(), order.orderNo())).contains(order.id());
+                    boolean related = policy.review(actor, Map.of(order.id(), order.orderNo())).blocksDeletion(order.id());
                     if (!policy.mayDelete(actor, order, related)) {
                         throw TradeError.ORDER_DELETE_NOT_ALLOWED.exception();
                     }
@@ -73,10 +73,11 @@ public class ManageOrderOperations {
 
     private OrderAdjustmentResult change(Actor actor, String orderNo, OrderAdjustmentCommand command) {
         var order = lock(orderNo, command.version());
+        var review = policy.review(actor, Map.of(order.id(), order.orderNo()));
+        var rules = policy.activeRules(actor, Instant.now(), true);
+        // 等待订单和规则锁后重取时间，不能沿用等待前的有效期判断。
         Instant now = Instant.now();
-        boolean related = policy.blocked(actor, Map.of(order.id(), order.orderNo())).contains(order.id());
-        var rules = policy.activeRules(actor, now, true);
-        var capability = policy.discount(actor, order, related, rules, now);
+        var capability = policy.discount(actor, order, review, rules, now);
         boolean restore = command.action() == OrderAdjustmentAction.RESTORE;
         BigDecimal amount;
         BigDecimal rate;
@@ -99,7 +100,7 @@ public class ManageOrderOperations {
                         ? TradeError.SALES_RULE_REQUIRED.field("ruleId")
                         : TradeError.SALES_RATE_REQUIRED.field("rateBps");
             }
-            var rule = policy.selectedRule(order, rules, command.ruleId(), command.rateBps());
+            var rule = policy.selectedRule(order, rules, command.ruleId(), command.rateBps(), now);
             if (!capability.eligible()) {
                 throw TradeError.SALES_DISCOUNT_BLOCKED.exception(capability.reason());
             }
@@ -112,6 +113,12 @@ public class ManageOrderOperations {
             rate = BigDecimal.valueOf(command.rateBps(), 4);
             amount = OrderOperatingPolicy.payable(order, command.rateBps());
         }
+        if (OrderOperatingPolicy.club(order)) {
+            var limit = review.limit(order.id());
+            if (limit == null || (restore ? amount.compareTo(limit) != 0 : amount.compareTo(order.payableAmount()) >= 0)) {
+                throw TradeError.SALES_DISCOUNT_UNAVAILABLE.exception();
+            }
+        }
         BigDecimal netGoods = amount.subtract(OrderOperatingPolicy.freight(order));
         BigDecimal discount = order.goodsAmount().subtract(netGoods);
         if (netGoods.signum() <= 0 || discount.signum() < 0) {
@@ -123,6 +130,15 @@ public class ManageOrderOperations {
                 allocate(trade.lockPriceLines(order.id()), order.goodsAmount(), netGoods, restore ? rate : null));
         long adjustmentId = trade.adjustPrice(adjustment);
         receivables.reprice(orderNo, order.clubCode(), order.payableAmount(), amount, actor.access().id());
+        if (OrderOperatingPolicy.club(order)) {
+            // 等待明细、应收锁时也可能跨过截止时间。失效则随幂等记录一起回滚。
+            Instant finished = Instant.now();
+            var valid = policy.discount(actor, order, review, rules, finished);
+            if (restore ? !valid.canRestore() : !valid.eligible()
+                    || policy.selectedRule(order, rules, command.ruleId(), command.rateBps(), finished) == null) {
+                throw TradeError.SALES_DISCOUNT_UNAVAILABLE.exception();
+            }
+        }
         String source = discount.signum() == 0 ? "NONE" : restore ? "CASH_DEFAULT" : "SALES_OVERRIDE";
         return new OrderAdjustmentResult(Long.toString(adjustmentId), nextPriceVersion, amount, discount,
                 order.version() + 1, rate == null ? null : rate.movePointRight(4).intValueExact(), source);
