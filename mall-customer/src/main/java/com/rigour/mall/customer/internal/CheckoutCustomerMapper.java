@@ -21,6 +21,9 @@ interface CheckoutCustomerMapper {
                                 @Param("clubId") long clubId, @Param("addressId") long addressId,
                                 @Param("lock") boolean lock);
 
+    CheckoutAddress clubProfileAddress(@Param("userId") long userId, @Param("verifiedPhone") String verifiedPhone,
+                                       @Param("clubId") long clubId, @Param("lock") boolean lock);
+
     List<CheckoutClubOption> purchaseClubs(@Param("userId") long userId, @Param("verifiedPhone") String verifiedPhone);
 
     List<CheckoutAddressOption> personalAddresses(@Param("userId") long userId);

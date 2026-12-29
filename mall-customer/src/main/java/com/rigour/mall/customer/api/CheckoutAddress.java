@@ -3,7 +3,7 @@ package com.rigour.mall.customer.api;
 /**
  * 已验证归属的订单收货地址。交给订单模块复制为成交快照。
  *
- * @param addressId 地址簿主键。
+ * @param addressId 地址簿主键，档案地址使用俱乐部主键。
  * @param receiverName 收货人，可能包含个人资料。
  * @param receiverPhone 配送联系电话，不能用于授权或订单归属判断。
  * @param provinceCode 省级区划码。

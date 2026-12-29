@@ -39,6 +39,13 @@ class DatabaseCheckoutCustomers implements CheckoutCustomerReads {
     }
 
     @Override
+    public CheckoutAddress clubProfileAddress(long userId, String verifiedPhone, long clubId, boolean lock) {
+        requireWriteTransaction(lock);
+        return verifiedPhone == null || verifiedPhone.isBlank() ? null
+                : customers.clubProfileAddress(userId, verifiedPhone, clubId, lock);
+    }
+
+    @Override
     public List<CheckoutClubOption> purchaseClubs(long userId, String verifiedPhone) {
         return verifiedPhone == null || verifiedPhone.isBlank() ? List.of()
                 : customers.purchaseClubs(userId, verifiedPhone);

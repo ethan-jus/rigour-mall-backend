@@ -115,6 +115,74 @@ class MiniOrderCheckoutWorkflowTest {
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Test
+    void personalAddressBookIsPrivateAndClubProfileIsReadOnly() throws Exception {
+        jdbc.update("""
+                INSERT INTO identity_user (id,user_no,display_name,verified_phone,phone_verified_at)
+                VALUES (39501,'QA-ADDR-ONE','测试店长','13800000081',UTC_TIMESTAMP(6)),
+                       (39502,'QA-ADDR-TWO','测试负责人','13800000082',UTC_TIMESTAMP(6))
+                """);
+        var member = tokenFor(39501);
+        var other = tokenFor(39502);
+        String base = "/api/mini/v1/addresses";
+        String options = "/api/mini/v1/trade/order-address-options";
+        var draft = Map.of("receiverName", "测试收件人", "receiverPhone", "13800000083", "provinceCode", "410000",
+                "cityCode", "410300", "districtCode", "410311", "detailAddress", "示例路 1 号");
+        body(401, send("POST", base, draft, null, null));
+        var wrong = new LinkedHashMap<>(draft);
+        wrong.put("cityCode", "410100");
+        body(400, send("POST", base, wrong, member, null));
+        var created = body(201, send("POST", base, draft, member, null));
+        String id = created.get("addressId").asString();
+        String path = base + "/" + id;
+        assertThat(created.get("version").asString()).isEqualTo("1");
+        var own = body(200, send("GET", options, null, member, null)).at("/items/0");
+        assertThat(own.get("addressId").asString()).isEqualTo(id);
+        assertThat(own.get("receiverPhone").asString()).isEqualTo("138****0083");
+        assertThat(own.get("editable").asBoolean()).isTrue();
+        assertThat(own.get("version").asString()).isEqualTo("1");
+        assertThat(body(200, send("GET", options, null, other, null)).get("items").isEmpty()).isTrue();
+        var patch = Map.of("version", "1", "detailAddress", "示例路 2 号");
+        body(404, send("PATCH", path, patch, other, null));
+        body(404, send("DELETE", path + "?version=1", null, other, null));
+        body(400, send("PATCH", path, Map.of("version", "1", "receiverPhone", "138****0083"), member, null));
+        body(400, send("PATCH", path, Map.of("version", "1", "districtCode", "110101"), member, null));
+        assertThat(body(200, send("PATCH", path, patch, member, null)).get("version").asString()).isEqualTo("2");
+        body(409, send("PATCH", path, patch, member, null));
+        body(409, send("DELETE", path + "?version=1", null, member, null));
+        jdbc.update("""
+                INSERT INTO customer_club (id,club_code,name,province_code,city_code,district_code,detail_address)
+                VALUES (39510,'QA-ADDR-CLUB','地址测试俱乐部','410000','410300','410311','门店路 1 号')
+                """);
+        jdbc.update("""
+                INSERT INTO customer_club_purchase_role (id,club_id,user_id,role_type,member_name,member_phone,effective_at)
+                VALUES (39511,39510,NULL,'MANAGER','测试店长','13800000081',UTC_TIMESTAMP(6)),
+                       (39512,39510,39502,'OWNER','测试负责人','13800000082',UTC_TIMESTAMP(6))
+                """);
+        var combined = body(200, send("GET", options, null, member, null));
+        assertThat(combined.get("items").size()).isEqualTo(2);
+        assertThat(combined.at("/items/0/source").asString()).isEqualTo("CLUB_PROFILE");
+        assertThat(combined.at("/items/0/isDefault").asBoolean()).isTrue();
+        assertThat(combined.at("/items/0/editable").asBoolean()).isFalse();
+        assertThat(combined.at("/items/0/receiverName").asString()).isEqualTo("测试店长");
+        assertThat(combined.at("/items/0/detailAddress").asString()).isEqualTo("门店路 1 号");
+        assertThat(combined.at("/items/1/isDefault").asBoolean()).isFalse();
+        assertThat(combined.at("/items/1/source").asString()).isEqualTo("PERSONAL");
+        assertThat(combined.at("/items/1/detailAddress").asString()).isEqualTo("示例路 2 号");
+        assertThat(combined.at("/items/1/receiverPhone").asString()).isEqualTo("138****0083");
+        var owner = body(200, send("GET", options, null, other, null));
+        assertThat(owner.get("items").size()).isOne();
+        assertThat(owner.at("/items/0/receiverName").asString()).isEqualTo("测试负责人");
+        body(404, send("PATCH", base + "/39510", patch, member, null));
+        body(404, send("DELETE", base + "/39510?version=1", null, member, null));
+        assertThat(send("DELETE", path + "?version=2", null, member, null).statusCode()).isEqualTo(204);
+        body(404, send("PATCH", path, patch, member, null));
+        assertThat(body(200, send("GET", options, null, member, null)).get("items").size()).isOne();
+        jdbc.update("UPDATE customer_club_purchase_role SET status='REVOKED' WHERE id=39511");
+        body(404, send("GET", options + "?clubId=39510", null, member, null));
+        assertThat(body(200, send("GET", options, null, member, null)).get("items").isEmpty()).isTrue();
+    }
+
+    @Test
     @ExtendWith(OutputCaptureExtension.class)
     void createsOneCashOrderFromASignedQuoteAndRejectsInvalidRetries(CapturedOutput output) throws Exception {
         seed();
@@ -148,6 +216,20 @@ class MiniOrderCheckoutWorkflowTest {
         fractional.put("items", List.of(
                 Map.of("offerId", CASE_OFFER, "skuCode", "QA-SKU-CASE", "quantity", new BigDecimal("2.5"))));
         body(400, send("POST", ORDERS + "/quote", fractional, buyerToken, null));
+
+        // 选择后修改地址，旧报价不能沿用。删除后不能继续按旧地址询价。
+        var temporary = body(201, send("POST", "/api/mini/v1/addresses", Map.of("receiverName", "报价收件人",
+                "receiverPhone", "13800000054", "provinceCode", "410000", "cityCode", "410300",
+                "districtCode", "410311", "detailAddress", "测试路 1 号"), buyerToken, null));
+        var changedAddress = new LinkedHashMap<>(purchase);
+        changedAddress.put("addressId", temporary.get("addressId").asString());
+        String temporaryPath = "/api/mini/v1/addresses/" + temporary.get("addressId").asString();
+        String previous = quoteToken(body(200, send("POST", ORDERS + "/quote", changedAddress, buyerToken, null)));
+        body(200, send("PATCH", temporaryPath, Map.of("version", "1", "detailAddress", "测试路 2 号"), buyerToken, null));
+        var stale = body(409, send("POST", ORDERS, submission(changedAddress, previous, null), buyerToken, "qa-new-address"));
+        assertThat(stale.get("code").asString()).isEqualTo("QUOTE_CHANGED");
+        assertThat(send("DELETE", temporaryPath + "?version=2", null, buyerToken, null).statusCode()).isEqualTo(204);
+        body(404, send("POST", ORDERS + "/quote", changedAddress, buyerToken, null));
 
         String removedQuote = quoteToken(body(200, send("POST", ORDERS + "/quote", purchase, buyerToken, null)));
         assertThat(tokens.delete("rigour:mall:trade:quote:" + removedQuote.substring(0, 43))).isTrue();

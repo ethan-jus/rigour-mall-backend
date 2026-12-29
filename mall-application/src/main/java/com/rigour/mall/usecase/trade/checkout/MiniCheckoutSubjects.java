@@ -1,12 +1,16 @@
 package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.credit.api.PaymentTerms;
+import com.rigour.mall.customer.api.CheckoutAddress;
+import com.rigour.mall.customer.api.CheckoutAddressOption;
 import com.rigour.mall.customer.api.CheckoutClub;
 import com.rigour.mall.customer.api.CheckoutCustomerReads;
 import com.rigour.mall.identity.api.CheckoutBuyer;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeError;
+import com.rigour.mall.usecase.trade.checkout.MiniOrderAddressOption.Source;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,17 +44,51 @@ public class MiniCheckoutSubjects {
         return new MiniOrderClubOptions(items, defaultId, items.size() > 1, modes);
     }
 
-    /** 只读当前确认的俱乐部或本人地址，电话号码脱敏。 */
+    /** 档案地址优先，其次为原俱乐部地址簿和本人地址簿。各地址簿已按默认标记和主键排序。 */
     @Transactional(readOnly = true)
     public MiniOrderAddressOptions addresses(long buyerId, Long clubId) {
         var buyer = buyers.findActiveBuyer(buyerId);
         var club = select(buyer, clubId, false);
-        var rows = club == null ? customers.personalAddresses(buyerId)
-                : customers.clubAddresses(buyerId, buyer.verifiedPhone(), club.clubId());
-        return new MiniOrderAddressOptions(club == null ? null : Long.toString(club.clubId()),
-                rows.stream().map(row -> new MiniOrderAddressOption(Long.toString(row.addressId()), row.receiverName(),
-                        mask(row.receiverPhone()), row.provinceCode(), row.cityCode(), row.districtCode(),
-                        row.detailAddress(), row.defaultAddress())).toList());
+        var items = new ArrayList<MiniOrderAddressOption>();
+        if (club != null) {
+            var profile = customers.clubProfileAddress(buyerId, buyer.verifiedPhone(), club.clubId(), false);
+            if (profile != null) {
+                items.add(new MiniOrderAddressOption(Long.toString(profile.addressId()), profile.receiverName(),
+                        mask(profile.receiverPhone()), profile.provinceCode(), profile.cityCode(), profile.districtCode(),
+                        profile.detailAddress(), true, Source.CLUB_PROFILE, false, null));
+            }
+            append(items, customers.clubAddresses(buyerId, buyer.verifiedPhone(), club.clubId()), Source.CLUB);
+        }
+        append(items, customers.personalAddresses(buyerId), Source.PERSONAL);
+        return new MiniOrderAddressOptions(club == null ? null : Long.toString(club.clubId()), List.copyOf(items));
+    }
+
+    private static void append(List<MiniOrderAddressOption> items, List<CheckoutAddressOption> rows, Source source) {
+        boolean personal = source == Source.PERSONAL;
+        for (var row : rows) {
+            items.add(new MiniOrderAddressOption(Long.toString(row.addressId()), row.receiverName(),
+                    mask(row.receiverPhone()), row.provinceCode(), row.cityCode(), row.districtCode(),
+                    row.detailAddress(), items.isEmpty(), source, personal, personal ? Long.toString(row.version()) : null));
+        }
+    }
+
+    /** 调用前已通过 select 复核本次采购身份。更换配送地址不改变采购归属、授信或审批人。 */
+    CheckoutAddress address(CheckoutBuyer buyer, CheckoutClub club, long addressId, boolean lock) {
+        if (club != null) {
+            if (addressId == club.clubId()) {
+                return customers.clubProfileAddress(buyer.userId(), buyer.verifiedPhone(), club.clubId(), lock);
+            }
+            var saved = customers.clubAddress(buyer.userId(), buyer.verifiedPhone(), club.clubId(), addressId, lock);
+            if (saved != null) {
+                return saved;
+            }
+        }
+        return customers.personalAddress(buyer.userId(), addressId, lock);
+    }
+
+    /** 地址簿写操作与查询使用相同的会员核验规则，不要求多店会员为个人地址指定俱乐部。 */
+    public void verifyMember(long buyerId) {
+        requireVerified(buyers.findActiveBuyer(buyerId));
     }
 
     CheckoutClub select(CheckoutBuyer buyer, Long requestedClubId, boolean lock) {

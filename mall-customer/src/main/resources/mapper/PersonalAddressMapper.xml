@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.rigour.mall.customer.internal.PersonalAddressMapper">
+    <insert id="insert">
+        INSERT INTO customer_user_address
+            (id, user_id, receiver_name, receiver_phone, province_code, city_code, district_code, detail_address)
+        VALUES (#{id}, #{userId}, #{address.receiverName}, #{address.receiverPhone}, #{address.provinceCode},
+                #{address.cityCode}, #{address.districtCode}, #{address.detailAddress})
+    </insert>
+    <sql id="owned">
+        id = #{id} AND user_id = #{userId} AND deleted = 0
+    </sql>
+    <select id="lock" resultType="com.rigour.mall.customer.api.CheckoutAddress">
+        SELECT id AS address_id, receiver_name, receiver_phone, province_code, city_code, district_code,
+               detail_address, version
+        FROM customer_user_address WHERE <include refid="owned"/> FOR UPDATE
+    </select>
+    <update id="update">
+        UPDATE customer_user_address
+        SET receiver_name = #{address.receiverName}, receiver_phone = #{address.receiverPhone},
+            province_code = #{address.provinceCode}, city_code = #{address.cityCode},
+            district_code = #{address.districtCode}, detail_address = #{address.detailAddress}, version = version + 1
+        WHERE <include refid="owned"/> AND version = #{version}
+    </update>
+    <update id="delete">
+        UPDATE customer_user_address SET deleted = 1, is_default = 0, version = version + 1
+        WHERE <include refid="owned"/> AND version = #{version}
+    </update>
+</mapper>

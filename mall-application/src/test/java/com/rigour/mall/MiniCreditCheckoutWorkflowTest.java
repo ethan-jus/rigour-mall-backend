@@ -744,6 +744,18 @@ class MiniCreditCheckoutWorkflowTest {
                 """);
         String checks = "/api/mini/v1/trade/order-approvals/";
         int attempts = 1;
+        jdbc.update("""
+                UPDATE customer_club SET province_code='410000',city_code='410300',district_code='410311',
+                    detail_address='档案配送地址' WHERE id=39710
+                """);
+        var personal = post(201, "/api/mini/v1/addresses", Map.of("receiverName", "测试收货人",
+                "receiverPhone", "13800000064", "provinceCode", "410000", "cityCode", "410300",
+                "districtCode", "410311", "detailAddress", "本人配送地址"), token, null);
+        var choices = get(200, "/api/mini/v1/trade/order-address-options", token).get("items");
+        assertThat(choices.size()).isEqualTo(3);
+        assertThat(choices.get(0).get("source").asString()).isEqualTo("CLUB_PROFILE");
+        assertThat(choices.get(1).get("source").asString()).isEqualTo("CLUB");
+        assertThat(choices.get(2).get("addressId")).isEqualTo(personal.get("addressId"));
         for (String code : List.of("COD", "NET15", "NET30", "CASH")) {
             boolean cash = code.equals("CASH");
             if ("NET15".equals(code)) {
@@ -752,7 +764,10 @@ class MiniCreditCheckoutWorkflowTest {
                 jdbc.update("UPDATE catalog_listing SET sale_unit_mode='CASE',box_qty=4,case_pack_qty=4,version=version+1 WHERE id=39741");
             }
             var order = new LinkedHashMap<String,Object>();
-            order.put("addressId", "39713");
+            // 三种来源都经过预结算、短信授权和正式提交，个人地址不改变俱乐部采购身份。
+            int index = cash || "NET30".equals(code) ? 2 : "COD".equals(code) ? 0 : 1;
+            var selectedAddress = choices.get(index);
+            order.put("addressId", selectedAddress.get("addressId").asString());
             order.put("clubId", "39710");
             order.put("settlementMode", cash ? "CASH" : "CREDIT");
             order.put("items", List.of(Map.of("offerId", OFFER, "skuCode", "QA-CREDIT-SKU", "quantity", 1)));
@@ -797,6 +812,11 @@ class MiniCreditCheckoutWorkflowTest {
             var key = "submit-" + code;
             awaitVerificationTime(challenge.get("challengeNo").asString());
             var result = post(201, ORDERS, order, token, key);
+            assertThat(jdbc.queryForObject("""
+                    SELECT a.detail_address FROM trade_order_address_snapshot a
+                    JOIN trade_order o ON o.order_no=a.order_no WHERE o.order_no=? AND o.club_code='QA-CREDIT-CLUB'
+                    """, String.class, result.get("orderNo").asString()))
+                    .isEqualTo(selectedAddress.get("detailAddress").asString());
             assertThat(resultFor(token, key, 200)).isEqualTo(result);
             assertThat(result.get("nextAction").asString()).isEqualTo(cash ? "PAY" : "VIEW_ORDER");
             if (cash) {
