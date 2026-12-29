@@ -1082,8 +1082,11 @@ class MiniCreditCheckoutWorkflowTest {
         when(channel.send(key)).thenReturn(false, true);
         String notices = "SELECT COUNT(*) FROM credit_repayment_reminder WHERE channel='MINI_INBOX' "
                 + "AND status='SENT' AND sent_at IS NOT NULL AND order_no='" + no + "'";
-        org.mockito.Mockito.doThrow(new IllegalStateException("站内写入异常")).doCallRealMethod()
-                .when(inbox).post(org.mockito.ArgumentMatchers.eq(no), any(), any(), any(), any());
+        // 写入要求已有事务，设置失败分支时也须经同一事务代理。验证写入后抛错会整笔回滚。
+        tx.executeWithoutResult(ignored -> org.mockito.Mockito.doAnswer(call -> {
+            call.callRealMethod();
+            throw new IllegalStateException("站内写入异常");
+        }).doCallRealMethod().when(inbox).post(org.mockito.ArgumentMatchers.eq(no), any(), any(), any(), any()));
         reminders.scan();
         assertThat(count(notices)).isZero();
         reminders.scan();
