@@ -60,6 +60,54 @@ class Kuaidi100Test {
                 .digest((body + salt).getBytes(UTF_8)));
     }
 
+    private String parsedText(String text) {
+        var result = json.readTree(EVENT).path("lastResult");
+        ((tools.jackson.databind.node.ObjectNode) result.path("data").get(1)).put("context", text);
+        return Kuaidi100.parse(bill, result).nodes().getFirst().context();
+    }
+
+    @Test
+    void masksMiddleDigitsOnlyAndLeavesUpstreamMasksUntouched() {
+        assertThat(parsedText("收件人 15912345678，寄件人 186-9876-0012，电话 135 6789 0023"))
+                .isEqualTo("收件人 159****5678，寄件人 186****0012，电话 135****0023");
+        String masked = "快递员：***********，客户 159****5678，客服电话 95554";
+        assertThat(parsedText(masked)).isEqualTo(masked);
+    }
+
+    @Test
+    void actionFollowingCourierRoleDoesNotIdentifyCustomerAsCourier() {
+        assertThat(parsedText("快递员王致电（13800000001），快递员沈某（13800000002）"))
+                .isEqualTo("快递员王致电（138****0001），快递员沈某（13800000002）");
+        assertThat(parsedText("快递员已拨通（13800000007），客服回拨 13800000008"))
+                .isEqualTo("快递员已拨通（138****0007），客服回拨 138****0008");
+        assertThat(parsedText("快递员联系您（13800000007），快递员致电（13800000008）"))
+                .isEqualTo("快递员联系您（138****0007），快递员致电（138****0008）");
+        assertThat(parsedText("快递员联系张三（13800000001），客服致电李四（13800000002）"))
+                .isEqualTo("快递员联系张三（138****0001），客服致电李四（138****0002）");
+    }
+
+    @Test
+    void recognizesLabeledCourierPhoneAfterName() {
+        assertThat(parsedText("快递员张三，电话：13800000001，派送员：张三 13800000002，揽收员张三【13800000003】"))
+                .isEqualTo("快递员张三，电话：13800000001，派送员：张三 13800000002，揽收员张三【13800000003】");
+        assertThat(parsedText("快递员张三，客户电话：13800000004，收件人李四 13800000005"))
+                .isEqualTo("快递员张三，客户电话：138****0004，收件人李四 138****0005");
+    }
+
+    @Test
+    void preservesOnlyIdentifiedCourierAndServiceContactsWithinEachNode() {
+        assertThat(parsedText("请联系快递员:13800000001，收件人:13800000002，客服热线95554"))
+                .isEqualTo("请联系快递员:13800000001，收件人:138****0002，客服热线95554");
+        assertThat(parsedText("【网点】的张三（13800000003）正在为您派件，寄件人电话 13800000004"))
+                .isEqualTo("【网点】的张三（13800000003）正在为您派件，寄件人电话 138****0004");
+        assertThat(parsedText("揽收人：李四 (13800000005)，客服电话：13800000006"))
+                .isEqualTo("揽收人：李四 (13800000005)，客服电话：13800000006");
+        assertThat(parsedText("快递员联系收件人（13800000007），派件员：138****0008，电话 138 0000 0009"))
+                .isEqualTo("快递员联系收件人（138****0007），派件员：138****0008，电话 138****0009");
+        assertThat(parsedText("收件人（13800000010）已签收，寄件人 138-0000-0011，13800000012"))
+                .isEqualTo("收件人（138****0010）已签收，寄件人 138****0011，138****0012");
+    }
+
     @Test
     void subscriptionAndSignedPushOnlyUpdateLogistics() throws Exception {
         when(db.find(parcel)).thenReturn(bill);

@@ -16,7 +16,7 @@ public record TrackingView(
         @Schema(description = "未支持或同步失败时的提示") String message) {
 
     public record TrackingNode(@Schema(description = "节点时间，UTC") String time,
-                               @Schema(description = "承运商描述") String context) {}
+                               @Schema(description = "承运商描述，保留明确的快递员及客服电话，其他手机号保留前三位和后四位，中间四位以星号遮蔽") String context) {}
 
     public static TrackingView of(Logistics.Trace trace) {
         return new TrackingView(trace.subscription(), trace.state(), trace.syncedAt(), trace.signedAt(),
