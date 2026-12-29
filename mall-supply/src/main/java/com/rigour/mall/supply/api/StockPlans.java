@@ -1,5 +1,6 @@
 package com.rigour.mall.supply.api;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.rigour.mall.foundation.PageResponse;
@@ -133,7 +134,8 @@ public interface StockPlans {
 
     record DispatchLine(long planItemId, int shippedQty) {}
 
-    record Dispatch(String requestKey, String carrierName, String trackingNo, LocalDate shippedOn,
+    record Dispatch(String requestKey, String carrierName, String trackingNo,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) String phoneTail, LocalDate shippedOn,
                     String remark, List<String> photoKeys, List<DispatchLine> items) {}
 
     record Dispatched(long id, long warehouseId) {}

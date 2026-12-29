@@ -5,9 +5,14 @@ import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.supply.api.Logistics;
 import com.rigour.mall.supply.api.Logistics.Kind;
 import com.rigour.mall.supply.api.Logistics.Parcel;
+import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
 import com.rigour.mall.usecase.trade.ManageOrderQueries;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -17,12 +22,38 @@ public class TrackingAccess {
     private final StockPlanWorkflow plans;
     private final AfterSaleQueries sales;
 
+    private final TradeOrderReads trade;
+
     public TrackingAccess(Logistics tracking, ManageOrderQueries orders, StockPlanWorkflow plans,
-                          AfterSaleQueries sales) {
+                          AfterSaleQueries sales, TradeOrderReads trade) {
+        this.trade = trade;
         this.tracking = tracking;
         this.orders = orders;
         this.plans = plans;
         this.sales = sales;
+    }
+
+    public record Progress(Instant shippedAt, Instant acceptedAt, boolean needsCheck, Instant completedAt) {}
+
+    /** 仅使用已授权的配送批次反查订单，不能用整单完成时间代替该批实签。 */
+    public Progress progress(Parcel parcel) {
+        if (parcel.kind() != Kind.CUSTOMER) {
+            return null;
+        }
+        var batch = tracking.shipment(parcel.no());
+        if (batch == null) {
+            return null;
+        }
+        var order = trade.find(batch.orderNo());
+        var receipt = trade.deliveryReceipts(List.of(batch.orderNo())).stream()
+                .filter(row -> batch.orderNo().equals(row.orderNo()) && parcel.no().equals(row.shipmentNo()))
+                .findFirst().orElse(null);
+        return new Progress(instant(batch.shippedAt()), receipt == null ? null : instant(receipt.acceptedAt()),
+                receipt != null && receipt.needsCheck(batch.status()), order == null ? null : instant(order.completedAt()));
+    }
+
+    private static Instant instant(LocalDateTime time) {
+        return time == null ? null : time.toInstant(ZoneOffset.UTC);
     }
 
     public Parcel admin(Actor actor, Kind kind, String no, String orderNo, Long warehouseId, Long planId,

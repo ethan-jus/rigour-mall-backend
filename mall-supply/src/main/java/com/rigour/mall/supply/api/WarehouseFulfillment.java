@@ -1,5 +1,6 @@
 package com.rigour.mall.supply.api;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.rigour.mall.foundation.PageResponse;
 import java.time.Instant;
 import java.util.List;
@@ -29,7 +30,8 @@ public interface WarehouseFulfillment {
                                int reservedQty, int shortageQty, int shippedQty, String urgentPlanNo,
                                Integer acceptedQty, Integer rejectedQty) {}
 
-    record Dispatch(String requestKey, long version, String carrierName, String trackingNo) {}
+    record Dispatch(String requestKey, long version, String carrierName, String trackingNo,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) String phoneTail) {}
 
     record Shipped(String itemKind, long lineId, int shippedQty) {}
 

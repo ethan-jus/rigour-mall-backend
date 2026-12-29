@@ -1,6 +1,7 @@
 package com.rigour.mall.supply.api;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 
@@ -13,7 +14,12 @@ public interface Logistics {
     record Node(String time, String context) {}
 
     record Trace(String subscription, String state, Instant syncedAt, Instant signedAt,
-                 List<Node> nodes, String message) {}
+                 List<Node> nodes, String message, boolean canCorrectPhone) {
+        public Trace(String subscription, String state, Instant syncedAt, Instant signedAt,
+                     List<Node> nodes, String message) {
+            this(subscription, state, syncedAt, signedAt, nodes, message, false);
+        }
+    }
 
     void register(Parcel parcel, String owner, String carrier, String number, String phone);
 
@@ -22,6 +28,12 @@ public interface Logistics {
     Trace trace(Parcel parcel);
 
     Trace refresh(Parcel parcel);
+
+    Trace correctPhone(Parcel parcel, String phoneTail);
+
+    record Shipment(String orderNo, String status, LocalDateTime shippedAt) {}
+
+    Shipment shipment(String no);
 
     boolean callback(long id, String param, String sign);
 }

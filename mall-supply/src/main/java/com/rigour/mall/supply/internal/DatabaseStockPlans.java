@@ -233,7 +233,8 @@ class DatabaseStockPlans implements StockPlans {
         String number = "FH" + deliveryId;
         mapper.insertDelivery(deliveryId, id, access, number, dispatch,
                 json.writeValueAsString(dispatch.photoKeys()));
-        tracking.warehouse(Logistics.Kind.PURCHASE, number, warehouseId, dispatch.carrierName(), dispatch.trackingNo());
+        tracking.warehouse(Logistics.Kind.PURCHASE, number, warehouseId, dispatch.carrierName(),
+                dispatch.trackingNo(), dispatch.phoneTail());
         for (var row : rows) {
             Item item = row.item();
             long lineId = ids.nextId();

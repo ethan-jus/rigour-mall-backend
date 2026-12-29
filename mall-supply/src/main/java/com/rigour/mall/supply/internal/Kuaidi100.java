@@ -110,16 +110,27 @@ class Kuaidi100 {
         String param = json.writeValueAsString(Map.of("company", bill.carrierCode(), "number", bill.trackingNo(),
                 "key", key, "parameters", options));
         var reply = post("", Map.of("schema", "json", "param", param));
+        checkPhone(bill, reply);
         String code = reply.path("returnCode").asString("");
         return "200".equals(code) || "501".equals(code);
     }
 
-    JsonNode query(Bill bill) throws IOException, InterruptedException {
+    static class PhoneMismatch extends IllegalArgumentException {}
+
+    static void checkPhone(Bill bill, JsonNode reply) {
+        if (("shunfeng".equals(bill.carrierCode()) || "zhongtong".equals(bill.carrierCode()))
+                && "408".equals(reply.path("returnCode").asString(""))
+                && reply.path("message").asString("").contains("验证码错误")) {
+            throw new PhoneMismatch();
+        }
+    }
+
+    JsonNode query(Bill bill, String tail) throws IOException, InterruptedException {
         var data = new LinkedHashMap<String, String>();
         data.put("com", bill.carrierCode());
         data.put("num", bill.trackingNo());
-        if (bill.phoneTail() != null) {
-            data.put("phone", bill.phoneTail());
+        if (tail != null) {
+            data.put("phone", tail);
         }
         String param = json.writeValueAsString(data);
         return post("/query.do", Map.of("customer", customer, "param", param,

@@ -1,6 +1,21 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.supply.internal.TrackingMapper">
+    <select id="shipment" resultType="com.rigour.mall.supply.api.Logistics$Shipment">
+        SELECT order_no, status, shipped_at FROM supply_shipment WHERE shipment_no = #{no} AND deleted = 0
+    </select>
+    <update id="claimCorrection">
+        UPDATE supply_logistics_waybill
+        SET version = version + 1, refreshed_at = UTC_TIMESTAMP(6)
+        WHERE id = #{bill.id} AND version = #{bill.version} AND deleted = 0 AND subscription = 'UNAVAILABLE'
+          AND (refreshed_at IS NULL OR refreshed_at &lt; UTC_TIMESTAMP(6) - INTERVAL 10 MINUTE)
+    </update>
+    <update id="requirePhone">
+        UPDATE supply_logistics_waybill
+        SET refreshed_at = IF(subscription = 'UNAVAILABLE', refreshed_at, NULL),
+            subscription = 'UNAVAILABLE', next_at = NULL, last_error = #{error}, version = version + 1
+        WHERE id = #{id} AND version = #{version} AND deleted = 0
+    </update>
     <select id="phone" resultType="string">
         SELECT RIGHT(contact_phone, 4) FROM supply_warehouse WHERE id = #{warehouse} AND deleted = 0
     </select>
@@ -92,7 +107,7 @@
     <update id="update">
         UPDATE supply_logistics_waybill SET latest_state = #{state}, latest_at = #{latest},
             signed_at = #{signed}, nodes_json = #{nodes}, synced_at = UTC_TIMESTAMP(6),
-            subscription = #{subscription}, attempts = 0, last_error = NULL, version = version + 1,
+            phone_tail = COALESCE(#{phoneTail}, phone_tail), subscription = #{subscription}, attempts = 0, last_error = NULL, version = version + 1,
             next_at = IF(#{terminal} OR created_at &lt; UTC_TIMESTAMP(6) - INTERVAL 30 DAY,
                          NULL, UTC_TIMESTAMP(6) + INTERVAL 24 HOUR)
         WHERE id = #{id} AND version = #{version} AND deleted = 0

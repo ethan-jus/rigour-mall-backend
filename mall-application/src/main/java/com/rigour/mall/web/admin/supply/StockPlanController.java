@@ -114,6 +114,8 @@ class StockPlanController {
     @Schema(description = "使用计划版本，按件登记同品类同仓发货。发货照片选填，无需采购价或实采清单")
     record Shipment(@NotBlank @Pattern(regexp = KEY) String requestKey, @NotNull @Min(1) Long version,
                     @NotBlank @Size(max = 128) String carrierName, @NotBlank @Size(max = 64) String trackingNo,
+                    @Schema(description = "顺丰、中通面单电话尾号，选填，省略时使用默认联系电话", example = "0123")
+                    @Pattern(regexp = "[0-9]{4}") String phoneTail,
                     @NotNull LocalDate shippedOn, @Size(max = 500) String remark,
                     @Size(max = 10) List<@NotBlank @Size(max = 36) String> photoKeys,
                     @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid ShipLine> items) {}
@@ -245,7 +247,7 @@ class StockPlanController {
                 .map(line -> new StockPlans.DispatchLine(Long.parseLong(line.planItemId()), line.shippedQty()))
                 .toList();
         var form = new StockPlans.Dispatch(body.requestKey(), body.carrierName().strip(),
-                body.trackingNo().strip(), body.shippedOn(), body.remark(),
+                body.trackingNo().strip(), body.phoneTail(), body.shippedOn(), body.remark(),
                 body.photoKeys() == null ? List.of() : body.photoKeys(), items);
         return new Created(workflow.dispatch(actor, id, body.version(), form));
     }
