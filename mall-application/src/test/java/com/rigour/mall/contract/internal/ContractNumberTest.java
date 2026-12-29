@@ -18,7 +18,7 @@ import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 
 class ContractNumberTest {
-    private static final ContractTemplate TEMPLATE = new ContractTemplate(33, "CT-15", 1, 1);
+    private static final ContractTemplate TEMPLATE = new ContractTemplate(33, "CT-15", 1, 1, "瑞盖体育商城");
     private static final LocalDate DUE = LocalDate.of(2026, 12, 31);
 
     @Test

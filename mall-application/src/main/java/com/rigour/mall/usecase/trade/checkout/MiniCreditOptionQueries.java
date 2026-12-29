@@ -6,6 +6,7 @@ import com.rigour.mall.credit.api.CheckoutCredit;
 import com.rigour.mall.credit.api.CreditConditions;
 import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import java.util.List;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,10 +59,13 @@ public class MiniCreditOptionQueries {
         }
         var codes = terms.stream().map(CreditConditions::templateCode).distinct().toList();
         var versions = contracts.activeTemplates(codes).stream()
-                .collect(Collectors.toMap(ContractTemplate::templateCode, ContractTemplate::versionNo));
+                .collect(Collectors.toMap(ContractTemplate::templateCode, Function.identity()));
         var items = terms.stream().filter(term -> versions.containsKey(term.templateCode()))
-                .map(term -> new MiniCreditOptions.Term(term.termCode(), term.termName(), term.days(),
-                        term.templateCode(), versions.get(term.templateCode()))).toList();
+                .map(term -> {
+                    var active = versions.get(term.templateCode());
+                    return new MiniCreditOptions.Term(term.termCode(), term.termName(), term.days(),
+                            active.templateCode(), active.versionNo(), active.sellerName());
+                }).toList();
         String unavailable = items.isEmpty() ? "当前暂无生效的账期合同"
                 : subjects.parties(buyer, club, account.creditLimit(), false) == null ? "俱乐部名称、编码或本人采购角色姓名缺失"
                 : !approvals.ready() ? "负责人短信验证尚未开通"

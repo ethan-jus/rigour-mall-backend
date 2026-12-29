@@ -21,7 +21,7 @@ public interface TemplateManagement {
     TemplateEdition edition(String code, long id);
 
     /** 通过版本校验后新增待生效正文，非法变量或过期配置禁止写入。 */
-    TemplateProfile confirm(String code, int version, String content, String sealImage, boolean removeSeal, long actor);
+    TemplateProfile confirm(String code, int version, String content, String sellerName, String sealImage, boolean removeSeal, long actor);
 
     /** 仅允许发布当前主档的待生效版本，原生效版本归档供历史订单使用。 */
     TemplateProfile publish(String code, int version, long id, long actor);

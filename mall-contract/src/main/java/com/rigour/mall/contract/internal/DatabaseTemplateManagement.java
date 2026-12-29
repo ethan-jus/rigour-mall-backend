@@ -74,14 +74,16 @@ class DatabaseTemplateManagement implements TemplateManagement {
 
     @Override
     @Transactional
-    public TemplateProfile confirm(String code, int version, String content, String sealImage,
+    public TemplateProfile confirm(String code, int version, String content, String sellerName, String sealImage,
                                    boolean removeSeal, long actor) {
         String body = normalize(content);
         advance(code, version, actor);
         var versions = mapper.profiles(code);
         var current = view(versions);
         var prior = current.candidate() == null ? current.active() : current.candidate();
-        if (prior != null && prior.content().equals(body) && sealImage == null
+        // 旧版调用方省略乙方时，先沿用待生效版，再沿用生效版。仅首次配置使用商城默认值。
+        String seller = normalizeSeller(sellerName, prior);
+        if (prior != null && prior.content().equals(body) && seller.equals(prior.sellerName()) && sealImage == null
                 && !(removeSeal && prior.sealFileKey() != null)) {
             throw ContractError.TEMPLATE_UNCHANGED.exception();
         }
@@ -91,7 +93,7 @@ class DatabaseTemplateManagement implements TemplateManagement {
                     .findFirst().map(TemplateRow::sealImage).orElse(null);
         }
         mapper.withdraw(code, TemplateState.DRAFT.name(), actor);
-        var draft = new TemplateDraft(ids.nextId(), code, mapper.nextVersion(code), current.title(), body,
+        var draft = new TemplateDraft(ids.nextId(), code, mapper.nextVersion(code), current.title(), body, seller,
                 sealImage, TemplateState.DRAFT.name(), actor);
         if (mapper.insert(draft) != 1) {
             throw ContractError.DRAFT_SAVE_FAILED.exception();
@@ -135,6 +137,17 @@ class DatabaseTemplateManagement implements TemplateManagement {
         }
     }
 
+    private static String normalizeSeller(String requested, TemplateEdition prior) {
+        if (requested == null) return prior == null ? "瑞盖体育商城" : prior.sellerName();
+        String name = requested.strip();
+        if (requested.length() > 200 || name.codePoints().allMatch(Character::isSpaceChar)
+                || requested.codePoints().anyMatch(c -> Character.isISOControl(c) || Character.getType(c) == Character.FORMAT
+                || c == 0x2028 || c == 0x2029)) {
+            throw ContractError.TEMPLATE_SELLER_INVALID.field("sellerName");
+        }
+        return name;
+    }
+
     private static String normalize(String content) {
         if (content == null || content.isBlank() || content.length() > 50000) {
             throw ContractError.TEMPLATE_LENGTH_INVALID.field("content");
@@ -167,7 +180,7 @@ class DatabaseTemplateManagement implements TemplateManagement {
     }
 
     private static TemplateEdition edition(TemplateRow row) {
-        return new TemplateEdition(row.id().toString(), row.versionNo(), row.status(), row.contentHtml(),
+        return new TemplateEdition(row.id().toString(), row.versionNo(), row.status(), row.contentHtml(), row.sellerName(),
                 row.sealImageKey(), row.activatedAt() == null ? null : row.activatedAt().toInstant(ZoneOffset.UTC), null,
                 row.confirmedAt() == null ? null : row.confirmedAt().toInstant(ZoneOffset.UTC));
     }

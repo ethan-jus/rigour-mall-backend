@@ -118,7 +118,12 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var variable = client.write("POST", versions, Map.of("version", 1, "content", "{{未知变量}}"), 400);
         assertThat(variable.at("/errors/0/field").asString()).isEqualTo("content");
         assertThat(variable.get("detail").asString()).contains("变量").doesNotContain("未知变量");
+        for (String name : List.of("　 ", "供货方\n甲方", "乙".repeat(201))) {
+            var invalid = client.write("POST", versions, Map.of("version", 1, "content", original, "sellerName", name), 400);
+            assertThat(invalid.at("/errors/0/field").asString()).isEqualTo("sellerName");
+        }
         var draft = client.write("POST", versions, first, 200);
+        assertThat(draft.at("/candidate/sellerName").asString()).isEqualTo("瑞盖体育商城");
         assertThat(draft.get("active").isNull()).isTrue();
         var versionId = draft.at("/candidate/versionId").asString();
         String path = versions + "/" + versionId;
@@ -128,14 +133,20 @@ class OrderSettingsWorkflowTest extends AdminHttpTestSupport {
         var activated = client.write("POST", path + "/publication", Map.of("version", 2), 200);
         assertThat(activated.at("/active/content").asString()).isEqualTo(original);
         client.write("POST", path + "/publication", Map.of("version", 3), 409);
-        var next = client.write("POST", versions, Map.of("version", 3, "content", "修订 " + original), 200);
+        var next = client.write("POST", versions, Map.of("version", 3, "content", original, "sellerName", " 新版供货方 "), 200);
+        assertThat(next.at("/active/sellerName").asString()).isEqualTo("瑞盖体育商城");
+        assertThat(next.at("/candidate/sellerName").asString()).isEqualTo("新版供货方");
+        client.write("POST", versions, Map.of("version", 4, "content", original, "sellerName", "新版供货方"), 409);
         assertThat(next.at("/active/content").asString()).isEqualTo(original);
         String nextId = next.at("/candidate/versionId").asString();
         client.write("POST", versions + "/" + nextId + "/publication", Map.of("version", 4), 200);
         assertThat(client.read(path).get("status").asString()).isEqualTo("RETIRED");
+        assertThat(client.read(path).get("sellerName").asString()).isEqualTo("瑞盖体育商城");
+        assertThat(client.read(template).at("/active/sellerName").asString()).isEqualTo("新版供货方");
         assertThat(client.read(path).get("content").asString()).isEqualTo(original);
         assertThat(client.read(template).at("/active/versionNo").asInt()).isEqualTo(2);
         var future = client.write("POST", versions, Map.of("version", 5, "content", "实签 {{签收时间}}"), 200);
+        assertThat(future.at("/candidate/sellerName").asString()).isEqualTo("新版供货方");
         client.write("POST", versions + "/" + future.at("/candidate/versionId").asString() + "/publication",
                 Map.of("version", 6), 400);
         assertThat(client.read(template).at("/active/versionNo").asInt()).isEqualTo(2);

@@ -147,7 +147,7 @@ class MiniCreditCheckoutWorkflowTest {
         when(sms.ready()).thenReturn(true);
         // 给本次报价绑定有章的版本。仅替换隔离环境的对象存储，仍走真实签署归档和合同接口。
         String sealKey = "contract/2026/12/16/test.png";
-        jdbc.update("UPDATE contract_template_version SET seal_image=JSON_OBJECT('file_key',?,'url','') WHERE id=39753", sealKey);
+        jdbc.update("UPDATE contract_template_version SET seller_name='签约供货方',seal_image=JSON_OBJECT('file_key',?,'url','') WHERE id=39753", sealKey);
         org.mockito.Mockito.doReturn(true).when(storage).privateFilesConfigured();
         var stamp = new BufferedImage(160, 160, BufferedImage.TYPE_INT_ARGB);
         var pen = stamp.createGraphics();
@@ -512,7 +512,7 @@ class MiniCreditCheckoutWorkflowTest {
         });
         assertThat(jdbc.queryForObject("SELECT signed_seal_image->>'$.file_key' FROM contract_order_agreement WHERE order_no=?",
                 String.class, orderNo)).isEqualTo(sealKey);
-        jdbc.update("UPDATE contract_template_version SET title='修改后的标题',content_html='已改正文',seal_image=NULL,status='RETIRED' WHERE id=39753");
+        jdbc.update("UPDATE contract_template_version SET seller_name='后续供货方',title='修改后的标题',content_html='已改正文',seal_image=NULL,status='RETIRED' WHERE id=39753");
         var evidence = json.readTree(jdbc.queryForObject("SELECT signed_snapshot FROM contract_order_agreement WHERE order_no=?", String.class, orderNo));
         var verifyReceipt = java.security.Signature.getInstance("Ed25519");
         verifyReceipt.initVerify(KEYS.getPublic());
@@ -527,7 +527,7 @@ class MiniCreditCheckoutWorkflowTest {
         var signedContract = get(200, ORDERS + "/" + orderNo + "/contract", token);
         assertThat(signedContract.path("content")).isEqualTo(quote.at("/contractPreview/content"));
         assertThat(signedContract.path("title").asString()).isEqualTo("验收账期合同");
-        assertThat(signedContract.path("content").asString()).contains(orderNo, "验收台球俱乐部", "瑞盖体育商城", "测试采购员", "QA-CREDIT-SKU");
+        assertThat(signedContract.path("content").asString()).contains(orderNo, "验收台球俱乐部", "签约供货方", "测试采购员", "QA-CREDIT-SKU");
         get(404, ORDERS + "/" + orderNo + "/contract", issueMiniToken(39702L));
         assertThat(signedContract.has("signatureUrl")).isFalse();
         assertThat(signedContract.path("hasSignature").asBoolean()).isTrue();
@@ -564,12 +564,12 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(recorded.path("signatureUrl").asString()).isEqualTo("https://files.invalid/archive/" + evidence.get("signature_sha256").asString());
         assertThat(recorded.at("/contractFile/url").asString()).isEqualTo("https://files.invalid/archive/" + evidence.get("document_sha256").asString());
         assertThat(signedContract.path("partyAName").asString()).isEqualTo("验收台球俱乐部");
-        assertThat(signedContract.path("partyBName").asString()).isEqualTo("瑞盖体育商城");
+        assertThat(signedContract.path("partyBName").asString()).isEqualTo("签约供货方");
         assertThat(signedContract.path("signerName").asString()).isEqualTo("测试采购员");
         assertThat(signedContract.path("creditLimit").decimalValue()).isEqualByComparingTo("150");
         assertThat(recorded.path("effectiveAt")).isEqualTo(signedContract.path("effectiveAt"));
         assertThat(recorded.path("partyAName").asString()).isEqualTo("验收台球俱乐部");
-        assertThat(recorded.path("partyBName").asString()).isEqualTo("瑞盖体育商城");
+        assertThat(recorded.path("partyBName").asString()).isEqualTo("签约供货方");
         assertThat(recorded.path("signerName").asString()).isEqualTo("测试采购员");
         assertThat(recorded.toString()).doesNotContain("signatureFileKey", "signatureDigest", "signature.png");
         var signedOwner = new FileStorage.Owner("contract_signed", orderId);

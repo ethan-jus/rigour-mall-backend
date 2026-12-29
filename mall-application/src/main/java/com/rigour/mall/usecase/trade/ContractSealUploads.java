@@ -30,7 +30,7 @@ public class ContractSealUploads {
         this.json = json;
     }
 
-    public TemplateProfile confirm(String code, int version, String content, MultipartFile file, long actor) {
+    public TemplateProfile confirm(String code, int version, String content, String sellerName, MultipartFile file, long actor) {
         var owner = new FileStorage.Owner("contract", templates.uploadOwner(code, version));
         validate(file);
         var upload = new FileStorage.Upload(FileStorage.Bucket.PRIVATE, owner, FileStorage.Uploader.STAFF,
@@ -43,7 +43,7 @@ public class ContractSealUploads {
         }
         try {
             var ref = json.writeValueAsString(Map.of("file_key", seal.objectKey(), "url", ""));
-            return templates.confirm(code, version, content, ref, false, actor);
+            return templates.confirm(code, version, content, sellerName, ref, false, actor);
         } catch (RuntimeException failure) {
             try {
                 storage.delete(owner, seal.id());

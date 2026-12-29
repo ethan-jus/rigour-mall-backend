@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
  * @param id 合同版本主键。
  * @param versionNo 模板内版本号。
  * @param status 模板状态。
+ * @param sellerName 本版合同的乙方（供货方）名称。
  * @param contentHtml 历史及当前确认的正文。
  * @param sealImageKey 合同印章对象键。
  * @param activatedAt 生效时间，协调世界时。
@@ -26,6 +27,7 @@ public record TemplateRow(
         Integer versionNo,
         TemplateState status,
         String contentHtml,
+        String sellerName,
         String sealImageKey,
         LocalDateTime activatedAt,
         String sealImage,

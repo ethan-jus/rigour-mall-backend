@@ -75,7 +75,7 @@ public record CreditContractPreview(
                 : !body.missing().isEmpty() || body.text().isBlank() || text.title().isBlank()
                 ? "合同信息不完整，请联系管理员或更换支付方式"
                 : !signingReady ? "短信或签署服务暂不可用，请稍后重试或更换支付方式" : null;
-        String content = (parties == null ? "" : parties.heading()) + "合同编号 " + contractNo + "  订单编号 " + orderNo
+        String content = (parties == null ? "" : parties.heading(template)) + "合同编号 " + contractNo + "  订单编号 " + orderNo
                 + "\n" + facts.credit().termName() + "  到期日 " + due + "\n\n" + body.text() + "\n\n" + details(price, units);
         String digest = reason == null ? tickets.digest(template, text.title(), content, text.sealFileKey()) : null;
         return new CreditContractPreview(template.templateCode(), template.versionNo(), text.title(), content, null, false,
