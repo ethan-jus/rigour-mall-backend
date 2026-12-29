@@ -25,6 +25,9 @@ public interface CheckoutCustomerReads {
      */
     CheckoutClub club(long userId, String verifiedPhone, long clubId, boolean lock);
 
+    /** 当前会员在指定店铺实际生效的采购角色姓名，按与 club 相同的优先级选取。 */
+    String purchaseName(long userId, String verifiedPhone, long clubId, boolean lock);
+
     /**
      * 在会员可采购的指定俱乐部中读取未删除地址。
      *

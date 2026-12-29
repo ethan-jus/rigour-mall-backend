@@ -27,7 +27,7 @@ interface TradeCheckoutOrderMapper extends BaseMapper<CheckoutOrderInsert> {
     /** 去重记录与订单同事务写入，首版付款期限用于重试时还原原结果。 */
     int insertSubmission(@Param("id") long id, @Param("orderNo") String orderNo,
                          @Param("key") String key, @Param("hash") String hash, @Param("quote") String quote,
-                         @Param("deadline") LocalDateTime deadline);
+                         @Param("deadline") LocalDateTime deadline, @Param("clubCashAmount") BigDecimal clubCashAmount);
 
     int insertAddress(@Param("id") long id, @Param("orderNo") String orderNo,
                       @Param("address") OrderSubmissionAddress address, @Param("createdAt") LocalDateTime createdAt);

@@ -61,15 +61,15 @@
         WHERE a.club_code = #{clubCode} AND a.signer_user_no = #{userNo} AND <include refid="verified"/>
         <if test="lock">FOR SHARE</if>
     </select>
-    <!-- 只接收服务端复核并持锁的合同和授权。私有文件引用中不保存临时地址。 -->
+    <!-- 身份取本单同店采购角色，授权摘要绑定本次报价，交易模块在同一事务消费短信凭证。私有文件引用中不保存临时地址。 -->
     <insert id="insertSigned">
         INSERT INTO contract_order_agreement (
             id, contract_no, order_no, club_code, template_code, template_version_no,
             signer_name, signer_user_no, sign_mode, signature_image, signed_pdf,
             contract_amount, credit_days, due_date, status, signed_at, signed_snapshot, signed_seal_image
         )
-        SELECT #{id}, #{contractNo}, #{orderNo}, a.club_code, v.template_code, v.version_no,
-               a.signer_name, a.signer_user_no, 'HANDWRITING',
+        SELECT #{id}, #{contractNo}, #{orderNo}, #{clubCode}, v.template_code, v.version_no,
+               #{parties.signerName}, #{evidence.signerUserNo}, 'HANDWRITING',
                JSON_OBJECT('file_key', #{evidence.signatureFileKey}, 'url', ''),
                JSON_OBJECT('file_key', #{evidence.documentFileKey}, 'url', ''),
                #{amount}, #{days}, #{dueDate}, 'SIGNED', #{evidence.signedAt},
@@ -78,14 +78,12 @@
                            'document_sha256', #{evidence.documentSha256}, 'approval_hash', #{evidence.approvalHash},
                            'receipt_message', #{evidence.receiptMessage}, 'receipt_signature', #{evidence.receiptSignature},
                            'receipt_key_id', #{evidence.keyFingerprint}, 'receipt_algorithm', 'Ed25519',
-                           'quote_hash', #{evidence.quoteHash}, 'authorization_no', a.authorization_no,
-                           'buyer_name', a.buyer_name, 'buyer_code', a.buyer_code,
-                           'seller_name', a.seller_name, 'seller_code', a.seller_code),
+                           'quote_hash', #{evidence.quoteHash}, 'authorization_type', 'ORDER_OWNER_SMS',
+                           'buyer_name', #{parties.buyerName}, 'buyer_code', #{parties.buyerCode},
+                           'seller_name', #{seller}, 'credit_limit', #{parties.creditLimit}),
                IF(v.seal_image IS NULL, NULL, JSON_OBJECT('file_key', v.seal_image->>'$.file_key', 'url', ''))
         FROM contract_template_version v
-        JOIN contract_signing_authority a ON a.club_code = #{clubCode} AND a.signer_user_no = #{evidence.signerUserNo}
-        WHERE <include refid="chosenVersion"/> AND <include refid="verified"/>
-          AND a.verified_at &lt;= #{evidence.signedAt}
+        WHERE <include refid="chosenVersion"/>
     </insert>
     <!-- 新单只使用本次签署原件，预留编号、待签记录或历史模板均不足以证明已签署。 -->
     <select id="lockForCreation" resultType="com.rigour.mall.contract.api.SignedCheckoutAgreement">
@@ -135,8 +133,13 @@
     </sql>
     <select id="forBuyer" resultType="com.rigour.mall.contract.api.OrderContractView">
         SELECT <include refid="agreementFields"/>, a.signed_snapshot IS NOT NULL AS signed_snapshot,
-               NULL AS party_a_name, NULL AS party_b_name, NULL AS signer_name,
-               NULL AS signature_file_key, NULL AS signature_digest
+               a.signed_snapshot->>'$.buyer_name' AS party_a_name,
+               a.signed_snapshot->>'$.seller_name' AS party_b_name,
+               CAST(a.signed_snapshot->>'$.credit_limit' AS DECIMAL(18,2)) AS credit_limit,
+               IF(a.status = 'SIGNED', a.signer_name, NULL) AS signer_name,
+               IF(a.status='SIGNED' AND a.signed_at IS NOT NULL AND a.sign_mode='HANDWRITING',
+                  a.signature_image->>'$.file_key', NULL) AS signature_file_key,
+               a.signed_snapshot->>'$.signature_sha256' AS signature_digest
         FROM contract_order_agreement a
         <include refid="historicalTemplate"/> AND v.status IN ('ACTIVE','RETIRED') AND v.deleted = 0
         WHERE a.order_no = #{orderNo} AND CAST(a.order_no AS BINARY) = CAST(#{orderNo} AS BINARY)

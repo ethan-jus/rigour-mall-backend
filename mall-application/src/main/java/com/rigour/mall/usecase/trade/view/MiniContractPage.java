@@ -41,7 +41,8 @@ public record MiniContractPage(
             @Schema(description = "下单时约定的自然日数。") int creditDays,
             @Schema(description = "本单合同金额，元。") BigDecimal amount,
             @Schema(description = "合同原到期日（北京时间），缺失不重算。") LocalDate dueDate,
-            @Schema(description = "实际签署时间（UTC），历史待签时为空。") Instant signedAt) {}
+            @Schema(description = "实际签署时间（UTC），历史待签时为空。") Instant signedAt,
+            @Schema(description = "签约时的本店合同额度，元。历史未留存时为空，不能用本单金额替代。") BigDecimal creditLimit) {}
 
     /** 每份合同仅计入一个状态；异常记录仅在全部页签显示。 */
     @Schema(name = "MiniContractCounts")

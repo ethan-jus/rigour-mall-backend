@@ -189,19 +189,38 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
                 INSERT INTO contract_order_agreement (id,contract_no,order_no,club_code,template_code,
                     template_version_no,contract_amount,credit_days,due_date,status,signer_user_no,signed_at,signed_snapshot)
                 VALUES (48144,'HT48143','DD48143','QA-STORE-A','MB48122',1,80,7,?,'SIGNED','QA-TERM-A',
-                        '2026-12-14 16:30:00',JSON_OBJECT('title','签署快照','content','签署正文'))
+                        '2026-12-14 16:30:00',JSON_OBJECT('title','签署快照','content','签署正文','credit_limit',150))
                 """, today.minusDays(1));
         jdbc.update("""
                 INSERT INTO finance_receivable(id,receivable_no,order_no,club_code,receivable_amount,due_date)
                 VALUES (48145,'AR48145','DD48141','QA-STORE-A',90,?),(48146,'AR48146','DD48143','QA-STORE-A',80,?)
                 """, today, today.minusDays(1));
+        String reminders = "/credit-reminders";
+        get(null, reminders, 401);
+        get(manager, reminders + "?size=101", 400);
+        assertThat(get(manager, reminders, 200).get("total").asLong()).isZero();
+        jdbc.update("""
+                INSERT INTO credit_repayment_reminder
+                     (id,order_no,club_code,remind_node,due_date,unpaid_amount,channel,status,sent_at)
+                VALUES (48191,'DD48143','QA-STORE-A','DUE_DAY',?,80,'MINI_INBOX','SENT',UTC_TIMESTAMP(6)),
+                       (48192,'DD48143','QA-STORE-A','BEFORE_3D',?,80,'SMS','SENT',UTC_TIMESTAMP(6)),
+                       (48193,'DD48143','QA-STORE-A','OVERDUE_1D',?,80,'MINI_INBOX','FAILED',NULL)
+                """, today.minusDays(1), today.minusDays(1), today.minusDays(1));
+        var notices = get(manager, reminders + "?orderNo=DD48143", 200);
+        assertThat(notices.get("total").asLong()).isOne();
+        assertThat(notices.at("/items/0/remindNode").asString()).isEqualTo("DUE_DAY");
+        assertThat(get(token(48102), reminders, 200).get("total").asLong()).isZero();
+        assertThat(get(manager, reminders + "?orderNo=DD48141", 200).get("total").asLong()).isZero();
         var first = get(manager, CONTRACTS + "?size=1", 200);
+        assertThat(first.at("/items/0/creditLimit").decimalValue()).isEqualByComparingTo("150");
+        assertThat(first.at("/items/0/amount").decimalValue()).isEqualByComparingTo("80");
         assertThat(first.get("total").asInt()).isEqualTo(2);
         assertThat(first.at("/items/0/orderNo").asString()).isEqualTo("DD48143");
         assertThat(first.at("/items/0/title").asString()).isEqualTo("签署快照");
         assertThat(first.at("/items/0/status").asString()).isEqualTo("EXPIRED");
         assertThat(first.toString()).doesNotContain("签署正文", "file_key", "contractFile", "signature", "verifiedPhone");
         var second = get(manager, CONTRACTS + "?size=1&page=2", 200);
+        assertThat(second.at("/items/0/creditLimit").isNull()).isTrue();
         assertThat(second.at("/items/0/status").asString()).isEqualTo("ACTIVE");
         assertThat(second.get("counts")).isEqualTo(first.get("counts"));
         var active = get(manager, CONTRACTS + "?status=ACTIVE", 200);

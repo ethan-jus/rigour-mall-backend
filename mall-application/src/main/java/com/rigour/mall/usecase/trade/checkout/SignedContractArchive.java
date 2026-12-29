@@ -54,17 +54,23 @@ public class SignedContractArchive {
         }
     }
 
-    /** 仅在确认本次文件未被引用时调用。并发请求共用合同编号，不能按编号整批删。 */
     /** 只允许展示归属本订单、由客户归档、与签署快照摘要相同的私桶手签图片。 */
     public boolean hasSignature(long orderId, String contractNo, String key, String digest) {
+        return hasSignature(orderId, contractNo, key, digest, null);
+    }
+
+    /** 会员单独查看手签必须同时匹配归档时的上传人，不能凭门店代查权限读取。 */
+    public boolean hasSignature(long orderId, String contractNo, String key, String digest, Long buyerId) {
         if (key == null || key.isBlank() || digest == null || digest.isBlank()
                 || !ContractNumber.fromOrderId(orderId).equals(contractNo)) return false;
         return files.list(owner(contractNo)).stream().anyMatch(file ->
                 file.bucket() == FileStorage.Bucket.PRIVATE && file.uploader() == FileStorage.Uploader.CUSTOMER
+                        && (buyerId == null || buyerId.equals(file.uploaderId()))
                         && key.equals(file.objectKey()) && "image/png".equals(file.mimeType())
                         && digest.equalsIgnoreCase(file.sha256()));
     }
 
+    /** 只清理已确认未引用的本次文件，并发请求共用合同编号时不能按编号整批删除。 */
     public void discard(String contractNo, ArchivedSignature archived) {
         var owner = owner(contractNo);
         try {

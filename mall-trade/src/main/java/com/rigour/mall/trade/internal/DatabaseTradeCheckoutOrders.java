@@ -128,7 +128,8 @@ class DatabaseTradeCheckoutOrders implements TradeCheckoutOrders {
                 draft.paymentDeadlineAt(), draft.createdAt());
         requireChanges(mapper.insert(order), 1);
         requireChanges(mapper.insertSubmission(orderId, orderNo, draft.requestKey(), draft.requestHash(),
-                draft.quoteTokenHash(), draft.paymentDeadlineAt()), 1);
+                draft.quoteTokenHash(), draft.paymentDeadlineAt(),
+                !credit && draft.clubCode() != null ? draft.payableAmount() : null), 1);
         requireChanges(mapper.insertAddress(ids.nextId(), orderNo, draft.address(), draft.createdAt()), 1);
         requireChanges(mapper.insertInitialPrice(priceVersionId, orderNo, draft.goodsAmount(), draft.discountRate(),
                 draft.payableAmount(), draft.createdAt()), 1);
