@@ -41,8 +41,8 @@ public interface TradeOrderAdministration {
     /** 对通过业务保护的未成交订单关闭并逻辑删除。 */
     void delete(long orderId, long version, long actorId);
 
-    /** 按当前授权订单批查已实际发生的签收或发货行事实。 */
-    List<Long> activityOrders(List<Long> orderIds);
+    /** 批量核对原始下单授权，未签发改价额度的记录也必须返回。 */
+    List<OrderPriceApproval> priceApprovals(List<Long> orderIds);
 
     /** 查询该订单已落库的后台折扣调整。 */
     List<OrderPriceEvent> priceEvents(long orderId);

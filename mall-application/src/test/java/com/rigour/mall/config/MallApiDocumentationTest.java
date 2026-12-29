@@ -98,6 +98,10 @@ class MallApiDocumentationTest {
             assertThat(mini.at("/components/schemas/HawkQuoteRequest/properties/deviceIds/maxItems").asInt())
                     .isEqualTo(100);
             assertThat(mini.at("/components/schemas/HawkRenewalPayment/properties").has("package")).isTrue();
+            assertThat(admin.path("paths").path("/api/admin/v1/trade/orders/{orderNo}/price-adjustments")
+                    .path("post").path("description").asString()).contains("严格降价", "恢复首次确认金额");
+            assertThat(mini.path("paths").path("/api/mini/v1/trade/orders/{orderNo}/payments")
+                    .path("post").path("description").asString()).contains("pricingVersion", "重新确认");
             String push = "/api/callback/v1/kuaidi100/tracking";
             assertThat(all.path("paths").has(push)).isTrue();
             assertThat(admin.path("paths").has(push) || mini.path("paths").has(push)).isFalse();
