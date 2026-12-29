@@ -123,7 +123,7 @@ class DatabaseOrderFulfillment implements OrderFulfillment {
         var demand = new Demand(product.id(), product.code(), product.spec(), product.productCode(),
                 product.name(), product.category(), "PIECE", missing, product.packQty(), null,
                 warehouse.id(), warehouse.name(), warehouse.address(), product.imageKey());
-        plans.insertItem(ids.nextId(), plan, demand, missing);
+        plans.insertItem(ids.nextId(), plan, demand, missing, missing);
         return plan;
     }
 

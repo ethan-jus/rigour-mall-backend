@@ -162,21 +162,25 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         assertThat(plan.get("sourceLineId").asString()).isEqualTo("11");
         assertThat(plan.get("requestedQty").asInt()).isEqualTo(40);
         assertThat(plan.get("sourceShortageQty").asInt()).isEqualTo(40);
-        assertThat(plan.get("status").asString()).isEqualTo("PENDING_REVIEW");
+        assertThat(plan.get("status").asString()).isEqualTo("APPROVED");
+        assertThat(plan.get("approvedQty").asInt()).isEqualTo(40);
+        assertThat(plan.get("actions").toString()).doesNotContain("stockPlans.review");
         String id = plan.get("id").asString();
-        String item = admin.read("stock-plans/" + id).at("/items/0/id").asString();
-        // 登记入口只读取采购可见的已批准单，待审单依既有权限契约返回 404。
-        dispatch(id, item, 1, 40, 404);
-        approve(id);
+        var detail = admin.read("stock-plans/" + id);
+        assertThat(detail.get("reviews").size()).isZero();
+        assertThat(detail.at("/items/0/approvedQty").asInt()).isEqualTo(40);
+        String item = detail.at("/items/0/id").asString();
+        admin.write("POST", "stock-plans/" + id + "/reviews",
+                Map.of("version", 1, "requestKey", key(), "decision", "APPROVED"), 409);
         assertThat(admin.get("stock-plans/" + id + "/export").body())
                 .contains("订单加急", order, "SALE", "订单行当前缺口");
-        dispatch(id, item, 2, 40, 201);
+        dispatch(id, item, 1, 40, 201);
         assertThat(task(local, order).at("/lines/0/reservedQty").asInt()).isEqualTo(60);
-        inspect(id, 3, 30, 10);
+        inspect(id, 2, 30, 10);
         assertThat(task(local, order).at("/lines/0/shortageQty").asInt()).isEqualTo(10);
         assertThat(stock(local).at("/balances/0/reservedQty").asInt()).isEqualTo(90);
-        dispatch(id, item, 4, 10, 201);
-        inspect(id, 5, 10, 0);
+        dispatch(id, item, 3, 10, 201);
+        inspect(id, 4, 10, 0);
         assertThat(release(new Create(order, create.requestKey(), List.of(gift, sale)))).isEqualTo(first);
         assertThat(task(local, order).get("canShip").asBoolean()).isTrue();
 
@@ -199,11 +203,6 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
                 SELECT SUM(delta_reserved) FROM supply_inventory_ledger
                 WHERE warehouse_id=? AND biz_type='ORDER_DEDUCT'
                 """, Integer.class, local.get("id").asLong())).isEqualTo(-100);
-    }
-
-    private void approve(String plan) throws Exception {
-        admin.write("POST", "stock-plans/" + plan + "/reviews",
-                Map.of("version", 1, "requestKey", key(), "decision", "APPROVED"), 201);
     }
 
     private void dispatch(String plan, String item, int version, int qty, int expected) throws Exception {
@@ -325,12 +324,12 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         assertThat(after.at("/lots/1/remainingQty").asInt()).isZero();
         assertThat(stock(other).at("/balances/0/availableQty").asInt()).isOne();
         assertThat(admin.read(path(local) + "/fulfillment-tasks?keyword=" + order).get("total").asInt()).isZero();
-        var plan = admin.read("stock-plans?status=CLOSED&keyword=" + order).at("/items/0");
+        var plan = admin.read("stock-plans?status=APPROVED&keyword=" + order).at("/items/0");
         assertThat(plan.get("sourceCancelled").asBoolean()).isTrue();
         assertThat(plan.get("sourceShortageQty").isNull()).isTrue();
-        assertThat(plan.get("actions").size()).isZero();
+        assertThat(plan.get("remainingQty").asInt()).isEqualTo(3);
         admin.write("POST", "stock-plans/" + plan.get("id").asString() + "/reviews",
-                Map.of("version", 2, "requestKey", key(), "decision", "APPROVED"), 409);
+                Map.of("version", 1, "requestKey", key(), "decision", "APPROVED"), 409);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM supply_inventory_ledger
                 WHERE warehouse_id=? AND biz_type='ORDER_RELEASE'
@@ -381,18 +380,17 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         release(new Create("DD-WAITING", key(), List.of(line(warehouse, "SALE", 4))));
         String plan = admin.read("stock-plans?keyword=" + order).at("/items/0/id").asString();
         String item = admin.read("stock-plans/" + plan).at("/items/0/id").asString();
-        approve(plan);
-        dispatch(plan, item, 2, 3, 201);
+        dispatch(plan, item, 1, 3, 201);
         cancel(new Cancel(order, key(), "已线下采购"));
         var kept = admin.read("stock-plans/" + plan).get("plan");
         assertThat(kept.get("sourceCancelled").asBoolean()).isTrue();
         assertThat(kept.get("status").asString()).isEqualTo("APPROVED");
         assertThat(kept.get("remainingQty").asInt()).isEqualTo(3);
-        inspect(plan, 3, 2, 1);
+        inspect(plan, 2, 2, 1);
         assertThat(supply.getFulfillmentProgress("DD-WAITING").lines().getFirst().reservedQty()).isEqualTo(2);
-        dispatch(plan, item, 4, 5, 409);
-        dispatch(plan, item, 4, 3, 201);
-        inspect(plan, 5, 3, 0);
+        dispatch(plan, item, 3, 5, 409);
+        dispatch(plan, item, 3, 3, 201);
+        inspect(plan, 4, 3, 0);
         assertThat(supply.getFulfillmentProgress("DD-WAITING").stage()).isEqualTo(Stage.READY_TO_SHIP);
         assertThat(supply.getFulfillmentProgress(order).stage()).isEqualTo(Stage.CANCELLED);
         assertThat(stock(warehouse).at("/balances/0/availableQty").asInt()).isOne();
@@ -409,7 +407,6 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         var result = release(new Create(order, key(), List.of(line(target, "SALE", 10))));
         var no = result.lines().getFirst().urgentPlanNo();
         String id = admin.read("stock-plans?keyword=" + no).at("/items/0/id").asString();
-        approve(id);
         String plan = "stock-plans/" + id;
         var lot = stock(source).at("/lots/0");
         admin.write("POST", path(source) + "/transfers", Map.of("requestKey", key(),
@@ -426,7 +423,7 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         assertThat(updated.at("/plan/remainingQty").asInt()).isEqualTo(4);
         assertThat(updated.at("/plan/qualifiedQty").asInt()).isZero();
         assertThat(updated.at("/items/0/remainingQty").asInt()).isEqualTo(4);
-        dispatch(id, updated.at("/items/0/id").asString(), 2, 5, 409);
+        dispatch(id, updated.at("/items/0/id").asString(), 1, 5, 409);
         receive(target, 5);
         assertThat(admin.read(plan).at("/plan/remainingQty").asInt()).isZero();
         assertThat(stock(target).at("/balances/0/availableQty").asInt()).isOne();
@@ -523,10 +520,9 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         var later = release(new Create("DD-LATER", key(), List.of(line)));
         var planNo = later.lines().getFirst().urgentPlanNo();
         String plan = admin.read("stock-plans?keyword=" + planNo).at("/items/0/id").asString();
-        approve(plan);
         String item = admin.read("stock-plans/" + plan).at("/items/0/id").asString();
-        dispatch(plan, item, 2, 5, 201);
-        inspect(plan, 3, 5, 0);
+        dispatch(plan, item, 1, 5, 201);
+        inspect(plan, 2, 5, 0);
         assertThat(supply.getFulfillmentProgress("DD-OLDER").lines().getFirst().reservedQty()).isZero();
         assertThat(supply.getFulfillmentProgress("DD-LATER").stage()).isEqualTo(Stage.READY_TO_SHIP);
         verifyNoInteractions(trade);

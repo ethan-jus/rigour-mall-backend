@@ -37,7 +37,7 @@
         INSERT INTO supply_stock_plan (id, plan_no, warehouse_id, warehouse_name, delivery_address, plan_month,
                                        status, applicant_id, applicant_name, submitted_at, remark)
         VALUES (#{id}, CONCAT('BH', #{id}), #{warehouse.id}, #{warehouse.name}, #{warehouse.address},
-                #{month}, 'PENDING_REVIEW', NULL, '系统自动提报', UTC_TIMESTAMP(6), '订单加急备货')
+                #{month}, 'APPROVED', NULL, '系统自动提报', UTC_TIMESTAMP(6), '订单加急备货')
     </insert>
     <select id="progress" resultType="com.rigour.mall.supply.api.OrderFulfillment$LineProgress">
         SELECT l.item_kind, l.source_line_id, t.task_no, w.warehouse_code, l.quantity, l.reserved_qty,

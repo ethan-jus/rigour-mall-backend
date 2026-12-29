@@ -95,12 +95,6 @@ class UrgentPlanLinkWorkflowTest extends AdminHttpTestSupport {
         assertThat(outside.get("urgentPlanNo")).isEqualTo(plan.at("/plan/planNo"));
         assertNoLink(outside);
         assertThat(reviewer.get(path).statusCode()).isEqualTo(404);
-        assertNoLink(line(receiver.read(DETAIL), "SALE"));
-        assertNoLink(line(buyer.read(DETAIL), "SALE"));
-        assertThat(receiver.get("arrivals/" + saleId).statusCode()).isEqualTo(404);
-
-        approve(saleId);
-        approve(giftId);
         var approved = receiver.read(DETAIL);
         assertThat(line(approved, "SALE").get("urgentPlanView").asString()).isEqualTo("arrivals");
         assertThat(line(approved, "SALE").get("urgentPlanId").asString()).isEqualTo(saleId);
@@ -110,7 +104,8 @@ class UrgentPlanLinkWorkflowTest extends AdminHttpTestSupport {
         assertThat(line(buyer.read(DETAIL), "SALE").get("urgentPlanView").asString()).isEqualTo("stock-plans");
         assertNoLink(line(buyer.read(DETAIL), "GIFT"));
         assertThat(buyer.read(path).get("reviews").size()).isZero();
-        assertThat(admin.read(path).get("reviews").size()).isOne();
+        assertThat(plan.get("reviews").size()).isZero();
+        assertThat(admin.read("stock-plans/" + giftId).at("/plan/approvedQty").asInt()).isEqualTo(3);
         verifyPartialReceipt(receiver, saleId, plan.at("/items/0/id").asString());
 
         // 附加批查失败时，详情及获准查看的编号仍可用于人工核对，入口必须关闭。
@@ -129,13 +124,13 @@ class UrgentPlanLinkWorkflowTest extends AdminHttpTestSupport {
     }
 
     private void verifyPartialReceipt(Browser receiver, String id, String itemId) throws Exception {
-        admin.write("POST", "stock-plans/" + id + "/deliveries", Map.of("requestKey", key(), "version", 2,
+        admin.write("POST", "stock-plans/" + id + "/deliveries", Map.of("requestKey", key(), "version", 1,
                 "carrierName", "模拟供货", "trackingNo", key(), "shippedOn", "2026-12-16",
                 "items", List.of(Map.of("planItemId", itemId, "shippedQty", 10))), 201);
         String path = "arrivals/" + id;
         var batch = receiver.read(path).at("/deliveryItems/0");
         admin.write("POST", path + "/deliveries/" + batch.get("deliveryId").asString() + "/receipts",
-                Map.of("requestKey", key(), "version", 3, "remark", "模拟拒收",
+                Map.of("requestKey", key(), "version", 2, "remark", "模拟拒收",
                         "items", List.of(Map.of("deliveryItemId", batch.get("id").asString(),
                                 "qualifiedQty", 5, "rejectedQty", 1))), 201);
         var current = receiver.read(path);
@@ -160,11 +155,6 @@ class UrgentPlanLinkWorkflowTest extends AdminHttpTestSupport {
         var browser = new Browser();
         browser.login(code, EMPLOYEE_PASSWORD, 200);
         return browser;
-    }
-
-    private void approve(String id) throws Exception {
-        admin.write("POST", "stock-plans/" + id + "/reviews", Map.of("requestKey", key(),
-                "version", 1, "decision", "APPROVED", "comment", "审批记录只对审批人可见"), 201);
     }
 
     private static String key() {

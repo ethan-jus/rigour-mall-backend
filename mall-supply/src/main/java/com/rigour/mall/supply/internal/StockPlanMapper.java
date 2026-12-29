@@ -55,7 +55,7 @@ interface StockPlanMapper {
 
     int deleteItems(long id);
 
-    int insertItem(long id, long planId, Demand item, int qty);
+    int insertItem(long id, long planId, Demand item, int qty, int approvedQty);
 
     int reviewPlan(long id, long version, long actorId, String decision);
 
