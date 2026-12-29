@@ -67,6 +67,14 @@ class Kuaidi100Test {
     }
 
     @Test
+    void actionFollowingCourierRoleDoesNotIdentifyCustomerAsCourier() {
+        assertThat(parsedText("快递员联系您（13800000007），快递员致电（13800000008）"))
+                .isEqualTo("快递员联系您（***********），快递员致电（***********）");
+        assertThat(parsedText("快递员联系张三（13800000001），客服致电李四（13800000002）"))
+                .isEqualTo("快递员联系张三（***********），客服致电李四（***********）");
+    }
+
+    @Test
     void preservesOnlyIdentifiedCourierAndServiceContactsWithinEachNode() {
         assertThat(parsedText("请联系快递员:13800000001，收件人:13800000002，客服热线95554"))
                 .isEqualTo("请联系快递员:13800000001，收件人:***********，客服热线95554");

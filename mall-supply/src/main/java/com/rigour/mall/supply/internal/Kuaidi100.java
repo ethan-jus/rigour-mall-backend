@@ -33,7 +33,7 @@ class Kuaidi100 {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss");
     private static final String MOBILE = "(?<![0-9])1[3-9][0-9][ -]?[0-9]{4}[ -]?[0-9]{4}(?![0-9])";
     private static final String COURIER_NAME =
-            "(?:(?!收件|寄件|收货|发件|客户|用户|买家|卖家)[\\p{IsHan}]){2,4}";
+            "(?:(?!收件|寄件|收货|发件|客户|用户|买家|卖家|联系|致电|通知|拨打|呼叫|转交|送达|本人|您|你)[\\p{IsHan}]){2,4}";
     private static final String SERVICE_LABEL =
             "(?:快递员|派件员|派送员|配送员|揽件员|揽收员|揽收人|取件员|客服)"
                     + "(?:联系号码|联系电话|电话|手机|热线)?[：: ]*";
