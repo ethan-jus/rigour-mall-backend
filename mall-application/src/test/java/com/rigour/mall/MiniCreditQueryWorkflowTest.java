@@ -56,6 +56,7 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         assertThat(result.path("usedAmount").decimalValue()).isEqualByComparingTo("10.00");
         assertThat(result.path("frozenAmount").decimalValue()).isEqualByComparingTo("20.00");
         assertThat(result.path("items").size()).isEqualTo(1);
+        assertThat(result.at("/items/0/sellerName").asString()).isEqualTo("瑞盖体育商城");
         assertThat(result.at("/items/0/templateVersion").asInt()).isEqualTo(1);
         assertThat(result.at("/items/0/termCode").asString()).isEqualTo("ZQ48122");
         assertThat(get(owner, OPTIONS + "?clubId=48110", 200)).isEqualTo(result);
@@ -84,9 +85,10 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         jdbc.update("UPDATE credit_account SET frozen_amount=20 WHERE id=48121");
         jdbc.update("UPDATE contract_template_version SET status='RETIRED' WHERE id=48131");
         assertThat(get(manager, selected, 200).path("items").isEmpty()).isTrue();
-        jdbc.update("UPDATE contract_template_version SET activated_at=UTC_TIMESTAMP(6) WHERE id=48132");
+        jdbc.update("UPDATE contract_template_version SET activated_at=UTC_TIMESTAMP(6),seller_name='新版供货方' WHERE id=48132");
         jdbc.update("UPDATE credit_payment_term_option SET credit_days=15 WHERE id=48122");
         var latest = get(manager, selected, 200);
+        assertThat(latest.at("/items/0/sellerName").asString()).isEqualTo("新版供货方");
         assertThat(latest.at("/items/0/templateVersion").asInt()).isEqualTo(2);
         assertThat(latest.at("/items/0/creditTermDays").asInt()).isEqualTo(15);
         jdbc.update("UPDATE customer_club_purchase_role SET status='REVOKED' WHERE id=48112");

@@ -24,5 +24,6 @@ public record MiniCreditOptions(
             @Schema(description = "账期档位名称。") String termName,
             @Schema(description = "账期自然日数，从北京时间下单日开始计算。") int creditTermDays,
             @Schema(description = "档位绑定的生效合同模板编码。") String templateCode,
-            @Schema(description = "该模板当前生效的业务版本号。") int templateVersion) {}
+            @Schema(description = "该模板当前生效的业务版本号。") int templateVersion,
+            @Schema(description = "本档当前生效模板的乙方（供货方），不代表其他档位或既有订单的签约主体。") String sellerName) {}
 }
