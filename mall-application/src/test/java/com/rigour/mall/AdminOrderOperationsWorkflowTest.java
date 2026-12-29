@@ -2,6 +2,7 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rigour.mall.usecase.trade.MiniMemberOrders;
 import com.rigour.mall.usecase.trade.OrderFulfillmentRelease;
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
@@ -63,6 +64,7 @@ class AdminOrderOperationsWorkflowTest {
 
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
+    @Autowired MiniMemberOrders members;
     @Autowired OrderFulfillmentRelease releases;
     @Autowired ObjectMapper json;
     private final HttpClient http = HttpClient.newHttpClient();
@@ -240,6 +242,51 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(send("DELETE", RULES + "/" + ruleId + "?version=" + stopped.get("version").asInt(),
                 token, "cash-delete", null).statusCode()).isEqualTo(204);
         assertThat(send("GET", RULES + "/" + ruleId, token, null, null).statusCode()).isEqualTo(404);
+        verifyRoundedDiscount(token);
+    }
+
+    private void verifyRoundedDiscount(String staff) throws Exception {
+        jdbc.update("""
+                INSERT INTO trade_order (id,order_no,order_type,pay_mode,user_no,club_code,goods_amount,discount_amount,
+                    payable_amount,status,current_price_version_no,freight_amount,paid_at)
+                VALUES (39513,'DD39513','CLUB','CASH','QA-ADMIN-BUYER','QA-CLUB',0.01,0,0.01,'TO_SHIP',1,0,UTC_TIMESTAMP(6))
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_price_version
+                    (id,order_no,version_no,source_type,original_amount,discount_rate,adjusted_amount)
+                VALUES (39533,'DD39513',1,'SYSTEM_QUOTE',0.01,0.9500,0.01)
+                """);
+        jdbc.update("""
+                INSERT INTO trade_order_item (id,order_no,sale_product_no,product_code,spu_name_snapshot,sku_spec_snapshot,
+                    ordered_qty,unit_price,line_payable_amount,line_discount_amount,sku_code)
+                VALUES (39543,'DD39513','SAL39543','QA-SPU-3','低价测试','标准',1,0.01,0.01,0,'QA-SKU-3')
+                """);
+        var row = body(200, send("GET", ORDERS + "?keyword=DD39513", staff, null, null)).at("/items/0");
+        assertThat(row.get("discountSource").asString()).isEqualTo("CASH_DEFAULT");
+        assertThat(row.get("discountRateBps").asInt()).isEqualTo(9500);
+        var detail = body(200, send("GET", ORDERS + "/DD39513", staff, null, null));
+        assertThat(detail.at("/items/0/discountRateBps").asInt()).isEqualTo(9500);
+        assertThat(detail.at("/salesDiscount/currentRateBps").asInt()).isEqualTo(9500);
+        assertThat(detail.at("/amounts/discountAmount").asDouble()).isZero();
+        assertThat(detail.at("/amounts/payableAmount").asDouble()).isEqualTo(0.01);
+        var miniList = members.page(39501, false, null, "DD39513", null, null, null, 1, 10);
+        assertThat(miniList.items().getFirst().discountSource()).isEqualTo("CASH_DEFAULT");
+        var mini = members.detail(39501, "DD39513");
+        assertThat(mini.order().discountSource()).isEqualTo("CASH_DEFAULT");
+        assertThat(mini.discountRate()).isEqualByComparingTo("0.95");
+        assertThat(mini.discountAmount()).isZero();
+        assertThat(mini.order().payableAmount()).isEqualByComparingTo("0.01");
+        for (String query : List.of("keyword", "orderNo")) {
+            var response = send("GET", ORDERS + "/export?" + query + "=DD39513", staff, null, null);
+            assertThat(response.statusCode()).isEqualTo(200);
+            try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(response.body()))) {
+                var first = workbook.getSheetAt(0).getRow(1);
+                assertThat(first.getCell(query.equals("keyword") ? 5 : 9).getNumericCellValue()).isEqualTo(9.5);
+            }
+        }
+        jdbc.update("UPDATE trade_order_price_version SET discount_rate=NULL WHERE id=39533");
+        var full = body(200, send("GET", ORDERS + "?keyword=DD39513", staff, null, null)).at("/items/0");
+        assertThat(full.get("discountSource").asString()).isEqualTo("NONE");
     }
 
     private JsonNode configureSalesDiscount(String token) throws Exception {

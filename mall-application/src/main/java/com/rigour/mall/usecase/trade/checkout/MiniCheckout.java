@@ -140,7 +140,7 @@ public class MiniCheckout {
         }
         return new OrderQuote(ticket.token(), ticket.expiresAt(), items, pricing.goods(), pricing.discount(),
                 pricing.freight(), pricing.payable(), intent.termCode(), terms == null ? null : terms.termName(),
-                terms == null ? null : terms.days(), facts.club() != null, pricing.options(), List.of(),
+                terms == null ? null : terms.days(), intent.settlementMode() == OrderSettlementMode.CREDIT, pricing.options(), List.of(),
                 club == null ? null : Long.toString(club.clubId()), preview, intent.settlementMode(), pricing.rate());
     }
 
@@ -148,9 +148,12 @@ public class MiniCheckout {
         return channel.ready() && archive.ready() && receipts.ready();
     }
 
-    /** 仅对未成交、本会员的俱乐部报价发起验证。服务端选择收件人。 */
+    /** 仅对未成交、本会员的账期报价发起验证。服务端选择收件人。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ApprovalQuote checkApprovalQuote(OrderIntention requested, String quoteToken) {
+        if (requested.settlementMode() != OrderSettlementMode.CREDIT) {
+            throw TradeError.CASH_APPROVAL_NOT_NEEDED.exception();
+        }
         return checkOpenQuote(requested, quoteToken).approval();
     }
 
@@ -177,8 +180,7 @@ public class MiniCheckout {
         var buyer = activeBuyer(requested.buyerId());
         var club = subjects.select(buyer, requested.clubId(), false);
         if (club == null) {
-            throw (requested.settlementMode() == OrderSettlementMode.CREDIT
-                    ? TradeError.CREDIT_ROLE_FORBIDDEN : TradeError.PERSONAL_APPROVAL_NOT_NEEDED).exception();
+            throw TradeError.CREDIT_ROLE_FORBIDDEN.exception();
         }
         var intent = requested.withClub(club.clubId());
         var ticket = tickets.read(quoteToken, intent);
@@ -310,7 +312,10 @@ public class MiniCheckout {
         requireSettlement(intent, club);
         String requestHash = requestDigest(intent, tokenHash, note, approvalHash, signature);
         var ticket = tickets.read(token, intent);
-        if (intent.clubId() != null && (approval == null || approval.isBlank())) {
+        if (intent.settlementMode() == OrderSettlementMode.CASH && approval != null && !approval.isBlank()) {
+            throw TradeError.CASH_APPROVAL_NOT_NEEDED.field("approvalToken");
+        }
+        if (intent.settlementMode() == OrderSettlementMode.CREDIT && (approval == null || approval.isBlank())) {
             throw TradeError.CHECKOUT_APPROVAL_REQUIRED.exception();
         }
         var now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
@@ -351,7 +356,7 @@ public class MiniCheckout {
         }
         var receipt = orders.create(draft);
         // 验证凭证、购物车扣减、额度、已签合同和放行共享同一提交点，任何环节失败均无建单副作用。
-        if (club != null) {
+        if (term != null) {
             orders.bindApproval(receipt.orderNo(), buyer.userNo(), club.clubCode(), club.ownerPhone(), tokenHash, approvalHash);
         }
         if (intent.source() == CheckoutSource.CART) {
@@ -385,7 +390,8 @@ public class MiniCheckout {
                 || club != null && (club.clubCode() == null || club.clubCode().isBlank())) {
             throw TradeError.BUYER_REFERENCE_MISSING.exception();
         }
-        if (club != null && (club.ownerPhone() == null || club.ownerPhone().isBlank())) {
+        if (intent.settlementMode() == OrderSettlementMode.CREDIT
+                && (club.ownerPhone() == null || club.ownerPhone().isBlank())) {
             throw TradeError.CLUB_APPROVER_MISSING.exception();
         }
         var address = subjects.address(buyer, club, intent.addressId(), lock);

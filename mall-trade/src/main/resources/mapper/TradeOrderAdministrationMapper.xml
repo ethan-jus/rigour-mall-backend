@@ -161,19 +161,24 @@
     <select id="fulfillmentActivityOrders" resultType="long">
         <include refid="fulfillmentActivity"/>
     </select>
-    <!-- 删除保护保留全部核验关联。只有唯一且可与原单、首版报价交叉核实的授权才返回上限。 -->
+    <!-- 新现金单取提交首价，旧单保留原核验限制。双来源、重复或快照不符均不放开调价。 -->
     <select id="priceApprovals" resultType="com.rigour.mall.trade.api.OrderPriceApproval">
         SELECT o.id AS order_id,
                CASE WHEN COUNT(*) = 1 THEN MAX(CASE
-                   WHEN v.deleted = 0 AND v.status = 'VERIFIED' AND v.verified_at IS NOT NULL
-                        AND v.buyer_no = o.user_no AND v.club_code = o.club_code
+                   WHEN o.order_type = 'CLUB' AND o.pay_mode = 'CASH' AND p.original_amount = o.goods_amount
+                        AND v.id IS NULL AND s.deleted = 0 AND s.initial_club_cash_amount = p.adjusted_amount
+                   THEN s.initial_club_cash_amount
+                   WHEN s.initial_club_cash_amount IS NULL AND v.deleted = 0 AND v.status = 'VERIFIED'
+                        AND v.verified_at IS NOT NULL AND v.buyer_no = o.user_no AND v.club_code = o.club_code
                         AND v.approved_cash_amount = p.adjusted_amount AND p.original_amount = o.goods_amount
                    THEN v.approved_cash_amount END) END AS cash_limit
         FROM trade_order o
-        JOIN trade_club_order_verification v ON v.order_no = o.order_no
+        LEFT JOIN trade_club_order_verification v ON v.order_no = o.order_no
+        LEFT JOIN trade_order_submission s ON s.order_no = o.order_no
         LEFT JOIN trade_order_price_version p ON p.order_no = o.order_no AND p.version_no = 1
              AND p.source_type = 'SYSTEM_QUOTE' AND p.deleted = 0
         WHERE o.id IN <foreach collection="orderIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+          AND (v.id IS NOT NULL OR s.initial_club_cash_amount IS NOT NULL)
         GROUP BY o.id
     </select>
     <select id="priceEvents" resultType="com.rigour.mall.trade.api.OrderPriceEvent">

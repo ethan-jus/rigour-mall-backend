@@ -766,7 +766,7 @@ class MiniCreditCheckoutWorkflowTest {
                 jdbc.update("UPDATE catalog_listing SET sale_unit_mode='CASE',box_qty=4,case_pack_qty=4,version=version+1 WHERE id=39741");
             }
             var order = new LinkedHashMap<String,Object>();
-            // 三种来源都经过预结算、短信授权和正式提交，个人地址不改变俱乐部采购身份。
+            // 三种地址都经过预结算和正式提交，只有账期需要短信授权，个人地址不改变俱乐部采购身份。
             int index = cash || "NET30".equals(code) ? 2 : "COD".equals(code) ? 0 : 1;
             var selectedAddress = choices.get(index);
             order.put("addressId", selectedAddress.get("addressId").asString());
@@ -784,22 +784,35 @@ class MiniCreditCheckoutWorkflowTest {
                 assertThat(options.path("cashEnabled").asBoolean()).isTrue();
             }
             var quote = post(200, ORDERS + "/quote", order, token, null);
-            assertThat(quote.path("approvalRequired").asBoolean()).isTrue();
+            assertThat(quote.get("approvalRequired").asBoolean()).isEqualTo(!cash);
             String quoteToken = quote.path("quoteToken").asString();
             assertThat(quote.get("settlementMode").asString()).isEqualTo(cash ? "CASH" : "CREDIT");
             if (!cash) assertThat(new BigDecimal(quote.get("discountRate").asString())).isEqualByComparingTo("1");
-            var noApproval = new LinkedHashMap<>(order);
-            noApproval.put("quoteToken", quoteToken);
-            var denied = post(403, ORDERS, noApproval, token, "submit-" + code);
-            assertThat(denied.path("code").asString()).isEqualTo("ORDER_APPROVAL_TOKEN_INVALID");
-            resultFor(token, "submit-" + code, 404);
-            var challenge = post(200, checks + "send", Map.of("order", order, "quoteToken", quoteToken), token, null);
-            var message = ArgumentCaptor.forClass(String.class);
-            verify(sms, times(++attempts)).send(any(), any(), message.capture(), org.mockito.ArgumentMatchers.anyInt());
-            var grant = post(200, checks + "verify", Map.of("order", order, "quoteToken", quoteToken,
-                    "challengeNo", challenge.get("challengeNo").asString(), "code", message.getValue()), token, null);
-            assertThat(grant.get("expiresAt")).isEqualTo(challenge.get("expiresAt"));
-            order.put("approvalToken", grant.get("approvalToken").asString());
+            if (cash) {
+                post(400, checks + "send", Map.of("order", order, "quoteToken", quoteToken), token, null);
+                post(400, checks + "verify", Map.of("order", order, "quoteToken", quoteToken,
+                        "challengeNo", "a".repeat(32), "code", "000000"), token, null);
+                verify(sms, times(attempts)).send(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt());
+                var stale = new LinkedHashMap<>(order);
+                stale.put("quoteToken", quoteToken);
+                stale.put("approvalToken", "stale-grant");
+                post(400, ORDERS, stale, token, "stale-cash-approval");
+                resultFor(token, "stale-cash-approval", 404);
+            } else {
+                var noApproval = new LinkedHashMap<>(order);
+                noApproval.put("quoteToken", quoteToken);
+                var denied = post(403, ORDERS, noApproval, token, "submit-" + code);
+                assertThat(denied.path("code").asString()).isEqualTo("ORDER_APPROVAL_TOKEN_INVALID");
+                resultFor(token, "submit-" + code, 404);
+                var challenge = post(200, checks + "send", Map.of("order", order, "quoteToken", quoteToken), token, null);
+                var message = ArgumentCaptor.forClass(String.class);
+                verify(sms, times(++attempts)).send(any(), any(), message.capture(), org.mockito.ArgumentMatchers.anyInt());
+                var grant = post(200, checks + "verify", Map.of("order", order, "quoteToken", quoteToken,
+                        "challengeNo", challenge.get("challengeNo").asString(), "code", message.getValue()), token, null);
+                assertThat(grant.get("expiresAt")).isEqualTo(challenge.get("expiresAt"));
+                order.put("approvalToken", grant.get("approvalToken").asString());
+                awaitVerificationTime(challenge.get("challengeNo").asString());
+            }
             order.put("quoteToken", quoteToken);
             if (!cash) {
                 assertThat(quote.at("/contractPreview/signable").asBoolean()).isTrue();
@@ -813,7 +826,6 @@ class MiniCreditCheckoutWorkflowTest {
                         "signaturePngBase64", testInk()));
             }
             var key = "submit-" + code;
-            awaitVerificationTime(challenge.get("challengeNo").asString());
             var result = post(201, ORDERS, order, token, key);
             assertThat(jdbc.queryForObject("""
                     SELECT a.detail_address FROM trade_order_address_snapshot a
@@ -824,7 +836,8 @@ class MiniCreditCheckoutWorkflowTest {
             assertThat(result.get("nextAction").asString()).isEqualTo(cash ? "PAY" : "VIEW_ORDER");
             if (cash) {
                 assertThat(result.get("contractNo").isNull()).isTrue();
-                verifyApprovedCashPricing(token, result.get("orderNo").asString());
+                assertThat(post(200, ORDERS, order, token, key).get("orderNo")).isEqualTo(result.get("orderNo"));
+                verifyClubCashPricing(token, result.get("orderNo").asString());
             } else {
                 if ("NET30".equals(code)) {
                     // 已签合同必须保留原单位，不能跟随字典更名。
@@ -848,8 +861,8 @@ class MiniCreditCheckoutWorkflowTest {
         verifyClubCashCancellation(token, resultFor(token, "submit-CASH", 200).get("orderNo").asString());
     }
 
-    /** 复用真实报价、负责人核验和下单链路。付款检查只取本地锁，不调用渠道。 */
-    private void verifyApprovedCashPricing(String buyer, String no) throws Exception {
+    /** 复用真实现金免短信报价和下单链路。付款检查只取本地锁，不调用渠道。 */
+    private void verifyClubCashPricing(String buyer, String no) throws Exception {
         var login = post(200, "/api/admin/v1/auth/login", Map.of("username", "qa-credit-checkout", "password", PASSWORD), null, null);
         String staff = login.get("accessToken").asString();
         String path = "/api/admin/v1/trade/orders/" + no;
@@ -861,9 +874,9 @@ class MiniCreditCheckoutWorkflowTest {
                 VALUES (39899,'CD39899','现金调价',JSON_ARRAY('410000'),JSON_ARRAY('410300'),20,5000,8000,
                         UTC_TIMESTAMP(6) - INTERVAL 1 DAY,UTC_TIMESTAMP(6) + INTERVAL 1 DAY,1)
                 """);
-        assertThat(jdbc.queryForObject("SELECT approved_cash_amount FROM trade_club_order_verification WHERE order_no=?",
+        assertThat(jdbc.queryForObject("SELECT initial_club_cash_amount FROM trade_order_submission WHERE order_no=?",
                 BigDecimal.class, no)).isEqualByComparingTo("14.00");
-        assertThat(count("SELECT COUNT(*) FROM trade_club_order_verification WHERE approved_cash_amount IS NOT NULL")).isOne();
+        assertThat(count("SELECT COUNT(*) FROM trade_order_submission WHERE initial_club_cash_amount IS NOT NULL")).isOne();
         var detail = get(200, path, staff);
         assertThat(detail.at("/order/allowedActions").valueStream().map(JsonNode::asString))
                 .contains("SET_SALES_DISCOUNT").doesNotContain("DELETE_ORDER");
@@ -877,10 +890,27 @@ class MiniCreditCheckoutWorkflowTest {
         for (int rate : List.of(7000, 8000, 4900)) {
             post(409, change, salesRate(1, rate), staff, "blocked-" + rate);
         }
-        jdbc.update("UPDATE trade_club_order_verification SET approved_cash_amount=NULL WHERE order_no=?", no);
+        jdbc.update("UPDATE trade_order_submission SET initial_club_cash_amount=NULL WHERE order_no=?", no);
         assertThat(get(200, path, staff).at("/salesDiscount/eligible").asBoolean()).isFalse();
         post(409, change, apply, staff, "old-club");
-        jdbc.update("UPDATE trade_club_order_verification SET approved_cash_amount=14 WHERE order_no=?", no);
+        // 在隔离库中复现早期无上限、旧版短信带上限和冲突来源，均不依赖当前发码。
+        jdbc.update("""
+                INSERT INTO trade_club_order_verification
+                    (id,order_no,club_code,target_phone,challenge_no,code_hash,status,verified_at,expires_at,
+                     buyer_no,checkout_token_hash,approval_token_hash)
+                VALUES (39898,?,'QA-CREDIT-CLUB',?,REPEAT('b',32),'test','VERIFIED',
+                        UTC_TIMESTAMP(6) - INTERVAL 1 DAY,UTC_TIMESTAMP(6) - INTERVAL 23 HOUR,
+                        'QA-CREDIT-BUYER',REPEAT('b',64),REPEAT('c',64))
+                """, no, OWNER_PHONE);
+        post(409, change, apply, staff, "old-no-limit");
+        jdbc.update("UPDATE trade_club_order_verification SET approved_cash_amount=14 WHERE id=39898");
+        assertThat(get(200, path, staff).at("/salesDiscount/eligible").asBoolean()).isTrue();
+        jdbc.update("UPDATE trade_order_submission SET initial_club_cash_amount=14 WHERE order_no=?", no);
+        post(409, change, apply, staff, "two-limits");
+        jdbc.update("DELETE FROM trade_club_order_verification WHERE id=39898");
+        jdbc.update("UPDATE trade_order_submission SET initial_club_cash_amount=15 WHERE order_no=?", no);
+        post(409, change, apply, staff, "bad-initial-price");
+        jdbc.update("UPDATE trade_order_submission SET initial_club_cash_amount=14 WHERE order_no=?", no);
         jdbc.update("UPDATE finance_receivable SET deleted=1 WHERE order_no=?", no);
         post(409, change, apply, staff, "no-bill");
         jdbc.update("UPDATE finance_receivable SET deleted=0,receivable_amount=13 WHERE order_no=?", no);
@@ -941,9 +971,9 @@ class MiniCreditCheckoutWorkflowTest {
         post(200, change, restore, staff, "restore-club");
         assertCashPrice(no, buyer, 4, 14);
         assertThat(get(200, path, staff).at("/salesDiscount/history").size()).isEqualTo(3);
-        verify(warehouse, times(4)).getFulfillmentProgress(no);
+        verify(warehouse, times(5)).getFulfillmentProgress(no);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_club_order_verification WHERE order_no=?",
-                Long.class, no)).isOne();
+                Long.class, no)).isZero();
     }
 
     private Map<String, Object> salesRate(int version, int rate) {
@@ -974,7 +1004,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(current.amountFen()).isEqualTo(expected * 100L);
     }
 
-    /** 短信验证保留下单授权，不能阻塞下单人撤销未付款现金单，也不能让负责人代为撤单。 */
+    /** 保留下单首价，不能阻塞下单人撤销未付款现金单，也不能让负责人代为撤单。 */
     private void verifyClubCashCancellation(String buyer, String no) throws Exception {
         String path = ORDERS + "/" + no;
         String owner = issueMiniToken(39702L);
@@ -1001,7 +1031,7 @@ class MiniCreditCheckoutWorkflowTest {
                  AND status='CLOSED' AND received_amount=0
                 """, Long.class, no)).isOne();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_club_order_verification WHERE order_no=?",
-                Long.class, no)).isOne();
+                Long.class, no)).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_order_status_log WHERE order_no=? AND to_status='CANCELLED'",
                 Long.class, no)).isOne();
     }

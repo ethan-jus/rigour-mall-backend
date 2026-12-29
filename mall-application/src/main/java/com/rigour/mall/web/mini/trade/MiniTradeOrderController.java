@@ -66,7 +66,7 @@ class MiniTradeOrderController {
 
     @PostMapping("/quote")
     @Operation(operationId = "orderShopQuote", summary = "商城订单预结算",
-            description = "已核验手机号的会员按在售规格询价。唯一俱乐部可默认使用，多俱乐部必须明确选择。现金报价最长 10 分钟，账期报价及签署前电子章最长 15 分钟且不跨北京自然日。账期预结算返回所选生效版本的合同预览和预计到期日。核验签约授权后可返回电子章短时链接，有效报价内可单独刷新电子章。预览不建单、不占额、不代表签署。")
+            description = "已核验手机号的会员按在售规格询价。唯一俱乐部可默认使用，多俱乐部必须明确选择。现金报价 approvalRequired=false，仅账期需要负责人验证。现金报价最长 10 分钟，账期报价及签署前电子章最长 15 分钟且不跨北京自然日。账期预结算返回所选生效版本的合同预览和预计到期日。核验签约授权后可返回电子章短时链接，有效报价内可单独刷新电子章。预览不建单、不占额、不代表签署。")
     @ApiResponse(responseCode = "200", description = "本次有效确认报价",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = OrderQuote.class)))
     OrderQuote quote(@AuthenticationPrincipal MiniBuyerPrincipal buyer, @Valid @RequestBody QuoteOrderRequest body,
@@ -117,7 +117,7 @@ class MiniTradeOrderController {
 
     @PostMapping
     @Operation(operationId = "orderShopCreate", summary = "商城订单提交",
-            description = "按报价原始范围提交。账期先核对本人手签、授权、合同并归档，成功才建单放行。现金沿用原流程。相同请求号及内容返回原单，换号消费相同报价返回 409。")
+            description = "按报价原始范围提交。账期先核对本人手签、授权、合同并归档，成功才建单放行。个人及俱乐部现金均免负责人短信，不传 approvalToken 或手签。相同请求号及内容返回原单，换号消费相同报价返回 409。")
     @ApiResponse(responseCode = "201", description = "首次建单成功",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = SubmittedOrder.class)))
     @ApiResponse(responseCode = "200", description = "已成交的同一请求重试，复用原单",

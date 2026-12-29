@@ -52,7 +52,7 @@ class OrderOperatingPolicy {
         this.rules = rules;
     }
 
-    /** 审批记录始终阻止删除。销售的降价额度只取本次下单时持久化的原始授权。 */
+    /** 保留历史核验与新单首价的删除保护，销售改价上限须与首版报价相符。 */
     record Review(Set<Long> downstream, Map<Long, OrderPriceApproval> approvals,
                   Map<Long, OrderReceivableFact> bills) {
         boolean blocksDeletion(long id) {
@@ -193,7 +193,10 @@ class OrderOperatingPolicy {
 
     /** 管理端和小程序按同一份成交版本展示折扣来源，恢复首版后也按原始结果分类。 */
     static String discountSource(OrderHead order) {
-        if (order.discountAmount().signum() <= 0) {
+        // 分币舍入可使优惠额为零。先认成交版本的折扣，历史缺失倍率时保留原有金额判断。
+        var rate = order.discountRate();
+        boolean discounted = rate != null && rate.signum() > 0 && rate.compareTo(BigDecimal.ONE) < 0;
+        if (!discounted && order.discountAmount().signum() <= 0) {
             return "NONE";
         }
         if ("SALES_ADJUST".equals(order.discountVersionSource())) {
