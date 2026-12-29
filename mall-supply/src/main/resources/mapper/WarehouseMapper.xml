@@ -127,7 +127,7 @@
         <include refid="filter"/>
         <if test="id != null">AND w.id = #{id}</if>
         <if test="unitId != null">AND w.iam_unit_id = #{unitId} AND w.status = 'ENABLED'</if>
-        GROUP BY w.id ORDER BY (w.warehouse_type = 'HQ') DESC, w.id DESC LIMIT #{offset}, #{size}
+        GROUP BY w.id ORDER BY w.created_at DESC, w.id DESC LIMIT #{offset}, #{size}
     </select>
     <select id="coverage" resultType="com.rigour.mall.supply.internal.WarehouseMapper$Coverage">
         <!-- 仅在分组不含其他县市时转换旧覆盖码，避免保存时扩大自定义配送范围。 -->

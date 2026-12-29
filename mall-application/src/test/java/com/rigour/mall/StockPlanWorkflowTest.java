@@ -599,6 +599,27 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void planPagesUseCreationTimeThenDescendingId() throws Exception {
+        var admin = admin();
+        var target = warehouse(admin, "计划排序仓");
+        var sales = employee(admin, "sort-sales", target, "SALES");
+        String warehouseId = target.get("id").asString();
+        for (int i = 0; i < 3; i++) {
+            create(sales, plan(warehouseId, box(1)));
+        }
+        var ids = jdbc.queryForList("SELECT id FROM supply_stock_plan WHERE warehouse_id = ? ORDER BY id",
+                Long.class, Long.valueOf(warehouseId));
+        jdbc.update("""
+                UPDATE supply_stock_plan SET created_at = IF(id = ?, '2026-01-02', '2026-01-01')
+                WHERE warehouse_id = ?
+                """, ids.getFirst(), Long.valueOf(warehouseId));
+        String query = "stock-plans?warehouseId=" + warehouseId + "&size=1&page=";
+        assertThat(sales.read(query + 1).at("/items/0/id").asLong()).isEqualTo(ids.getFirst());
+        assertThat(sales.read(query + 2).at("/items/0/id").asLong()).isEqualTo(ids.getLast());
+        assertThat(sales.read(query + 3).at("/items/0/id").asLong()).isEqualTo(ids.get(1));
+    }
+
+    @Test
     void partialReceiptRejectReplacementAndRetriesBookOnlyQualifiedPieces() throws Exception {
         var admin = admin();
         var target = warehouse(admin, "分批验收仓");
