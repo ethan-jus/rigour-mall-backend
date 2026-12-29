@@ -421,7 +421,7 @@ public class MiniMemberOrders {
     private boolean cancellable(OrderHead head) {
         if (head.workflowStatus() != OrderWorkflowStatus.PENDING_PAY || head.paidAt() != null
                 || head.settlementMode() != OrderSettlementMode.CASH) return false;
-        // 负责人短信验证随俱乐部现金单创建。保留下单授权，只核对支付、履约等后续事实。
+        // 保留历史短信核验与现金下单首价，只核对支付、履约等后续事实。
         return !policy.hasSettlementActivity(head);
     }
 

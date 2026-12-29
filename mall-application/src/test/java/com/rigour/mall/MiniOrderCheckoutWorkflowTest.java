@@ -303,7 +303,7 @@ class MiniOrderCheckoutWorkflowTest {
         assertMoney(quoted, "/discountRate", "0.80");
         var noSms = body(400, send("POST", "/api/mini/v1/trade/order-approvals/send",
                 Map.of("order", purchase, "quoteToken", quoteToken), buyerToken, null));
-        assertThat(noSms.get("detail").asString()).contains("个人采购无需负责人验证");
+        assertThat(noSms.get("detail").asString()).contains("现金下单无需负责人验证");
         assertMoney(quoted, "/goodsAmount", "190.00");
         assertMoney(quoted, "/discountAmount", "38.00");
         assertMoney(quoted, "/freightAmount", "0.00");
