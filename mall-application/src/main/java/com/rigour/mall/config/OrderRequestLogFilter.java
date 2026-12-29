@@ -113,6 +113,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             case ADDRESSES -> "查询可用收货地址";
             case MINI -> "GET".equals(method) ? "查询会员订单" : "提交订单";
             case "/api/mini/v1/trade/order-credit-options" -> "查询账期档位";
+            case "/api/mini/v1/trade/credit-reminders" -> "查询本人站内还款提醒记录";
             case "/api/mini/v1/trade/order-contracts" -> "查询本人订单合同列表";
             case APPROVALS + "/send" -> "发送负责人验证码";
             case APPROVALS + "/verify" -> "核验负责人验证码";

@@ -2,11 +2,13 @@ package com.rigour.mall.web.mini.trade;
 
 import com.rigour.mall.config.MiniBuyerPrincipal;
 import com.rigour.mall.config.OrderRequestLogFilter;
+import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.trade.MiniOrderContractQueries;
 import com.rigour.mall.usecase.trade.checkout.MiniCreditOptionQueries;
 import com.rigour.mall.usecase.trade.checkout.MiniCreditOptions;
 import com.rigour.mall.usecase.trade.view.MiniContractPage;
+import com.rigour.mall.usecase.trade.view.MiniCreditNotice;
 import com.rigour.mall.usecase.trade.view.MiniOrderContract;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -77,19 +79,40 @@ class MiniCreditQueryController {
         return result;
     }
 
+    @GetMapping("/credit-reminders")
+    @ApiResponse(responseCode = "200", description = "本人小程序站内还款提醒记录，按实际发送时间倒序", useReturnTypeSchema = true)
+    @Operation(operationId = "orderShopCreditReminders", summary = "查询本人账期还款提醒记录",
+            description = "账期概览可跨本人订单查询，订单详情传订单号。只返回小程序已发送记录，无记录或非本人返回空页。不触发发信。")
+    PageResponse<MiniCreditNotice> notices(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
+            @Parameter(description = "可选的本人账期订单号。") @RequestParam(required = false) String orderNo,
+            @Parameter(description = "页码，从 1 开始。") @RequestParam(defaultValue = "1") int page,
+            @Parameter(description = "每页 1 至 100 条。") @RequestParam(defaultValue = "20") int size,
+            HttpServletRequest request, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "private, no-store");
+        if (orderNo != null && !orderNo.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
+            throw TradeError.ORDER_NUMBER_INVALID.field("orderNo");
+        }
+        var result = contracts.notices(buyer.userId(), orderNo, page, size);
+        OrderRequestLogFilter.result(request, Map.of("页码", page, "提醒记录数", result.total()));
+        return result;
+    }
+
     @GetMapping("/orders/{orderNo}/contract")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "orderShopContract", summary = "查询本人订单合同详情",
             description = "按下单冻结的版本和日期读取。仅返回本人签署的原件，每次重新签发临时地址。仅限本人待签预览或已签合同。")
     @ApiResponse(responseCode = "409", description = "订单和合同的成交金额或天数不一致")
     MiniOrderContract contract(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
-                               @PathVariable String orderNo, HttpServletRequest request, HttpServletResponse response) {
+                               @PathVariable String orderNo,
+                               @Parameter(description = "仅本人展开已签手写签名时传 true，默认不签发独立手签链接。")
+                               @RequestParam(defaultValue = "false") boolean includeSignature,
+                               HttpServletRequest request, HttpServletResponse response) {
         if (!orderNo.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
             throw TradeError.ORDER_NUMBER_INVALID.field("orderNo");
         }
         response.setHeader("Cache-Control", "private, no-store");
         LOG.info("小程序查询订单合同 会员={} 订单={}", buyer.userId(), orderNo);
-        var view = contracts.contract(buyer.userId(), orderNo);
+        var view = contracts.contract(buyer.userId(), orderNo, includeSignature);
         OrderRequestLogFilter.result(request, Map.of("合同状态", view.status(), "模板版本", view.versionNo(),
                 "有签后原件", view.contractFile() != null, "缺失变量数", view.unresolvedVariables().size()));
         return view;

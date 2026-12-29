@@ -47,16 +47,48 @@
         FROM (SELECT <include refid="stage"/> AS stage <include refid="owned"/>) scoped
     </select>
     <select id="page" resultType="com.rigour.mall.usecase.trade.view.MiniContractPage$Item">
-        SELECT order_no,contract_no,club_code,title,stage AS status,credit_days,amount,due_date,signed_at
+        SELECT order_no,contract_no,club_code,title,stage AS status,credit_days,amount,due_date,signed_at,credit_limit
         FROM (
             SELECT o.order_no,a.contract_no,o.club_code,
                    IF(a.signed_snapshot IS NULL,v.title,a.signed_snapshot->>'$.title') AS title,
                    <include refid="stage"/> AS stage,a.credit_days,a.contract_amount AS amount,
-                   a.due_date,a.signed_at,o.created_at,o.id
+                   a.due_date,a.signed_at,o.created_at,o.id,
+                   CAST(a.signed_snapshot->>'$.credit_limit' AS DECIMAL(18,2)) AS credit_limit
             <include refid="owned"/>
         ) scoped
         <if test="status != 'ALL'">WHERE stage=#{status}</if>
         ORDER BY created_at DESC,id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+    <!-- 详情已校验本单归属，缺历史占用或台账不一致时不能用合同金额推算已用额度。 -->
+    <select id="occupied" resultType="java.math.BigDecimal">
+        SELECT reserved_amount - released_amount
+        FROM credit_reservation
+        WHERE order_no=#{orderNo} AND CAST(order_no AS BINARY)=CAST(#{orderNo} AS BINARY)
+          AND CAST(club_code AS BINARY)=CAST(#{clubCode} AS BINARY)
+          AND deleted=0 AND reserved_amount=#{amount} AND reserved_amount>0
+          AND ((status='RESERVED' AND released_amount=0)
+            OR (status='PARTIAL_RELEASED' AND released_amount>0 AND released_amount&lt;reserved_amount)
+            OR (status='RELEASED' AND released_amount=reserved_amount))
+    </select>
+
+    <!-- 只列真实小程序站内发送记录。当前提醒状态、短信及通道不明的回执均不能用作站内发送记录。 -->
+    <sql id="sentNotices">
+        FROM credit_repayment_reminder n
+        JOIN trade_order o ON n.order_no=o.order_no AND CAST(n.order_no AS BINARY)=CAST(o.order_no AS BINARY)
+          AND CAST(n.club_code AS BINARY)=CAST(o.club_code AS BINARY)
+        WHERE o.user_no=#{userNo} AND CAST(o.user_no AS BINARY)=CAST(#{userNo} AS BINARY)
+          AND o.pay_mode='CREDIT' AND o.deleted=0 AND n.deleted=0
+          AND n.channel='MINI_INBOX' AND n.status='SENT' AND n.sent_at IS NOT NULL
+        <if test="orderNo != null">AND CAST(o.order_no AS BINARY)=CAST(#{orderNo} AS BINARY)</if>
+    </sql>
+    <select id="noticeCount" resultType="long">
+        SELECT COUNT(*) <include refid="sentNotices"/>
+    </select>
+    <select id="notices" resultType="com.rigour.mall.usecase.trade.view.MiniCreditNotice">
+        SELECT o.order_no, o.club_code, n.remind_node, n.due_date, n.unpaid_amount, n.sent_at
+        <include refid="sentNotices"/>
+        ORDER BY n.sent_at DESC, n.id DESC
         LIMIT #{size} OFFSET #{offset}
     </select>
 </mapper>

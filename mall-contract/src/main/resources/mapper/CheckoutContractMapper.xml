@@ -137,7 +137,9 @@
                a.signed_snapshot->>'$.seller_name' AS party_b_name,
                CAST(a.signed_snapshot->>'$.credit_limit' AS DECIMAL(18,2)) AS credit_limit,
                IF(a.status = 'SIGNED', a.signer_name, NULL) AS signer_name,
-               NULL AS signature_file_key, NULL AS signature_digest
+               IF(a.status='SIGNED' AND a.signed_at IS NOT NULL AND a.sign_mode='HANDWRITING',
+                  a.signature_image->>'$.file_key', NULL) AS signature_file_key,
+               a.signed_snapshot->>'$.signature_sha256' AS signature_digest
         FROM contract_order_agreement a
         <include refid="historicalTemplate"/> AND v.status IN ('ACTIVE','RETIRED') AND v.deleted = 0
         WHERE a.order_no = #{orderNo} AND CAST(a.order_no AS BINARY) = CAST(#{orderNo} AS BINARY)

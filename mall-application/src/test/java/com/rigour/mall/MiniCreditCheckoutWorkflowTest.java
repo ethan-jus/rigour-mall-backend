@@ -530,6 +530,15 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(signedContract.path("content").asString()).contains(orderNo, "验收台球俱乐部", "瑞盖体育商城", "测试采购员", "QA-CREDIT-SKU");
         get(404, ORDERS + "/" + orderNo + "/contract", issueMiniToken(39702L));
         assertThat(signedContract.has("signatureUrl")).isFalse();
+        assertThat(signedContract.path("hasSignature").asBoolean()).isTrue();
+        assertThat(signedContract.path("occupiedAmount").decimalValue())
+                .isEqualByComparingTo(signedContract.path("amount").decimalValue());
+        String signaturePath = ORDERS + "/" + orderNo + "/contract?includeSignature=true";
+        get(404, signaturePath, issueMiniToken(39702L));
+        var handwriting = get(200, signaturePath, token);
+        assertThat(handwriting.path("signatureUrl").asString())
+                .isEqualTo("https://files.invalid/archive/" + evidence.get("signature_sha256").asString());
+        assertThat(handwriting.toString()).doesNotContain("signatureFileKey", "signatureDigest", "signature.png");
         assertThat(signedContract.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
         assertThat(signedContract.has("sealFileKey")).isFalse();
         org.mockito.Mockito.doReturn("https://files.invalid/same-order", "https://files.invalid/order-seal")
@@ -565,6 +574,9 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(recorded.toString()).doesNotContain("signatureFileKey", "signatureDigest", "signature.png");
         var signedOwner = new FileStorage.Owner("contract_signed", orderId);
         var stored = archivedFiles.remove(signedOwner);
+        var missingPersonal = get(200, signaturePath, token);
+        assertThat(missingPersonal.path("hasSignature").asBoolean()).isFalse();
+        assertThat(missingPersonal.has("signatureUrl")).isFalse();
         var missing = get(200, adminPath + "/contract", staff);
         var reference = get(200, adminPath + "/contract/template-reference", staff);
         assertThat(reference.size()).isEqualTo(2);

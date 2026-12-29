@@ -11,6 +11,8 @@ import com.rigour.mall.trade.api.OrderWorkflowStatus;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.trade.view.MiniContractPage;
+import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
+import com.rigour.mall.usecase.trade.view.MiniCreditNotice;
 import com.rigour.mall.usecase.trade.view.MiniOrderContract;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -27,9 +29,11 @@ public class MiniOrderContractQueries {
     private final CheckoutContracts contracts;
     private final OrderContractFiles files;
     private final MiniContractMapper mapper;
+    private final SignedContractArchive archive;
 
     MiniOrderContractQueries(CheckoutBuyerReads buyers, TradeOrderReads orders, CheckoutContracts contracts,
-                             OrderContractFiles files, MiniContractMapper mapper) {
+                             OrderContractFiles files, MiniContractMapper mapper, SignedContractArchive archive) {
+        this.archive = archive;
         this.mapper = mapper;
         this.buyers = buyers;
         this.orders = orders;
@@ -61,7 +65,17 @@ public class MiniOrderContractQueries {
     }
 
     @Transactional(readOnly = true)
-    public MiniOrderContract contract(long userId, String orderNo) {
+    public PageResponse<MiniCreditNotice> notices(long userId, String orderNo, int page, int size) {
+        PageResponse.validate(page, size);
+        String userNo = buyerNo(userId);
+        long total = mapper.noticeCount(userNo, orderNo);
+        long offset = (page - 1L) * size;
+        List<MiniCreditNotice> rows = offset >= total ? List.of() : mapper.notices(userNo, orderNo, offset, size);
+        return PageResponse.of(rows, total, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public MiniOrderContract contract(long userId, String orderNo, boolean includeSignature) {
         String userNo = buyerNo(userId);
         var order = orders.find(orderNo);
         if (order == null || !userNo.equals(order.userNo()) || order.clubCode() == null || order.clubCode().isBlank()
@@ -77,10 +91,13 @@ public class MiniOrderContractQueries {
                 || agreement.amount().compareTo(order.payableAmount()) != 0) {
             throw TradeError.CONTRACT_TERMS_MISMATCH.exception();
         }
-        return preview(order, agreement);
+        return preview(order, agreement, userId, includeSignature);
     }
 
-    private MiniOrderContract preview(OrderHead order, OrderContractView agreement) {
+    private MiniOrderContract preview(OrderHead order, OrderContractView agreement, long userId, boolean includeSignature) {
+        boolean signed = "SIGNED".equals(agreement.status()) && agreement.signedAt() != null;
+        boolean hasSignature = signed && archive.hasSignature(order.id(), agreement.contractNo(),
+                agreement.signatureFileKey(), agreement.signatureDigest(), userId);
         var content = AgreementContent.render(orders, order, agreement);
         String sealKey = agreement.sealFileKey();
         String sealUrl = files.sealUrl(sealKey);
@@ -90,7 +107,9 @@ public class MiniOrderContractQueries {
                 agreement.partyAName(), agreement.partyBName(), agreement.signerName(), agreement.creditLimit(),
                 order.createdAt().toInstant(ZoneOffset.UTC), agreement.signedAt(),
                 sealUrl, sealKey != null && !sealKey.isBlank() && sealUrl == null,
-                files.signedContract(agreement.status(), agreement.signedPdfKey()));
+                files.signedContract(agreement.status(), agreement.signedPdfKey()),
+                signed ? mapper.occupied(order.orderNo(), order.clubCode(), agreement.amount()) : null,
+                hasSignature, includeSignature && hasSignature ? files.signedUrl(agreement.signatureFileKey()) : null);
     }
 
     private static BizException unavailable() {
