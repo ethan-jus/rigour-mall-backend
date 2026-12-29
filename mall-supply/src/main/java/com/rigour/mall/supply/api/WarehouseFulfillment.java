@@ -13,16 +13,19 @@ public interface WarehouseFulfillment {
 
     record TaskFilter(String keyword, String taskNo, String shipmentNo, String stage) {}
 
+    enum TradeReceiptStatus { ACCEPTED, EXCEPTION }
+
     record FulfillmentTask(String taskNo, String orderNo, long version, String stage, boolean canShip,
                            String blockedReason, List<FulfillmentTaskLine> lines, String shipmentNo,
                            String carrierName, String trackingNo, Instant shippedAt, boolean canAccept,
                            String acceptanceBlockedReason, String acceptanceNo, Instant acceptedAt,
-                           List<String> proofKeys) {
+                           List<String> proofKeys, TradeReceiptStatus tradeReceiptStatus) {
         /** 交易只提供批次签收事实，不推断逐行件数或生成员工凭证。 */
-        public FulfillmentTask acceptedByTrade() {
+        public FulfillmentTask withTradeReceipt(TradeReceiptStatus status) {
+            String reason = status == TradeReceiptStatus.ACCEPTED ? "交易侧已签收，无需重复登记"
+                    : "交易侧已登记，请核对拒收、短收或缺失的签收明细，无需重复登记";
             return new FulfillmentTask(taskNo, orderNo, version, stage, canShip, blockedReason, lines,
-                    shipmentNo, carrierName, trackingNo, shippedAt, false, "交易侧已签收，无需重复登记",
-                    null, null, List.of());
+                    shipmentNo, carrierName, trackingNo, shippedAt, false, reason, null, null, List.of(), status);
         }
     }
 

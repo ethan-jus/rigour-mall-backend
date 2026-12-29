@@ -11,6 +11,7 @@ import com.rigour.mall.supply.api.WarehouseFulfillment.Access;
 import com.rigour.mall.supply.api.WarehouseFulfillment.Dispatch;
 import com.rigour.mall.supply.api.WarehouseFulfillment.FulfillmentTask;
 import com.rigour.mall.supply.api.WarehouseFulfillment.TaskFilter;
+import com.rigour.mall.supply.api.WarehouseFulfillment.TradeReceiptStatus;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.Acceptance;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.AcceptedLine;
@@ -88,12 +89,11 @@ public class CustomerShipments {
 
     /** 同批次异常已登记但未全签，不能显示“已签收”，也不能覆盖既有仓管凭证。 */
     private static FulfillmentTask withReceipt(FulfillmentTask task, TradeOrderReads.DeliveryReceipt receipt) {
-        if (receipt == null || !task.canAccept() || !task.orderNo().equals(receipt.orderNo())) return task;
-        if (!receipt.needsCheck(null)) return task.acceptedByTrade();
-        return new FulfillmentTask(task.taskNo(), task.orderNo(), task.version(), task.stage(), task.canShip(),
-                task.blockedReason(), task.lines(), task.shipmentNo(), task.carrierName(), task.trackingNo(),
-                task.shippedAt(), false, "交易侧已登记，请核对拒收、短收或缺失的签收明细，无需重复登记",
-                null, null, List.of());
+        if (receipt == null || !task.canAccept() || !task.orderNo().equals(receipt.orderNo())) {
+            return task;
+        }
+        return task.withTradeReceipt(receipt.needsCheck(null)
+                ? TradeReceiptStatus.EXCEPTION : TradeReceiptStatus.ACCEPTED);
     }
 
     private Map<String, TradeOrderReads.DeliveryReceipt> recorded(List<FulfillmentTask> tasks) {

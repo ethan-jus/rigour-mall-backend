@@ -100,7 +100,8 @@ class DatabaseWarehouseFulfillment implements WarehouseFulfillment {
         return new FulfillmentTask(h.taskNo(), h.orderNo(), h.version(), stage, !shipped && reason == null,
                 reason, lines, h.shipmentNo(), h.carrierName(), h.trackingNo(), h.shippedAt(),
                 shipped && receipt == null && blocked == null, blocked, receipt == null ? null : receipt.acceptanceNo(),
-                receipt == null ? null : receipt.acceptedAt(), receipt != null && permitted ? receipt.proofKeys() : List.of());
+                receipt == null ? null : receipt.acceptedAt(), receipt != null && permitted ? receipt.proofKeys() : List.of(),
+                null);
     }
 
     @Override

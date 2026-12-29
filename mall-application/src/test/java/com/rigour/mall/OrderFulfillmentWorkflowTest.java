@@ -645,6 +645,7 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         when(reads.deliveryReceipts(List.of(order))).thenReturn(List.of(
                 new TradeOrderReads.DeliveryReceipt(order, shipment, "BUYER-ACK", LocalDateTime.now(), false, true)));
         var buyerSigned = operator.read(list).at("/items/0");
+        assertThat(buyerSigned.get("tradeReceiptStatus").asString()).isEqualTo("ACCEPTED");
         assertThat(buyerSigned.get("canAccept").asBoolean()).isFalse();
         assertThat(buyerSigned.get("acceptanceBlockedReason").asString()).contains("交易侧已签收");
         assertThat(buyerSigned.at("/lines/0/acceptedQty").isNull()).isTrue();
