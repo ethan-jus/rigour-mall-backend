@@ -94,9 +94,10 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
             throw ContractError.SIGN_RECEIPT_MISMATCH.exception();
         }
         if (parties == null || blank(parties.buyerName()) || blank(parties.signerName())
-                || !clubCode.equals(parties.buyerCode()) || !evidence.content().startsWith(parties.heading())
+                || !clubCode.equals(parties.buyerCode()) || blank(template.sellerName())
+                || !evidence.content().startsWith(parties.heading(template))
                 || mapper.insertSigned(ids.nextId(), template, orderNo, contractNo, clubCode, amount, days, dueDate,
-                        parties, OrderParties.SELLER, evidence) != 1) {
+                        parties, evidence) != 1) {
             throw ContractError.SIGN_AUTHORIZATION_EXPIRED.exception();
         }
     }

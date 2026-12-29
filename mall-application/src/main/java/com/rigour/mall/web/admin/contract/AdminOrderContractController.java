@@ -10,6 +10,7 @@ import com.rigour.mall.usecase.trade.ContractTemplateSettings;
 import com.rigour.mall.usecase.trade.ManageOrderSettings;
 import com.rigour.mall.usecase.trade.view.OrderContractDetail;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -91,25 +92,28 @@ public class AdminOrderContractController {
 
     @PostMapping(TEMPLATE + "/versions")
     @Operation(operationId = "orderAdminConfirmTemplate", summary = "账期合同模板版本确认",
-            description = "仅保存待生效版本，生效需单独操作。")
+            description = "乙方、正文和电子章一起保存为待生效版本，生效需单独操作。")
     TemplateProfile confirm(@RequestAttribute Actor actor, HttpServletRequest request,
                             @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode,
                             @Valid @RequestBody ConfirmTemplateRequest body) {
         long actorId = ManageOrderSettings.require(actor, PERMISSION);
         LOG.info("确认合同入参 traceId={} 操作人={} 模板={} 版本={} 正文长度={}", MDC.get("orderTraceId"),
                 actorId, templateCode, body.version(), body.content().length());
-        return summary(request, templates.confirm(templateCode, body.version(), body.content(), null,
+        return summary(request, templates.confirm(templateCode, body.version(), body.content(), body.sellerName(), null,
                 Boolean.TRUE.equals(body.removeSeal()), actorId));
     }
 
     @PostMapping(value = TEMPLATE + "/versions/with-seal", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(operationId = "orderAdminConfirmSealedTemplate", summary = "账期合同模板盖章版本确认",
-            description = "上传一张私有 PNG 电子章，仅确认待生效版本。")
+            description = "提交乙方、正文和一张私有 PNG 电子章，仅确认待生效版本。省略乙方时沿用原值。")
     TemplateProfile confirmWithSeal(@RequestAttribute Actor actor, HttpServletRequest request,
                                     @PathVariable @Pattern(regexp = CODE, message = CODE_MESSAGE) String templateCode,
                                     @RequestParam("version") @Positive(message = "合同版本号无效，请刷新后重试") int version,
                                     @RequestParam("content") @NotBlank(message = "请填写合同正文")
                                     @Size(max = 50000, message = "合同正文不能超过 50000 个字符") String content,
+                                    @Parameter(description = "乙方（供货方）名称，省略时沿用原值，首次默认瑞盖体育商城")
+                                    @RequestParam(value = "sellerName", required = false)
+                                    @Size(max = 200, message = "乙方名称不能超过 200 个字符") String sellerName,
                                     @RequestPart("file") MultipartFile file) {
         long actorId = ManageOrderSettings.require(actor, PERMISSION);
         var multipart = WebUtils.getNativeRequest(request, MultipartHttpServletRequest.class);
@@ -118,7 +122,7 @@ public class AdminOrderContractController {
         }
         LOG.info("确认合同电子章入参 traceId={} 操作人={} 模板={} 版本={} 正文长度={} 文件字节={}",
                 MDC.get("orderTraceId"), actorId, templateCode, version, content.length(), file.getSize());
-        return summary(request, seals.confirm(templateCode, version, content, file, actorId));
+        return summary(request, seals.confirm(templateCode, version, content, sellerName, file, actorId));
     }
 
     @PostMapping(TEMPLATE + "/versions/{versionId}/publication")

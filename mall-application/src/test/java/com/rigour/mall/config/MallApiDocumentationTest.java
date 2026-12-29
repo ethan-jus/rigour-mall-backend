@@ -145,6 +145,10 @@ class MallApiDocumentationTest {
                 verifyFile(spec, "master-media/club-license", "俱乐部营业执照");
                 verifyFile(spec, "master-media/supplier-cert", "供应商资质");
             }
+            for (var spec : List.of(all, admin)) {
+                assertThat(spec.at("/components/schemas/ConfirmTemplateRequest/properties/sellerName/maxLength").asInt()).isEqualTo(200);
+                assertThat(spec.at("/components/schemas/TemplateEdition/properties").has("sellerName")).isTrue();
+            }
             assertThat(admin.at("/components/schemas/SupplierImportReport/properties").has("updated")).isTrue();
             assertThat(admin.at("/components/schemas/CatalogImportReport/properties").propertyNames())
                     .containsExactlyInAnyOrder("created", "skipped");

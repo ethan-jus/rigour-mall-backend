@@ -6,9 +6,9 @@
         v.deleted = 0 AND v.status = 'ACTIVE' AND v.activated_at &lt;= UTC_TIMESTAMP(6)
     </sql>
     <select id="activeTemplates" resultType="com.rigour.mall.contract.api.ContractTemplate">
-        SELECT id, template_code, version_no, version
+        SELECT id, template_code, version_no, version, seller_name
         FROM (
-            SELECT id, template_code, version_no, version,
+            SELECT id, template_code, version_no, version, seller_name,
                    ROW_NUMBER() OVER (PARTITION BY template_code ORDER BY version_no DESC, id DESC) AS position_no
             FROM contract_template_version v
             WHERE <include refid="effective"/> AND template_code IN
@@ -16,7 +16,7 @@
         ) ranked WHERE position_no = 1
     </select>
     <select id="active" resultType="com.rigour.mall.contract.api.ContractTemplate">
-        SELECT id, template_code, version_no, version
+        SELECT id, template_code, version_no, version, seller_name
         FROM contract_template_version v
         WHERE template_code = #{templateCode} AND <include refid="effective"/>
         ORDER BY version_no DESC, id DESC
@@ -27,7 +27,8 @@
     </select>
     <sql id="chosenVersion">
         v.id = #{template.id} AND v.template_code = #{template.templateCode}
-        AND v.version_no = #{template.versionNo} AND v.version = #{template.version} AND <include refid="effective"/>
+        AND v.version_no = #{template.versionNo} AND v.version = #{template.version}
+        AND BINARY v.seller_name = BINARY #{template.sellerName} AND <include refid="effective"/>
     </sql>
     <select id="preview" resultType="com.rigour.mall.contract.api.CheckoutContracts$TemplateText">
         SELECT title, content_html AS content, seal_image->>'$.file_key' AS seal_file_key
@@ -80,7 +81,7 @@
                            'receipt_key_id', #{evidence.keyFingerprint}, 'receipt_algorithm', 'Ed25519',
                            'quote_hash', #{evidence.quoteHash}, 'authorization_type', 'ORDER_OWNER_SMS',
                            'buyer_name', #{parties.buyerName}, 'buyer_code', #{parties.buyerCode},
-                           'seller_name', #{seller}, 'credit_limit', #{parties.creditLimit}),
+                           'seller_name', v.seller_name, 'credit_limit', #{parties.creditLimit}),
                IF(v.seal_image IS NULL, NULL, JSON_OBJECT('file_key', v.seal_image->>'$.file_key', 'url', ''))
         FROM contract_template_version v
         WHERE <include refid="chosenVersion"/>

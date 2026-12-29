@@ -41,10 +41,10 @@ public class ContractTemplateSettings {
     }
 
     @Transactional
-    public TemplateProfile confirm(String code, int version, String content, String sealImage,
+    public TemplateProfile confirm(String code, int version, String content, String sellerName, String sealImage,
                                    boolean removeSeal, long actor) {
         requireEditable(code, version);
-        return decorate(templates.confirm(code, version, content, sealImage, removeSeal, actor), false);
+        return decorate(templates.confirm(code, version, content, sellerName, sealImage, removeSeal, actor), false);
     }
 
     @Transactional
@@ -84,7 +84,7 @@ public class ContractTemplateSettings {
     }
 
     private TemplateEdition sign(TemplateEdition e) {
-        return e == null ? null : new TemplateEdition(e.versionId(), e.versionNo(), e.status(), e.content(),
+        return e == null ? null : new TemplateEdition(e.versionId(), e.versionNo(), e.status(), e.content(), e.sellerName(),
                 e.sealFileKey(), e.activatedAt(), files.sealUrl(e.sealFileKey()), e.confirmedAt());
     }
 }

@@ -54,14 +54,17 @@ class ContractSealWorkflowTest extends AdminHttpTestSupport {
         assertThat(client.read(TEMPLATE)).isEqualTo(base);
         upload(token, version, png, "订单 {{订单编号}}", 200);
         var candidate = client.read(TEMPLATE).get("candidate");
+        assertThat(candidate.get("sellerName").asString()).isEqualTo("Supplier A");
         assertThat(candidate.get("sealFileKey").asString()).isEqualTo(KEY);
         String original = VERSIONS + "/" + candidate.get("versionId").asString();
         assertThat(jdbc.queryForObject("SELECT seal_image->>'$.url' FROM contract_template_version WHERE id=?",
                 String.class, candidate.get("versionId").asString())).isEmpty();
         var kept = client.write("POST", VERSIONS, Map.of("version", ++version, "content", "修订"), 200);
+        assertThat(kept.at("/candidate/sellerName").asString()).isEqualTo("Supplier A");
         assertThat(kept.at("/candidate/sealFileKey").asString()).isEqualTo(KEY);
         var cleared = client.write("POST", VERSIONS, Map.of("version", ++version,
-                "content", "修订", "removeSeal", true), 200);
+                "content", "修订", "sellerName", "Supplier B", "removeSeal", true), 200);
+        assertThat(cleared.at("/candidate/sellerName").asString()).isEqualTo("Supplier B");
         assertThat(cleared.at("/candidate/sealFileKey").isNull()).isTrue();
         assertThat(client.read(original).get("sealFileKey").asString()).isEqualTo(KEY);
         assertThat(client.read(original).get("confirmedAt")).isEqualTo(candidate.get("confirmedAt"));
@@ -91,6 +94,7 @@ class ContractSealWorkflowTest extends AdminHttpTestSupport {
     private String upload(String token, int version, byte[] png, String content, int expected) throws Exception {
         var body = HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(
                 "--seal\r\nContent-Disposition: form-data; name=\"version\"\r\n\r\n" + version
+                + "\r\n--seal\r\nContent-Disposition: form-data; name=\"sellerName\"\r\n\r\nSupplier A"
                 + "\r\n--seal\r\nContent-Disposition: form-data; name=\"content\"\r\n\r\n" + content
                 + "\r\n--seal\r\nContent-Disposition: form-data; name=\"file\"; filename=\"seal.png\""
                 + "\r\nContent-Type: image/png\r\n\r\n"),

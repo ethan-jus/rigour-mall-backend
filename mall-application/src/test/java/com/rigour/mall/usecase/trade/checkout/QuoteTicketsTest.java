@@ -72,7 +72,7 @@ class QuoteTicketsTest {
     void creditQuoteKeepsGiftsButUsesGrossAndRejectsAnyTermOrTemplateChange() {
         var flow = new PricingFlow(OrderSettlementMode.CREDIT);
         var gift = giftRule(1, "120.0000", 1);
-        var original = new ContractTemplate(1L, "CT-15", 1, 1);
+        var original = new ContractTemplate(1L, "CT-15", 1, 1, "瑞盖体育商城");
         var quoted = flow.facts("0.91", "0.80", gift, term(15, 1), original, false);
         assertThat(quoted.pricing().payable()).isEqualByComparingTo("120.00");
         assertThat(quoted.pricing().gifts()).hasSize(1);
@@ -80,7 +80,7 @@ class QuoteTicketsTest {
         flow.tickets.verify(ticket, flow.facts("0.91", "0.80", gift, term(15, 1), original, true));
         flow.reject(ticket, flow.facts("0.91", "0.80", gift, term(15, 2), original, true));
         flow.reject(ticket, flow.facts("0.91", "0.80", gift, term(14, 1), original, true));
-        flow.reject(ticket, flow.facts("0.91", "0.80", gift, term(15, 1), new ContractTemplate(2L, "CT-15", 2, 1), true));
+        flow.reject(ticket, flow.facts("0.91", "0.80", gift, term(15, 1), new ContractTemplate(2L, "CT-15", 2, 1, "新版供货方"), true));
         flow.reject(ticket, flow.facts("0.91", "0.80", giftRule(2, "120.0000", 1), term(15, 1), original, true));
     }
 

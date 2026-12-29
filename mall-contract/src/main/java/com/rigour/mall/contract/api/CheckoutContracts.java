@@ -46,10 +46,8 @@ public interface CheckoutContracts {
 
     /** 当前报价的商城交易身份。仅使用俱乐部业务编码，不生成登记号或长期授权。 */
     record OrderParties(String buyerName, String buyerCode, String signerName, BigDecimal creditLimit) {
-        public static final String SELLER = "瑞盖体育商城";
-
-        public String heading() {
-            return "签约信息\n甲方 " + buyerName + "（俱乐部编码 " + buyerCode + "）\n乙方 " + SELLER
+        public String heading(ContractTemplate template) {
+            return "签约信息\n甲方 " + buyerName + "（俱乐部编码 " + buyerCode + "）\n乙方 " + template.sellerName()
                     + "\n甲方签署人 " + signerName + "  授权方式 本单负责人短信验证\n"
                     + "本单签约额度上限 ¥" + creditLimit.toPlainString() + "\n";
         }
