@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.rigour.mall.credit.internal.CheckoutCreditMapper">
-    <!-- 档位列表与报价使用同一账户、额度及启用条件，仅提交时锁定选中档位。 -->
+    <sql id="activeTerm">
+        t.deleted = 0 AND t.enabled = 1 AND t.credit_days BETWEEN 1 AND 30
+        AND t.contract_template_code IS NOT NULL AND TRIM(t.contract_template_code) &lt;&gt; ''
+    </sql>
+    <!-- 已有额度只看本店记录。冻结、停用、删除都不能回退到默认额度。 -->
     <sql id="creditConditions">
         SELECT a.id AS account_id, a.club_code, t.term_code, t.term_name, t.credit_days AS days, t.version AS term_version,
                t.contract_template_code AS template_code,
@@ -11,8 +15,7 @@
         CROSS JOIN credit_payment_term_option t
         WHERE a.club_code = #{clubCode}
           AND a.status = 'ACTIVE'
-          AND a.deleted = 0 AND t.deleted = 0 AND t.enabled = 1 AND t.credit_days BETWEEN 1 AND 30
-          AND t.contract_template_code IS NOT NULL AND TRIM(t.contract_template_code) &lt;&gt; ''
+          AND a.deleted = 0 AND a.id &gt; 0 AND <include refid="activeTerm"/>
     </sql>
     <select id="options" resultType="com.rigour.mall.credit.api.CreditConditions">
         <include refid="creditConditions"/>
@@ -26,6 +29,29 @@
             FOR UPDATE OF a
         </if>
     </select>
+
+    <!-- 只有从未建过额度记录的俱乐部可试算。任何历史记录均阻止默认额度生效。 -->
+    <select id="firstTerms" resultType="com.rigour.mall.credit.api.CreditConditions">
+        SELECT 0 AS account_id, #{clubCode} AS club_code, t.term_code, t.term_name, t.credit_days AS days,
+               t.version AS term_version, t.contract_template_code AS template_code,
+               p.default_club_limit AS available_amount, p.default_club_limit AS credit_limit,
+               0.00 AS used_amount, 0.00 AS frozen_amount
+        FROM credit_risk_policy p CROSS JOIN credit_payment_term_option t
+        WHERE p.policy_version = 'ORDER-WARNING' AND p.status = 'ACTIVE' AND p.deleted = 0
+          AND p.default_club_limit &gt; 0 AND <include refid="activeTerm"/>
+          AND NOT EXISTS (SELECT 1 FROM credit_account a WHERE a.club_code = #{clubCode})
+        <if test="termCode != null">AND t.term_code = #{termCode}</if>
+        ORDER BY t.credit_days, t.id
+        <if test="lock">FOR SHARE OF p, t</if>
+    </select>
+
+    <!-- 与首单预占同事务。并发按俱乐部唯一键互斥，不允许覆盖原额度或复活旧记录。 -->
+    <insert id="openOnFirstOrder">
+        INSERT INTO credit_account (id, club_code, credit_limit)
+        SELECT #{id}, #{clubCode}, p.default_club_limit FROM credit_risk_policy p
+        WHERE p.policy_version = 'ORDER-WARNING' AND p.status = 'ACTIVE' AND p.deleted = 0
+          AND p.default_club_limit = #{limit} AND p.default_club_limit &gt; 0
+    </insert>
 
     <update id="reserve">
         UPDATE credit_account

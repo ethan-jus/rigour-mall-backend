@@ -9,6 +9,7 @@ import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
 import com.rigour.mall.usecase.trade.view.OrderContractDetail;
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.ZoneOffset;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -71,7 +72,8 @@ public class ManageOrderSettings {
                 ? row.sealFileKey() : null;
         String sealUrl = files.sealUrl(sealKey);
         return new OrderContractDetail(row.orderNo(), row.contractNo(), row.templateCode(), row.versionNo(),
-                row.title(), content.text(), content.missing(), row.status(), row.creditDays(), row.dueDate(), row.amount(), row.signedAt(),
+                row.title(), content.text(), content.missing(), row.status(), row.creditDays(), row.dueDate(), row.amount(),
+                order.createdAt().toInstant(ZoneOffset.UTC), row.signedAt(),
                 files.signedContract(row.status(), row.signedPdfKey()),
                 sealUrl, sealKey != null && !sealKey.isBlank() && sealUrl == null,
                 row.partyAName(), row.partyBName(), row.signerName(), hasSignature,

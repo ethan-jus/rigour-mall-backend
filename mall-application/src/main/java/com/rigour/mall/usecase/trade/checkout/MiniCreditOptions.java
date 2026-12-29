@@ -8,8 +8,8 @@ import java.util.List;
 public record MiniCreditOptions(
         @Schema(description = "选中的俱乐部主键，以十进制字符串传输。个人采购为空。") String clubId,
         @Schema(description = "俱乐部业务编号，个人采购为空。") String clubCode,
-        @Schema(description = "扣除已用及冻结金额后的可用授信（元），无有效配置时为空。") BigDecimal availableAmount,
-        @Schema(description = "本次授权账户的授信总额（元），无有效配置或无权查询时为空。") BigDecimal creditLimit,
+        @Schema(description = "扣除占用和冻结后的可用额度（元），首单为试算值。签约另看 signingReady。") BigDecimal availableAmount,
+        @Schema(description = "本店账期上限（元）。首次使用按默认额度试算，成功签约下单后才建立额度记录。无有效配置或无权查询时为空。") BigDecimal creditLimit,
         @Schema(description = "已占用的授信金额（元），不含冻结。不可查询时为空。") BigDecimal usedAmount,
         @Schema(description = "冻结的授信金额（元），不可查询时为空。") BigDecimal frozenAmount,
         @Schema(description = "当前现金支付是否启用，独立于账期档位和首选方式。") boolean cashEnabled,
