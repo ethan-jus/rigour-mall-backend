@@ -8,6 +8,7 @@ import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PrefixedId;
 import java.math.BigDecimal;
 import java.util.List;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,7 +28,9 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
 
     @Override
     public List<CreditConditions> options(String clubCode) {
-        return clubCode == null || clubCode.isBlank() ? List.of() : mapper.options(clubCode);
+        if (clubCode == null || clubCode.isBlank()) return List.of();
+        var options = mapper.options(clubCode);
+        return options.isEmpty() ? mapper.firstTerms(clubCode, null, false) : options;
     }
 
     @Override
@@ -38,7 +41,10 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
         if (lock && !TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("锁定账期额度前需要下单事务");
         }
-        return mapper.conditions(clubCode, termCode, lock);
+        var existing = mapper.conditions(clubCode, termCode, lock);
+        if (existing != null) return existing;
+        var candidates = mapper.firstTerms(clubCode, termCode, lock);
+        return candidates.size() == 1 ? candidates.getFirst() : null;
     }
 
     @Override
@@ -48,7 +54,7 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
         if (ORDER.parse(orderNo).isEmpty()) {
             throw CreditError.CREDIT_ORDER_INVALID.exception();
         }
-        if (conditions == null || conditions.accountId() <= 0 || conditions.clubCode() == null
+        if (conditions == null || conditions.accountId() < 0 || conditions.clubCode() == null
                 || conditions.clubCode().isBlank() || conditions.termCode() == null
                 || conditions.termCode().isBlank() || conditions.templateCode() == null || conditions.templateCode().isBlank()) {
             throw CreditError.CREDIT_ACCOUNT_INCOMPLETE.exception();
@@ -56,14 +62,32 @@ class DatabaseCheckoutCredit implements CheckoutCredit {
         if (amount == null || amount.signum() <= 0) {
             throw CreditError.RESERVATION_AMOUNT_INVALID.exception();
         }
-        if (mapper.reserve(conditions.clubCode(), conditions.accountId(), amount) != 1) {
+        long accountId = conditions.firstUse() ? openOnFirstOrder(conditions, amount) : conditions.accountId();
+        if (mapper.reserve(conditions.clubCode(), accountId, amount) != 1) {
             throw CreditError.CREDIT_UNAVAILABLE.exception();
         }
-        var reservation = new CheckoutCreditReservation(ids.nextId(), conditions.accountId(), conditions.clubCode(), orderNo, amount);
+        var reservation = new CheckoutCreditReservation(ids.nextId(), accountId, conditions.clubCode(), orderNo, amount);
         if (mapper.insert(reservation) != 1
-                || mapper.insertMovement(ids.nextId(), conditions.accountId(), conditions.clubCode(), orderNo, amount) != 1) {
+                || mapper.insertMovement(ids.nextId(), accountId, conditions.clubCode(), orderNo, amount) != 1) {
             throw new IllegalStateException("账期预占记录写入不完整");
         }
+    }
+
+    // 唯一调用点是账期签署、负责人验证、订单与应收均已写入的提交事务。
+    private long openOnFirstOrder(CreditConditions terms, BigDecimal amount) {
+        var current = mapper.firstTerms(terms.clubCode(), terms.termCode(), true);
+        if (current.size() != 1 || !terms.equals(current.getFirst()) || amount.compareTo(terms.availableAmount()) > 0) {
+            throw CreditError.CREDIT_UNAVAILABLE.exception();
+        }
+        long id = ids.nextId();
+        try {
+            if (mapper.openOnFirstOrder(id, terms.clubCode(), terms.creditLimit()) != 1) {
+                throw CreditError.CREDIT_UNAVAILABLE.exception();
+            }
+        } catch (DuplicateKeyException concurrentGrant) {
+            throw CreditError.CREDIT_UNAVAILABLE.exception();
+        }
+        return id;
     }
 
     @Override

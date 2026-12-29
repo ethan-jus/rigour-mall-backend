@@ -49,7 +49,9 @@ public record MiniOrderSummary(String orderNo, long version, String clubCode, bo
         @Schema(description = "实购明细行数，不含赠品") long lineCount,
         String termCode, Integer creditDays,
         Boolean creditReleased, BigDecimal outstandingAmount, Instant settledAt, Integer remindDays,
-        LocalDate remindDate, boolean reminderDue, Integer pricingVersion, String discountSource,
+        LocalDate remindDate,
+        @Schema(description = "临期至到期当天为 true。逾期看 creditReminderStatus=OVERDUE，此字段不表示通知送达。")
+        boolean reminderDue, Integer pricingVersion, String discountSource,
         @Schema(description = "账期有效应收的实际已核销金额，元，不含退货冲减。其他情况为空。") BigDecimal receivedAmount,
         @Schema(description = "账期有效应收的累计冲减额，元，不计为实收。其他情况为空。") BigDecimal adjustedAmount,
         @Schema(description = "最多前三条实购行的成交快照，不含赠品。完整商品以订单详情为准。") List<PreviewItem> previewItems,
