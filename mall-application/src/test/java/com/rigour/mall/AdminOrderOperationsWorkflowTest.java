@@ -308,6 +308,7 @@ class AdminOrderOperationsWorkflowTest {
         var listing = body(200, send("GET", RULES + "?name=洛阳", token, null, null));
         assertThat(listing.get("activeCount").asInt()).isZero();
         assertThat(listing.at("/items/0")).isEqualTo(firstRule);
+        verifyRuleCountsAndSalesWindows(token, ruleDraft, ruleId);
         assertStoredPrice(1, "123.00");
         assertNoSalesDiscount(token, "暂无已生效");
         assertThat(body(200, send("GET", RULES + "/regions", token, null, null)).isArray()).isTrue();
@@ -379,6 +380,51 @@ class AdminOrderOperationsWorkflowTest {
         assertThat(saved.get("cityCodes").valueStream().map(JsonNode::asString))
                 .containsExactly("110100", "410300", "610100");
         return saved;
+    }
+
+    private void verifyRuleCountsAndSalesWindows(String token, Map<String, Object> draft, String disabledId)
+            throws Exception {
+        String expired = enableDatedRule(token, draft, "已过期", "2020-01-01", "2021-01-01");
+        String future = enableDatedRule(token, draft, "未开始", "2097-01-01", "2098-01-01");
+
+        // 按开始时间倒序。即使当前页只有停用行，表头仍汇总同一筛选下所有页的开关。
+        assertRulePage(token, "name=验收&page=1&size=1", 3, 2, future);
+        assertRulePage(token, "name=验收&page=2&size=1", 3, 2, disabledId);
+        assertRulePage(token, "name=验收&page=3&size=1", 3, 2, expired);
+        assertRulePage(token, "enabled=true", 2, 2, future, expired);
+        assertRulePage(token, "enabled=false", 1, 0, disabledId);
+        assertRulePage(token, "name=已过期&enabled=true", 1, 1, expired);
+        assertRulePage(token, "name=未开始&enabled=false", 0, 0);
+        assertRulePage(token, "name=不存在的规则", 0, 0);
+
+        assertNoSalesDiscount(token, "暂无已生效");
+        for (String id : List.of(expired, future)) {
+            body(409, send("POST", SINGLE + "/price-adjustments", token, "outside-period-" + id,
+                    Map.of("version", 1, "action", "APPLY", "ruleId", id, "rateBps", 9100)));
+        }
+        assertStoredPrice(1, "123.00");
+    }
+
+    private String enableDatedRule(String token, Map<String, Object> draft, String name, String from, String to)
+            throws Exception {
+        var rule = new LinkedHashMap<>(draft);
+        rule.put("ruleName", "验收·" + name);
+        rule.put("validFrom", from + "T00:00:00Z");
+        rule.put("validTo", to + "T00:00:00Z");
+        var created = body(201, send("POST", RULES, token, "create-" + from, rule));
+        String id = created.get("id").asString();
+        var enabled = body(200, send("PATCH", RULES + "/" + id + "/status", token, "enable-" + from,
+                Map.of("version", created.get("version").asInt(), "enabled", true)));
+        assertThat(enabled.get("enabled").asBoolean()).isTrue();
+        return id;
+    }
+
+    private void assertRulePage(String token, String query, int total, int active, String... ids) throws Exception {
+        var result = body(200, send("GET", RULES + "?" + query, token, null, null));
+        assertThat(result.get("total").asInt()).as(query).isEqualTo(total);
+        assertThat(result.get("activeCount").asInt()).as(query).isEqualTo(active);
+        assertThat(result.get("items").valueStream().map(row -> row.get("id").asString()))
+                .as(query).containsExactly(ids);
     }
 
     private void assertStoredPrice(int version, String amount) {
