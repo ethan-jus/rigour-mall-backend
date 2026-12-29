@@ -71,7 +71,10 @@ class FulfillmentController {
     @PreAuthorize("hasAuthority('warehouseDetail')")
     @Operation(summary = "查询本仓预占、缺口、加急备货和配送",
             description = "keyword 模糊匹配订单、任务、配送批次或运单号。taskNo 和 shipmentNo 精确定位。"
-                    + "PENDING_ACCEPTANCE 限于配送状态允许且仓库、交易均未登记签收的批次，办理仍以 canAccept 为准。")
+                    + "PENDING_ACCEPTANCE 限于配送状态允许且仓库、交易均未登记签收的批次，办理仍以 canAccept 为准。"
+                    + "tradeReceiptStatus 仅在交易回执阻止本仓登记时返回 ACCEPTED（正常签收）或 EXCEPTION（差异或缺明细），"
+                    + "为空时不能推断签收状态。")
+    @ApiResponse(responseCode = "200", description = "本仓履约任务分页，签收权限与批次状态按当前员工计算")
     PageResponse<FulfillmentTask> list(@RequestAttribute Actor actor, @PathVariable long id,
                                        @RequestParam(required = false) @Size(max = 128) String keyword,
                                        @RequestParam(required = false) @Size(max = 32) String taskNo,

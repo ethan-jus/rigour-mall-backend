@@ -142,6 +142,9 @@ class MallApiDocumentationTest {
             assertThat(admin.at(statuses).isArray()).isTrue();
             assertThat(admin.at(statuses)).isEqualTo(all.at(statuses));
             for (var spec : new JsonNode[]{all, admin}) {
+                var receipt = spec.at("/components/schemas/FulfillmentTask/properties/tradeReceiptStatus");
+                assertThat(receipt.path("enum").toString()).contains("ACCEPTED", "EXCEPTION");
+                assertThat(receipt.path("description").asString()).contains("空值不代表待签收");
                 for (String endpoint : List.of("status-events", "renewals", "players")) {
                     var responses = spec.path("paths").path("/api/admin/v1/hawk/" + endpoint).path("get").path("responses");
                     assertThat(responses.has("200")).isTrue();
