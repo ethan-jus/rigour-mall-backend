@@ -31,7 +31,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /** 使用真实迁移和 Mapper，只替换 COS 网络传输。 */
 @TestPropertySource(properties = {
-        "mall.cos.mini-display-domains=banner",
         "mall.cos.public-file-prefix=test/public",
         "mall.cos.private-bucket.key-prefix=test/documents"
 })

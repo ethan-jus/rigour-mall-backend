@@ -7,7 +7,6 @@ import com.rigour.mall.foundation.FileStorage.Bucket;
 import com.rigour.mall.foundation.FileStorage.Owner;
 import com.rigour.mall.foundation.FileStorage.Upload;
 import com.rigour.mall.foundation.FileStorage.Uploader;
-import com.rigour.mall.integration.cos.CosProperties;
 import com.rigour.mall.operations.api.Banners.Banner;
 import com.rigour.mall.operations.api.Banners.Image;
 import java.io.ByteArrayInputStream;
@@ -32,11 +31,9 @@ class BannerImages {
             "image/png", "png", "image/jpeg", "jpg", "image/webp", "webp");
 
     private final FileStorage storage;
-    private final CosProperties properties;
 
-    BannerImages(FileStorage storage, CosProperties properties) {
+    BannerImages(FileStorage storage) {
         this.storage = storage;
-        this.properties = properties;
     }
 
     Image upload(long id, long staffId, MultipartFile image) {
@@ -53,9 +50,6 @@ class BannerImages {
             throw new BizException(ErrorCode.INVALID_IMAGE, "图片读取失败", ex);
         }
         String mime = decode(bytes);
-        if (!properties.miniDisplayDomains().contains(DOMAIN)) {
-            throw new BizException(ErrorCode.OBJECT_STORAGE_UNAVAILABLE, "未配置 Banner 公开文件域");
-        }
         var request = new Upload(Bucket.PUBLIC, new Owner(DOMAIN, id), Uploader.STAFF, staffId,
                 "banner." + EXTENSIONS.get(mime), mime, bytes.length);
         var saved = storage.upload(request, new ByteArrayInputStream(bytes));

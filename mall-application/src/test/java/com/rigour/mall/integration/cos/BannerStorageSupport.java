@@ -17,7 +17,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @TestPropertySource(properties = {
-        "mall.cos.mini-display-domains=banner", "mall.cos.public-file-prefix=test/material",
+        "mall.cos.public-file-prefix=test/material",
         "mall.cos.public-bucket.enabled=true", "mall.cos.public-bucket.bucket=test-123456",
         "mall.cos.public-bucket.region=qa-test", "mall.cos.public-bucket.key-prefix=test/catalog",
         "mall.cos.public-bucket.delivery-base-url=https://images.example.invalid",

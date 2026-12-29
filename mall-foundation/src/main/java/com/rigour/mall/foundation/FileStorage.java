@@ -20,7 +20,14 @@ public interface FileStorage {
     /** 业务域使用固定小写标识，同一单据的不同附件可通过文件 ID 区分。 */
     record Owner(String domain, long businessId) {
         public Owner {
-            if (domain == null || !domain.matches("[a-z][a-z0-9_-]{0,47}") || businessId <= 0) {
+            requireDomain(domain);
+            if (businessId <= 0) {
+                throw BizException.badRequest("文件归属无效");
+            }
+        }
+
+        public static void requireDomain(String domain) {
+            if (domain == null || !domain.matches("[a-z][a-z0-9_-]{0,47}")) {
                 throw BizException.badRequest("文件归属无效");
             }
         }
