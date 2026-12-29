@@ -176,7 +176,19 @@ class MiniOrderCheckoutWorkflowTest {
         body(404, send("DELETE", base + "/39510?version=1", null, member, null));
         assertThat(send("DELETE", path + "?version=2", null, member, null).statusCode()).isEqualTo(204);
         body(404, send("PATCH", path, patch, member, null));
-        assertThat(body(200, send("GET", options, null, member, null)).get("items").size()).isOne();
+        jdbc.update("""
+                INSERT INTO customer_club_address
+                    (id,club_id,receiver_name,receiver_phone,province_code,city_code,district_code,detail_address,is_default)
+                VALUES (39513,39510,'测试店长','13800000081','410000','410300','410311','门店路 1 号',1)
+                """);
+        var deduplicated = body(200, send("GET", options + "?clubId=39510", null, member, null)).get("items");
+        assertThat(deduplicated.size()).isOne();
+        assertThat(deduplicated.get(0)).isEqualTo(combined.at("/items/0"));
+        // 同一门店的负责人和店长收件信息不同，负责人仍能选择店长的常用地址。
+        var ownerChoices = body(200, send("GET", options, null, other, null)).get("items");
+        assertThat(ownerChoices.size()).isEqualTo(2);
+        assertThat(ownerChoices.get(1).get("addressId").asString()).isEqualTo("39513");
+        assertThat(ownerChoices.get(1).get("isDefault").asBoolean()).isFalse();
         jdbc.update("UPDATE customer_club_purchase_role SET status='REVOKED' WHERE id=39511");
         body(404, send("GET", options + "?clubId=39510", null, member, null));
         assertThat(body(200, send("GET", options, null, member, null)).get("items").isEmpty()).isTrue();
