@@ -145,14 +145,10 @@ public final class CheckoutCalculator {
     static List<OrderSubmissionItem> allocate(List<OfferAmount> lines, BigDecimal rate, CheckoutWarehouses warehouses,
                                                Map<String, String> suppliers) {
         var items = new ArrayList<OrderSubmissionItem>();
-        BigDecimal subtotal = BigDecimal.ZERO;
-        BigDecimal allocated = BigDecimal.ZERO;
+        var allocation = new LineAllocation(rate);
         for (var line : lines) {
             var offer = line.offer();
-            subtotal = subtotal.add(line.amount());
-            BigDecimal cumulative = money(subtotal.multiply(rate));
-            BigDecimal due = cumulative.subtract(allocated);
-            allocated = cumulative;
+            BigDecimal due = allocation.add(line.amount());
             items.add(new OrderSubmissionItem(offer.listingId(), offer.productId(), offer.skuId(), offer.offerId(),
                     offer.productCode(), offer.skuCode(), offer.productName(), offer.skuSpec(),
                     offer.saleUnitMode().name(), line.quantity(), offer.packQty(), line.baseQty(),
@@ -161,6 +157,36 @@ public final class CheckoutCalculator {
                     offer.baseUnit(), offer.categoryName(), suppliers.get(offer.supplierCode())));
         }
         return List.copyOf(items);
+    }
+
+    /** 每次计价单独创建，按在售编号升序累加有效实购行。购物车和报价共用同一分摊算法。 */
+    static final class LineAllocation {
+        private final BigDecimal rate;
+        private BigDecimal goods = money(BigDecimal.ZERO);
+        private BigDecimal payable = money(BigDecimal.ZERO);
+
+        LineAllocation(BigDecimal rate) {
+            this.rate = rate;
+        }
+
+        BigDecimal add(BigDecimal amount) {
+            goods = goods.add(amount);
+            var previous = payable;
+            payable = discounted(goods);
+            return payable.subtract(previous);
+        }
+
+        BigDecimal discounted(BigDecimal amount) {
+            return money(amount.multiply(rate));
+        }
+
+        BigDecimal goods() {
+            return goods;
+        }
+
+        BigDecimal payable() {
+            return payable;
+        }
     }
 
     private static BigDecimal money(BigDecimal amount) {

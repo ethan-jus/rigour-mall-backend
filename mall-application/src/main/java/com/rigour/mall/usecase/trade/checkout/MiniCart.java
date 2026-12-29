@@ -15,11 +15,12 @@ import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
 import com.rigour.mall.usecase.trade.checkout.CartView.CartItem;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -269,22 +270,24 @@ public class MiniCart {
         var rows = cart.items(scope.userNo(), scope.clubCode(), false);
         var offers = offers(rows.stream().map(CartLine::offerId).toList(), false);
         var units = offers.isEmpty() ? ProductUnitLabels.CODES : dictionaries.productUnits();
-        var items = new ArrayList<CartItem>();
+        var itemsById = HashMap.<Long, CartItem>newHashMap(rows.size());
         var quantities = new LinkedHashMap<String, Integer>();
         long total = 0;
         long selected = 0;
-        var goods = BigDecimal.ZERO.setScale(2);
         // 未勾选的有效商品也展示当前单价，但不参加整车优惠分摊。
         var rate = rows.isEmpty() ? BigDecimal.ONE : CheckoutCalculator.bestRate(scope.levelRate(),
                 subjects.policy(false).cashRate());
-        for (var row : rows) {
-            var item = item(row, offers.get(row.offerId()), units, rate, goods);
-            items.add(item);
+        var allocation = new CheckoutCalculator.LineAllocation(rate);
+        // 折扣尾差按 OrderIntention 的在售编号顺序分摊。展示和整车版本仍按原购物车顺序。
+        var pricingRows = rate.compareTo(BigDecimal.ONE) == 0 ? rows
+                : rows.stream().sorted(Comparator.comparing(CartLine::offerId)).toList();
+        for (var row : pricingRows) {
+            var item = item(row, offers.get(row.offerId()), units, allocation);
+            itemsById.put(row.id(), item);
             if (item.available()) {
                 total += item.quantity();
                 if (item.selected()) {
                     selected += item.quantity();
-                    goods = goods.add(item.lineAmount());
                     quantities.put(item.skuCode(), item.baseUnitQuantity());
                 }
             }
@@ -292,7 +295,9 @@ public class MiniCart {
         // 购物车仅按基础折扣和本次采购主体的等级估价。下单以预结算重新核价为准。
         var now = LocalDateTime.now(ZoneOffset.UTC);
         if (selected == 0) rate = BigDecimal.ONE;
-        var payable = goods.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+        var goods = allocation.goods();
+        var payable = allocation.payable();
+        var items = rows.stream().map(row -> itemsById.get(row.id())).toList();
         var options = new ArrayList<PromotionChoice>();
         if (!quantities.isEmpty()) {
             for (var rule : catalog.cartGiftRules(now)) {
@@ -305,7 +310,8 @@ public class MiniCart {
                 payable, rate, options, warning);
     }
 
-    private CartItem item(CartLine row, CheckoutOffer offer, ProductUnitLabels units, BigDecimal rate, BigDecimal selectedBefore) {
+    private CartItem item(CartLine row, CheckoutOffer offer, ProductUnitLabels units,
+                          CheckoutCalculator.LineAllocation allocation) {
         Integer count = null;
         OfferAmount amount = null;
         String reason = null;
@@ -324,11 +330,8 @@ public class MiniCart {
         String unit = !matched ? null : offer.saleUnitMode() == SaleUnitMode.CASE ? units.box() : units.base(offer.baseUnit());
         Long minimum = !matched || offer.packQty() < 1 ? null : Math.ceilDiv(
                 (long) offer.minSaleQty() * ("BOX".equals(offer.skuSaleUom()) ? offer.skuPackQty() : 1), offer.packQty());
-        // 和预结算一致，累计折后金额作差，不能按显示单价乘数量。
-        var cashUnitPrice = amount == null ? null : amount.price().multiply(rate).setScale(2, RoundingMode.HALF_UP);
-        var cashLineAmount = amount == null || !row.selected() ? null
-                : selectedBefore.add(amount.amount()).multiply(rate).setScale(2, RoundingMode.HALF_UP)
-                        .subtract(selectedBefore.multiply(rate).setScale(2, RoundingMode.HALF_UP));
+        var cashUnitPrice = amount == null ? null : allocation.discounted(amount.price());
+        var cashLineAmount = amount == null || !row.selected() ? null : allocation.add(amount.amount());
         return new CartItem(Long.toString(row.id()), Long.toString(row.version()), row.selected(), amount != null,
                 reason, row.offerId(), row.skuCode(), matched ? offer.productName() : null, matched ? offer.skuSpec() : null,
                 matched ? offer.categoryName() : null, image, unit, count, matched ? offer.packQty() : null, minimum, row.baseQuantity(),
