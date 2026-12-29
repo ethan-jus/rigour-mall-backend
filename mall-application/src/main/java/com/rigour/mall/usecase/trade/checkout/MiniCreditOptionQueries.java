@@ -63,7 +63,7 @@ public class MiniCreditOptionQueries {
                 .map(term -> new MiniCreditOptions.Term(term.termCode(), term.termName(), term.days(),
                         term.templateCode(), versions.get(term.templateCode()))).toList();
         String unavailable = items.isEmpty() ? "当前暂无生效的账期合同"
-                : contracts.authority(club.clubCode(), buyer.userNo(), false) == null ? "本人的签约授权或签约主体尚未核实"
+                : subjects.parties(buyer, club, account.creditLimit(), false) == null ? "俱乐部名称、编码或本人采购角色姓名缺失"
                 : !approvals.ready() ? "负责人短信验证尚未开通"
                 : !archive.ready() || !receipts.ready() ? "合同签署服务尚未就绪" : null;
         String configured = subjects.defaultCode();

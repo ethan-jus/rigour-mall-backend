@@ -14,7 +14,7 @@ public record MiniCreditOptions(
         @Schema(description = "冻结的授信金额（元），不可查询时为空。") BigDecimal frozenAmount,
         @Schema(description = "当前现金支付是否启用，独立于账期档位和首选方式。") boolean cashEnabled,
         @Schema(description = "当前主体可用的首选档位，CASH表示现金。无可用方式时为空。") String defaultTermCode,
-        @Schema(description = "当前会员是否具备签约资料且短信与签约服务已配置。以本次报价的 signable 为准。") boolean signingReady,
+        @Schema(description = "当前会员的本店采购角色资料、短信及签约服务是否就绪。负责人验证码只授权本单。以本次报价的 signable 为准。") boolean signingReady,
         @Schema(description = "账期签署不可用原因，不能代替现金开关或负责人审批校验。") String signBlockReason,
         @Schema(description = "有效档位列表。个人、额度不足或无生效合同时为空。") List<Term> items) {
 

@@ -38,15 +38,15 @@ class ContractNumberTest {
         var mapper = mock(CheckoutContractMapper.class);
         var contracts = new DatabaseCheckoutContracts(mapper, new IdGenerator(1));
         for (var no : new String[] {null, "QA-11", "DD011", "DD12", "DD11 ", "dd11"}) {
-            assertThatThrownBy(() -> contracts.createSigned(TEMPLATE, no, "HT11", "CLUB", BigDecimal.ONE, 15, DUE, null))
+            assertThatThrownBy(() -> contracts.createSigned(TEMPLATE, no, "HT11", "CLUB", BigDecimal.ONE, 15, DUE, null, null))
                     .isInstanceOf(BizException.class).hasMessageContaining("销售订单");
         }
         var other = mock(SignedCheckoutAgreement.class);
         when(other.receiptMessage()).thenReturn("mall-credit-v1\nHT110\n");
-        assertThatThrownBy(() -> contracts.createSigned(TEMPLATE, "DD11", "HT11", "CLUB", BigDecimal.ONE, 15, DUE, other))
+        assertThatThrownBy(() -> contracts.createSigned(TEMPLATE, "DD11", "HT11", "CLUB", BigDecimal.ONE, 15, DUE, null, other))
                 .isInstanceOf(BizException.class).hasMessageContaining("签署回执");
         verifyNoInteractions(mapper);
-        assertThatThrownBy(() -> contracts.createSigned(TEMPLATE, "DD11", "HT11", "CLUB", BigDecimal.ONE, 15, DUE, null))
+        assertThatThrownBy(() -> contracts.createSigned(TEMPLATE, "DD11", "HT11", "CLUB", BigDecimal.ONE, 15, DUE, null, null))
                 .isInstanceOf(BizException.class).hasMessageContaining("签署回执");
         verifyNoInteractions(mapper);
         contracts.forBuyer("OLD-1", "CLUB", "USER");
