@@ -1,5 +1,6 @@
 package com.rigour.mall.supply.api;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import java.time.Instant;
@@ -62,6 +63,7 @@ public interface Inventory {
     record Snapshot(List<Balance> balances, List<Lot> lots, List<Entry> ledger, List<Transfer> transfers,
                     List<PurchaseTransit> purchaseTransit) {}
     record Shipment(long targetWarehouseId, String carrierName, String trackingNo,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) String phoneTail,
                     List<String> photoKeys, List<Dispatch> items) {}
 
     /** 仅返回已授权且启用仓库的余额、批次、流水和相关调拨，越权返回 404。 */

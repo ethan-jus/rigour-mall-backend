@@ -36,9 +36,10 @@ class DatabaseLogistics implements Logistics {
         this.transaction = transaction;
     }
 
-    void warehouse(Kind kind, String no, long warehouse, String carrier, String number) {
+    void warehouse(Kind kind, String no, long warehouse, String carrier, String number, String phoneTail) {
         if (client.enabled) {
-            register(new Parcel(kind, no, 0), kind + ":" + no, carrier, number, db.phone(warehouse));
+            register(new Parcel(kind, no, 0), kind + ":" + no, carrier, number,
+                    phoneTail == null ? db.phone(warehouse) : phoneTail);
         }
     }
 

@@ -120,6 +120,12 @@ class MallApiDocumentationTest {
             }
             assertThat(mini.path("paths").has("/api/mini/v1/trade/orders/{orderNo}/logistics/{shipmentNo}")).isTrue();
             assertThat(mini.path("paths").has("/api/mini/v1/orders/{orderNo}/after-sales/{no}/logistics")).isTrue();
+            for (var spec : new JsonNode[]{all, admin, mini}) {
+                var form = spec.path("components").path("schemas").path("AfterSaleReturn");
+                assertThat(form.path("properties").path("phoneTail").path("pattern").asString())
+                        .isEqualTo("[0-9]{4}");
+                assertThat(form.path("required").toString()).doesNotContain("phoneTail");
+            }
             String repayment = "/paths/~1api~1mini~1v1~1trade~1orders~1{orderNo}~1repayments/post";
             for (var spec : new JsonNode[]{all, mini}) {
                 assertThat(spec.at(repayment + "/summary").asString()).isEqualTo("发起账期订单微信还款");

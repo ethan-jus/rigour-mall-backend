@@ -11,11 +11,13 @@ import com.rigour.mall.supply.api.StockPlans;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.aftersale.AfterSaleAccess;
+import com.rigour.mall.usecase.aftersale.AfterSaleForms;
 import com.rigour.mall.usecase.aftersale.AfterSaleQueries;
 import com.rigour.mall.usecase.aftersale.AfterSaleView;
 import com.rigour.mall.usecase.supply.StockPlanWorkflow;
 import com.rigour.mall.usecase.supply.TrackingAccess;
 import com.rigour.mall.usecase.trade.ManageOrderQueries;
+import jakarta.validation.Validation;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +39,21 @@ class AdminTrackingTest {
             Set.of(2L, 3L), Map.of("warehouseDetail", Scope.UNIT, "arrivals", Scope.UNIT,
             "warehouseDetail.afterSale", Scope.UNIT)), "127.0.0.1");
     private final Logistics.Trace trace = new Logistics.Trace("ACTIVE", null, null, null, List.of(), null);
+
+    @Test
+    void optionalShippingTailPreservesLeadingZeroAndRejectsMalformedValues() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            for (var type : List.of(FulfillmentController.Body.class, InventoryController.Transfer.class,
+                    StockPlanController.Shipment.class, AfterSaleForms.Return.class, AfterSaleForms.Ship.class)) {
+                assertThat(validator.validateValue(type, "phoneTail", null)).isEmpty();
+                assertThat(validator.validateValue(type, "phoneTail", "0123")).isEmpty();
+                for (String invalid : List.of("", "012", "01234", "12a3", " 123")) {
+                    assertThat(validator.validateValue(type, "phoneTail", invalid)).isNotEmpty();
+                }
+            }
+        }
+    }
 
     @Test
     void progressUsesOnlyThisBatchEvenWhenWholeOrderCompleted() {

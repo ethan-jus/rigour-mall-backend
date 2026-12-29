@@ -4,6 +4,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.supply.api.Logistics.Kind;
 import com.rigour.mall.supply.api.Logistics.Parcel;
+import com.rigour.mall.supply.api.WarehouseFulfillment;
 import com.rigour.mall.supply.internal.TrackingMapper.Bill;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
@@ -87,6 +88,26 @@ class Kuaidi100Test {
         String old = EVENT.replace("13:00", "11:00").replace("\"state\":\"3\"", "\"state\":\"0\"");
         assertThat(service.callback(7, old, sign(old))).isTrue();
         verify(db, times(1)).shipments(anyLong());
+    }
+
+    @Test
+    void legacyDispatchIdempotencyPayloadOmitsAbsentTail() {
+        var legacy = new WarehouseFulfillment.Dispatch("key", 1, "顺丰", "SF000001", null);
+        assertThat(json.writeValueAsString(legacy)).doesNotContain("phoneTail");
+        var withTail = new WarehouseFulfillment.Dispatch("key", 1, "顺丰", "SF000001", "0123");
+        assertThat(json.valueToTree(withTail).path("phoneTail").asString()).isEqualTo("0123");
+    }
+
+    @Test
+    void warehouseTailIsOptionalAndDoesNotChangeTheContact() {
+        when(db.phone(5)).thenReturn("9999");
+        service.warehouse(Kind.TRANSFER, "DB1", 5, "中通快递", "000001", "0123");
+        service.warehouse(Kind.PURCHASE, "FH1", 5, "顺丰速运", "SF000002", null);
+        service.warehouse(Kind.PURCHASE, "FH2", 5, "圆通速递", "YT000003", "0123");
+        verify(db).insert(anyLong(), eq("TRANSFER:DB1"), eq("zhongtong"), eq("000001"), eq("0123"), isNull());
+        verify(db).insert(anyLong(), eq("PURCHASE:FH1"), eq("shunfeng"), eq("SF000002"), eq("9999"), isNull());
+        verify(db).insert(anyLong(), eq("PURCHASE:FH2"), eq("yuantong"), eq("YT000003"), isNull(), isNull());
+        verify(db).phone(5);
     }
 
     @Test

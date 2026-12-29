@@ -85,6 +85,8 @@ class InventoryController {
     record Transfer(@NotBlank @Pattern(regexp = KEY) String requestKey,
                     @NotNull @Schema(type = "string") @Min(1) Long targetWarehouseId,
                     @NotBlank @Size(max = 80) String carrierName, @NotBlank @Size(max = 64) String trackingNo,
+                    @Schema(description = "顺丰、中通面单电话尾号，选填，省略时使用默认联系电话", example = "0123")
+                    @Pattern(regexp = "[0-9]{4}") String phoneTail,
                     @Size(max = 10) List<@NotBlank String> photoKeys,
                     @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid DispatchLine> items) {}
     @Schema(description = "签收行未填写的数量按 0 处理，合计必须大于 0")
@@ -245,7 +247,7 @@ class InventoryController {
                 .map(i -> new Inventory.Dispatch(i.lotId(), i.version(), i.qty()))
                 .toList();
         var shipment = new Inventory.Shipment(body.targetWarehouseId(), body.carrierName().strip(),
-                body.trackingNo().strip(), Objects.requireNonNullElse(body.photoKeys(), List.of()), items);
+                body.trackingNo().strip(), body.phoneTail(), Objects.requireNonNullElse(body.photoKeys(), List.of()), items);
         return audit(actor, "跨仓转出", inventory.dispatch(op, id, shipment));
     }
 
