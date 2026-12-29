@@ -80,7 +80,7 @@ final class CosRestObjectStorage implements CosObjectStorage {
         var files = properties.privateBucket();
         if (images.enabled()) {
             requireEnvironmentPrefix(profile, images.keyPrefix());
-            if (!properties.miniDisplayDomains().isEmpty() || matches(PREFIX, properties.publicFilePrefix())) {
+            if (properties.publicFilePrefix() != null && !properties.publicFilePrefix().isBlank()) {
                 requireEnvironmentPrefix(profile, properties.publicFilePrefix());
             }
             if (publicEndpoint == null || publicDelivery == null) {
@@ -166,16 +166,14 @@ final class CosRestObjectStorage implements CosObjectStorage {
     }
 
     void requirePublicDomain(String domain) {
+        Owner.requireDomain(domain);
         requirePublicConfigured();
-        if (!properties.miniDisplayDomains().contains(domain) || !matches(PREFIX, properties.publicFilePrefix())) {
+        if (directory(Bucket.PUBLIC, domain) == null) {
             throw unavailable();
         }
     }
 
     String newFileKey(Upload upload) {
-        if (upload.bucket() == Bucket.PUBLIC && !properties.miniDisplayDomains().contains(upload.owner().domain())) {
-            throw BizException.badRequest("该业务未配置为小程序公开展示，请使用私桶");
-        }
         String directory = directory(upload.bucket(), upload.owner());
         if (directory == null) {
             throw unavailable();
