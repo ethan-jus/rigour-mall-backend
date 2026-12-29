@@ -167,7 +167,13 @@ class Kuaidi100 {
         for (var row : result.path("data")) {
             String time = row.path("ftime").asString(row.path("time").asString(""));
             String text = CONTACT.matcher(row.path("context").asString(""))
-                    .replaceAll(match -> match.group(1) == null ? "***********" : match.group());
+                    .replaceAll(match -> {
+                        String value = match.group();
+                        if (match.group(1) != null) {
+                            return value;
+                        }
+                        return value.substring(0, 3) + "****" + value.substring(value.length() - 4);
+                    });
             if (!text.isBlank() && !time.isBlank()) {
                 var instant = LocalDateTime.parse(time, TIME).toInstant(ZoneOffset.ofHours(8));
                 nodes.add(new Node(instant.toString(), text));
