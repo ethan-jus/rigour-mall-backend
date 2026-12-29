@@ -80,6 +80,38 @@ class SupplyMigrationTest {
                 Integer.class)).isZero();
 
         verifyCustomerAcceptancePermission(source, jdbc);
+        verifyUrgentPlanApproval(source, jdbc);
+    }
+
+    private void verifyUrgentPlanApproval(DriverManagerDataSource source, JdbcTemplate jdbc) {
+        Flyway.configure().dataSource(source).target("202612291110").load().migrate();
+        jdbc.update("""
+                INSERT INTO supply_stock_plan (id, plan_no, warehouse_id, plan_month, status, applicant_id)
+                VALUES (9201, 'AUTO', 9001, '2026-12', 'PENDING_REVIEW', NULL),
+                       (9202, 'MANUAL', 9001, '2026-12', 'PENDING_REVIEW', 9003),
+                       (9203, 'REFUSED', 9001, '2026-12', 'REJECTED', NULL),
+                       (9204, 'STOPPED', 9001, '2026-12', 'CLOSED', NULL),
+                       (9205, 'UNLINKED', 9001, '2026-12', 'PENDING_REVIEW', NULL)
+                """);
+        jdbc.update("""
+                INSERT INTO supply_stock_plan_item (id, plan_id, sku_id, requested_qty)
+                SELECT id, id, 8101, 7 FROM supply_stock_plan WHERE id BETWEEN 9201 AND 9205
+                """);
+        jdbc.update("""
+                INSERT INTO supply_fulfillment_line (id, task_id, item_kind, source_line_id, sku_id, sku_code,
+                                                     product_name, quantity, urgent_plan_id)
+                SELECT id, 9101, 'SALE', id, 8101, 'TEST', '测试商品', 7, id
+                FROM supply_stock_plan WHERE id IN (9201, 9203, 9204)
+                """);
+        var upgrade = Flyway.configure().dataSource(source).target("202612291400").load();
+        assertThat(upgrade.migrate().migrationsExecuted).isOne();
+        assertThat(upgrade.migrate().migrationsExecuted).isZero();
+        assertThat(jdbc.queryForList("""
+                SELECT CONCAT(p.status, '/', p.version, '/', i.approved_qty)
+                FROM supply_stock_plan p JOIN supply_stock_plan_item i ON i.plan_id = p.id
+                WHERE p.id BETWEEN 9201 AND 9205 ORDER BY p.id
+                """, String.class)).containsExactly("APPROVED/2/7", "PENDING_REVIEW/1/0",
+                "REJECTED/1/0", "CLOSED/1/0", "PENDING_REVIEW/1/0");
     }
 
     private void verifyCustomerAcceptancePermission(DriverManagerDataSource source, JdbcTemplate jdbc) {

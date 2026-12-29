@@ -10,7 +10,9 @@
 
 [V202612161708](../../mall-application/src/main/resources/db/migration/V202612161708__supply_customer_acceptance_permission.sql) 仅在仓库明细页面（`1010`）下登记客户签收按钮 `warehouseDetail.accept`（`2118`，`ASSIGNED`），不自动授权角色。办理时取页面与按钮的仓库范围交集。出库和调拨签收权限不能代替客户签收权限。若父页面不符、权限编号或编码已占用，或有角色已引用 `2118`，迁移会在写入前停止。应先核对权限目录和已有授权。
 
-仅在所有仓都未实发时允许整单撤销。各仓任务转为 `CANCELLED`，库存按原预占流水退回原批次，追加 `ORDER_RELEASE` 流水，再优先补占同仓同规格的其他缺货订单。相关待审加急计划转为 `CLOSED`。已批准计划保留登记发货和验收能力，到货后不再补占已撤销的任务。
+[V202612291400](../../mall-application/src/main/resources/db/migration/V202612291400__supply_urgent_plan_auto_approval.sql) 将有有效履约行、任务未撤销且申请人 ID 为空的待审加急计划转为 `APPROVED`。计划版本加一，明细 `approved_qty` 取 `requested_qty`。新自动计划在接单事务中直接写入相同状态和数量，均不产生员工审批记录。
+
+仅在所有仓都未实发时允许整单撤销。各仓任务转为 `CANCELLED`，库存按原预占流水退回原批次，追加 `ORDER_RELEASE` 流水，再优先补占同仓同规格的其他缺货订单。历史待审加急计划转为 `CLOSED`。已批准计划（含系统免审）保留登记发货和验收能力，到货后不再补占已撤销的任务。
 
 客户签收按配送批次登记。仓储侧用 `supply_fulfillment_request` 的 `ACCEPT` 动作和 `shipment_no` 唯一定位一次员工登记，`result_json` 保存签收登记号、配送批次、签收时间、凭证键和逐行实签、拒收数量快照。交易侧按 [V202612161641](../../mall-application/src/main/resources/db/migration/V202612161641__trade_acceptance_source.sql) 用 `item_kind` 和 `order_item_id` 区分实购和赠品，`short_qty` 记录短收件数。仓储配送明细的赠品行号另存于 `order_gift_id`。
 

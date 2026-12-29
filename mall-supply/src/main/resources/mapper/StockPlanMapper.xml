@@ -456,12 +456,12 @@
     <insert id="insertItem">
         INSERT INTO supply_stock_plan_item (
             id, plan_id, sku_id, sku_code, spec_summary, product_code, product_name, category_name,
-            unit_mode, input_qty, pack_qty, requested_qty, expected_on, receiving_warehouse_id,
+            unit_mode, input_qty, pack_qty, requested_qty, approved_qty, expected_on, receiving_warehouse_id,
             receiving_warehouse_name, receiving_address, image_key
         ) VALUES (
             #{id}, #{planId}, #{item.skuId}, #{item.skuCode}, #{item.specSummary}, #{item.productCode},
             #{item.productName}, #{item.categoryName}, #{item.unitMode}, #{item.inputQty}, #{item.packQty},
-            #{qty}, #{item.expectedOn}, #{item.receivingWarehouseId}, #{item.receivingWarehouseName},
+            #{qty}, #{approvedQty}, #{item.expectedOn}, #{item.receivingWarehouseId}, #{item.receivingWarehouseName},
             #{item.receivingAddress}, #{item.imageKey}
         )
     </insert>
