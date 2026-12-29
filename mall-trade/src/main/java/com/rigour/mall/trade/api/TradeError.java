@@ -190,7 +190,7 @@ public enum TradeError implements BusinessError {
 
     // 提交、授信与合同
     CHECKOUT_CONTRACT_CHANGED("71000178", ErrorCode.STATE_CONFLICT, "账期合同已变更，请重新选择支付方式"),
-    PERSONAL_APPROVAL_NOT_NEEDED("71000179", ErrorCode.INVALID_PARAMETER, "个人采购无需负责人验证"),
+    CASH_APPROVAL_NOT_NEEDED("71000179", ErrorCode.INVALID_PARAMETER, "现金下单无需负责人验证，请直接提交报价"),
     APPROVAL_QUOTE_SUBMITTED("71000180", ErrorCode.STATE_CONFLICT, "本次报价已提交，请查看原订单"),
     MEMBER_SESSION_CHANGED("71000181", ErrorCode.UNAUTHENTICATED, "会员状态已变化，请重新登录"),
     SUBMISSION_RESULT_MISSING("71000182", ErrorCode.NOT_FOUND, "暂未查到提交结果，请用原请求号稍后再查，切勿重复下单"),

@@ -15,7 +15,7 @@ public interface CheckoutContracts {
     /** 标题和纯文本用于展示，私桶电子章键仅供服务端签后归档，不向下单人单独提供。 */
     record TemplateText(String title, String content, String sealFileKey) {}
 
-    /** 仅查已核验且当前有效的本人签约授权。提交时在订单事务中锁定，不以会员昵称或俱乐部简称补齐。 */
+    /** 独立核验资料的兼容读取。商城订单以本次报价的负责人验证码和本人手签为准。 */
     SigningAuthority authority(String clubCode, String userNo, boolean lock);
 
     /** 签约双方主体全称和登记编号、实际签署人姓名、可追溯的授权凭证编号。 */
@@ -44,9 +44,25 @@ public interface CheckoutContracts {
      */
     SignedCheckoutAgreement lockForCreation(NewOrder order);
 
-    /** 在建单事务内按锁定的生效版本写入已签合同与签后文件引用，不修改任何历史合同。 */
+    /** 当前报价的商城交易身份。仅使用俱乐部业务编码，不生成登记号或长期授权。 */
+    record OrderParties(String buyerName, String buyerCode, String signerName, BigDecimal creditLimit) {
+        public static final String SELLER = "瑞盖体育商城";
+
+        public String heading() {
+            return "签约信息\n甲方 " + buyerName + "（俱乐部编码 " + buyerCode + "）\n乙方 " + SELLER
+                    + "\n甲方签署人 " + signerName + "  授权方式 本单负责人短信验证\n"
+                    + "本单签约额度上限 ¥" + creditLimit.toPlainString() + "\n";
+        }
+
+        @Override
+        public String toString() {
+            return "OrderParties[已隐藏签署资料]";
+        }
+    }
+
+    /** 仅本次负责人核验通过后，在建单事务内按锁定的版本写入已签合同与签后文件引用。 */
     void createSigned(ContractTemplate template, String orderNo, String contractNo, String clubCode,
-                      BigDecimal amount, int days, LocalDate dueDate, SignedCheckoutAgreement evidence);
+                      BigDecimal amount, int days, LocalDate dueDate, OrderParties parties, SignedCheckoutAgreement evidence);
 
     /** 锁定下单时的本人合同及签署依据，供签约放行事务核验。 */
     OrderContractView lockForRelease(String orderNo, String clubCode, String userNo);

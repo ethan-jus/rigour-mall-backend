@@ -20,8 +20,8 @@
     </select>
 
     <insert id="insertSubmission">
-        INSERT INTO trade_order_submission (id, order_no, request_key, request_hash, quote_hash, original_deadline)
-        VALUES (#{id}, #{orderNo}, #{key}, #{hash}, #{quote}, #{deadline})
+        INSERT INTO trade_order_submission (id, order_no, request_key, request_hash, quote_hash, original_deadline, initial_club_cash_amount)
+        VALUES (#{id}, #{orderNo}, #{key}, #{hash}, #{quote}, #{deadline}, #{clubCashAmount})
     </insert>
 
     <select id="paymentPolicy" resultType="com.rigour.mall.trade.api.TradePaymentPolicy">
@@ -91,10 +91,8 @@
     <update id="bindApproval">
         UPDATE trade_club_order_verification v
         JOIN trade_order o ON o.order_no = #{orderNo} AND o.user_no = v.buyer_no AND o.club_code = v.club_code
-        SET v.order_no = o.order_no, v.version = v.version + 1,
-            v.approved_cash_amount = CASE WHEN o.order_type = 'CLUB' AND o.pay_mode = 'CASH'
-                                          THEN o.payable_amount END
-        WHERE v.approval_token_hash = #{approvalTokenHash}
+        SET v.order_no = o.order_no, v.version = v.version + 1
+        WHERE o.order_type = 'CLUB' AND o.pay_mode = 'CREDIT' AND v.approval_token_hash = #{approvalTokenHash}
           AND v.checkout_token_hash = #{quoteTokenHash}
           AND v.buyer_no = #{userNo} AND v.club_code = #{clubCode} AND v.target_phone = #{ownerPhone}
           AND v.order_no IS NULL AND v.status = 'VERIFIED' AND v.deleted = 0 AND o.deleted = 0

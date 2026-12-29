@@ -16,6 +16,11 @@ interface CheckoutCreditMapper extends BaseMapper<CheckoutCreditReservation> {
     CreditConditions conditions(@Param("clubCode") String clubCode,
                                 @Param("termCode") String termCode, @Param("lock") boolean lock);
 
+    List<CreditConditions> firstTerms(@Param("clubCode") String clubCode,
+                                      @Param("termCode") String termCode, @Param("lock") boolean lock);
+
+    int openOnFirstOrder(@Param("id") long id, @Param("clubCode") String clubCode, @Param("limit") BigDecimal limit);
+
     int reserve(@Param("clubCode") String clubCode, @Param("accountId") long accountId, @Param("amount") BigDecimal amount);
 
     int insertMovement(@Param("id") long id, @Param("accountId") long accountId,

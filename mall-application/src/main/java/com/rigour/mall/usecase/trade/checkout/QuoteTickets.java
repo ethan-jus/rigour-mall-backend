@@ -108,12 +108,15 @@ final class QuoteTickets {
     private String terms(CheckoutFacts facts, boolean legacy) {
         var credit = facts.credit();
         var pricing = facts.pricing();
+        // 首次试算须绑定默认上限，即使合同正文未引用额度变量也不能沿用旧报价。
+        Object term = credit == null ? null : new Object[]{credit.accountId(), credit.termCode(),
+                credit.termVersion(), credit.termName(), credit.days()};
+        if (credit != null && credit.firstUse()) term = new Object[]{term, credit.creditLimit()};
         return digest(facts.buyer(), facts.club(), facts.address(),
                 legacy ? pricing.items() : commercialLines(pricing.items()),
                 legacy ? pricing.gifts() : commercialLines(pricing.gifts()), pricing.selected(),
                 pricing.goods(), pricing.rate(), pricing.discount(), pricing.freight(), pricing.payable(), facts.policy(),
-                credit == null ? null : new Object[]{credit.accountId(), credit.termCode(), credit.termVersion(),
-                        credit.termName(), credit.days()}, facts.template());
+                term, facts.template());
     }
 
     // 仓库由服务端在提交时复核。仅排除仓码，保留商品、赠品、成交金额与版本的完整校验。

@@ -26,7 +26,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.types.Expiration;
 import org.springframework.stereotype.Service;
 
-/** 俱乐部现金和账期共用的负责人验证。授权只能用于这份报价，不构成手写签名或订单。 */
+/** 仅俱乐部账期订单使用的负责人验证。授权只能用于这份报价，不构成手写签名或订单。 */
 @Service
 public final class MiniOrderApprovals {
     private static final SecureRandom RANDOM = new SecureRandom();

@@ -64,6 +64,7 @@
                a.signed_snapshot IS NOT NULL AS signed_snapshot,
                a.signed_snapshot->>'$.buyer_name' AS party_a_name,
                a.signed_snapshot->>'$.seller_name' AS party_b_name,
+               CAST(a.signed_snapshot->>'$.credit_limit' AS DECIMAL(18,2)) AS credit_limit,
                IF(a.status = 'SIGNED', a.signer_name, NULL) AS signer_name,
                IF(a.status = 'SIGNED' AND a.signed_at IS NOT NULL AND a.sign_mode = 'HANDWRITING',
                   a.signature_image->>'$.file_key', NULL) AS signature_file_key,

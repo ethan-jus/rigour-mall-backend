@@ -5,11 +5,11 @@ import java.util.List;
 
 /** 供小程序下单用例核验档位、可用授信并预占本单额度。 */
 public interface CheckoutCredit {
-    /** 按已授权的俱乐部编号批查启用的账期与有效账户额度，无有效配置返回空列表，不锁定或占用额度。 */
+    /** 按已授权的俱乐部编号批查启用的账期与有效额度（首次使用只试算默认值），无有效配置返回空列表，不锁定或占用额度。 */
     List<CreditConditions> options(String clubCode);
 
     /**
-     * 读取已启用档位和有效俱乐部额度账户；提交时在外层事务内锁定这两行。
+     * 读取已启用档位和俱乐部可用额度，提交时锁定生效配置及已有额度记录。
      *
      * @param clubCode 已校验的采购俱乐部业务编号。
      * @param termCode 请求的账期档位编码。
@@ -19,7 +19,7 @@ public interface CheckoutCredit {
     CreditConditions conditions(String clubCode, String termCode, boolean lock);
 
     /**
-     * 在创建订单的同一事务内增加占用，并写入一笔预占及额度流水；不足时整个订单失败。
+     * 仅在负责人核验和签约成功的建单事务中建立首单额度、增加占用，并写入一笔预占及额度流水；不足时整个订单失败。
      *
      * @param conditions 下单事务已锁定并校验的额度条件。
      * @param orderNo 新建的销售订单业务编号。
