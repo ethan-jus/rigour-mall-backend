@@ -60,6 +60,26 @@ class Kuaidi100Test {
                 .digest((body + salt).getBytes(UTF_8)));
     }
 
+    private String parsedText(String text) {
+        var result = json.readTree(EVENT).path("lastResult");
+        ((tools.jackson.databind.node.ObjectNode) result.path("data").get(1)).put("context", text);
+        return Kuaidi100.parse(bill, result).nodes().getFirst().context();
+    }
+
+    @Test
+    void preservesOnlyIdentifiedCourierAndServiceContactsWithinEachNode() {
+        assertThat(parsedText("请联系快递员:13800000001，收件人:13800000002，客服热线95554"))
+                .isEqualTo("请联系快递员:13800000001，收件人:***********，客服热线95554");
+        assertThat(parsedText("【网点】的张三（13800000003）正在为您派件，寄件人电话 13800000004"))
+                .isEqualTo("【网点】的张三（13800000003）正在为您派件，寄件人电话 ***********");
+        assertThat(parsedText("揽收人：李四 (13800000005)，客服电话：13800000006"))
+                .isEqualTo("揽收人：李四 (13800000005)，客服电话：13800000006");
+        assertThat(parsedText("快递员联系收件人（13800000007），派件员：138****0008，电话 138 0000 0009"))
+                .isEqualTo("快递员联系收件人（***********），派件员：138****0008，电话 ***********");
+        assertThat(parsedText("收件人（13800000010）已签收，寄件人 138-0000-0011，13800000012"))
+                .isEqualTo("收件人（***********）已签收，寄件人 ***********，***********");
+    }
+
     @Test
     void subscriptionAndSignedPushOnlyUpdateLogistics() throws Exception {
         when(db.find(parcel)).thenReturn(bill);
