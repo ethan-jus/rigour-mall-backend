@@ -35,4 +35,17 @@
             (#{row.id},#{row.accountId},#{row.clubCode},#{row.orderNo},'REPAY',#{row.receivableNo},#{row.delta},#{row.afterUsed},#{actor},#{actor})
         </foreach>
     </insert>
+    <select id="reminderProgress" resultType="com.rigour.mall.credit.api.CreditInbox$Progress">
+        SELECT order_no, MAX(LEFT(remind_node,7)='BEFORE_') AS early, MAX(remind_node='DUE_DAY') AS due_day,
+               MAX(CASE WHEN LEFT(remind_node,8)='OVERDUE_' THEN DATE(sent_at + INTERVAL 8 HOUR) END) AS last_overdue
+        FROM credit_repayment_reminder
+        WHERE channel='MINI_INBOX' AND status='SENT' AND sent_at IS NOT NULL AND deleted=0 AND order_no IN
+        <foreach collection="orders" item="no" open="(" separator="," close=")">#{no}</foreach>
+        GROUP BY order_no
+    </select>
+    <insert id="postReminder">
+        INSERT INTO credit_repayment_reminder
+            (id,order_no,club_code,remind_node,due_date,unpaid_amount,channel,status,sent_at)
+        VALUES (#{id},#{orderNo},#{club},#{node},#{due},#{unpaid},'MINI_INBOX','SENT',UTC_TIMESTAMP(6))
+    </insert>
 </mapper>
