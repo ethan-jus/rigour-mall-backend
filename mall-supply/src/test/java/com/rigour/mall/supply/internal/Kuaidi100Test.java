@@ -68,6 +68,10 @@ class Kuaidi100Test {
 
     @Test
     void actionFollowingCourierRoleDoesNotIdentifyCustomerAsCourier() {
+        assertThat(parsedText("快递员王致电（13800000001），快递员沈某（13800000002）"))
+                .isEqualTo("快递员王致电（***********），快递员沈某（13800000002）");
+        assertThat(parsedText("快递员已拨通（13800000007），客服回拨 13800000008"))
+                .isEqualTo("快递员已拨通（***********），客服回拨 ***********");
         assertThat(parsedText("快递员联系您（13800000007），快递员致电（13800000008）"))
                 .isEqualTo("快递员联系您（***********），快递员致电（***********）");
         assertThat(parsedText("快递员联系张三（13800000001），客服致电李四（13800000002）"))
