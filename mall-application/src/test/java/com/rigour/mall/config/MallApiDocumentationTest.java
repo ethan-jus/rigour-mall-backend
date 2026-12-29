@@ -126,6 +126,10 @@ class MallApiDocumentationTest {
                         .isEqualTo("[0-9]{4}");
                 assertThat(form.path("required").toString()).doesNotContain("phoneTail");
             }
+            for (var spec : new JsonNode[]{all, admin, mini}) {
+                assertThat(spec.path("components").path("schemas").path("TrackingNode")
+                        .path("properties").path("context").path("description").asString()).contains("其他手机号保留前三位和后四位，中间四位以星号遮蔽");
+            }
             String repayment = "/paths/~1api~1mini~1v1~1trade~1orders~1{orderNo}~1repayments/post";
             for (var spec : new JsonNode[]{all, mini}) {
                 assertThat(spec.at(repayment + "/summary").asString()).isEqualTo("发起账期订单微信还款");

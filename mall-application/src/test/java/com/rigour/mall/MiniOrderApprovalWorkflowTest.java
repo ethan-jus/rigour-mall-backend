@@ -204,7 +204,7 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
         doThrow(new BizException(ErrorCode.ORDER_SMS_UPSTREAM_FAILURE, "短信发送未确认"))
                 .when(sms).send(any(), any(), any(), any());
         assertThatThrownBy(() -> service.send(CREDIT, ticket)).isInstanceOf(BizException.class).hasMessageContaining("未确认");
-        assertThatThrownBy(() -> service.send(CREDIT, ticket)).isInstanceOf(BizException.class).hasMessageContaining("已请求");
+        assertThatThrownBy(() -> service.send(CREDIT, ticket)).isInstanceOf(BizException.class).hasMessageContaining("发送尚未确认");
         org.mockito.Mockito.verify(sms, org.mockito.Mockito.times(2)).send(any(), any(), any(), any());
         approvals.requireVerified("QA-RETRY", "QA-CLUB", owner, quoteHash, digest(grant.approvalToken()));
     }

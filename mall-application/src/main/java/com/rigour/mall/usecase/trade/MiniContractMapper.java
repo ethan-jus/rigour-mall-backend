@@ -17,6 +17,13 @@ interface MiniContractMapper {
                     @Param("offset") long offset, @Param("size") int size);
     BigDecimal occupied(@Param("orderNo") String orderNo, @Param("clubCode") String clubCode,
                         @Param("amount") BigDecimal amount);
+    /** 应收游标仅用于轮询，最终资格在锁定原单后核对。
+     * @param id 应收主键
+     * @param orderNo 原账期订单号 */
+    record Candidate(long id, String orderNo) {}
+    List<Candidate> reminderCandidates(@Param("today") LocalDate today, @Param("through") LocalDate through,
+                                       @Param("before") Long before, @Param("limit") int limit);
+
     long noticeCount(@Param("userNo") String userNo, @Param("orderNo") String orderNo);
     List<MiniCreditNotice> notices(@Param("userNo") String userNo, @Param("orderNo") String orderNo,
                                    @Param("offset") long offset, @Param("size") int size);

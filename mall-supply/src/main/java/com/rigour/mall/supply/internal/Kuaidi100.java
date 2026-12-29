@@ -19,6 +19,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,23 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 @Component
 class Kuaidi100 {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss");
+    private static final String MOBILE = "(?<![0-9])1[3-9][0-9][ -]?[0-9]{4}[ -]?[0-9]{4}(?![0-9])";
+    // 无结构化身份字段。姓名仅匹配常见姓氏开头的短姓名，陌生表述保守遮蔽。
+    private static final String COURIER_NAME =
+            "[王李张刘陈杨黄赵吴周徐孙马朱胡郭何林罗高郑梁谢宋唐许韩冯邓曹彭曾肖田董潘袁蔡蒋余杜叶程苏魏吕丁任"
+                    + "沈姚卢姜崔钟谭陆汪范金石廖贾夏韦傅方白邹孟熊秦邱侯江尹薛闫段雷龙史陶黎贺顾毛郝龚邵万钱严赖]"
+                    + "(?!联系|致电|回拨|通知|拨打|呼叫|转交|送达)[\\p{IsHan}]{1,2}";
+    private static final String SERVICE_ROLE = "(?:快递员|派件员|派送员|配送员|揽件员|揽收员|揽收人|取件员|客服)";
+    private static final String PHONE_LABEL = "(?:联系号码|联系电话|电话|手机|热线)";
+    private static final String BRACKETED = "[（(【]" + MOBILE + "[）)】]";
+    private static final String NAMED_CONTACT = COURIER_NAME + "(?: *" + BRACKETED
+            + "|(?: +|[，, ]*" + PHONE_LABEL + "[：: ]*)" + MOBILE + ")";
+    // 逐个号码判断归属。相邻的客户电话不能借用同一节点中较早的快递员标记。
+    private static final Pattern CONTACT = Pattern.compile(
+            "(" + SERVICE_ROLE + "(?:" + PHONE_LABEL + ")?[：: ]*(?:"
+                    + MOBILE + "|" + BRACKETED + "|" + NAMED_CONTACT + ")"
+                    + "|】的" + COURIER_NAME + " *" + BRACKETED + "(?= *正在为您(?:派件|派送|配送)))"
+                    + "|" + MOBILE);
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private final ObjectMapper json;
     private final String key;
@@ -148,7 +166,14 @@ class Kuaidi100 {
         var nodes = new ArrayList<Node>();
         for (var row : result.path("data")) {
             String time = row.path("ftime").asString(row.path("time").asString(""));
-            String text = row.path("context").asString("").replaceAll("(?<![0-9])1[3-9][0-9]{9}(?![0-9])", "***********");
+            String text = CONTACT.matcher(row.path("context").asString(""))
+                    .replaceAll(match -> {
+                        String value = match.group();
+                        if (match.group(1) != null) {
+                            return value;
+                        }
+                        return value.substring(0, 3) + "****" + value.substring(value.length() - 4);
+                    });
             if (!text.isBlank() && !time.isBlank()) {
                 var instant = LocalDateTime.parse(time, TIME).toInstant(ZoneOffset.ofHours(8));
                 nodes.add(new Node(instant.toString(), text));

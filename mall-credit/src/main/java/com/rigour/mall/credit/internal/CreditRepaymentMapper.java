@@ -1,6 +1,8 @@
 package com.rigour.mall.credit.internal;
 
+import com.rigour.mall.credit.api.CreditInbox.Progress;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -40,4 +42,8 @@ interface CreditRepaymentMapper {
     int releaseAccounts(@Param("balances") List<Balance> balances, @Param("actor") Long actor);
     int closeReservations(@Param("rows") List<Movement> rows, @Param("actor") Long actor);
     int append(@Param("rows") List<Movement> rows, @Param("actor") Long actor);
+
+    List<Progress> reminderProgress(@Param("orders") List<String> orders);
+    int postReminder(@Param("id") long id, @Param("orderNo") String orderNo, @Param("club") String club,
+                     @Param("node") String node, @Param("due") LocalDate due, @Param("unpaid") BigDecimal unpaid);
 }
