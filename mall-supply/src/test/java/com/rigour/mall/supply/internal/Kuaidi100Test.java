@@ -75,6 +75,14 @@ class Kuaidi100Test {
     }
 
     @Test
+    void recognizesLabeledCourierPhoneAfterName() {
+        assertThat(parsedText("快递员张三，电话：13800000001，派送员：张三 13800000002，揽收员张三【13800000003】"))
+                .isEqualTo("快递员张三，电话：13800000001，派送员：张三 13800000002，揽收员张三【13800000003】");
+        assertThat(parsedText("快递员张三，客户电话：13800000004，收件人李四 13800000005"))
+                .isEqualTo("快递员张三，客户电话：***********，收件人李四 ***********");
+    }
+
+    @Test
     void preservesOnlyIdentifiedCourierAndServiceContactsWithinEachNode() {
         assertThat(parsedText("请联系快递员:13800000001，收件人:13800000002，客服热线95554"))
                 .isEqualTo("请联系快递员:13800000001，收件人:***********，客服热线95554");

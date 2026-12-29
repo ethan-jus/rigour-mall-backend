@@ -33,15 +33,17 @@ class Kuaidi100 {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss");
     private static final String MOBILE = "(?<![0-9])1[3-9][0-9][ -]?[0-9]{4}[ -]?[0-9]{4}(?![0-9])";
     private static final String COURIER_NAME =
-            "(?:(?!收件|寄件|收货|发件|客户|用户|买家|卖家|联系|致电|通知|拨打|呼叫|转交|送达|本人|您|你)[\\p{IsHan}]){2,4}";
-    private static final String SERVICE_LABEL =
-            "(?:快递员|派件员|派送员|配送员|揽件员|揽收员|揽收人|取件员|客服)"
-                    + "(?:联系号码|联系电话|电话|手机|热线)?[：: ]*";
-    private static final String IN_PARENTHESES = "[（(]" + MOBILE + "[）)]";
+            "(?:(?!收件|寄件|收货|发件|客户|用户|买家|卖家|联系|致电|通知|拨打|呼叫|转交|送达|本人|您|你)"
+                    + "[\\p{IsHan}]){2,4}";
+    private static final String SERVICE_ROLE = "(?:快递员|派件员|派送员|配送员|揽件员|揽收员|揽收人|取件员|客服)";
+    private static final String PHONE_LABEL = "(?:联系号码|联系电话|电话|手机|热线)";
+    private static final String BRACKETED = "[（(【]" + MOBILE + "[）)】]";
+    private static final String NAMED_CONTACT = COURIER_NAME + "(?: *" + BRACKETED
+            + "|(?: +|[，, ]*" + PHONE_LABEL + "[：: ]*)" + MOBILE + ")";
     // 逐个号码判断归属。相邻的客户电话不能借用同一节点中较早的快递员标记。
     private static final Pattern CONTACT = Pattern.compile(
-            "(" + SERVICE_LABEL + "(?:" + MOBILE + "|(?:" + COURIER_NAME + " *)?" + IN_PARENTHESES + ")"
-                    + "|】的" + COURIER_NAME + " *" + IN_PARENTHESES + "(?= *正在为您(?:派件|派送|配送)))"
+            "(" + SERVICE_ROLE + "(?:" + PHONE_LABEL + ")?[：: ]*(?:" + MOBILE + "|" + BRACKETED + "|" + NAMED_CONTACT + ")"
+                    + "|】的" + COURIER_NAME + " *" + BRACKETED + "(?= *正在为您(?:派件|派送|配送)))"
                     + "|" + MOBILE);
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private final ObjectMapper json;
