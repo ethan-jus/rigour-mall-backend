@@ -1,5 +1,6 @@
 package com.rigour.mall.supply.internal;
 
+import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.supply.api.Logistics.Kind;
 import com.rigour.mall.supply.api.Logistics.Parcel;
@@ -17,6 +18,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -67,7 +69,7 @@ class Kuaidi100Test {
         when(db.shipments(7)).thenReturn(List.of(19L, 20L));
         var utc = LocalDateTime.of(2026, 12, 20, 5, 0);
         when(db.update(eq(7L), eq(1L), eq("SIGNED"), eq(utc), eq(utc),
-                anyString(), eq("CLOSED"), eq(true))).thenReturn(1);
+                anyString(), eq("CLOSED"), eq(true), isNull())).thenReturn(1);
         assertThat(service.callback(7, EVENT, "invalid")).isFalse();
         assertThat(service.callback(8, EVENT, sign(EVENT))).isFalse();
         String wrong = EVENT.replace("SF123456", "SF123457");
@@ -142,7 +144,7 @@ class Kuaidi100Test {
         service.refresh(parcel);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.refresh(parcel))
                 .isInstanceOf(com.rigour.mall.foundation.BizException.class);
-        verify(db).update(eq(7L), eq(3L), eq("SIGNED"), any(), any(), anyString(), eq("CLOSED"), eq(true));
+        verify(db).update(eq(7L), eq(3L), eq("SIGNED"), any(), any(), anyString(), eq("CLOSED"), eq(true), isNull());
     }
 
     @Test
@@ -157,6 +159,48 @@ class Kuaidi100Test {
         when(db.claim(bill, true)).thenReturn(1);
         new DatabaseLogistics(db, new IdGenerator(2), json, failed, null).refresh(parcel);
         verify(db).retry(eq(7L), eq(2L), argThat(message -> !message.contains("sensitive")));
+    }
+
+    @Test
+    void correctionRequiresValidTailAndPersistsOnlyVerifiedSnapshot() {
+        var missing = new Bill(7, "shunfeng", "SF123456", null, "UNAVAILABLE",
+                0, null, null, null, null, null, "缺少寄件或收件电话尾号", 1);
+        when(db.find(parcel)).thenReturn(missing);
+        assertThat(service.trace(parcel).canCorrectPhone()).isTrue();
+        for (var invalid : List.of("", "123", "12345", "123a")) {
+            assertThatThrownBy(() -> service.correctPhone(parcel, invalid)).isInstanceOf(BizException.class);
+        }
+        verify(db, never()).claimCorrection(any());
+        when(db.claimCorrection(missing)).thenReturn(1, 0);
+        when(db.update(eq(7L), eq(2L), eq("SIGNED"), any(), any(), anyString(),
+                eq("CLOSED"), eq(true), eq("1234"))).thenReturn(1);
+        service.correctPhone(parcel, "1234");
+        verify(db).shipments(7);
+        assertThatThrownBy(() -> service.correctPhone(parcel, "1234")).isInstanceOf(BizException.class);
+        when(db.find(parcel)).thenReturn(bill);
+        assertThatThrownBy(() -> service.correctPhone(parcel, "1234")).isInstanceOf(BizException.class);
+    }
+
+    @Test
+    void explicitPhoneMismatchPausesRetriesAndDoesNotSaveWrongTail() {
+        var rejected = new Kuaidi100(json, true, "key", "customer", URL, "x".repeat(32)) {
+            @Override
+            JsonNode post(String path, Map<String, String> fields) {
+                return json.readTree("{\"returnCode\":\"408\",\"message\":\"验证码错误\"}");
+            }
+        };
+        var instance = new DatabaseLogistics(db, new IdGenerator(2), json, rejected, null);
+        when(db.find(parcel)).thenReturn(bill);
+        when(db.claim(bill, true)).thenReturn(1);
+        instance.refresh(parcel);
+        verify(db).requirePhone(eq(7L), eq(2L), contains("电话尾号"));
+        var paused = new Bill(7, "zhongtong", "ZT123456", "1234", "UNAVAILABLE",
+                0, null, null, null, null, null, "请核对寄件或收件电话尾号", 3);
+        when(db.find(parcel)).thenReturn(paused);
+        when(db.claimCorrection(paused)).thenReturn(1);
+        instance.correctPhone(parcel, "0123");
+        verify(db).requirePhone(eq(7L), eq(4L), contains("电话尾号"));
+        verify(db, never()).update(anyLong(), anyLong(), any(), any(), any(), any(), any(), anyBoolean(), any());
     }
 
     @Test

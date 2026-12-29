@@ -111,7 +111,13 @@ class MallApiDocumentationTest {
             String push = "/api/callback/v1/kuaidi100/tracking";
             assertThat(all.path("paths").has(push)).isTrue();
             assertThat(admin.path("paths").has(push) || mini.path("paths").has(push)).isFalse();
-            assertThat(admin.path("paths").has("/api/admin/v1/logistics/{kind}/{no}")).isTrue();
+            String logisticsPath = "/api/admin/v1/logistics/{kind}/{no}";
+            assertThat(admin.path("paths").has(logisticsPath)).isTrue();
+            for (var spec : new JsonNode[]{all, admin}) {
+                assertThat(spec.path("paths").path(logisticsPath).path("post").has("requestBody")).isTrue();
+                assertThat(spec.path("components").path("schemas").path("PhoneCorrection")
+                        .path("properties").path("phoneTail").path("pattern").asString()).isEqualTo("^[0-9]{4}$");
+            }
             assertThat(mini.path("paths").has("/api/mini/v1/trade/orders/{orderNo}/logistics/{shipmentNo}")).isTrue();
             assertThat(mini.path("paths").has("/api/mini/v1/orders/{orderNo}/after-sales/{no}/logistics")).isTrue();
             String repayment = "/paths/~1api~1mini~1v1~1trade~1orders~1{orderNo}~1repayments/post";

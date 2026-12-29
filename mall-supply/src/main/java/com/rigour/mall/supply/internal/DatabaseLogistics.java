@@ -19,6 +19,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 class DatabaseLogistics implements Logistics {
+    private static final String PHONE_ERROR = "请核对寄件或收件电话尾号";
     private final AtomicBoolean running = new AtomicBoolean();
     private final TrackingMapper db;
     private final IdGenerator ids;
@@ -82,11 +83,53 @@ class DatabaseLogistics implements Logistics {
         }
         var nodes = bill.nodesJson() == null ? List.<Node>of() : List.of(json.readValue(bill.nodesJson(), Node[].class));
         return new Trace(bill.subscription(), bill.latestState(), instant(bill.syncedAt()), instant(bill.signedAt()),
-                nodes, bill.lastError());
+                nodes, bill.lastError(), canCorrectPhone(bill));
     }
 
     private static Instant instant(LocalDateTime time) {
         return time == null ? null : time.toInstant(ZoneOffset.UTC);
+    }
+
+    @Override
+    public Shipment shipment(String no) {
+        return db.shipment(no);
+    }
+
+    private boolean canCorrectPhone(Bill bill) {
+        return client.enabled && bill != null && "UNAVAILABLE".equals(bill.subscription())
+                && ("shunfeng".equals(bill.carrierCode()) || "zhongtong".equals(bill.carrierCode()))
+                && bill.trackingNo().matches("[A-Za-z0-9_-]{6,40}");
+    }
+
+    @Override
+    public Trace correctPhone(Parcel parcel, String phoneTail) {
+        if (phoneTail == null || !phoneTail.matches("[0-9]{4}")) {
+            throw BizException.badRequest("请输入四位电话尾号");
+        }
+        var bill = db.find(parcel);
+        if (!canCorrectPhone(bill)) {
+            throw BizException.stateConflict("此运单当前无法补录电话尾号");
+        }
+        if (db.claimCorrection(bill) == 0) {
+            throw BizException.stateConflict("近期已查询，请十分钟后再试");
+        }
+        long version = bill.version() + 1;
+        try {
+            var reply = client.query(bill, phoneTail);
+            Kuaidi100.checkPhone(bill, reply);
+            var snapshot = Kuaidi100.parse(bill, reply);
+            if (older(bill, snapshot) || !save(bill, version, snapshot, phoneTail)) {
+                throw BizException.stateConflict("轨迹未更新，请重新打开查看");
+            }
+        } catch (Kuaidi100.PhoneMismatch ex) {
+            db.requirePhone(bill.id(), version, PHONE_ERROR);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw BizException.stateConflict("物流同步中断，请稍后再试");
+        } catch (IOException | JacksonException | IllegalArgumentException | java.time.DateTimeException ex) {
+            throw BizException.stateConflict("未获取有效轨迹，尾号未保存，请十分钟后再试");
+        }
+        return trace(parcel);
     }
 
     @Override
@@ -135,13 +178,17 @@ class DatabaseLogistics implements Logistics {
                     db.retry(bill.id(), version, "订阅失败，请核对承运商与单号或重试");
                 }
             } else {
-                var snapshot = Kuaidi100.parse(bill, client.query(bill));
+                var reply = client.query(bill, bill.phoneTail());
+                Kuaidi100.checkPhone(bill, reply);
+                var snapshot = Kuaidi100.parse(bill, reply);
                 if (older(bill, snapshot)) {
                     db.retry(bill.id(), version, "暂未获得更新的物流轨迹");
                 } else {
                     save(bill, version, snapshot);
                 }
             }
+        } catch (Kuaidi100.PhoneMismatch ex) {
+            db.requirePhone(bill.id(), version, PHONE_ERROR);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             db.retry(bill.id(), version, "物流同步中断");
@@ -207,12 +254,16 @@ class DatabaseLogistics implements Logistics {
     }
 
     private boolean save(Bill bill, long version, Kuaidi100.Snapshot snapshot) {
+        return save(bill, version, snapshot, null);
+    }
+
+    private boolean save(Bill bill, long version, Kuaidi100.Snapshot snapshot, String phoneTail) {
         var signed = "SIGNED".equals(snapshot.state()) ? snapshot.latest() : null;
         boolean terminal = signed != null || "RETURNED".equals(snapshot.state()) || "REJECTED".equals(snapshot.state());
-        String ongoing = "POLL_ONLY".equals(bill.subscription()) ? "POLL_ONLY" : "ACTIVE";
+        String ongoing = phoneTail != null || "POLL_ONLY".equals(bill.subscription()) ? "POLL_ONLY" : "ACTIVE";
         return Boolean.TRUE.equals(transaction.execute(status -> {
             if (db.update(bill.id(), version, snapshot.state(), snapshot.latest(), signed,
-                    json.writeValueAsString(snapshot.nodes()), terminal ? "CLOSED" : ongoing, terminal) == 0) {
+                    json.writeValueAsString(snapshot.nodes()), terminal ? "CLOSED" : ongoing, terminal, phoneTail) == 0) {
                 return false;
             }
             // 只投影到仓库物流缓存。严禁创建交易验收回执或推进入库。
