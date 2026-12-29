@@ -72,7 +72,28 @@
             OR (status='RELEASED' AND released_amount=reserved_amount))
     </select>
 
-    <!-- 只列真实小程序站内发送记录。当前提醒状态、短信及通道不明的回执均不能用作站内发送记录。 -->
+    <!-- 先筛选当前节点和未结清账款。账期 paid_at 可能是签约放行时间，不能作为结清依据。 -->
+    <select id="reminderCandidates" resultType="com.rigour.mall.usecase.trade.MiniContractMapper$Candidate">
+        SELECT f.id, f.order_no
+        FROM finance_receivable f
+        JOIN trade_order o ON o.order_no=f.order_no AND o.club_code=f.club_code
+        WHERE f.deleted=0 AND f.status='OPEN' AND f.due_date &lt;= #{through}
+          AND f.received_amount=0 AND f.adjusted_amount>=0 AND f.receivable_amount>f.adjusted_amount
+          AND o.pay_mode='CREDIT' AND o.deleted=0 AND o.cancelled_at IS NULL
+          AND o.status IN ('TO_SHIP','PARTIAL_SHIPPED','SHIPPED','COMPLETED')
+        <if test="before != null">AND f.id &lt; #{before}</if>
+          AND NOT EXISTS (
+              SELECT 1 FROM credit_repayment_reminder n
+              WHERE n.order_no=f.order_no AND n.deleted=0 AND n.channel='MINI_INBOX'
+                AND n.status='SENT' AND n.sent_at IS NOT NULL
+                AND ((f.due_date>#{today} AND LEFT(n.remind_node,7)='BEFORE_')
+                  OR (f.due_date=#{today} AND n.remind_node='DUE_DAY')
+                  OR (f.due_date&lt;#{today} AND LEFT(n.remind_node,8)='OVERDUE_'
+                      AND DATE(n.sent_at + INTERVAL 8 HOUR)>DATE_SUB(#{today},INTERVAL 7 DAY))))
+        ORDER BY f.id DESC LIMIT #{limit}
+    </select>
+
+    <!-- 只列本人的站内发送记录，不从当前状态推断历史。 -->
     <sql id="sentNotices">
         FROM credit_repayment_reminder n
         JOIN trade_order o ON n.order_no=o.order_no AND CAST(n.order_no AS BINARY)=CAST(o.order_no AS BINARY)

@@ -219,7 +219,7 @@ public enum TradeError implements BusinessError {
     APPROVAL_SMS_UNAVAILABLE("71000204", ErrorCode.ORDER_SMS_UNAVAILABLE, "负责人短信验证暂未开通，请联系管理员"),
     APPROVAL_SMS_FREQUENT("71000205", ErrorCode.RATE_LIMITED, "验证码发送过于频繁，请稍后重试"),
     APPROVAL_ATTEMPTS_EXCEEDED("71000208", ErrorCode.RATE_LIMITED, "验证码尝试次数已达上限，请在倒计时结束后重新发送"),
-    APPROVAL_SMS_PENDING("71000209", ErrorCode.RATE_LIMITED, "验证码已请求，请稍后查看短信或重试"),
+    APPROVAL_SMS_PENDING("71000209", ErrorCode.RATE_LIMITED, "验证码发送尚未确认，请稍后重试"),
     PERSONAL_APPROVAL_FORBIDDEN("71000210", ErrorCode.FORBIDDEN, "个人采购无需负责人验证"),
     APPROVER_PHONE_INVALID("71000211", ErrorCode.STATE_CONFLICT, "俱乐部负责人手机号缺失或格式无效，请联系管理员"),
     CHECKOUT_SKU_DUPLICATE("71000212", ErrorCode.INVALID_PARAMETER, "同一售卖规格请合并数量后提交"),

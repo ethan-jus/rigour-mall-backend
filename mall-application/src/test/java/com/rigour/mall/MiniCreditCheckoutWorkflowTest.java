@@ -132,7 +132,7 @@ class MiniCreditCheckoutWorkflowTest {
     @MockitoSpyBean com.rigour.mall.finance.api.ledger.OrderReceivables cashBills;
     @MockitoBean OrderFulfillment warehouse;
     @MockitoBean OrderApprovalSms sms;
-    @MockitoBean CreditReminderDelivery.Channel messages;
+    @MockitoSpyBean com.rigour.mall.credit.api.CreditInbox inbox;
     @Autowired CreditReminderDelivery reminders;
     @MockitoBean FileStorage files;
     @MockitoSpyBean CosObjectStorage storage;
@@ -1080,12 +1080,19 @@ class MiniCreditCheckoutWorkflowTest {
         var channel = org.mockito.Mockito.mock(ReminderChannel.class);
         String key = no + "/" + before.get("dueDate").asString();
         when(channel.send(key)).thenReturn(false, true);
-        when(messages.deliver(org.mockito.ArgumentMatchers.argThat(n -> n.key().equals(key)))).thenReturn(null, new CreditReminderDelivery.Delivered(key, "QA-ACK"));
+        String notices = "SELECT COUNT(*) FROM credit_repayment_reminder WHERE channel='MINI_INBOX' "
+                + "AND status='SENT' AND sent_at IS NOT NULL AND order_no='" + no + "'";
+        // 写入要求已有事务，设置失败分支时也须经同一事务代理。验证写入后抛错会整笔回滚。
+        tx.executeWithoutResult(ignored -> org.mockito.Mockito.doAnswer(call -> {
+            call.callRealMethod();
+            throw new IllegalStateException("站内写入异常");
+        }).doCallRealMethod().when(inbox).post(org.mockito.ArgumentMatchers.eq(no), any(), any(), any(), any()));
+        reminders.scan();
+        assertThat(count(notices)).isZero();
         reminders.scan();
         reminders.scan();
-        reminders.scan();
-        verify(messages, times(2)).deliver(org.mockito.ArgumentMatchers.argThat(n -> n.key().equals(key)));
-        assertThat(count("SELECT COUNT(*) FROM trade_order_admin_request WHERE action_code='CREDIT_DUE_NOTICE' AND result_json IS NOT NULL AND request_key='" + key + "'")).isOne();
+        assertThat(count(notices)).isOne();
+        assertThat(count(notices + " AND remind_node='BEFORE_30D' AND unpaid_amount=20")).isOne();
         assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
         assertThat(receipt).isEmpty();
         assertThat(notifyIfDue(token, no, receipt, channel)).isTrue();
@@ -1121,6 +1128,8 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(new BigDecimal(result.get("outstandingAmount").asString())).isZero();
         assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
         verifyNoMoreInteractions(channel);
+        reminders.scan();
+        assertThat(count(notices)).isOne();
         assertThat(usedCredit()).isEqualByComparingTo("70.00");
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM finance_receipt r JOIN finance_receipt_allocation a ON a.receipt_no=r.receipt_no

@@ -18,6 +18,9 @@ import java.util.HexFormat;
 import java.util.stream.Stream;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -27,6 +30,7 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 @EnableConfigurationProperties(SmsProperties.class)
 final class TencentOrderApprovalSms implements OrderApprovalSms, AutoCloseable {
+    private static final Logger LOG = LoggerFactory.getLogger(TencentOrderApprovalSms.class);
     private static final String HOST = "sms.tencentcloudapi.com";
     private static final String HEADERS = "content-type;host;x-tc-action";
     private final SmsProperties props;
@@ -64,13 +68,17 @@ final class TencentOrderApprovalSms implements OrderApprovalSms, AutoCloseable {
                 request.header("X-TC-Token", props.sessionToken());
             }
             var response = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
-            if (response.statusCode() != 200 || !accepted(response.body(), phone, challengeNo)) {
+            if (response.statusCode() != 200) {
+                diagnostic("HTTP_" + response.statusCode(), null, null);
                 throw failed();
             }
+            if (!accepted(response.body(), phone, challengeNo)) throw failed();
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
+            diagnostic("INTERRUPTED", null, null);
             throw failed();
         } catch (IOException | IllegalArgumentException | JacksonException error) {
+            diagnostic(error.getClass().getSimpleName(), null, null);
             throw failed();
         }
     }
@@ -87,16 +95,32 @@ final class TencentOrderApprovalSms implements OrderApprovalSms, AutoCloseable {
 
     boolean accepted(byte[] bytes, String phone, String challengeNo) {
         if (bytes == null || bytes.length == 0) {
+            diagnostic("EMPTY_RESPONSE", null, null);
             return false;
         }
         var result = json.readTree(bytes).path("Response");
         var statuses = result.path("SendStatusSet");
         var status = statuses.path(0);
-        return !result.has("Error") && statuses.isArray() && statuses.size() == 1
-                && "Ok".equals(status.path("Code").asString(""))
-                && challengeNo.equals(status.path("SessionContext").asString(""))
-                && ("+86" + phone).equals(status.path("PhoneNumber").asString(""))
-                && !status.path("SerialNo").asString("").isBlank();
+        String requestId = result.path("RequestId").asString("");
+        String error = result.path("Error").path("Code").asString("");
+        String code = status.path("Code").asString("");
+        if (result.has("Error")) diagnostic("API_REJECTED", error, requestId);
+        else if (!statuses.isArray() || statuses.size() != 1) diagnostic("INVALID_STATUS_COUNT", null, requestId);
+        else if (!"Ok".equals(code)) diagnostic("SMS_REJECTED", code, requestId);
+        else if (!challengeNo.equals(status.path("SessionContext").asString(""))) diagnostic("CONTEXT_MISMATCH", null, requestId);
+        else if (!("+86" + phone).equals(status.path("PhoneNumber").asString(""))) diagnostic("RECIPIENT_MISMATCH", null, requestId);
+        else if (status.path("SerialNo").asString("").isBlank()) diagnostic("MISSING_SERIAL", null, requestId);
+        else return true;
+        return false;
+    }
+
+    // 只记录本地分类、格式受限的渠道错误码及请求编号。不要输出错误正文、异常消息或任何验证材料。
+    private static void diagnostic(String category, String error, String requestId) {
+        String safeError = error != null && error.matches("[A-Za-z][A-Za-z.]{0,79}") ? error : "-";
+        String safeId = requestId != null && requestId.matches("(?i)[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+                ? requestId : "-";
+        LOG.warn("负责人短信受理未确认 traceId={} category={} providerCode={} requestId={}",
+                MDC.get("orderTraceId"), category, safeError, safeId);
     }
 
     // https://cloud.tencent.com/document/api/382/52072 ，TC3 的日期和请求秒时间戳必须取同一 UTC 时刻。
