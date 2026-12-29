@@ -62,6 +62,26 @@ class WarehouseWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void warehousePagesAndLotsUseCreationAndReceiptTimesBeforeIds() throws Exception {
+        var admin = admin();
+        var first = warehouse(admin, "时序甲仓");
+        var second = warehouse(admin, "时序乙仓");
+        jdbc.update("UPDATE supply_warehouse SET created_at = '2026-01-01' WHERE id = ?", second.get("id").asLong());
+        jdbc.update("UPDATE supply_warehouse SET created_at = '2026-01-02' WHERE id = ?", first.get("id").asLong());
+        String query = ROOT + "?keyword=时序&size=1&page=";
+        assertThat(admin.read(query + 1).at("/items/0/id")).isEqualTo(first.get("id"));
+        assertThat(admin.read(query + 2).at("/items/0/id")).isEqualTo(second.get("id"));
+
+        admin.write("POST", path(first) + "/receipts", receive(1), 201);
+        admin.write("POST", path(first) + "/receipts", receive(2), 201);
+        jdbc.update("""
+                UPDATE supply_inventory_lot SET received_at = IF(input_qty = 1, '2026-01-02', '2026-01-01')
+                WHERE warehouse_id = ?
+                """, first.get("id").asLong());
+        assertThat(stock(admin, first).at("/lots/0/inputQty").asInt()).isOne();
+    }
+
+    @Test
     void onlyAuthorizedUnusedWarehousesCanBeSoftDeleted() throws Exception {
         var admin = admin();
         var unused = warehouse(admin, "误建待删仓");

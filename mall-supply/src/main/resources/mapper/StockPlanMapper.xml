@@ -299,7 +299,7 @@
         <include refid="filtered"/>
         ORDER BY (ft.status = 'PENDING' AND fl.quantity > fl.reserved_qty + fl.shipped_qty
                   AND p.status IN ('PENDING_REVIEW','APPROVED')) IS TRUE DESC,
-                 p.id DESC
+                 p.created_at DESC, p.id DESC
         LIMIT #{size} OFFSET #{offset}
     </select>
 
