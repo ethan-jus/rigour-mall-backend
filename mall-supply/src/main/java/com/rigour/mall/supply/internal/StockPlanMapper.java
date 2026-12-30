@@ -25,6 +25,10 @@ interface StockPlanMapper {
 
     List<PlanSummary> list(Access scope, Query query, long offset, int size);
 
+    long countBatches(Access scope, StockPlans.BatchQuery query);
+
+    List<StockPlans.ArrivalBatch> batches(Access scope, StockPlans.BatchQuery query, long offset, int size);
+
     List<StockPlans.UrgentPlanLink> urgentPlanLinks(Access scope, String orderNo);
 
     List<PlanSummary> exportBatch(Access scope, Set<Long> exportUnits, Query query, Long beforeId);
