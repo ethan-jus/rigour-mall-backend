@@ -164,7 +164,7 @@ public enum TradeError implements BusinessError {
     QUOTED_OFFER_CHANGED("71000153", ErrorCode.QUOTE_CHANGED, "%s，请重新预结算"),
     ADDRESS_CITY_REQUIRED("71000155", ErrorCode.STATE_CONFLICT, "收货地址缺少城市编码，请重新选择地址"),
     SIGNATURE_REQUIRED("71000156", ErrorCode.INVALID_PARAMETER, "请在签名区完整手写本人姓名"),
-    SIGNATURE_FORMAT_INVALID("71000157", ErrorCode.INVALID_PARAMETER, "手签图片需为 1200×420 或 2400×840 像素的 PNG，大小不超过 2 MiB，请重新签名"),
+    SIGNATURE_FORMAT_INVALID("71000157", ErrorCode.INVALID_PARAMETER, "手签图片格式不符，请重新签名。需使用完整的单帧 PNG，大小不超过 2 MiB，总像素不超过 16,777,216"),
     SEAL_UNREADABLE("71000158", ErrorCode.STATE_CONFLICT, "合同电子章无法读取，请联系管理员"),
     SIGNING_RECEIPT_UNAVAILABLE("71000159", ErrorCode.STATE_CONFLICT, "签约回执暂不可用，请稍后重试或更换支付方式"),
     GIFT_SNAPSHOT_INVALID("71000160", ErrorCode.STATE_CONFLICT, "原赠品活动快照不可读，请复核原成交凭据"),

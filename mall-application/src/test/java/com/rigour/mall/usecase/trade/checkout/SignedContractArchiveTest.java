@@ -2,6 +2,7 @@ package com.rigour.mall.usecase.trade.checkout;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -31,6 +32,10 @@ import java.util.List;
 import java.util.Map;
 import javax.imageio.ImageIO;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.contentstream.operator.Operator;
+import org.apache.pdfbox.cos.COSNumber;
+import org.apache.pdfbox.pdfparser.PDFStreamParser;
+import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -46,11 +51,11 @@ class SignedContractArchiveTest {
     private final SignedContractArchive archive = new SignedContractArchive(storage, objects);
 
     @ParameterizedTest
-    @ValueSource(ints = {1, 2})
-    void storesOnlyPrivateObjectsAndRendersAllPagesWithEmbeddedFontAndSeal(int scale) throws Exception {
+    @CsvSource({"1200,420", "2400,840", "900,280", "320,720", "3000,1200"})
+    void keepsOriginalPngAndFitsSignatureInsidePdfWithoutStretching(int width, int height) throws Exception {
         when(objects.privateFilesConfigured()).thenReturn(true);
         assertThat(archive.ready()).isTrue();
-        var strokes = png(1200 * scale, 420 * scale, 80 * scale);
+        var strokes = png(width, height, 100);
         var stamp = png(80, 70, 50);
         doAnswer(invocation -> {
             invocation.getArgument(1, OutputStream.class).write(stamp);
@@ -83,16 +88,32 @@ class SignedContractArchiveTest {
                     "按下单日起算", "实际下单人手写签名").doesNotContain("private/", "seal.png", "base64");
             var first = document.getPage(0).getResources();
             assertThat(first.getFont(first.getFontNames().iterator().next()).isEmbedded()).isTrue();
-            assertThat(document.getPage(document.getNumberOfPages() - 1).getResources().getXObjectNames()).hasSize(2);
+            var last = document.getPage(document.getNumberOfPages() - 1);
+            assertThat(last.getResources().getXObjectNames()).hasSize(2);
+            assertSignaturePlacement(last, width, height);
         }
     }
 
-    @ParameterizedTest
-    @CsvSource({"1200,840", "2400,420", "2399,840", "2400,841", "1800,630"})
-    void rejectsMismatchedAndUnsupportedCanvasSizes(int width, int height) throws Exception {
+    private static void assertSignaturePlacement(PDPage page, int width, int height) throws Exception {
+        var tokens = new PDFStreamParser(page).parse();
+        // 签名先于章绘制。读取 PDF 实际写入的第一组图像变换矩阵。
+        int i = tokens.indexOf(Operator.getOperator("cm"));
+        assertThat(i).isGreaterThanOrEqualTo(6);
+        float w = ((COSNumber) tokens.get(i - 6)).floatValue();
+        float h = ((COSNumber) tokens.get(i - 3)).floatValue();
+        float x = ((COSNumber) tokens.get(i - 2)).floatValue();
+        assertThat(w / h).isCloseTo((float) width / height, within(0.001f));
+        assertThat(Math.max(w / 240f, h / 84f)).isCloseTo(1f, within(0.001f));
+        assertThat(x + w / 2).isCloseTo(48f + 120f, within(0.001f));
+    }
+
+    @Test
+    void rejectsExcessivePixelsEvenForCompactPngBeforeWriting() throws Exception {
         when(objects.privateFilesConfigured()).thenReturn(true);
-        var ink = encode(png(width, height, 80));
-        assertThatThrownBy(() -> store(ink)).isInstanceOfSatisfying(BizException.InvalidField.class, error -> {
+        var out = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(4097, 4096, BufferedImage.TYPE_BYTE_BINARY), "png", out);
+        assertThat(out.size()).isLessThan(2 * 1024 * 1024);
+        assertThatThrownBy(() -> store(encode(out.toByteArray()))).isInstanceOfSatisfying(BizException.InvalidField.class, error -> {
             assertThat(error.reason()).isEqualTo(TradeError.SIGNATURE_FORMAT_INVALID);
             assertThat(error.field()).isEqualTo("signaturePngBase64");
         });
@@ -107,7 +128,7 @@ class SignedContractArchiveTest {
         var altered = original.clone();
         altered[33] ^= 1;
         for (var image : List.of("invalid", "data:image/jpeg;base64," + encode(original),
-                encode(png(1200 * scale, 420 * scale, 0)), encode(png(1200 * scale, 420 * scale, 1)), encode(png(150, 75, 50)),
+                encode(png(1200 * scale, 420 * scale, 0)), encode(png(1200 * scale, 420 * scale, 1)),
                 encode(Arrays.copyOf(original, original.length + 9)), encode(altered),
                 encode(Arrays.copyOf(original, original.length - 1)), encode(new byte[2097153]))) {
             assertThatThrownBy(() -> store(image)).isInstanceOf(BizException.InvalidField.class);

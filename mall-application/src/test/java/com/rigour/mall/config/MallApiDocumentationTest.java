@@ -136,7 +136,7 @@ class MallApiDocumentationTest {
                 assertThat(spec.at(repayment + "/responses/409").isObject()).isTrue();
                 assertThat(spec.at(repayment + "/requestBody/required").asBoolean()).isTrue();
                 assertThat(spec.at("/components/schemas/CreditSignature/properties/signaturePngBase64/description")
-                        .asString()).contains("1200×420", "2400×840", "2 MiB");
+                        .asString()).contains("单帧 PNG", "宽高比例不限", "2 MiB", "16777216");
             }
             assertThat(admin.at(repayment).isMissingNode()).isTrue();
             for (String model : List.of("CartChanges", "QuoteOrderRequest", "SubmitOrderRequest")) {

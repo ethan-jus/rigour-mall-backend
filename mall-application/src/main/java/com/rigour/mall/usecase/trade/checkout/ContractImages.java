@@ -78,9 +78,8 @@ final class ContractImages {
             reader.setInput(source, true, true);
             int width = reader.getWidth(0);
             int height = reader.getHeight(0);
-            // 先拦截超大画布再解码。高分辨率印章沿用管理端像素上限，仅为 PDF 按比例降采样。
-            if (width <= 0 || height <= 0 || (long) width * height > 16_777_216
-                    || (handwriting && !signatureCanvas(width, height))) {
+            // 先限制解码像素。手签按实际画布检查完整笔迹，不能用设备的屏幕倍率判断有效性。
+            if (width <= 0 || height <= 0 || (long) width * height > 16_777_216) {
                 throw handwriting ? invalid() : invalidSeal();
             }
             var options = reader.getDefaultReadParam();
@@ -94,11 +93,6 @@ final class ContractImages {
         } finally {
             reader.dispose();
         }
-    }
-
-    // 同一手签画布在桌面微信可导出双倍像素。只接受完整的宽高组合，按原图校验并归档。
-    private static boolean signatureCanvas(int width, int height) {
-        return (width == 1200 && height == 420) || (width == 2400 && height == 840);
     }
 
     private static void checkInk(BufferedImage image) {
@@ -122,7 +116,7 @@ final class ContractImages {
                 maxY = Math.max(maxY, y);
             }
         }
-        // 与原型相同，笔迹至少跨越画布一边的 2%，拒绝空白、单点以及整幅涂黑。
+        // 笔迹至少跨越画布一边的 2%，拒绝空白、单点以及整幅涂黑。
         if (ink < 16 || ink > width * height / 2 || ((maxX - minX) * 50 < width && (maxY - minY) * 50 < height)) {
             throw TradeError.SIGNATURE_REQUIRED.field("signaturePngBase64");
         }
