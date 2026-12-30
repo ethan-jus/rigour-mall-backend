@@ -172,7 +172,7 @@ public class OrderExports {
         // 到期提醒与内部风控可同时成立，不能让账龄或法务阶段覆盖本单提醒。
         String timing;
         if (overdue > 0) timing = label(labels, "trade_credit_due_status", "OVERDUE") + " " + overdue + " 天";
-        else if (overdue == 0) timing = "到期提醒 今日到期";
+        else if (overdue == 0) timing = remindDays > 0 ? "到期提醒 今日到期" : "今日到期";
         else timing = (-overdue <= remindDays ? "到期提醒" : label(labels, "trade_credit_due_status", "NOT_DUE"))
                 + " 剩 " + -overdue + " 天";
         String riskStage = null;

@@ -9,7 +9,7 @@ import java.time.LocalDate;
 public record MiniCreditNotice(
         @Schema(description = "本人账期订单号。") String orderNo,
         @Schema(description = "原采购俱乐部编码。") String clubCode,
-        @Schema(description = "BEFORE_ND 为配置提前 N 天的窗口提醒，DUE_DAY 为到期日，OVERDUE_ND 为实际逾期第 N 天。未结清时距上次逾期提醒满 7 天再提醒。") String remindNode,
+        @Schema(description = "BEFORE_ND 为提前 N 天，DUE_DAY 为到期日，OVERDUE_KD 为逾期第 K 天。按当前配置 N，K 为 N 的正整数倍。0 天不提醒。历史记录保留原节点。") String remindNode,
         @Schema(description = "提醒时记录的到期日，北京时间。") LocalDate dueDate,
         @Schema(description = "提醒发出时的未付金额，元。当前应付以最新应收为准。") BigDecimal unpaidAmount,
         @Schema(description = "小程序站内提醒实际发送时间，UTC。") Instant sentAt) {}

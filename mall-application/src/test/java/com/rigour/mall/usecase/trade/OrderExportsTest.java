@@ -95,7 +95,7 @@ class OrderExportsTest {
         assertThat(OrderExports.warning(credit("UNPAID", today.plusDays(1)), today, RISK, 0, LABELS))
                 .endsWith("未到期 剩 1 天");
         assertThat(OrderExports.warning(credit("UNPAID", today), today, RISK, 0, LABELS))
-                .endsWith("到期提醒 今日到期");
+                .endsWith("今日到期").doesNotContain("到期提醒");
         assertThat(OrderExports.warning(credit("UNPAID", today.plusDays(3)), today, aging, 3, LABELS))
                 .contains("到期提醒 剩 3 天", "内部风控 · 管控");
         assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(90)), today, aging, 0, LABELS))

@@ -212,15 +212,18 @@ public class MiniMemberOrders {
                 && CreditEvidence.matchesBill(head, bill.clubCode(), bill.receivableAmount(),
                         bill.receivableAmount().subtract(bill.adjustedAmount())) ? outstandingAmount(bill) : null;
         // 已放行、有明确剩余应收的账期单才展示提醒。已过期的订单交由逾期预警处理。
-        LocalDate remindDate = null;
+        LocalDate statusStart = null;
         if (remindDays != null && outstanding != null && outstanding.signum() > 0 && bill.dueDate() != null
+                && "OPEN".equals(bill.status()) && bill.receivedAmount().signum() == 0
                 && payment == OrderPaymentStatus.UNPAID && head.workflowStatus() != OrderWorkflowStatus.CLOSED
                 && head.workflowStatus() != OrderWorkflowStatus.CANCELLED && head.workflowStatus() != OrderWorkflowStatus.PENDING_PAY
                 && head.workflowStatus() != OrderWorkflowStatus.PENDING_SIGN) {
-            remindDate = CreditReminderDelivery.firstDate(head, bill.dueDate(), remindDays);
+            statusStart = CreditReminderDelivery.firstDate(head, bill.dueDate(), remindDays);
         }
-        var notice = MiniOrderSummary.CreditReminderStatus.on(today, remindDate, bill == null ? null : bill.dueDate());
-        boolean reminderDue = notice != null && notice != MiniOrderSummary.CreditReminderStatus.OVERDUE;
+        // 关闭提醒时仍提供今日到期、逾期的账款状态，不返回提醒日期。
+        var notice = MiniOrderSummary.CreditReminderStatus.on(today, statusStart, bill == null ? null : bill.dueDate());
+        LocalDate remindDate = remindDays != null && remindDays > 0 ? statusStart : null;
+        boolean reminderDue = remindDate != null && notice != null && notice != MiniOrderSummary.CreditReminderStatus.OVERDUE;
         Integer dueInDays = notice == null ? null : Math.toIntExact(bill.dueDate().toEpochDay() - today.toEpochDay());
         // 支付、退款、履约和订单关闭彼此独立。只映射明确的交易终态，不向会员透出内部备注。
         String closeReason = switch (head.workflowStatus()) {
@@ -237,7 +240,7 @@ public class MiniMemberOrders {
                 goods == null ? 0 : goods.quantity(), goods == null ? 0 : goods.lineCount(),
                 head.termCode(), head.creditDays(), released, outstanding,
                 payment == OrderPaymentStatus.PAID && outstanding != null && outstanding.signum() == 0 ? utc(bill.settledAt()) : null,
-                remindDate == null ? null : remindDays, remindDate, reminderDue, head.pricingVersion(),
+                statusStart == null ? null : remindDays, remindDate, reminderDue, head.pricingVersion(),
                 OrderOperatingPolicy.discountSource(head), outstanding == null ? null : bill.receivedAmount(),
                 outstanding == null ? null : bill.adjustedAmount(), preview,
                 closeReason != null, closeReason == null ? null : utc(head.closedAt()), closeReason,

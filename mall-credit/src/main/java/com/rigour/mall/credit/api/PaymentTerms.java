@@ -20,7 +20,7 @@ public interface PaymentTerms {
     CheckoutPolicy checkoutPolicy(boolean lock);
 
     /** @param cashRate 基础现金支付倍率，关闭时为 1
-     * @param remindDays 到期前提醒天数 */
+     * @param remindDays 提前天数及逾期提醒间隔，0 关闭全部账期提醒 */
     record CheckoutPolicy(BigDecimal cashRate, int remindDays) {}
 
     /** 查询当前默认编号。 */
@@ -31,7 +31,7 @@ public interface PaymentTerms {
      * @param cashDiscountEnabled 基础现金折扣开关，三项配置须一并提交或全部省略
      * @param cashDiscount 基础现金折数，新增或调整为 1 至 10，步长 0.1，原样保留历史值时例外
      * @param accountLimit 兼容旧客户端，已停用，传入时忽略
-     * @param remindDays 提前提醒自然日，0 至 30 的整数，0 表示到期当天 */
+     * @param remindDays 提前天数及逾期提醒间隔，0 至 30 的整数，0 关闭全部账期提醒 */
     record Change(Long version, List<Draft> modes, Boolean cashDiscountEnabled, BigDecimal cashDiscount,
                   BigDecimal accountLimit, BigDecimal remindDays) {}
 
