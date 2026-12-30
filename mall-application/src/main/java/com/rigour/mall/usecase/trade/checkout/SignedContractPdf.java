@@ -1,6 +1,7 @@
 package com.rigour.mall.usecase.trade.checkout;
 
 import com.rigour.mall.trade.api.TradeError;
+import java.awt.Image;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -21,6 +22,8 @@ final class SignedContractPdf implements AutoCloseable {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss", Locale.ROOT)
             .withZone(ZoneId.of("Asia/Shanghai"));
     private static final int MARGIN = 48;
+    private static final int SIGN_WIDTH = 240;
+    private static final int SIGN_HEIGHT = 84;
     private static final int WIDTH = (int) PDRectangle.A4.getWidth() - 2 * MARGIN;
     private final PDDocument document;
     private final PDType0Font font;
@@ -100,6 +103,11 @@ final class SignedContractPdf implements AutoCloseable {
         y -= size + 7;
     }
 
+    // 签名框等比容纳整幅画布后，短边至少保留 1 个 PDF 点。解码前排除超长像素行或列。
+    static boolean visibleCanvas(int width, int height) {
+        return width <= (long) SIGN_WIDTH * height && height <= (long) SIGN_HEIGHT * width;
+    }
+
     private void sign(String userNo, Instant at, BufferedImage signature, BufferedImage seal) throws IOException {
         if (y < MARGIN + 143) {
             newPage();
@@ -107,12 +115,33 @@ final class SignedContractPdf implements AutoCloseable {
         rule(y);
         text("实际下单人手写签名    " + userNo, MARGIN, y - 24, 10);
         text("签署时间    " + TIME.format(at) + "（北京时间）", MARGIN, y - 44, 10);
-        page.drawImage(LosslessFactory.createFromImage(document, signature), MARGIN, y - 143, 240, 84);
+        float scale = Math.min((float) SIGN_WIDTH / signature.getWidth(), (float) SIGN_HEIGHT / signature.getHeight());
+        float width = signature.getWidth() * scale;
+        float height = signature.getHeight() * scale;
+        page.drawImage(LosslessFactory.createFromImage(document, forPdf(signature)),
+                MARGIN + (SIGN_WIDTH - width) / 2, y - 143 + (SIGN_HEIGHT - height) / 2, width, height);
         if (seal != null) {
             float ratio = 102f / Math.max(seal.getWidth(), seal.getHeight());
             page.drawImage(LosslessFactory.createFromImage(document, seal), MARGIN + WIDTH - 110, y - 130,
                     seal.getWidth() * ratio, seal.getHeight() * ratio);
         }
+    }
+
+    // 只缩小 PDF 内嵌副本，限制大画布的编码开销。独立签名文件及摘要始终使用原始 PNG。
+    private static BufferedImage forPdf(BufferedImage image) throws IOException {
+        double scale = Math.min(SIGN_WIDTH * 10d / image.getWidth(), SIGN_HEIGHT * 10d / image.getHeight());
+        if (scale >= 1) return image;
+        int width = Math.max(1, (int) Math.round(image.getWidth() * scale));
+        int height = Math.max(1, (int) Math.round(image.getHeight() * scale));
+        var scaled = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        var graphics = scaled.createGraphics();
+        try {
+            var copy = image.getScaledInstance(width, height, Image.SCALE_AREA_AVERAGING);
+            if (!graphics.drawImage(copy, 0, 0, null)) throw new IOException("手签图片未完整绘制");
+        } finally {
+            graphics.dispose();
+        }
+        return scaled;
     }
 
     private void rule(int height) throws IOException {

@@ -78,11 +78,11 @@ final class ContractImages {
             reader.setInput(source, true, true);
             int width = reader.getWidth(0);
             int height = reader.getHeight(0);
-            // 先拦截超大画布再解码。高分辨率印章沿用管理端像素上限，仅为 PDF 按比例降采样。
-            if (width <= 0 || height <= 0 || (long) width * height > 16_777_216
-                    || (handwriting && (width != 1200 || height != 420))) {
+            // 先限制解码像素。手签按实际画布检查完整笔迹，不能用设备的屏幕倍率判断有效性。
+            if (width <= 0 || height <= 0 || (long) width * height > 16_777_216) {
                 throw handwriting ? invalid() : invalidSeal();
             }
+            if (handwriting && !SignedContractPdf.visibleCanvas(width, height)) throw invalid();
             var options = reader.getDefaultReadParam();
             if (!handwriting) {
                 int step = Math.ceilDiv(Math.max(width, height), 1200);
@@ -104,9 +104,11 @@ final class ContractImages {
         int maxX = -1;
         int maxY = -1;
         int ink = 0;
+        int[] row = new int[width];
         for (int y = 0; y < height; y++) {
+            image.getRGB(0, y, width, 1, row, 0, width);
             for (int x = 0; x < width; x++) {
-                int pixel = image.getRGB(x, y);
+                int pixel = row[x];
                 if ((pixel >>> 24) < 128 || ((pixel >> 16 & 255) + (pixel >> 8 & 255) + (pixel & 255)) >= 3 * 180) {
                     continue;
                 }
@@ -117,8 +119,9 @@ final class ContractImages {
                 maxY = Math.max(maxY, y);
             }
         }
-        // 与原型相同，笔迹至少跨越画布一边的 2%，拒绝空白、单点以及整幅涂黑。
-        if (ink < 16 || ink > width * height / 2 || ((maxX - minX) * 50 < width && (maxY - minY) * 50 < height)) {
+        // 笔迹至少跨越画布一边的 2%，拒绝空白、单点以及整幅涂黑。
+        if (ink < 16 || ink > width * height / 2 || maxX <= minX || maxY <= minY
+                || ((maxX - minX) * 50 < width && (maxY - minY) * 50 < height)) {
             throw TradeError.SIGNATURE_REQUIRED.field("signaturePngBase64");
         }
     }
