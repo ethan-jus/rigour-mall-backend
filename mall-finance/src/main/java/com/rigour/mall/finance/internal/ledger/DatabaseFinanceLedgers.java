@@ -79,7 +79,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     @Override
     public List<LedgerBalance> page(boolean receivable, LedgerStatus status, Boolean pendingInvoice, long offset, int size) {
-        return receivable ? ledger.receivables(null, null, null, size, false, status, offset)
+        return receivable ? receivablesByIds(ledger.orderedReceivableIds(status, size, offset))
                 : ledger.payables(null, null, size, false, status, pendingInvoice, offset);
     }
 
@@ -90,12 +90,12 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     @Override
     public LedgerBalance receivable(String no, boolean lock) {
-        return ledger.receivables(List.of(no), null, null, 1, lock, null, 0).stream().findFirst().orElse(null);
+        return ledger.receivables(List.of(no), null, 1, lock).stream().findFirst().orElse(null);
     }
 
     @Override
     public LedgerBalance receivableByOrder(String no, boolean lock) {
-        return no == null ? null : ledger.receivables(null, no, null, 1, lock, null, 0).stream().findFirst().orElse(null);
+        return no == null ? null : ledger.receivables(null, no, 1, lock).stream().findFirst().orElse(null);
     }
 
     @Override
@@ -182,7 +182,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public List<LedgerBalance> lockReceivables(List<String> numbers) {
-        return numbers.isEmpty() ? List.of() : ledger.receivables(numbers, null, null, numbers.size(), true, null, 0);
+        return numbers.isEmpty() ? List.of() : ledger.receivables(numbers, null, numbers.size(), true);
     }
 
     @Override
@@ -202,8 +202,17 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     }
 
     @Override
-    public List<LedgerBalance> receivables(Long before, int limit) {
-        return ledger.receivables(null, null, before, limit, false, null, 0);
+    public List<Long> orderedReceivableIds() {
+        return ledger.orderedReceivableIds(null, null, 0);
+    }
+
+    @Override
+    public List<LedgerBalance> receivablesByIds(List<Long> ids) {
+        if (ids.isEmpty()) return List.of();
+        var balances = ledger.receivablesByIds(ids).stream()
+                .collect(Collectors.toMap(LedgerBalance::id, Function.identity()));
+        if (balances.size() != ids.size()) throw new IllegalStateException("应收账款快照不完整");
+        return ids.stream().map(balances::get).toList();
     }
 
     @Override
