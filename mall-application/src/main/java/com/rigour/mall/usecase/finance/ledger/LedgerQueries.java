@@ -76,7 +76,7 @@ public class LedgerQueries {
     }
 
     /** 应收列表与状态统计在同一只读快照内生成。 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public LedgerPage<ReceivableRow> receivables(Actor actor, LedgerFilter filter) {
         return scan(actor, filter, "receivables", finance::receivables, rows -> receivableRows(actor, rows), null);
     }
