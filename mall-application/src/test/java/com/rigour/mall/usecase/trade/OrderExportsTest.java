@@ -92,6 +92,14 @@ class OrderExportsTest {
         assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(45)), today, RISK, 3, LABELS)).contains("跟进");
         assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(60)), today, RISK, 3, LABELS)).contains("管控");
         var aging = new AccountSettings.Risk("AGING", true, 45, 60);
+        assertThat(OrderExports.warning(credit("UNPAID", today.plusDays(1)), today, RISK, 0, LABELS))
+                .endsWith("未到期 剩 1 天");
+        assertThat(OrderExports.warning(credit("UNPAID", today), today, RISK, 0, LABELS))
+                .endsWith("到期提醒 今日到期");
+        assertThat(OrderExports.warning(credit("UNPAID", today.plusDays(3)), today, aging, 3, LABELS))
+                .contains("到期提醒 剩 3 天", "内部风控 · 管控");
+        assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(90)), today, aging, 0, LABELS))
+                .contains("已逾期 90 天", "人工评估");
         assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(30)), today, aging, 3, LABELS)).contains("管控");
         assertThat(OrderExports.warning(credit("UNPAID", today.minusDays(90)), today, aging, 3, LABELS)).contains("人工评估");
     }
