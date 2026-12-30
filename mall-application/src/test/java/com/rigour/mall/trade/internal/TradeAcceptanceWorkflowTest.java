@@ -127,6 +127,34 @@ class TradeAcceptanceWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void staffMustAccountForEverySaleAndGiftInTheRecordedBatch() {
+        long id = 82107L;
+        String order = seed(id);
+        ship(order, "STAFF-FIRST", SHIPPED, new ShippedLine("SALE", id, 1));
+        var first = new Acceptance(order, "STAFF-FIRST", "RC-PREV", Mode.BUYER_CONFIRM, id, RECEIVED, null,
+                List.of(new AcceptedLine("SALE", id, 1, 0)));
+        assertThat(accept(first)).isTrue();
+        ship(order, "STAFF-LAST", SHIPPED.plusSeconds(1),
+                new ShippedLine("SALE", id, 2), new ShippedLine("GIFT", id, 2));
+
+        // 实购和赠品同号，任一行少报都应保留首批结果并拒绝本批登记。
+        for (var lines : List.of(
+                List.of(new AcceptedLine("SALE", id, 1, 0), new AcceptedLine("GIFT", id, 2, 0)),
+                List.of(new AcceptedLine("SALE", id, 2, 0), new AcceptedLine("GIFT", id, 1, 0)))) {
+            reject(new Acceptance(order, "STAFF-LAST", "RC-LAST", Mode.STAFF_PROOF, EMPLOYEE, RECEIVED,
+                    PROOFS, lines), ErrorCode.STATE_CONFLICT);
+            check(id, order, "SHIPPED", 1, 0, 1, null);
+        }
+
+        var corrected = new Acceptance(order, "STAFF-LAST", "RC-LAST", Mode.STAFF_PROOF, EMPLOYEE, RECEIVED, PROOFS,
+                List.of(new AcceptedLine("SALE", id, 2, 0), new AcceptedLine("GIFT", id, 1, 1)));
+        assertThat(accept(corrected)).isTrue();
+        assertThat(accept(corrected)).isFalse();
+        check(id, order, "SHIPPED", 3, 1, 2, null);
+        assertThat(reads.events(id).getLast().remark()).contains("拒收 1 件", "短收 0 件");
+    }
+
+    @Test
     @ExtendWith(OutputCaptureExtension.class)
     void shortDeliveryAndRejectedGiftsCannotCompleteOrderOrCountAsValidAcceptance(CapturedOutput output) {
         long id = 82104L;
