@@ -12,6 +12,7 @@ import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderReads;
 import com.rigour.mall.usecase.trade.view.MiniContractPage;
 import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
+import com.rigour.mall.usecase.trade.view.ContractSections;
 import com.rigour.mall.usecase.trade.view.MiniCreditNotice;
 import com.rigour.mall.usecase.trade.view.MiniOrderContract;
 import java.time.LocalDate;
@@ -102,7 +103,7 @@ public class MiniOrderContractQueries {
         String sealKey = agreement.sealFileKey();
         String sealUrl = files.sealUrl(sealKey);
         return new MiniOrderContract(order.orderNo(), agreement.contractNo(), order.clubCode(),
-                agreement.templateCode(), agreement.versionNo(), agreement.title(), content.text(), content.missing(),
+                agreement.templateCode(), agreement.versionNo(), agreement.title(), content.text(), ContractSections.from(agreement), content.missing(),
                 agreement.status(), agreement.creditDays(), agreement.dueDate(), agreement.amount(),
                 agreement.partyAName(), agreement.partyBName(), agreement.signerName(),
                 order.createdAt().toInstant(ZoneOffset.UTC), agreement.signedAt(),

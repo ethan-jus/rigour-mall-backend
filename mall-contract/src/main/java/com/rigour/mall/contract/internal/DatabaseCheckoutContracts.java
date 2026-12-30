@@ -88,16 +88,18 @@ class DatabaseCheckoutContracts implements CheckoutContracts {
     @Transactional(propagation = Propagation.MANDATORY)
     public void createSigned(ContractTemplate template, String orderNo, String contractNo, String clubCode,
                              BigDecimal amount, int days, LocalDate dueDate, OrderParties parties,
-                             SignedCheckoutAgreement evidence) {
+                             SectionOffsets offsets, SignedCheckoutAgreement evidence) {
         validateReferences(template, orderNo, contractNo, clubCode);
         if (evidence == null || !evidence.receiptMessage().startsWith("mall-credit-v1\n" + contractNo + "\n")) {
             throw ContractError.SIGN_RECEIPT_MISMATCH.exception();
         }
         if (parties == null || blank(parties.buyerName()) || blank(parties.signerName())
                 || !clubCode.equals(parties.buyerCode()) || blank(template.sellerName())
-                || !evidence.content().startsWith(parties.heading(template))
+                || !evidence.content().startsWith(OrderParties.HEADER + parties.description(template))
+                || offsets == null || offsets.termsStart() <= 0 || offsets.detailsStart() <= offsets.termsStart()
+                || offsets.detailsStart() >= evidence.content().length()
                 || mapper.insertSigned(ids.nextId(), template, orderNo, contractNo, clubCode, amount, days, dueDate,
-                        parties, evidence) != 1) {
+                        parties, offsets, evidence) != 1) {
             throw ContractError.SIGN_AUTHORIZATION_EXPIRED.exception();
         }
     }

@@ -26,6 +26,8 @@ import java.time.LocalDate;
  * @param signerName 本次签署的甲方经办人。
  * @param signatureFileKey 归属及摘要复核用的私桶手签键，不得直接返回。
  * @param receivableOnly 仅本次签约明确按应收结算，旧单仍须核对预占。
+ * @param termsStart 已签全文中模板条款起点，旧合同为空。
+ * @param detailsStart 已签全文中成交明细起点，旧合同为空。
  * @param signatureDigest 签署留档记录的图片摘要。
  */
 public record OrderContractView(
@@ -44,4 +46,5 @@ public record OrderContractView(
         String sealFileKey,
         boolean signedSnapshot,
         String partyAName, String partyBName, String signerName,
-        String signatureFileKey, String signatureDigest, boolean receivableOnly) {}
+        String signatureFileKey, String signatureDigest, boolean receivableOnly,
+        Integer termsStart, Integer detailsStart) {}
