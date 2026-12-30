@@ -138,23 +138,32 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(queries.exportPayables(actor, filter, row -> {})).isEqualTo(199);
 
         jdbc.update("""
-                INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount)
-                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201)
-                SELECT 720000+i,CONCAT('AR',720000+i),CONCAT('DD',720000+i),10 FROM n
+                INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount,created_at)
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 204)
+                SELECT 720000+i,CONCAT('AR',720000+i),CONCAT('DD',720000+i),10,
+                       CASE WHEN i=1 THEN UTC_TIMESTAMP(6) + INTERVAL 2 SECOND
+                            WHEN i=204 THEN UTC_TIMESTAMP(6) - INTERVAL 2 SECOND ELSE UTC_TIMESTAMP(6) END FROM n
                 """);
         var incoming = new LedgerFilter("AR72", LedgerStatus.OPEN, null, null, null, 1, 20);
         rows.clear();
+        // 编号最小的最新，编号最大的跨到第二批，中间同刻按主键倒序。
+        var ordered = new java.util.ArrayList<String>();
         var arTotal = queries.exportReceivables(actor, incoming, row -> {
+            ordered.add(row.receivableNo());
             assertThat(rows.add(row.receivableNo())).isTrue();
             if (rows.size() == 200) {
                 assertThat(CompletableFuture.supplyAsync(() -> jdbc.update("""
-                        UPDATE finance_receivable SET status='CLOSED' WHERE id IN (720001,720201)
+                        UPDATE finance_receivable SET status='CLOSED' WHERE id IN (720001,720204)
                         """)).orTimeout(10, TimeUnit.SECONDS).join()).isEqualTo(2);
             }
         });
-        assertThat(arTotal).isEqualTo(201);
-        assertThat(rows).hasSize(201).contains("AR720001", "AR720201");
-        assertThat(queries.exportReceivables(actor, incoming, row -> {})).isEqualTo(199);
+        assertThat(arTotal).isEqualTo(204);
+        var expected = new java.util.ArrayList<String>();
+        expected.add("AR720001");
+        for (int id = 720203; id >= 720002; id--) expected.add("AR" + id);
+        expected.add("AR720204");
+        assertThat(ordered).containsExactlyElementsOf(expected);
+        assertThat(queries.exportReceivables(actor, incoming, row -> {})).isEqualTo(202);
     }
 
     private void permissions(Browser admin) throws Exception {
@@ -304,6 +313,14 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(ledgers.confirmed("AR39632")).isTrue();
         assertThat(ledgers.confirmed("AR39631")).isTrue();
         transactions.executeWithoutResult(tx -> assertThat(ledgers.lockByOrders(numbers)).containsOnlyKeys(numbers));
+        // 让较小编号的确认时间更晚，验证普通分页与筛选共用确认时间。
+        jdbc.update("""
+                UPDATE finance_receipt_allocation SET allocated_at=UTC_TIMESTAMP(6) - INTERVAL 1 DAY
+                WHERE receivable_no='AR39632'
+                """);
+        assertThat(admin.read(AR + "?size=1").at("/items/0/receivableNo").asString()).isEqualTo("AR39631");
+        assertThat(admin.read(AR + "?keyword=AR3963&status=PAID&size=1&page=2")
+                .at("/items/0/receivableNo").asString()).isEqualTo("AR39632");
         var received = admin.read(AR + "/AR39632");
         assertThat(received.at("/history/0/attachments/0/file_key").asString()).isEqualTo(voucher);
         assertThat(received.at("/history/0/transactionNo").asString()).isEqualTo("BK-QA-001");
@@ -473,6 +490,11 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
                 """);
         assertThat(admin.read(AR + "?keyword=AR39631").at("/items/0/transactionNo").asString())
                 .isEqualTo(payment.transactionNo());
+        // 现金单虽编号较小，但它的确认时间晚于另一笔待收账款的创建时间。
+        var mixed = admin.read(AR + "?keyword=AR3963");
+        assertThat(mixed.at("/items/0/receivableNo").asString()).isEqualTo("AR39631");
+        assertThat(mixed.at("/items/1/receivableNo").asString()).isEqualTo("AR39632");
+        assertThat(mixed.at("/items/1/status").asString()).isEqualTo("OPEN");
         var paid = admin.read(AR + "/AR39631");
         assertThat(paid.at("/account/transactionNo").asString()).isEqualTo(payment.transactionNo());
         assertThat(paid.at("/account/status").asString()).isEqualTo("PAID");

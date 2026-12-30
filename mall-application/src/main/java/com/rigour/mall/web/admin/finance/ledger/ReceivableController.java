@@ -61,7 +61,7 @@ class ReceivableController {
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financeReceivableList", summary = "订单应收账款列表",
-            description = "卡片按全部筛选条件汇总所有匹配账款，各收款状态笔数仅忽略收款状态。每页 1 至 100 条。confirmBlockReason 说明当前账款的收款限制，操作权限另行校验。")
+            description = "卡片按全部筛选条件汇总所有匹配账款，各收款状态笔数仅忽略收款状态。每页 1 至 100 条。按最近有效收款确认时间倒序，未付款按账款创建时间参与排序，同刻按账款主键倒序。confirmBlockReason 说明当前账款的收款限制，操作权限另行校验。")
     @GetMapping
     LedgerPage<ReceivableRow> list(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @RequestParam(required = false) String keyword,
@@ -81,7 +81,8 @@ class ReceivableController {
 
     @ApiResponse(responseCode = "200", description = "下载成功",
             content = @Content(mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", schema = @Schema(type = "string", format = "binary")))
-    @Operation(operationId = "financeReceivableExport", summary = "订单应收账款台账导出")
+    @Operation(operationId = "financeReceivableExport", summary = "订单应收账款台账导出",
+            description = "按列表的相同筛选条件和顺序导出全部匹配账款。")
     @GetMapping(value = "/export", produces = ExcelExport.MIME)
     @PreAuthorize("hasAuthority('receivables') and hasAuthority('receivables.export')")
     void export(@Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,

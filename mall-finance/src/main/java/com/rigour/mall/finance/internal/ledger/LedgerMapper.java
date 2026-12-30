@@ -33,9 +33,13 @@ interface LedgerMapper {
     List<OpenReceivable> outstanding(@Param("status") LedgerStatus status, @Param("before") Long before,
                                      @Param("limit") int limit);
 
+    List<Long> orderedReceivableIds(@Param("status") LedgerStatus status, @Param("limit") Integer limit,
+                                    @Param("offset") long offset);
+
+    List<LedgerBalance> receivablesByIds(@Param("ids") List<Long> ids);
+
     List<LedgerBalance> receivables(@Param("numbers") List<String> numbers, @Param("orderNo") String orderNo,
-                                    @Param("before") Long before, @Param("limit") int limit, @Param("lock") boolean lock,
-                                    @Param("status") LedgerStatus status, @Param("offset") long offset);
+                                    @Param("limit") int limit, @Param("lock") boolean lock);
 
     List<LedgerBalance> payables(@Param("number") String number, @Param("before") Long before,
                                  @Param("limit") int limit, @Param("lock") boolean lock,

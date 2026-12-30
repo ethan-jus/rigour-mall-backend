@@ -35,7 +35,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -76,31 +75,31 @@ public class LedgerQueries {
     }
 
     /** 应收列表与状态统计在同一只读快照内生成。 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public LedgerPage<ReceivableRow> receivables(Actor actor, LedgerFilter filter) {
-        return scan(actor, filter, "receivables", finance::receivables, rows -> receivableRows(actor, rows), null);
+        return scan(actor, filter, "receivables", rows -> receivableRows(actor, rows), null);
     }
 
     /** 应付列表只回传摘要，不读取凭证内容或签名。 */
     @Transactional(readOnly = true)
     public LedgerPage<PayableRow> payables(Actor actor, LedgerFilter filter) {
-        return scan(actor, filter, "payables", finance::payables, rows -> payableRows(actor, rows), null);
+        return scan(actor, filter, "payables", rows -> payableRows(actor, rows), null);
     }
 
     /** 同一份账款的各批数据共用快照，完成工作簿数据采集后再写入网络响应。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public long exportReceivables(Actor actor, LedgerFilter filter, Consumer<ReceivableRow> sink) {
-        return scan(actor, filter, "receivables", finance::receivables, rows -> receivableRows(actor, rows), sink).total();
+        return scan(actor, filter, "receivables", rows -> receivableRows(actor, rows), sink).total();
     }
 
     /** 导出复用列表筛选和权限范围。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public long exportPayables(Actor actor, LedgerFilter filter, Consumer<PayableRow> sink) {
-        return scan(actor, filter, "payables", finance::payables, rows -> payableRows(actor, rows), sink).total();
+        return scan(actor, filter, "payables", rows -> payableRows(actor, rows), sink).total();
     }
 
     private <T extends LedgerRow> LedgerPage<T> scan(Actor actor, LedgerFilter filter, String menu,
-            BiFunction<Long, Integer, List<LedgerBalance>> source, Function<List<LedgerBalance>, List<T>> project,
+            Function<List<LedgerBalance>, List<T>> project,
             Consumer<T> sink) {
         LedgerPolicy.require(actor, menu, sink == null ? null : "export");
         String input = filter.keyword() == null ? "" : filter.keyword().strip();
@@ -124,10 +123,10 @@ public class LedgerQueries {
                 actor.access().id(), menu, filter.status(), keyword.length(), filter.page(), filter.size(), sink != null);
         var totals = new LedgerTotals(filter.status());
         long offset = ((long) filter.page() - 1) * filter.size();
+        boolean receivable = "receivables".equals(menu);
         // 默认查询和状态页签在库内分页，只有涉及跨模块字段的筛选和导出才遍历明细。
         if (sink == null && keyword.isEmpty() && (filter.payMode() == null || filter.payMode().isBlank())
                 && (filter.settlementMode() == null || filter.settlementMode().isBlank())) {
-            boolean receivable = "receivables".equals(menu);
             Boolean pendingInvoice = byInvoice ? "PENDING".equals(invoiceStatus) : null;
             // 进项票条件同时限制页签和卡片，按账款状态一次分组即可获得匹配总数及各状态金额。
             finance.groups(receivable, pendingInvoice).forEach(group -> totals.addGroup(group, receivable));
@@ -142,9 +141,14 @@ public class LedgerQueries {
         }
         var page = new ArrayList<T>(filter.size());
         long total = 0;
+        // 应收排序依赖有效核销，固定一次主键顺序，明细仍分批读取。应付沿用主键游标。
+        var ordered = receivable ? finance.orderedReceivableIds() : List.<Long>of();
         Long before = null;
-        while (true) {
-            var batch = source.apply(before, BATCH);
+        int start = 0;
+        while (!receivable || start < ordered.size()) {
+            var batch = receivable
+                    ? finance.receivablesByIds(ordered.subList(start, Math.min(start + BATCH, ordered.size())))
+                    : finance.payables(before, BATCH);
             if (batch.isEmpty()) {
                 break;
             }
@@ -169,7 +173,8 @@ public class LedgerQueries {
             if (batch.size() < BATCH) {
                 break;
             }
-            before = batch.getLast().id();
+            if (receivable) start += batch.size();
+            else before = batch.getLast().id();
         }
         LOG.info("账款查询结果，菜单={}，匹配笔数={}，当前页笔数={}，导出={}", menu, total, page.size(), sink != null);
         return new LedgerPage<>(page, total, filter.page(), filter.size(), totals.summary());
