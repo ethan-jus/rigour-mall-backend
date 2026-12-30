@@ -103,6 +103,11 @@ final class SignedContractPdf implements AutoCloseable {
         y -= size + 7;
     }
 
+    // 签名框等比容纳整幅画布后，短边至少保留 1 个 PDF 点。解码前排除超长像素行或列。
+    static boolean visibleCanvas(int width, int height) {
+        return width <= (long) SIGN_WIDTH * height && height <= (long) SIGN_HEIGHT * width;
+    }
+
     private void sign(String userNo, Instant at, BufferedImage signature, BufferedImage seal) throws IOException {
         if (y < MARGIN + 143) {
             newPage();

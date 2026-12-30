@@ -121,6 +121,28 @@ class SignedContractArchiveTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"32,1,true", "1,32,false", "32,32,true", "32,32,false"})
+    void rejectsSingleRowOrColumnOfInk(int width, int height, boolean horizontal) throws Exception {
+        when(objects.privateFilesConfigured()).thenReturn(true);
+        var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        for (int i = 0; i < 16; i++) image.setRGB(horizontal ? i : 0, horizontal ? 0 : i, 0xff000000);
+        var out = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        assertThatThrownBy(() -> store(encode(out.toByteArray())))
+                .isInstanceOfSatisfying(BizException.InvalidField.class,
+                        error -> assertThat(error.reason()).isEqualTo(TradeError.SIGNATURE_REQUIRED));
+        verifyNoInteractions(storage);
+    }
+
+    @Test
+    void rejectsCanvasesThatCollapseToLessThanOnePointInThePdf() {
+        assertThat(SignedContractPdf.visibleCanvas(2400, 10)).isTrue();
+        assertThat(SignedContractPdf.visibleCanvas(2401, 10)).isFalse();
+        assertThat(SignedContractPdf.visibleCanvas(10, 840)).isTrue();
+        assertThat(SignedContractPdf.visibleCanvas(10, 841)).isFalse();
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {1, 2})
     void refusesInvalidInkAndMalformedOrOversizedPngBeforeAnyStorageWrite(int scale) throws Exception {
         when(objects.privateFilesConfigured()).thenReturn(true);
