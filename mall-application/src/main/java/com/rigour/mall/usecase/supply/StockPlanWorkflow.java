@@ -75,6 +75,11 @@ public class StockPlanWorkflow {
         return plans.list(readScope(actor, arrivals), query, page, size);
     }
 
+    public PageResponse<StockPlans.ArrivalBatch> batches(Actor actor, StockPlans.BatchQuery query,
+                                                        int page, int size) {
+        return plans.batches(readScope(actor, true), query, page, size);
+    }
+
     public Detail detail(Actor actor, boolean arrivals, long id) {
         return plans.detail(readScope(actor, arrivals), id);
     }

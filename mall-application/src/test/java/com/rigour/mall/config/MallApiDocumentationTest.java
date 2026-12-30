@@ -71,6 +71,12 @@ class MallApiDocumentationTest {
                 var transit = spec.at("/components/schemas/InventoryView/properties/purchaseTransit");
                 assertThat(transit.path("description").asString()).contains("含拒收");
                 assertThat(transit.path("items").has("$ref")).isTrue();
+                var batches = spec.path("paths").path("/api/admin/v1/arrivals/batches").path("get");
+                assertThat(batches.path("responses").has("200")).isTrue();
+                assertThat(batches.path("parameters").toString()).contains("PENDING", "COMPLETED");
+                var batch = spec.at("/components/schemas/ArrivalBatch/properties");
+                assertThat(batch.path("deliveryId").path("type").asString()).isEqualTo("string");
+                assertThat(batch.path("pendingQty").path("description").asString()).contains("合格和拒收", "在途");
             }
             for (var spec : new JsonNode[]{all, mini}) {
                 var addresses = spec.path("paths").path("/api/mini/v1/addresses");

@@ -353,6 +353,74 @@
         ORDER BY r.revision
     </select>
 
+    <!-- 同一发货行可分次验收。先按详情口径逐行合计，避免发货件数被验收次数放大。
+         旧混仓批次先按实际收货仓裁剪，不能通过商品匹配、数量或状态推知未授权行。 -->
+    <sql id="arrivalBatches">
+        <include refid="permissions"/>,
+        batch_lines AS (
+            SELECT l.delivery_id, i.receiving_warehouse_id, l.shipped_qty,
+                   COALESCE(SUM(r.qualified_qty), 0) AS qualified,
+                   COALESCE(SUM(r.rejected_qty), 0) AS rejected,
+                   <choose>
+                       <when test="query.keyword != null and query.keyword != ''">
+                           MAX(CASE WHEN LOCATE(#{query.keyword}, d.tracking_no) > 0
+                                      OR LOCATE(#{query.keyword}, d.delivery_no) > 0
+                                      OR LOCATE(#{query.keyword}, p.plan_no) > 0
+                                      OR LOCATE(#{query.keyword}, i.product_name) > 0
+                                      OR LOCATE(#{query.keyword}, i.product_code) > 0
+                                      OR LOCATE(#{query.keyword}, i.sku_code) > 0
+                                    THEN i.id END)
+                       </when>
+                       <otherwise>i.id</otherwise>
+                   </choose> AS matched_item
+            FROM supply_purchase_delivery d
+            JOIN supply_stock_plan p ON p.id = d.plan_id AND p.deleted = 0 AND p.status = 'APPROVED'
+            JOIN supply_purchase_delivery_item l ON l.delivery_id = d.id
+            JOIN supply_stock_plan_item i ON i.id = l.plan_item_id AND i.plan_id = p.id AND i.sku_id = l.sku_id
+            JOIN permissions h ON h.id = p.warehouse_id
+            JOIN permissions w ON w.id = i.receiving_warehouse_id AND w.can_arrival
+            LEFT JOIN supply_purchase_receipt_item r ON r.delivery_item_id = l.id
+            <if test="query.warehouseId != null">WHERE i.receiving_warehouse_id = #{query.warehouseId}</if>
+            GROUP BY l.id, l.delivery_id, i.id, i.receiving_warehouse_id, l.shipped_qty
+        ),
+        batches AS (
+            SELECT delivery_id, MIN(matched_item) AS first_id, COUNT(*) AS item_count,
+                   COUNT(DISTINCT receiving_warehouse_id) AS warehouses,
+                   SUM(shipped_qty) AS shipped, SUM(qualified) AS qualified, SUM(rejected) AS rejected,
+                   SUM(shipped_qty - qualified - rejected) AS pending
+            FROM batch_lines
+            GROUP BY delivery_id
+        )
+    </sql>
+
+    <sql id="batchFilter">
+        WHERE b.first_id IS NOT NULL
+        <if test="query.state == 'PENDING'">AND b.pending > 0</if>
+        <if test="query.state == 'COMPLETED'">AND b.pending = 0</if>
+    </sql>
+
+    <select id="countBatches" resultType="long">
+        <include refid="arrivalBatches"/>
+        SELECT COUNT(*) FROM batches b
+        <include refid="batchFilter"/>
+    </select>
+
+    <select id="batches" resultType="com.rigour.mall.supply.api.StockPlans$ArrivalBatch">
+        <include refid="arrivalBatches"/>
+        SELECT p.id AS plan_id, p.plan_no, d.id AS delivery_id, d.delivery_no,
+               d.tracking_no, d.carrier_name, d.shipped_on,
+               IF(b.warehouses = 1, i.receiving_warehouse_id, NULL) AS warehouse_id,
+               IF(b.warehouses = 1, i.receiving_warehouse_name, '多个收货仓') AS warehouse_name,
+               i.product_name, b.item_count, b.shipped, b.qualified, b.rejected, b.pending
+        FROM batches b
+        JOIN supply_purchase_delivery d ON d.id = b.delivery_id
+        JOIN supply_stock_plan p ON p.id = d.plan_id
+        JOIN supply_stock_plan_item i ON i.id = b.first_id
+        <include refid="batchFilter"/>
+        ORDER BY (b.pending > 0) DESC, d.id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
     <select id="deliveryItems" resultType="com.rigour.mall.supply.api.StockPlans$DeliveryItem">
         SELECT l.id, l.delivery_id, l.plan_item_id, l.shipped_qty,
                COALESCE(SUM(r.qualified_qty), 0) AS qualified,

@@ -116,6 +116,14 @@ public interface StockPlans {
     record DeliveryItem(String id, String deliveryId, String planItemId, int shippedQty,
                         int qualifiedQty, int rejectedQty, int pendingQty) {}
 
+    record BatchQuery(String keyword, Long warehouseId, String state) {}
+
+    record ArrivalBatch(String planId, String planNo, String deliveryId, String deliveryNo,
+                        String trackingNo, String carrierName, LocalDate shippedOn,
+                        String receivingWarehouseId, String receivingWarehouseName,
+                        String productName, int itemCount, long shippedQty, long qualifiedQty,
+                        long rejectedQty, long pendingQty) {}
+
     record PurchaseReceipt(String id, String receiptNo, String deliveryId, String inspectorId, String inspectorName,
                            String remark, Instant inspectedAt) {}
 
@@ -146,6 +154,9 @@ public interface StockPlans {
 
     /** 按授权收货仓分页，汇总只含可见明细。非法页码或筛选条件拒绝。 */
     PageResponse<PlanSummary> list(Access access, Query query, int page, int size);
+
+    /** 仅按到货查看范围逐批分页。商品匹配不缩减批次内授权行合计，非法筛选或分页参数拒绝。 */
+    PageResponse<ArrivalBatch> batches(Access access, BatchQuery query, int page, int size);
 
     /** 已获订单及全局备货查看权限后，按备货页范围及其到货入口批查本单关联。无可见计划返回空列表。 */
     List<UrgentPlanLink> urgentPlanLinks(Access access, String orderNo);

@@ -403,6 +403,7 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(reviewer.download(path + "/review-export").statusCode()).isEqualTo(403);
         assertThat(buyer.download("stock-plans/export").statusCode()).isEqualTo(403);
         assertThat(inspector.download("arrivals/export").statusCode()).isEqualTo(403);
+        assertThat(reviewer.get("arrivals/batches").statusCode()).isEqualTo(403);
         reviewer.write("POST", path + "/reviews", decision(1, "APPROVED", ""), 201);
         var lines = admin.read(path).get("items");
         String first = lines.get(0).get("id").asString();
@@ -452,6 +453,72 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(totals.get("qualifiedQty").asInt()).isEqualTo(7);
         assertThat(totals.get("completedCount").asInt()).isOne();
         assertThat(other.read(arrival).get("deliveryItems").size()).isZero();
+    }
+
+    @Test
+    void arrivalBatchesLocateTheRightWaybillAndCountEachShipmentLineOnlyOnce() throws Exception {
+        var admin = admin();
+        var warehouse = warehouse(admin, "按运单验收仓");
+        var sales = employee(admin, "batch-sales", warehouse, "SALES");
+        var inspector = employee(admin, "batch-staff", warehouse, "WAREHOUSE");
+        var outsider = employee(admin, "batch-other", warehouse(admin, "运单隔离仓"), "WAREHOUSE");
+        String list = "arrivals/batches";
+        assertThat(new Browser().get(list).statusCode()).isEqualTo(401);
+        assertThat(outsider.read(list).get("total").asInt()).isZero();
+        for (String filter : List.of("state=SHIPPED", "warehouseId=0", "page=0", "size=101",
+                "keyword=" + "x".repeat(129))) {
+            assertThat(inspector.get(list + "?" + filter).statusCode()).as(filter).isEqualTo(400);
+        }
+
+        String warehouseId = warehouse.get("id").asString();
+        var form = plan(warehouseId, box(1));
+        form.put("items", List.of(box(1), Map.of("skuId", "8102", "unitMode", "PIECE",
+                "inputQty", 2, "expectedOn", "2027-03-21")));
+        String path = create(sales, form);
+        admin.write("POST", path + "/reviews", decision(1, "APPROVED", ""), 201);
+        var plan = admin.read(path);
+        String first = plan.at("/items/0/id").asString();
+        String second = plan.at("/items/1/id").asString();
+        var original = shipment(2, first, 4);
+        original.put("items", List.of(Map.of("planItemId", first, "shippedQty", 4),
+                Map.of("planItemId", second, "shippedQty", 2)));
+        admin.write("POST", path + "/deliveries", original, 201);
+        admin.write("POST", path + "/deliveries", shipment(3, first, 8), 201);
+        String arrival = path.replace("stock-plans", "arrivals");
+        var lines = inspector.read(arrival).get("deliveryItems");
+        var older = lines.get(0);
+        var newer = lines.get(2);
+        String scoped = list + "?warehouseId=" + warehouseId;
+        assertThat(inspector.read(scoped + "&size=1").at("/items/0/deliveryId")).isEqualTo(newer.get("deliveryId"));
+        inspector.write("POST", receiptPath(arrival, older), receipt(4, older, 1, 1, "破损"), 201);
+        inspector.write("POST", receiptPath(arrival, older), receipt(5, older, 2, 0, ""), 201);
+        inspector.write("POST", receiptPath(arrival, newer), receipt(6, newer, 0, 8, "全部拒收"), 201);
+
+        var page = inspector.read(scoped + "&size=1&keyword=" + plan.at("/plan/planNo").asString());
+        assertThat(page.get("total").asInt()).isEqualTo(2);
+        assertThat(page.get("items").size()).isOne();
+        var batch = page.at("/items/0");
+        assertThat(batch.get("planId")).isEqualTo(plan.at("/plan/id"));
+        assertThat(batch.get("deliveryId")).isEqualTo(older.get("deliveryId"));
+        assertThat(batch.get("trackingNo").asString()).isEqualTo(original.get("trackingNo"));
+        assertThat(batch.get("receivingWarehouseId").asString()).isEqualTo(warehouseId);
+        assertThat(batch.get("itemCount").asInt()).isEqualTo(2);
+        assertThat(batch.get("shippedQty").asInt()).isEqualTo(6);
+        assertThat(batch.get("qualifiedQty").asInt()).isEqualTo(3);
+        assertThat(batch.get("rejectedQty").asInt()).isOne();
+        assertThat(batch.get("pendingQty").asInt()).isEqualTo(2);
+        for (String keyword : List.of(original.get("trackingNo").toString(),
+                batch.get("deliveryNo").asString(), "CHECK-B")) {
+            var match = inspector.read(scoped + "&keyword=" + keyword);
+            assertThat(match.get("total").asInt()).isOne();
+            assertThat(match.at("/items/0/shippedQty").asInt()).isEqualTo(6);
+            assertThat(outsider.read(scoped + "&keyword=" + keyword).get("total").asInt()).isZero();
+        }
+        assertThat(inspector.read(scoped + "&state=PENDING").get("total").asInt()).isOne();
+        var done = inspector.read(scoped + "&state=COMPLETED");
+        assertThat(done.get("total").asInt()).isOne();
+        assertThat(done.at("/items/0/rejectedQty").asInt()).isEqualTo(8);
+        assertThat(inspector.read(scoped + "&size=1&page=2").at("/items/0")).isEqualTo(done.at("/items/0"));
     }
 
     @Test
@@ -596,6 +663,14 @@ class StockPlanWorkflowTest extends AdminHttpTestSupport {
         assertThat(scoped.at("/deliveries/0/photoKeys").size()).isZero();
         assertThat(scoped.toString()).doesNotContain("乙仓验收人员", "乙仓验收备注", "legacy-photo");
         assertThat(admin.read(arrival).at("/receipts/0/remark").asString()).isEqualTo("乙仓验收备注");
+        String batches = "arrivals/batches?keyword=" + scoped.at("/deliveries/0/deliveryNo").asString();
+        var visible = inspector.read(batches).at("/items/0");
+        assertThat(visible.get("receivingWarehouseId").asString()).isEqualTo(warehouseId);
+        assertThat(visible.get("itemCount").asInt()).isOne();
+        assertThat(visible.get("qualifiedQty").asInt()).isZero();
+        assertThat(inspector.read("arrivals/batches?keyword=CHECK-B").get("total").asInt()).isZero();
+        assertThat(admin.read(batches).at("/items/0/receivingWarehouseId").isNull()).isTrue();
+        assertThat(admin.read(batches + "&warehouseId=" + warehouseId).at("/items/0")).isEqualTo(visible);
     }
 
     @Test

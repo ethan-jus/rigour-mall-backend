@@ -152,6 +152,27 @@ class StockPlanController {
         return list(actor, true, search);
     }
 
+    @Operation(summary = "按采购发货批次分页查询到货情况",
+            description = "每批一行，待验批次优先，再按批次标识倒序。关键词仅定位批次，数量统计本批所选收货仓的全部授权行。"
+                    + "按 planId 查询到货详情，再按 deliveryId 定位批次，验收权限和待验量以最新详情为准。")
+    @ApiResponse(responseCode = "200", description = "收货仓范围内已批准计划的发货批次分页", useReturnTypeSchema = true)
+    @GetMapping("/arrivals/batches")
+    @PreAuthorize("hasAuthority('arrivals')")
+    PageResponse<StockPlans.ArrivalBatch> batches(
+            @Parameter(hidden = true) @RequestAttribute Actor actor,
+            @Parameter(description = "模糊匹配运单号、发货批次号、计划号、商品名称、商品或规格编码，最多 128 字",
+                    example = "FH202601", schema = @Schema(maxLength = 128))
+            @RequestParam(required = false) String keyword,
+            @Parameter(description = "实际收货仓标识，缺省查询所有授权仓", example = "1001")
+            @RequestParam(required = false) Long warehouseId,
+            @Parameter(description = "PENDING 有待验件，COMPLETED 已验完（含拒收），缺省全部",
+                    schema = @Schema(allowableValues = {"PENDING", "COMPLETED"}))
+            @RequestParam(required = false) String state,
+            @Parameter(description = "页码，从 1 开始") @RequestParam(defaultValue = "1") int page,
+            @Parameter(description = "每页条数，1 至 100") @RequestParam(defaultValue = "20") int size) {
+        return workflow.batches(actor, new StockPlans.BatchQuery(keyword, warehouseId, state), page, size);
+    }
+
     private PageResponse<StockPlans.PlanSummary> list(Actor actor, boolean arrivals, Search search) {
         return workflow.list(actor, arrivals, search.filter(), search.page() == null ? 1 : search.page(),
                 search.size() == null ? 20 : search.size());
