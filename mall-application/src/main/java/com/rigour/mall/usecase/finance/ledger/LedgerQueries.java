@@ -276,10 +276,15 @@ public class LedgerQueries {
             if (row.paidAmount().signum() > 0) {
                 if (row.receiptNo() == null) {
                     warning = "无法唯一匹配全额收款单，请核对收款记录";
-                } else if ("CREDIT".equals(mode) && "WECHAT".equals(row.receiptChannel())
-                        && !LedgerPolicy.creditPaymentMatches(order, row, matches,
-                                matches.size() == 1 && matches.getFirst().originalReceipt())) {
-                    warning = "账期微信到账与核销不一致，请核对原支付记录";
+                } else if ("CREDIT".equals(mode) && "WECHAT".equals(row.receiptChannel())) {
+                    // 已核销的账款不可再次收款，仍可按唯一匹配的微信凭据追溯商户支付流水。
+                    if (!LedgerPolicy.creditPaymentMatches(order, row, matches,
+                            matches.size() == 1 && matches.getFirst().originalReceipt())) {
+                        warning = "账期微信到账与核销不一致，请核对原支付记录";
+                    } else if (contractWarning == null && CreditEvidence.releasedCredit(order)
+                            && CreditEvidence.matchesBill(order, row.clubCode(), row.originalAmount(), row.amount())) {
+                        payment = matches.getFirst();
+                    }
                 } else if ("CASH".equals(mode) && !Objects.equals(row.receiptTransactionNo(), transactionNo)) {
                     warning = "缺少匹配的微信支付记录，请核对收款凭据";
                     transactionNo = null;

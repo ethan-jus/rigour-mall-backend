@@ -307,6 +307,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         var received = admin.read(AR + "/AR39632");
         assertThat(received.at("/history/0/attachments/0/file_key").asString()).isEqualTo(voucher);
         assertThat(received.at("/history/0/transactionNo").asString()).isEqualTo("BK-QA-001");
+        assertThat(received.at("/account/paymentTxnNo").isNull()).isTrue();
         assertThat(received.at("/account/transactionNo")).isEqualTo(received.at("/history/0/transactionNo"));
         assertThat(received.at("/account/transactionAmount").asInt()).isEqualTo(180);
         assertThat(received.at("/account/canConfirm").asBoolean()).isFalse();

@@ -1146,6 +1146,13 @@ class MiniCreditCheckoutWorkflowTest {
         var posted = post(200, path + "/confirm", body, admin, "online-paid");
         assertThat(post(200, path + "/confirm", body, admin, "online-paid")).isEqualTo(posted);
         post(409, path + "/confirm", body, admin, "online-stale");
+        var collected = get(200, path, admin).get("account");
+        assertThat(collected.get("paymentTxnNo").asString()).isEqualTo("ZF39799");
+        assertThat(collected.get("transactionNo").asString()).isEqualTo(serial);
+        assertThat(collected.get("canConfirm").asBoolean()).isFalse();
+        assertThat(collected.get("receiptWarning").isNull()).isTrue();
+        assertThat(get(200, "/api/admin/v1/finance/receivables?keyword=" + ar, admin)
+                .at("/items/0/paymentTxnNo").asString()).isEqualTo("ZF39799");
         var result = get(200, ORDERS + "/" + no, token).get("order");
         assertThat(result.get("paymentStatus").asString()).isEqualTo("PAID");
         assertThat(result.get("orderStatus")).isEqualTo(before.get("orderStatus"));
