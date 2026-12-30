@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -70,10 +71,28 @@ class OrderSplitDeliveryWorkflowTest extends AdminHttpTestSupport {
             var task = admin.read(path + "?shipmentNo=" + batch.shipmentNo()).at("/items/0");
             var counts = batch.lines().stream().map(l -> Map.of("itemKind", l.itemKind(), "lineId", Long.toString(id),
                     "acceptedQty", l.shippedQty(), "rejectedQty", 0)).toList();
+            String proof = evidence.upload(actor, "image/png", new byte[]{1});
             var form = Map.of("requestKey", "staff-" + batch.shipmentNo(), "version", task.get("version").asLong(),
                     "shipmentNo", batch.shipmentNo(), "acceptedAt", Instant.now().toString(), "lines", counts,
-                    "proofKeys", List.of(evidence.upload(actor, "image/png", new byte[]{1})));
+                    "proofKeys", List.of(proof));
             String url = path + "/" + task.get("taskNo").asString() + "/acceptances";
+            if (batch == last) {
+                // 累计仍是 100，但仓储批次与交易冻结的 60 + 40 不符，员工不能把差额登记为短收。
+                jdbc.update("UPDATE supply_shipment_item SET shipped_qty=61 WHERE id=?", (id * 10 + 1) * 10);
+                jdbc.update("UPDATE supply_shipment_item SET shipped_qty=39 WHERE id=?", (id * 10 + 2) * 10);
+                var stale = new HashMap<String, Object>(form);
+                stale.put("lines", List.of(Map.of("itemKind", "SALE", "lineId", Long.toString(id),
+                        "acceptedQty", 39, "rejectedQty", 0), counts.getLast()));
+                admin.write("POST", url, stale, 409);
+                assertThat(jdbc.queryForObject("SELECT status FROM supply_shipment WHERE shipment_no=?",
+                        String.class, last.shipmentNo())).isEqualTo("SHIPPED");
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_delivery_acceptance WHERE order_no=?",
+                        Integer.class, no)).isOne();
+                assertThat(jdbc.queryForObject("SELECT biz_id FROM supply_evidence WHERE file_key=?",
+                        Long.class, proof)).isNull();
+                jdbc.update("UPDATE supply_shipment_item SET shipped_qty=60 WHERE id=?", (id * 10 + 1) * 10);
+                jdbc.update("UPDATE supply_shipment_item SET shipped_qty=40 WHERE id=?", (id * 10 + 2) * 10);
+            }
             var result = admin.write("POST", url, form, 201);
             assertThat(admin.write("POST", url, form, 201)).isEqualTo(result);
             var detail = orders.detail(id, no);

@@ -32,7 +32,7 @@ public interface TradeOrderAcceptances {
      * @param confirmerId 下单人或经授权的线下员工 ID，物流系统回传时为空
      * @param acceptedAt 实际签收或拒收时间，UTC，存储精确到微秒
      * @param proofKeys 已验证属于本批的私桶凭证对象键，不接收访问地址
-     * @param lines 本批全部实发来源行，每行实签与拒收之和不足实发时记短收
+     * @param lines 本批全部实发来源行，员工登记每行实签与拒收之和必须等于本批实发，其他渠道不足部分记短收
      */
     record Acceptance(String orderNo, String shipmentNo, String acceptanceNo, Mode acceptMode, Long confirmerId, Instant acceptedAt,
                       List<String> proofKeys, List<AcceptedLine> lines) {}
