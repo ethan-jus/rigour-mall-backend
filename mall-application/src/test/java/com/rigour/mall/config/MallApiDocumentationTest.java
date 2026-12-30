@@ -135,6 +135,8 @@ class MallApiDocumentationTest {
                 assertThat(spec.at(repayment + "/summary").asString()).isEqualTo("发起账期订单微信还款");
                 assertThat(spec.at(repayment + "/responses/409").isObject()).isTrue();
                 assertThat(spec.at(repayment + "/requestBody/required").asBoolean()).isTrue();
+                assertThat(spec.at("/components/schemas/CreditSignature/properties/signaturePngBase64/description")
+                        .asString()).contains("1200×420", "2400×840", "2 MiB");
             }
             assertThat(admin.at(repayment).isMissingNode()).isTrue();
             for (String model : List.of("CartChanges", "QuoteOrderRequest", "SubmitOrderRequest")) {

@@ -80,7 +80,7 @@ final class ContractImages {
             int height = reader.getHeight(0);
             // 先拦截超大画布再解码。高分辨率印章沿用管理端像素上限，仅为 PDF 按比例降采样。
             if (width <= 0 || height <= 0 || (long) width * height > 16_777_216
-                    || (handwriting && (width != 1200 || height != 420))) {
+                    || (handwriting && !signatureCanvas(width, height))) {
                 throw handwriting ? invalid() : invalidSeal();
             }
             var options = reader.getDefaultReadParam();
@@ -94,6 +94,11 @@ final class ContractImages {
         } finally {
             reader.dispose();
         }
+    }
+
+    // 同一手签画布在桌面微信可导出双倍像素。只接受完整的宽高组合，按原图校验并归档。
+    private static boolean signatureCanvas(int width, int height) {
+        return (width == 1200 && height == 420) || (width == 2400 && height == 840);
     }
 
     private static void checkInk(BufferedImage image) {

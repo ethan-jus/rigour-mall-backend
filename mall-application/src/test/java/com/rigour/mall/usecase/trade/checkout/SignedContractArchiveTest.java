@@ -16,6 +16,7 @@ import com.rigour.mall.foundation.FileStorage;
 import com.rigour.mall.foundation.FileStorage.Metadata;
 import com.rigour.mall.foundation.FileStorage.Owner;
 import com.rigour.mall.integration.cos.CosObjectStorage;
+import com.rigour.mall.trade.api.TradeError;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -32,6 +33,9 @@ import javax.imageio.ImageIO;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class SignedContractArchiveTest {
@@ -41,11 +45,12 @@ class SignedContractArchiveTest {
     private final CosObjectStorage objects = mock(CosObjectStorage.class);
     private final SignedContractArchive archive = new SignedContractArchive(storage, objects);
 
-    @Test
-    void storesOnlyPrivateObjectsAndRendersAllPagesWithEmbeddedFontAndSeal() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void storesOnlyPrivateObjectsAndRendersAllPagesWithEmbeddedFontAndSeal(int scale) throws Exception {
         when(objects.privateFilesConfigured()).thenReturn(true);
         assertThat(archive.ready()).isTrue();
-        var strokes = png(1200, 420, 80);
+        var strokes = png(1200 * scale, 420 * scale, 80 * scale);
         var stamp = png(80, 70, 50);
         doAnswer(invocation -> {
             invocation.getArgument(1, OutputStream.class).write(stamp);
@@ -82,14 +87,27 @@ class SignedContractArchiveTest {
         }
     }
 
-    @Test
-    void refusesInvalidInkAndMalformedOrOversizedPngBeforeAnyStorageWrite() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"1200,840", "2400,420", "2399,840", "2400,841", "1800,630"})
+    void rejectsMismatchedAndUnsupportedCanvasSizes(int width, int height) throws Exception {
         when(objects.privateFilesConfigured()).thenReturn(true);
-        var original = png(1200, 420, 50);
+        var ink = encode(png(width, height, 80));
+        assertThatThrownBy(() -> store(ink)).isInstanceOfSatisfying(BizException.InvalidField.class, error -> {
+            assertThat(error.reason()).isEqualTo(TradeError.SIGNATURE_FORMAT_INVALID);
+            assertThat(error.field()).isEqualTo("signaturePngBase64");
+        });
+        verifyNoInteractions(storage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void refusesInvalidInkAndMalformedOrOversizedPngBeforeAnyStorageWrite(int scale) throws Exception {
+        when(objects.privateFilesConfigured()).thenReturn(true);
+        var original = png(1200 * scale, 420 * scale, 50);
         var altered = original.clone();
         altered[33] ^= 1;
         for (var image : List.of("invalid", "data:image/jpeg;base64," + encode(original),
-                encode(png(1200, 420, 0)), encode(png(1200, 420, 1)), encode(png(150, 75, 50)),
+                encode(png(1200 * scale, 420 * scale, 0)), encode(png(1200 * scale, 420 * scale, 1)), encode(png(150, 75, 50)),
                 encode(Arrays.copyOf(original, original.length + 9)), encode(altered),
                 encode(Arrays.copyOf(original, original.length - 1)), encode(new byte[2097153]))) {
             assertThatThrownBy(() -> store(image)).isInstanceOf(BizException.InvalidField.class);
