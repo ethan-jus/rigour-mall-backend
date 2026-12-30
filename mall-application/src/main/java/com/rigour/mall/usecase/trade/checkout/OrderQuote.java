@@ -36,7 +36,7 @@ public record OrderQuote(
         List<String> blockingReasons,
         @Schema(description = "本次报价最终采用的俱乐部ID，以字符串传输；个人采购为空。")
         String clubId,
-        @Schema(description = "账期订单预览，现金为空。阅读预览不签约、不建单、不占用额度。")
+        @Schema(description = "账期订单预览，现金为空。阅读预览不签约、不建单、不产生应收。")
         CreditContractPreview contractPreview,
         @Schema(description = "本次报价的支付方式，现金或账期。")
         OrderSettlementMode settlementMode,
