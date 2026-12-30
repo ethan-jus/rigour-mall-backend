@@ -159,7 +159,8 @@ class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
         credit(used, frozen, defaultLimit, days);
         var quote = quote(OrderSettlementMode.CREDIT, 3, 2);
         assertAmounts(quote, new BigDecimal("28.29"), new BigDecimal("3.15"), new BigDecimal("25.14"));
-        assertThat(quote.contractPreview().content()).contains("授信 ¥50.00", "提醒 " + days + " 天", "应付 ¥28.29");
+        assertThat(quote.contractPreview().content()).contains("提醒 " + days + " 天", "应付 ¥28.29")
+                .doesNotContain("额度上限", "¥50.00");
         assertThat(quote.creditTermDays()).isEqualTo(15);
         assertNoReservation(used);
     }
@@ -255,7 +256,7 @@ class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
                 """);
         jdbc.update("""
                 INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status,activated_at)
-                VALUES (47832,'MB47831',1,'测试合同','授信 {{账期额度}} 提醒 {{提醒天数}} 天 应付 {{应付金额}}',
+                VALUES (47832,'MB47831',1,'测试合同','提醒 {{提醒天数}} 天 应付 {{应付金额}}',
                         'ACTIVE',UTC_TIMESTAMP(6) - INTERVAL 1 DAY)
                 """);
     }

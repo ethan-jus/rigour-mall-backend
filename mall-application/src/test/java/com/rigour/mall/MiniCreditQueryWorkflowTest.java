@@ -214,7 +214,7 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         assertThat(get(token(48102), reminders, 200).get("total").asLong()).isZero();
         assertThat(get(manager, reminders + "?orderNo=DD48141", 200).get("total").asLong()).isZero();
         var first = get(manager, CONTRACTS + "?size=1", 200);
-        assertThat(first.at("/items/0/creditLimit").decimalValue()).isEqualByComparingTo("150");
+        assertThat(first.at("/items/0/creditLimit").isMissingNode()).isTrue();
         assertThat(first.at("/items/0/amount").decimalValue()).isEqualByComparingTo("80");
         assertThat(first.get("total").asInt()).isEqualTo(2);
         assertThat(first.at("/items/0/orderNo").asString()).isEqualTo("DD48143");
@@ -222,7 +222,7 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         assertThat(first.at("/items/0/status").asString()).isEqualTo("EXPIRED");
         assertThat(first.toString()).doesNotContain("签署正文", "file_key", "contractFile", "signature", "verifiedPhone");
         var second = get(manager, CONTRACTS + "?size=1&page=2", 200);
-        assertThat(second.at("/items/0/creditLimit").isNull()).isTrue();
+        assertThat(second.at("/items/0/creditLimit").isMissingNode()).isTrue();
         assertThat(second.at("/items/0/status").asString()).isEqualTo("ACTIVE");
         assertThat(second.get("counts")).isEqualTo(first.get("counts"));
         var active = get(manager, CONTRACTS + "?status=ACTIVE", 200);

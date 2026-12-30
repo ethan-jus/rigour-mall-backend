@@ -47,29 +47,17 @@
         FROM (SELECT <include refid="stage"/> AS stage <include refid="owned"/>) scoped
     </select>
     <select id="page" resultType="com.rigour.mall.usecase.trade.view.MiniContractPage$Item">
-        SELECT order_no,contract_no,club_code,title,stage AS status,credit_days,amount,due_date,signed_at,credit_limit
+        SELECT order_no,contract_no,club_code,title,stage AS status,credit_days,amount,due_date,signed_at
         FROM (
             SELECT o.order_no,a.contract_no,o.club_code,
                    IF(a.signed_snapshot IS NULL,v.title,a.signed_snapshot->>'$.title') AS title,
                    <include refid="stage"/> AS stage,a.credit_days,a.contract_amount AS amount,
-                   a.due_date,a.signed_at,o.created_at,o.id,
-                   CAST(a.signed_snapshot->>'$.credit_limit' AS DECIMAL(18,2)) AS credit_limit
+                   a.due_date,a.signed_at,o.created_at,o.id
             <include refid="owned"/>
         ) scoped
         <if test="status != 'ALL'">WHERE stage=#{status}</if>
         ORDER BY created_at DESC,id DESC
         LIMIT #{size} OFFSET #{offset}
-    </select>
-    <!-- 详情已校验本单归属，缺历史占用或台账不一致时不能用合同金额推算已用额度。 -->
-    <select id="occupied" resultType="java.math.BigDecimal">
-        SELECT reserved_amount - released_amount
-        FROM credit_reservation
-        WHERE order_no=#{orderNo} AND CAST(order_no AS BINARY)=CAST(#{orderNo} AS BINARY)
-          AND CAST(club_code AS BINARY)=CAST(#{clubCode} AS BINARY)
-          AND deleted=0 AND reserved_amount=#{amount} AND reserved_amount>0
-          AND ((status='RESERVED' AND released_amount=0)
-            OR (status='PARTIAL_RELEASED' AND released_amount>0 AND released_amount&lt;reserved_amount)
-            OR (status='RELEASED' AND released_amount=reserved_amount))
     </select>
 
     <!-- 先筛选当前节点和未结清账款。账期 paid_at 可能是签约放行时间，不能作为结清依据。 -->

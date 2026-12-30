@@ -17,7 +17,6 @@ import java.time.LocalDate;
  * @param creditDays 成交时锁定的账期自然日数。
  * @param dueDate 北京时间口径的到期日期。
  * @param amount 签约金额，人民币元。
- * @param creditLimit 签约时的本店额度上限，历史未留存时为空。
  * @param signedPdfKey 私桶已签合同的对象键，仅供授权后的应用服务签名。
  * @param sealFileKey 本单签署快照留存的章，不能用模板章补填。
  * @param signedAt 签署时间，未签署时为空。
@@ -43,5 +42,5 @@ public record OrderContractView(
         String signedPdfKey,
         String sealFileKey,
         boolean signedSnapshot,
-        String partyAName, String partyBName, BigDecimal creditLimit, String signerName,
+        String partyAName, String partyBName, String signerName,
         String signatureFileKey, String signatureDigest) {}

@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 class DatabaseTemplateManagement implements TemplateManagement {
     private static final List<String> VARIABLES = List.of("合同编号", "订单编号", "俱乐部名称", "用户姓名", "联系电话",
             "商品明细", "商品数量", "品类", "订单金额", "应付金额", "已收金额", "未付金额", "账期天数",
-            "账期到期日", "收货地址", "签署时间", "签收时间", "账期额度", "提醒天数", "自动签收小时");
+            "账期到期日", "收货地址", "签署时间", "签收时间", "提醒天数", "自动签收小时");
     private static final Pattern PLACEHOLDER = Pattern.compile("[{][{]([^{}]+)[}][}]");
     private final TemplateManagementMapper mapper;
     private final IdGenerator ids;

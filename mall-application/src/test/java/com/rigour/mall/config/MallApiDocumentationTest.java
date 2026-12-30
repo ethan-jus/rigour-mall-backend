@@ -145,6 +145,16 @@ class MallApiDocumentationTest {
                         .asString()).contains("单帧 PNG", "支持不同画布", "2 MiB", "16777216", "短边至少 1 点");
             }
             assertThat(admin.at(repayment).isMissingNode()).isTrue();
+            for (String model : List.of("MiniContractItem", "MiniOrderContract", "OrderContractDetail")) {
+                var group = model.equals("OrderContractDetail") ? admin : mini;
+                for (var spec : new JsonNode[]{all, group}) {
+                    var fields = spec.at("/components/schemas/" + model + "/properties");
+                    assertThat(fields.has("amount")).isTrue();
+                    assertThat(fields.has("creditLimit") || fields.has("occupiedAmount") || fields.has("usedAmount")).isFalse();
+                }
+            }
+            assertThat(mini.at("/components/schemas/MiniCreditOptions/properties").has("creditLimit")).isTrue();
+
             for (String model : List.of("CartChanges", "QuoteOrderRequest", "SubmitOrderRequest")) {
                 String limit = "/components/schemas/" + model + "/properties/items/minItems";
                 assertThat(mini.at(limit).asInt()).isEqualTo(1);

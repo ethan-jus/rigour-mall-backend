@@ -48,8 +48,7 @@ public interface CheckoutContracts {
     record OrderParties(String buyerName, String buyerCode, String signerName, BigDecimal creditLimit) {
         public String heading(ContractTemplate template) {
             return "签约信息\n甲方 " + buyerName + "（俱乐部编码 " + buyerCode + "）\n乙方 " + template.sellerName()
-                    + "\n甲方签署人 " + signerName + "  授权方式 本单负责人短信验证\n"
-                    + "本单签约额度上限 ¥" + creditLimit.toPlainString() + "\n";
+                    + "\n甲方签署人 " + signerName + "  授权方式 本单负责人短信验证\n";
         }
 
         @Override
