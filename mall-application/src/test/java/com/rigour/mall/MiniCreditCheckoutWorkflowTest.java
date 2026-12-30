@@ -337,8 +337,10 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE credit_risk_policy SET warn_before_days=3 WHERE policy_version='ORDER-WARNING'");
         assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("合同或签约信息已变化");
         jdbc.update("UPDATE credit_risk_policy SET warn_before_days=30 WHERE policy_version='ORDER-WARNING'");
+        // 总额度已移出正文，仍然属于报价条件。调整后即使剩余额度足够，也不得用旧报价签约。
         jdbc.update("UPDATE credit_account SET credit_limit=140 WHERE id=39752");
-        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("合同或签约信息已变化");
+        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).path("code").asString()).isEqualTo("QUOTE_CHANGED");
+        assertQuoteHasNoSideEffects();
         jdbc.update("UPDATE credit_account SET credit_limit=150 WHERE id=39752");
         // 与模板变更一样，在独立的失败验证阶段拦截已更名的成交单位，不让旧授权参与后续真实验证流程。
         jdbc.update("UPDATE sys_dict_item SET item_label='新单位' WHERE dict_code='product_unit' AND item_code='件'");
