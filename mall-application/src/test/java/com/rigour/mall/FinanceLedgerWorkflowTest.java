@@ -138,13 +138,18 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(queries.exportPayables(actor, filter, row -> {})).isEqualTo(199);
 
         jdbc.update("""
-                INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount)
+                INSERT INTO finance_receivable(id,receivable_no,order_no,receivable_amount,created_at)
                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201)
-                SELECT 720000+i,CONCAT('AR',720000+i),CONCAT('DD',720000+i),10 FROM n
+                SELECT 720000+i,CONCAT('AR',720000+i),CONCAT('DD',720000+i),10,
+                       CASE WHEN i=1 THEN UTC_TIMESTAMP(6) + INTERVAL 2 SECOND
+                            WHEN i=201 THEN UTC_TIMESTAMP(6) - INTERVAL 2 SECOND ELSE UTC_TIMESTAMP(6) END FROM n
                 """);
         var incoming = new LedgerFilter("AR72", LedgerStatus.OPEN, null, null, null, 1, 20);
         rows.clear();
+        // 编号最小的最新，编号最大的跨到第二批，中间同刻按主键倒序。
+        var ordered = new java.util.ArrayList<String>();
         var arTotal = queries.exportReceivables(actor, incoming, row -> {
+            ordered.add(row.receivableNo());
             assertThat(rows.add(row.receivableNo())).isTrue();
             if (rows.size() == 200) {
                 assertThat(CompletableFuture.supplyAsync(() -> jdbc.update("""
@@ -153,7 +158,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
             }
         });
         assertThat(arTotal).isEqualTo(201);
-        assertThat(rows).hasSize(201).contains("AR720001", "AR720201");
+        assertThat(ordered).hasSize(201).startsWith("AR720001", "AR720200").endsWith("AR720002", "AR720201");
         assertThat(queries.exportReceivables(actor, incoming, row -> {})).isEqualTo(199);
     }
 
@@ -304,6 +309,14 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
         assertThat(ledgers.confirmed("AR39632")).isTrue();
         assertThat(ledgers.confirmed("AR39631")).isTrue();
         transactions.executeWithoutResult(tx -> assertThat(ledgers.lockByOrders(numbers)).containsOnlyKeys(numbers));
+        // 让较小编号的确认时间更晚，验证普通分页与筛选共用确认时间。
+        jdbc.update("""
+                UPDATE finance_receipt_allocation SET allocated_at=UTC_TIMESTAMP(6) - INTERVAL 1 DAY
+                WHERE receivable_no='AR39632'
+                """);
+        assertThat(admin.read(AR + "?size=1").at("/items/0/receivableNo").asString()).isEqualTo("AR39631");
+        assertThat(admin.read(AR + "?keyword=AR3963&status=PAID&size=1&page=2")
+                .at("/items/0/receivableNo").asString()).isEqualTo("AR39632");
         var received = admin.read(AR + "/AR39632");
         assertThat(received.at("/history/0/attachments/0/file_key").asString()).isEqualTo(voucher);
         assertThat(received.at("/history/0/transactionNo").asString()).isEqualTo("BK-QA-001");

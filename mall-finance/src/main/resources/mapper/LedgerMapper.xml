@@ -25,18 +25,26 @@
                        AND <include refid="fullyConfirmed"/>)
     </select>
 
+    <sql id="receivableConfirmedAt">
+        <!-- 逐单取最后核销时间，固定走应收单号索引，避免统计信息滞后时每条应收都扫描全部分摊。 -->
+        (SELECT MAX(a.allocated_at) FROM finance_receipt_allocation a
+         FORCE INDEX (idx_finance_receipt_allocation_receivable_no)
+         JOIN finance_receipt c ON c.receipt_no = a.receipt_no
+         WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>
+           <!-- 未收账款保留所有未冲回的分摊痕迹，用于阻止重复收款或错误冲减，不作为对外确认时间。 -->
+           AND (r.status = 'OPEN' OR (c.club_code &lt;=> r.club_code
+                AND a.allocated_amount > 0 AND a.allocated_amount &lt;= c.amount - c.unallocated_amount)))
+    </sql>
+    <!-- 与列表 confirmedAt 一致。未收账款的异常分摊仅用于拦截，创建时间只参与排序。 -->
+    <sql id="receivableSortTime">
+        COALESCE(CASE WHEN r.status != 'OPEN' THEN <include refid="receivableConfirmedAt"/> END, r.created_at)
+    </sql>
+
     <sql id="receivableColumns">
         SELECT r.id, r.receivable_no AS account_no, r.order_no, r.club_code, NULL AS supplier_code,
                NULL AS purchase_no, r.receivable_amount AS original_amount, r.receivable_amount - r.adjusted_amount AS amount,
                r.received_amount AS paid_amount, r.due_date, r.status, r.version,
-               <!-- 逐单取最后核销时间，固定走应收单号索引，避免统计信息滞后时每条应收都扫描全部分摊。 -->
-               (SELECT MAX(a.allocated_at) FROM finance_receipt_allocation a
-                FORCE INDEX (idx_finance_receipt_allocation_receivable_no)
-                JOIN finance_receipt c ON c.receipt_no = a.receipt_no
-                WHERE a.receivable_no = r.receivable_no AND <include refid="allocated"/>
-                  <!-- 未收账款保留所有未冲回的分摊痕迹，用于阻止重复收款或错误冲减，不作为对外确认时间。 -->
-                  AND (r.status = 'OPEN' OR (c.club_code &lt;=> r.club_code
-                       AND a.allocated_amount > 0 AND a.allocated_amount &lt;= c.amount - c.unallocated_amount))) AS confirmed_at,
+               <include refid="receivableConfirmedAt"/> AS confirmed_at,
                settled.bank_serial_no AS receipt_transaction_no, settled.receipt_no, settled.pay_channel AS receipt_channel,
                NULL AS last_payment_no, NULL AS invoice_no, NULL AS printed_no, NULL AS invoice_issued_at,
                TRUE AS payment_consistent, FALSE AS invoice_pending
@@ -117,16 +125,38 @@
 
     <select id="receivables" resultType="com.rigour.mall.finance.api.ledger.LedgerBalance">
         <include refid="receivableColumns"/>
-        WHERE r.deleted = 0
-        <if test="numbers != null">
-            AND r.receivable_no IN
-            <foreach collection="numbers" item="no" open="(" separator="," close=")">#{no}</foreach>
-        </if>
-        <if test="orderNo != null">AND r.order_no = #{orderNo}</if>
-        <if test="before != null">AND r.id &lt; #{before}</if>
-        <if test="status != null">AND r.status = #{status}</if>
-        ORDER BY r.id DESC LIMIT #{limit} OFFSET #{offset}
-        <if test="lock">FOR UPDATE OF r</if>
+        <choose>
+            <when test="!lock and numbers == null and orderNo == null">
+                <!-- 先确定本页主键。筛选和导出在同一读快照中用上一批末行还原时间与主键。 -->
+                JOIN (
+                    SELECT s.id, s.sort_at FROM (
+                        SELECT r.id, <include refid="receivableSortTime"/> AS sort_at
+                        FROM finance_receivable r WHERE r.deleted = 0
+                        <if test="status != null">AND r.status = #{status}</if>
+                    ) s
+                    <if test="before != null">
+                        WHERE (s.sort_at, s.id) &lt; (
+                            SELECT <include refid="receivableSortTime"/>, r.id
+                            FROM finance_receivable r WHERE r.id = #{before}
+                        )
+                    </if>
+                    ORDER BY s.sort_at DESC, s.id DESC LIMIT #{limit} OFFSET #{offset}
+                ) chosen ON chosen.id = r.id
+                ORDER BY chosen.sort_at DESC, chosen.id DESC
+            </when>
+            <otherwise>
+                WHERE r.deleted = 0
+                <if test="numbers != null">
+                    AND r.receivable_no IN
+                    <foreach collection="numbers" item="no" open="(" separator="," close=")">#{no}</foreach>
+                </if>
+                <if test="orderNo != null">AND r.order_no = #{orderNo}</if>
+                <if test="before != null">AND r.id &lt; #{before}</if>
+                <if test="status != null">AND r.status = #{status}</if>
+                ORDER BY r.id DESC LIMIT #{limit} OFFSET #{offset}
+                <if test="lock">FOR UPDATE OF r</if>
+            </otherwise>
+        </choose>
     </select>
 
     <select id="payables" resultType="com.rigour.mall.finance.api.ledger.LedgerBalance">

@@ -57,7 +57,7 @@ public interface FinanceLedgers {
     /** 开票申请按销售订单号批量锁定已全额核销的应收。无有效核销的订单不在结果内。 */
     Map<String, LedgerBalance> lockByOrders(List<String> orderNos);
 
-    /** 按主键倒序读取一批应收，首次查询 before 为空。 */
+    /** 按最近有效确认时间（无则创建时间）、主键倒序读取应收。before 为同一快照上一批末行主键，首次为空。 */
     List<LedgerBalance> receivables(Long before, int limit);
 
     /** 按主键倒序读取一批应付，首次查询 before 为空。 */
