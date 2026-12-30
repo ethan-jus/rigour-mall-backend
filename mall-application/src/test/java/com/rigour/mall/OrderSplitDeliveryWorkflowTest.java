@@ -2,8 +2,12 @@ package com.rigour.mall;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 
 import com.rigour.mall.foundation.BizException;
+import com.rigour.mall.foundation.FileStorage;
+import com.rigour.mall.supply.api.EvidenceStore;
 import com.rigour.mall.trade.api.TradeOrderAcceptances;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.Acceptance;
 import com.rigour.mall.trade.api.TradeOrderAcceptances.AcceptedLine;
@@ -21,11 +25,14 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 单仓单任务、同 SKU 实购与赠品。模拟分批出库凭据和承运商回执，订单与财务走实际用例。 */
@@ -39,7 +46,42 @@ class OrderSplitDeliveryWorkflowTest extends AdminHttpTestSupport {
     @Autowired MiniOrderSignatures signatures;
     @Autowired MiniMemberOrders orders;
     @Autowired TransactionTemplate tx;
+    @Autowired EvidenceStore evidence;
+    @MockitoBean FileStorage storage;
     private final Browser admin = new Browser();
+
+    @Test
+    void staffCanSignTwoBatchesOfOneTaskWithoutCountingTheFirstTwice() throws Exception {
+        long id = 88708;
+        String no = prepare(id);
+        var first = ship(id, no, false);
+        var last = ship(id, no, true);
+        long warehouse = jdbc.queryForObject("SELECT warehouse_id FROM supply_fulfillment_task WHERE order_no=?",
+                Long.class, no);
+        long actor = jdbc.queryForObject("SELECT id FROM iam_account WHERE username='developer'", Long.class);
+        String path = "supply/warehouses/" + warehouse + "/fulfillment-tasks";
+        var files = new AtomicLong(887080);
+        when(storage.upload(any(), any())).thenAnswer(call -> {
+            long file = files.incrementAndGet();
+            return new FileStorage.Metadata(file, FileStorage.Bucket.PRIVATE, "dev/acceptance/" + file + ".png",
+                    "凭证.png", "image/png", 1, "mock", FileStorage.Uploader.STAFF, actor, Instant.now());
+        });
+        for (var batch : List.of(first, last)) {
+            var task = admin.read(path + "?shipmentNo=" + batch.shipmentNo()).at("/items/0");
+            var counts = batch.lines().stream().map(l -> Map.of("itemKind", l.itemKind(), "lineId", Long.toString(id),
+                    "acceptedQty", l.shippedQty(), "rejectedQty", 0)).toList();
+            var form = Map.of("requestKey", "staff-" + batch.shipmentNo(), "version", task.get("version").asLong(),
+                    "shipmentNo", batch.shipmentNo(), "acceptedAt", Instant.now().toString(), "lines", counts,
+                    "proofKeys", List.of(evidence.upload(actor, "image/png", new byte[]{1})));
+            String url = path + "/" + task.get("taskNo").asString() + "/acceptances";
+            var result = admin.write("POST", url, form, 201);
+            assertThat(admin.write("POST", url, form, 201)).isEqualTo(result);
+            var detail = orders.detail(id, no);
+            assertThat(detail.order().orderStatus().name()).isEqualTo(batch == first ? "PENDING_SIGN" : "COMPLETED");
+            assertThat(detail.items()).extracting(line -> line.itemKind() + ":" + line.acceptedQty())
+                    .containsExactlyInAnyOrder(batch == first ? "SALE:60" : "SALE:100", batch == first ? "GIFT:0" : "GIFT:1");
+        }
+    }
 
     @Test
     void outstandingDispatchWithExistingTaskRequiresOriginalCodeAndDoesNotDuplicatePlans() throws Exception {

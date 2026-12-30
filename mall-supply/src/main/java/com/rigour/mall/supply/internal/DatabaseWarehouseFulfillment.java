@@ -5,6 +5,7 @@ import com.rigour.mall.foundation.IdGenerator;
 import com.rigour.mall.foundation.PageResponse;
 import com.rigour.mall.supply.api.EvidenceStore;
 import com.rigour.mall.supply.api.WarehouseFulfillment;
+import com.rigour.mall.supply.internal.FulfillmentMapper.Delivered;
 import com.rigour.mall.supply.internal.FulfillmentMapper.Header;
 import com.rigour.mall.supply.internal.FulfillmentMapper.LockedTask;
 import com.rigour.mall.supply.internal.FulfillmentMapper.Row;
@@ -53,17 +54,47 @@ class DatabaseWarehouseFulfillment implements WarehouseFulfillment {
         if (headers.isEmpty()) {
             return PageResponse.of(List.of(), total, page, size);
         }
-        var rows = db.rows(headers.stream().map(Header::id).toList(), false).stream()
+        var rows = db.rows(headers.stream().map(Header::id).distinct().toList(), false).stream()
                 .collect(Collectors.groupingBy(Row::taskId));
+        var shipped = headers.stream().filter(h -> "SHIPPED".equals(h.status())).map(Header::id).distinct().toList();
+        var batches = new HashMap<String, Map<Long, Integer>>();
+        if (!shipped.isEmpty()) {
+            var items = db.delivered(shipped, false).stream().collect(Collectors.groupingBy(Delivered::taskId));
+            for (long id : shipped) {
+                batches.putAll(quantities(rows.get(id), items.getOrDefault(id, List.of())));
+            }
+        }
         var items = headers.stream()
-                .map(h -> task(h, rows.get(h.id()), access, unit))
+                .map(h -> task(h, rows.get(h.id()), batches.get(h.shipmentNo()), access, unit))
                 .toList();
         return PageResponse.of(items, total, page, size);
     }
 
     private record Source(String itemKind, long lineId) {}
 
-    private FulfillmentTask task(Header h, List<Row> rows, Access access, long unit) {
+    // 按履约行主键合并同一来源的拆行。整任务累计不符时不提供任何批次的可签数量。
+    private static Map<String, Map<Long, Integer>> quantities(List<Row> rows, List<Delivered> items) {
+        var remaining = new HashMap<Long, Integer>();
+        for (var row : rows) {
+            remaining.put(row.id(), row.shipped());
+        }
+        var batches = new HashMap<String, Map<Long, Integer>>();
+        for (var item : items) {
+            Integer available = remaining.get(item.rowId());
+            if (available == null || item.shipped() <= 0 || item.shipped() > available) {
+                return Map.of();
+            }
+            remaining.put(item.rowId(), available - item.shipped());
+            batches.computeIfAbsent(item.shipmentNo(), ignored -> new HashMap<>())
+                    .merge(item.rowId(), item.shipped(), Integer::sum);
+        }
+        if (remaining.values().stream().anyMatch(qty -> qty != 0)) {
+            return Map.of();
+        }
+        return batches;
+    }
+
+    private FulfillmentTask task(Header h, List<Row> rows, Map<Long, Integer> batch, Access access, long unit) {
         Receipt receipt = h.receipt() == null ? null : requests.snapshot(h.receipt(), Receipt.class);
         Map<Source, Counted> counts = receipt == null ? Map.of() : indexed(receipt.lines());
         var lines = rows.stream().map(row -> {
@@ -71,7 +102,7 @@ class DatabaseWarehouseFulfillment implements WarehouseFulfillment {
             return new FulfillmentTaskLine(row.itemKind(), Long.toString(row.lineId()), row.skuCode(),
                     row.productName(), row.quantity(), row.reserved(), row.quantity() - row.reserved() - row.shipped(),
                     row.shipped(), row.planNo(), count == null ? null : count.acceptedQty(),
-                    count == null ? null : count.rejectedQty());
+                    count == null ? null : count.rejectedQty(), batch == null ? null : batch.getOrDefault(row.id(), 0));
         }).toList();
         boolean shipped = "SHIPPED".equals(h.status());
         boolean waiting = lines.stream().anyMatch(l -> l.shortageQty() > 0);
@@ -93,6 +124,8 @@ class DatabaseWarehouseFulfillment implements WarehouseFulfillment {
                 blocked = "无本仓客户签收权限";
             } else if (!canCollect(h.shipmentStatus())) {
                 blocked = "当前配送批次不可登记签收";
+            } else if (batch == null) {
+                blocked = "配送明细与履约记录不符，请核对实发批次";
             } else if (!access.acceptanceConnected()) {
                 blocked = "交易签收接口尚未接入";
             }
@@ -211,17 +244,20 @@ class DatabaseWarehouseFulfillment implements WarehouseFulfillment {
             throw BizException.badRequest("实际签收时间须在出库时间与当前时间之间");
         }
         var counts = indexed(form.lines());
-        var actual = db.delivered(batch.id(), task.id());
-        if (actual.isEmpty() || actual.size() != db.rows(List.of(task.id()), true).size()) {
-            throw BizException.stateConflict("配送明细不完整，请核对实发批次");
+        var tasks = List.of(task.id());
+        var rows = db.rows(tasks, true);
+        var actual = quantities(rows, db.delivered(tasks, true)).get(batch.shipmentNo());
+        if (actual == null) {
+            throw BizException.stateConflict("配送明细与履约记录不符，请核对实发批次");
         }
-        for (var item : actual) {
-            if (item.sourceId() == null || item.shipped() <= 0) {
-                throw BizException.stateConflict("实发商品或赠品与履约行不一致");
+        for (var row : rows) {
+            Integer shipped = actual.get(row.id());
+            if (shipped == null) {
+                continue;
             }
-            var count = counts.remove(new Source(item.itemKind(), item.sourceId()));
+            var count = counts.remove(new Source(row.itemKind(), row.lineId()));
             if (count == null || count.acceptedQty() < 0 || count.rejectedQty() < 0
-                    || (long) count.acceptedQty() + count.rejectedQty() != item.shipped()) {
+                    || (long) count.acceptedQty() + count.rejectedQty() != shipped) {
                 throw BizException.badRequest("每行实签与拒收须合计等于实发件数，短少请先核清");
             }
         }

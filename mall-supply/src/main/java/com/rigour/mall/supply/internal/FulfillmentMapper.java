@@ -24,7 +24,7 @@ interface FulfillmentMapper {
                   String shipmentNo, String carrierName, String trackingNo, Instant shippedAt,
                   String shipmentStatus, String receipt) {}
     record Batch(long id, String shipmentNo, Instant shippedAt, String status) {}
-    record Delivered(Long sourceId, String itemKind, int shipped) {}
+    record Delivered(long taskId, String shipmentNo, Long rowId, int shipped) {}
     record Row(long id, long taskId, String itemKind, long lineId, long skuId, String skuCode, String productName,
                int quantity, int reserved, int shipped, String planNo) {}
 
@@ -57,7 +57,7 @@ interface FulfillmentMapper {
     ProofTarget proofTarget(long warehouse, String taskNo, String shipmentNo, Set<Long> units);
     Batch lockBatch(long task, String orderNo, long warehouse, String shipmentNo);
     int acknowledge(long shipment, boolean rejected, long actor);
-    List<Delivered> delivered(long shipment, long task);
+    List<Delivered> delivered(List<Long> tasks, boolean lock);
     int finish(long id, long version, long actor);
     void shipment(long id, String no, LockedTask task, long warehouse, Dispatch form, Instant time, long actor);
     void shipmentItem(long id, long shipment, Row row, long actor);

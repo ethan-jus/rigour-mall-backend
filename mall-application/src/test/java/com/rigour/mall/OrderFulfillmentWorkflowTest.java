@@ -528,9 +528,9 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         verifyNoInteractions(trade);
     }
 
-    private Browser collector(JsonNode warehouse, String name) throws Exception {
+    private Browser collector(JsonNode warehouse, String name, String role) throws Exception {
         admin.write("POST", "system/accounts",
-                account(name, warehouse.get("iamUnitId").asLong(), "SIGN_LOCAL"), 201);
+                account(name, warehouse.get("iamUnitId").asLong(), role), 201);
         var browser = new Browser();
         browser.login(name, EMPLOYEE_PASSWORD, 200);
         return browser;
@@ -565,6 +565,82 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void staffCountsOnlyTheSelectedBatchAndChecksTotalsAcrossAllBatches() throws Exception {
+        var local = warehouse(admin, "同仓分批回单");
+        receive(local, 9);
+        String order = "DD-SPLIT-STAFF";
+        var created = release(new Create(order, key(), List.of(line(local, "SALE", 8), line(local, "GIFT", 1))));
+        String list = path(local) + "/fulfillment-tasks";
+        String base = list + "/" + created.lines().getFirst().taskNo();
+        String last = admin.write("POST", base + "/shipments", send(key(), "SPLIT"), 201)
+                .get("shipmentNo").asString();
+        // 在隔离库还原同一任务的历史分批。首批只有实购，尾批同一来源拆两行，赠品与实购同号同款。
+        jdbc.update("""
+                INSERT INTO supply_shipment(id,shipment_no,task_id,order_no,warehouse_id,shipped_at)
+                SELECT 78101,'PS-FIRST',task_id,order_no,warehouse_id,shipped_at
+                FROM supply_shipment WHERE shipment_no=?
+                """, last);
+        jdbc.update("""
+                UPDATE supply_shipment_item i JOIN supply_shipment s ON s.id=i.shipment_id
+                SET i.shipped_qty=3 WHERE s.shipment_no=? AND i.is_gift=0
+                """, last);
+        jdbc.update("""
+                INSERT INTO supply_shipment_item(id,shipment_id,order_item_id,sku_id,is_gift,shipped_qty)
+                SELECT 78102,id,11,8101,0,1 FROM supply_shipment WHERE shipment_no=?
+                UNION ALL SELECT 78103,78101,11,8101,0,4
+                """, last);
+        when(reads.deliveryReceipts(List.of(order))).thenReturn(List.of(
+                new TradeOrderReads.DeliveryReceipt(order, "PS-FIRST", "BUYER-FIRST", LocalDateTime.now(), false, true)));
+        var first = admin.read(list + "?shipmentNo=PS-FIRST").at("/items/0");
+        assertThat(first.at("/lines/0/batchShippedQty").asInt()).isEqualTo(4);
+        assertThat(first.at("/lines/1/batchShippedQty").asInt()).isZero();
+        assertThat(first.get("canAccept").asBoolean()).isFalse();
+        var pending = admin.read(list + "?stage=PENDING_ACCEPTANCE");
+        assertThat(pending.get("total").asInt()).isOne();
+        var row = pending.at("/items/0");
+        assertThat(row.get("shipmentNo").asString()).isEqualTo(last);
+        assertThat(row.at("/lines/0/shippedQty").asInt()).isEqualTo(8);
+        assertThat(row.at("/lines/0/batchShippedQty").asInt()).isEqualTo(4);
+        assertThat(row.at("/lines/0/quantity").asInt()).isEqualTo(8);
+        assertThat(row.at("/lines/0/shortageQty").asInt()).isZero();
+        assertThat(row.at("/lines/1/batchShippedQty").asInt()).isOne();
+        admin.write("POST", "system/roles", Map.of("code", "SIGN_SPLIT", "name", "分批回单录入",
+                "enabled", true, "grants", List.of(grant("warehouseDetail", "ALL"),
+                        grant("warehouseDetail.accept", "UNIT"))), 201);
+        var operator = collector(local, "split-staff", "SIGN_SPLIT");
+        var files = new AtomicLong(78000);
+        when(storage.upload(any(), any())).thenAnswer(call -> {
+            long id = files.incrementAndGet();
+            return new FileStorage.Metadata(id, FileStorage.Bucket.PRIVATE, "dev/acceptance/" + id + ".png",
+                    "凭证.png", "image/png", 100, "mock", FileStorage.Uploader.STAFF, 1, Instant.now());
+        });
+        var sale = counted("SALE", 4, 0);
+        var gift = counted("GIFT", 1, 0);
+        String url = base + "/acceptances";
+        Map<String, Object> body = Map.of("requestKey", key(), "version", row.get("version").asLong(),
+                "shipmentNo", last, "acceptedAt", Instant.now().toString(), "proofKeys", List.of(upload("split-staff")),
+                "lines", List.of(sale, gift));
+        operator.write("POST", url, change(body, "lines", List.of(sale)), 400);
+        operator.write("POST", url, change(body, "lines", List.of(counted("SALE", 8, 0), gift)), 400);
+        jdbc.update("UPDATE supply_shipment_item SET shipped_qty=3 WHERE id=78103");
+        assertThat(task(local, order).get("canAccept").asBoolean()).isFalse();
+        operator.write("POST", url, body, 409);
+        jdbc.update("UPDATE supply_shipment_item SET shipped_qty=4 WHERE id=78103");
+        jdbc.update("UPDATE supply_shipment_item SET sku_id=8102 WHERE id=78102");
+        operator.write("POST", url, body, 409);
+        jdbc.update("UPDATE supply_shipment_item SET sku_id=8101 WHERE id=78102");
+        verifyNoInteractions(recorder);
+        when(recorder.recordAcceptance(any())).thenReturn(true);
+        var result = operator.write("POST", url, body, 201);
+        assertThat(operator.write("POST", url, body, 201)).isEqualTo(result);
+        verify(recorder).recordAcceptance(any());
+        var signed = admin.read(list + "?shipmentNo=" + last).at("/items/0");
+        assertThat(signed.at("/lines/0/acceptedQty").asInt()).isEqualTo(4);
+        assertThat(signed.at("/lines/1/acceptedQty").asInt()).isOne();
+        assertThat(admin.read(list + "?stage=PENDING_ACCEPTANCE").get("total").asInt()).isZero();
+    }
+
+    @Test
     void collectOneBatchFromAuthorizedStaffIncludingGiftsAndRollBackTradeFailures() throws Exception {
         var local = warehouse(admin, "客户回单仓");
         var outside = warehouse(admin, "其他回单仓");
@@ -584,8 +660,8 @@ class OrderFulfillmentWorkflowTest extends AdminHttpTestSupport {
         admin.write("POST", "system/roles", Map.of("code", "SIGN_LOCAL", "name", "回单录入",
                 "enabled", true, "grants", List.of(grant("warehouseDetail", "ALL"),
                         grant("warehouseDetail.accept", "UNIT"))), 201);
-        var operator = collector(local, "proof-local");
-        var other = collector(outside, "proof-other");
+        var operator = collector(local, "proof-local", "SIGN_LOCAL");
+        var other = collector(outside, "proof-other", "SIGN_LOCAL");
         String proof = upload("proof-local");
         String expired = upload("proof-local");
         String foreign = upload("proof-other");
