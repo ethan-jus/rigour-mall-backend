@@ -187,15 +187,19 @@
         WHERE task_id = #{task} AND warehouse_id = #{warehouse} AND order_no = #{orderNo}
           AND shipment_no = #{shipmentNo} AND deleted = 0 FOR UPDATE
     </select>
-    <!-- 不用 SKU 猜测成交行。缺少来源、混用两类 ID 或实发数量不一致时保留空关联，交由服务拒绝。 -->
+    <!-- 按任务读取所有批次，以便跨页核对累计。来源缺失、混用或 SKU 不符保留空关联，禁止猜测。 -->
     <select id="delivered" resultType="com.rigour.mall.supply.internal.FulfillmentMapper$Delivered">
-        SELECT l.source_line_id, l.item_kind, i.shipped_qty
-        FROM supply_shipment_item i
-        LEFT JOIN supply_fulfillment_line l ON l.task_id = #{task} AND l.sku_id = i.sku_id
-          AND l.shipped_qty = i.shipped_qty AND l.deleted = 0
+        SELECT s.task_id, s.shipment_no, l.id, COALESCE(i.shipped_qty, 0)
+        FROM supply_shipment s
+        JOIN supply_fulfillment_task t ON t.id = s.task_id AND t.warehouse_id = s.warehouse_id
+          AND t.order_no = s.order_no AND t.deleted = 0
+        LEFT JOIN supply_shipment_item i ON i.shipment_id = s.id AND i.deleted = 0
+        LEFT JOIN supply_fulfillment_line l ON l.task_id = s.task_id AND l.sku_id = i.sku_id AND l.deleted = 0
           AND ((i.is_gift = 0 AND i.order_gift_id IS NULL AND l.item_kind = 'SALE' AND l.source_line_id = i.order_item_id)
             OR (i.is_gift = 1 AND i.order_item_id IS NULL AND l.item_kind = 'GIFT' AND l.source_line_id = i.order_gift_id))
-        WHERE i.shipment_id = #{shipment} AND i.deleted = 0 FOR UPDATE OF i
+        WHERE s.deleted = 0 AND s.task_id IN
+        <foreach collection="tasks" item="id" open="(" separator="," close=")">#{id}</foreach>
+        <if test="lock">FOR UPDATE OF i</if>
     </select>
     <update id="finish">
         UPDATE supply_fulfillment_task SET status = 'SHIPPED', version = version + 1, updated_by = #{actor}

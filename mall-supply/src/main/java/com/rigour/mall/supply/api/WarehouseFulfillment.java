@@ -31,7 +31,7 @@ public interface WarehouseFulfillment {
 
     record FulfillmentTaskLine(String itemKind, String lineId, String skuCode, String productName, int quantity,
                                int reservedQty, int shortageQty, int shippedQty, String urgentPlanNo,
-                               Integer acceptedQty, Integer rejectedQty) {}
+                               Integer acceptedQty, Integer rejectedQty, Integer batchShippedQty) {}
 
     record Dispatch(String requestKey, long version, String carrierName, String trackingNo,
                     @JsonInclude(JsonInclude.Include.NON_NULL) String phoneTail) {}

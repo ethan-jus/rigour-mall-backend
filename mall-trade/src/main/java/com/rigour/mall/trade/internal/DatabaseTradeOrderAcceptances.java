@@ -141,8 +141,11 @@ class DatabaseTradeOrderAcceptances implements TradeOrderAcceptances {
         for (int i = 0; i < dispatched.size(); i++) {
             var source = dispatched.get(i);
             var line = r.lines().get(i);
+            // 员工必须核清本批全部件数。仓配历史明细与交易快照的差额不能自动登记为短收。
+            long counted = (long) line.acceptedQty() + line.rejectedQty();
             if (!source.itemKind().equals(line.itemKind()) || source.lineId() != line.lineId()
-                    || (long) line.acceptedQty() + line.rejectedQty() > source.shippedQty()) {
+                    || counted > source.shippedQty()
+                    || (r.acceptMode() == Mode.STAFF_PROOF && counted != source.shippedQty())) {
                 throw TradeError.ACCEPTANCE_LINE_MISMATCH.exception();
             }
             rows.add(new ReceiptRow(ids.nextId(), line, source.shippedQty() - line.acceptedQty() - line.rejectedQty()));
