@@ -323,15 +323,14 @@ public class MiniCheckout {
         var facts = resolve(intent, buyer, club, ticket.selectionId(), now, true, ProductUnitLabels.CODES);
         verifyQuote(intent, ticket, facts);
         var prices = facts.pricing();
-        CheckoutContracts.OrderParties parties = null;
+        SigningPage page = null;
         if (facts.credit() != null) {
             approvals.requireVerified(buyer.userNo(), club.clubCode(), club.ownerPhone(), tokenHash, approvalHash);
-            var page = signingPage(facts, ticket, now, true);
+            page = signingPage(facts, ticket, now, true);
             if (signature == null || !page.preview().agreementDigest().equals(signature.agreementDigest())) {
                 throw TradeError.CHECKOUT_SIGNATURE_REQUIRED.exception();
             }
             if (signed == null) return new Step(null, page);
-            parties = page.parties();
             if (!signed.content().equals(page.preview().content()) || !signed.signerUserNo().equals(buyer.userNo())) {
                 throw TradeError.SIGNATURE_CHANGED.exception();
             }
@@ -352,10 +351,10 @@ public class MiniCheckout {
                 prices.rate().compareTo(BigDecimal.ONE) == 0 ? null : prices.rate(), buyer.verifiedPhone(), ticket.orderId());
         // 账期报价已预留订单号。先落已签合同，再由交易模块锁定复核并建单，任何失败整体回滚。
         var dueDate = term == null ? null : CreditContractPreview.dueDate(now, term.days());
-        if (term != null) {
+        if (page != null) {
             long id = ticket.orderId();
             contracts.createSigned(facts.template(), SalesOrderNumber.fromId(id), ContractNumber.fromOrderId(id),
-                    club.clubCode(), prices.payable(), term.days(), dueDate, parties, signed);
+                    club.clubCode(), prices.payable(), term.days(), dueDate, page.parties(), page.preview().sections().offsets(), signed);
         }
         var receipt = orders.create(draft);
         // 验证凭证、购物车扣减、应收、已签合同和放行共享同一提交点，任何环节失败均无建单副作用。

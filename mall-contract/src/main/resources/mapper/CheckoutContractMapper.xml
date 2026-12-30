@@ -75,6 +75,7 @@
                JSON_OBJECT('file_key', #{evidence.documentFileKey}, 'url', ''),
                #{amount}, #{days}, #{dueDate}, 'SIGNED', #{evidence.signedAt},
                JSON_OBJECT('title', #{evidence.title}, 'content', #{evidence.content},
+                           'terms_start', #{offsets.termsStart}, 'details_start', #{offsets.detailsStart},
                            'content_sha256', #{evidence.contentSha256}, 'signature_sha256', #{evidence.signatureSha256},
                            'document_sha256', #{evidence.documentSha256}, 'approval_hash', #{evidence.approvalHash},
                            'receipt_message', #{evidence.receiptMessage}, 'receipt_signature', #{evidence.receiptSignature},
@@ -116,6 +117,10 @@
     <sql id="receivableOnly">
         IF(a.signed_snapshot->>'$.settlement_basis' = 'RECEIVABLE_ONLY', TRUE, FALSE) AS receivable_only
     </sql>
+    <sql id="sectionOffsets">
+        a.signed_snapshot->>'$.terms_start' AS terms_start,
+        a.signed_snapshot->>'$.details_start' AS details_start
+    </sql>
     <sql id="agreementFields">
         a.order_no, a.contract_no, a.template_code, a.template_version_no AS version_no,
         IF(a.signed_snapshot IS NULL, v.title, a.signed_snapshot->>'$.title') AS title,
@@ -145,7 +150,8 @@
                IF(a.status='SIGNED' AND a.signed_at IS NOT NULL AND a.sign_mode='HANDWRITING',
                   a.signature_image->>'$.file_key', NULL) AS signature_file_key,
                a.signed_snapshot->>'$.signature_sha256' AS signature_digest,
-               <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.receivableOnly"/>
+               <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.receivableOnly"/>,
+               <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.sectionOffsets"/>
         FROM contract_order_agreement a
         <include refid="historicalTemplate"/> AND v.status IN ('ACTIVE','RETIRED') AND v.deleted = 0
         WHERE a.order_no = #{orderNo} AND CAST(a.order_no AS BINARY) = CAST(#{orderNo} AS BINARY)

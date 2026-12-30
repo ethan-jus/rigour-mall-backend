@@ -15,6 +15,7 @@ import com.rigour.mall.contract.api.TemplateManagement;
 import com.rigour.mall.foundation.FileStorage;
 import com.rigour.mall.integration.cos.CosObjectStorage;
 import com.rigour.mall.usecase.trade.checkout.SignedContractArchive;
+import com.rigour.mall.usecase.trade.view.ContractSections;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import com.rigour.mall.integration.sms.OrderApprovalSms;
@@ -230,8 +231,10 @@ class MiniCreditCheckoutWorkflowTest {
                 + "warn_before_days=30 WHERE policy_version='ORDER-WARNING'");
         var original = jdbc.queryForObject("SELECT content_html FROM contract_template_version WHERE id=39753", String.class);
         jdbc.update("UPDATE contract_template_version SET content_html=? WHERE id=39753",
-                "{{俱乐部名称}} {{用户姓名}} {{联系电话}} {{商品明细}} {{商品数量}} {{品类}} {{已收金额}} {{未付金额}} {{收货地址}}");
+                "合同条款\n\n本单成交明细\n{{俱乐部名称}} {{用户姓名}} {{联系电话}} {{商品明细}} {{商品数量}} {{品类}} {{已收金额}} {{未付金额}} {{收货地址}}");
         var preview = post(200, ORDERS + "/quote", checkout, token, null).get("contractPreview");
+        assertThat(preview.at("/sections/terms").asString()).startsWith("合同条款\n\n本单成交明细\n验收台球俱乐部")
+                .contains("138****0063").doesNotContain("{{", "13800000063");
         assertThat(preview.get("content").asString()).contains("验收台球俱乐部", "测试采购员", "138****0063",
                 "测试止滑巧粉", "测试台球耗材", "¥0.00", "俱乐部测试地址").doesNotContain("{{", "13800000063");
         assertThat(preview.get("signable").asBoolean()).isTrue();
@@ -455,7 +458,15 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(count("SELECT COUNT(*) FROM supply_fulfillment_task")).isZero();
         long orderId = jdbc.queryForObject("SELECT id FROM trade_order WHERE order_no=?", Long.class, orderNo);
         assertThat(orderNo).isEqualTo("DD" + orderId);
-        assertThat(quote.at("/contractPreview/content").asString()).contains("订单编号 " + orderNo);
+        var sections = quote.at("/contractPreview/sections");
+        String info = sections.get("signingInfo").asString();
+        String terms = sections.get("terms").asString();
+        String details = sections.get("transactionDetails").asString();
+        assertThat(info).contains("验收台球俱乐部", "签约供货方", "订单编号 " + orderNo, "到期日");
+        assertThat(terms).contains("提前 30 天").doesNotContain("签约信息", "本单成交明细", "{{");
+        assertThat(details).contains("QA-CREDIT-SKU", "应付");
+        assertThat(quote.at("/contractPreview/content").asString())
+                .isEqualTo("签约信息\n" + info + "\n\n合同条款\n" + terms + "\n\n本单成交明细\n" + details);
         assertThat(created.get("contractNo").asString()).isEqualTo("HT" + orderId);
         assertThat(count("SELECT COUNT(*) FROM trade_order")).isEqualTo(1);
         assertThat(count("""
@@ -486,6 +497,24 @@ class MiniCreditCheckoutWorkflowTest {
         verifySignedContractRequired(orderNo, orderId, quoteToken);
         // 旧合同可能只有模板引用。原版即使有章，也不能将模板图片当作客户签约时留存的章。
         assertThat(templates.agreement(orderNo).sealFileKey()).isEqualTo(sealKey);
+        // 旧签署快照和边界损坏的快照均按原文显示，不能从标题猜分区，也不影响原件引用。
+        tx.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            assertThat(jdbc.update("""
+                    UPDATE contract_order_agreement SET signed_snapshot=JSON_SET(signed_snapshot,'$.details_start',1)
+                    WHERE order_no=?
+                    """, orderNo)).isOne();
+            assertThat(ContractSections.from(templates.agreement(orderNo))).isNull();
+            assertThat(jdbc.update("""
+                    UPDATE contract_order_agreement SET signed_snapshot=JSON_REMOVE(signed_snapshot,'$.terms_start','$.details_start')
+                    WHERE order_no=?
+                    """, orderNo)).isOne();
+            var legacy = templates.agreement(orderNo);
+            assertThat(legacy.signedSnapshot()).isTrue();
+            assertThat(ContractSections.from(legacy)).isNull();
+            assertThat(legacy.content()).isEqualTo(quote.at("/contractPreview/content").asString());
+            assertThat(legacy.sealFileKey()).isEqualTo(sealKey);
+        });
         tx.executeWithoutResult(status -> {
             status.setRollbackOnly();
             assertThat(jdbc.update("""
@@ -494,6 +523,9 @@ class MiniCreditCheckoutWorkflowTest {
                     """, orderNo)).isOne();
             var historical = templates.agreement(orderNo);
             assertThat(historical.signedSnapshot()).isFalse();
+            assertThat(historical.termsStart()).isNull();
+            assertThat(historical.detailsStart()).isNull();
+            assertThat(ContractSections.from(historical)).isNull();
             assertThat(historical.content()).isNotBlank();
             assertThat(historical.sealFileKey()).isNull();
         });
@@ -513,6 +545,7 @@ class MiniCreditCheckoutWorkflowTest {
         post(403, renew, request, token, null);
         var signedContract = get(200, ORDERS + "/" + orderNo + "/contract", token);
         assertThat(signedContract.path("content")).isEqualTo(quote.at("/contractPreview/content"));
+        assertThat(signedContract.path("sections")).isEqualTo(sections);
         assertThat(signedContract.path("title").asString()).isEqualTo("验收账期合同");
         assertThat(signedContract.path("content").asString()).contains(orderNo, "验收台球俱乐部", "签约供货方", "测试采购员", "QA-CREDIT-SKU");
         get(404, ORDERS + "/" + orderNo + "/contract", issueMiniToken(39702L));
@@ -546,6 +579,8 @@ class MiniCreditCheckoutWorkflowTest {
             assertThat(failed.path("contractNo")).isEqualTo(recorded.path("contractNo"));
         }
         assertThat(get(200, adminPath + "/contract", staff).path("sealUnavailable").asBoolean()).isFalse();
+        assertThat(recorded.path("sections")).isEqualTo(sections);
+        assertThat(recorded.path("content")).isEqualTo(signedContract.path("content"));
         assertThat(recorded.path("hasSignature").asBoolean()).isTrue();
         assertThat(recorded.path("sealUrl").asString()).isEqualTo("https://files.invalid/order-seal");
         assertThat(recorded.path("signatureUrl").asString()).isEqualTo("https://files.invalid/archive/" + evidence.get("signature_sha256").asString());

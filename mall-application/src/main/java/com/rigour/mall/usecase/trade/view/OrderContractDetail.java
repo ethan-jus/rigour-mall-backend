@@ -14,7 +14,8 @@ import java.util.List;
  * @param templateCode 下单时使用的合同模板编码。
  * @param versionNo 模板版本号。
  * @param title 合同标题。
- * @param content 按原单快照展开的正文。
+ * @param content 按原单快照展开的完整文本。
+ * @param sections 仅按本单快照读取的分区。
  * @param unresolvedVariables 无可信快照值的原模板变量名。
  * @param status 当前签署状态。
  * @param creditDays 成交时约定的账期天数。
@@ -33,6 +34,7 @@ import java.util.List;
  */
 public record OrderContractDetail(
         String orderNo, String contractNo, String templateCode, int versionNo, String title, String content,
+        @Schema(description = "本单签署文本分区，历史合同或缺少分区时为空，改用完整原文。") ContractSections sections,
         List<String> unresolvedVariables,
         String status, int creditDays, LocalDate dueDate, BigDecimal amount,
         @Schema(description = "账期合同约定生效起点，取本单创建时间（UTC），不代表已签署。") Instant effectiveAt,

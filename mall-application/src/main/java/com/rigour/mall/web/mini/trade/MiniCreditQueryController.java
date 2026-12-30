@@ -100,7 +100,7 @@ class MiniCreditQueryController {
     @GetMapping("/orders/{orderNo}/contract")
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "orderShopContract", summary = "查询本人订单合同详情",
-            description = "按下单冻结的版本和日期读取。仅返回本人签署的原件，每次重新签发临时地址。仅限本人待签预览或已签合同。")
+            description = "按下单冻结的版本和日期读取合同全文及可用分区，历史合同无分区时展示全文。仅返回本人签署的原件，每次重新签发临时地址。仅限本人待签预览或已签合同。")
     @ApiResponse(responseCode = "409", description = "订单和合同的成交金额或天数不一致")
     MiniOrderContract contract(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
                                @PathVariable String orderNo,
