@@ -4,6 +4,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.ErrorCode;
+import com.rigour.mall.trade.api.TradeError;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -31,6 +32,7 @@ import tools.jackson.databind.ObjectMapper;
 @EnableConfigurationProperties(SmsProperties.class)
 final class TencentOrderApprovalSms implements OrderApprovalSms, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(TencentOrderApprovalSms.class);
+    private static final String DAILY_LIMIT = "LimitExceeded.PhoneNumberDailyLimit";
     private static final String HOST = "sms.tencentcloudapi.com";
     private static final String HEADERS = "content-type;host;x-tc-action";
     private final SmsProperties props;
@@ -104,10 +106,23 @@ final class TencentOrderApprovalSms implements OrderApprovalSms, AutoCloseable {
         String requestId = result.path("RequestId").asString("");
         String error = result.path("Error").path("Code").asString("");
         String code = status.path("Code").asString("");
-        if (result.has("Error")) diagnostic("API_REJECTED", error, requestId);
-        else if (!statuses.isArray() || statuses.size() != 1) diagnostic("INVALID_STATUS_COUNT", null, requestId);
-        else if (!"Ok".equals(code)) diagnostic("SMS_REJECTED", code, requestId);
-        else if (!challengeNo.equals(status.path("SessionContext").asString(""))) diagnostic("CONTEXT_MISMATCH", null, requestId);
+        if (result.has("Error")) {
+            diagnostic("API_REJECTED", error, requestId);
+            if (DAILY_LIMIT.equals(error) && !result.has("SendStatusSet")) {
+                throw TradeError.APPROVAL_SMS_DAILY_LIMIT.exception();
+            }
+        } else if (!statuses.isArray() || statuses.size() != 1) {
+            diagnostic("INVALID_STATUS_COUNT", null, requestId);
+        } else if (!"Ok".equals(code)) {
+            diagnostic("SMS_REJECTED", code, requestId);
+            // 拒收回执可能缺少回显字段。有回显时必须与本次单号码请求相符。
+            String recipient = status.path("PhoneNumber").asString("");
+            String context = status.path("SessionContext").asString("");
+            if (DAILY_LIMIT.equals(code) && (recipient.isEmpty() || recipient.equals("+86" + phone))
+                    && (context.isEmpty() || context.equals(challengeNo))) {
+                throw TradeError.APPROVAL_SMS_DAILY_LIMIT.exception();
+            }
+        } else if (!challengeNo.equals(status.path("SessionContext").asString(""))) diagnostic("CONTEXT_MISMATCH", null, requestId);
         else if (!("+86" + phone).equals(status.path("PhoneNumber").asString(""))) diagnostic("RECIPIENT_MISMATCH", null, requestId);
         else if (status.path("SerialNo").asString("").isBlank()) diagnostic("MISSING_SERIAL", null, requestId);
         else return true;

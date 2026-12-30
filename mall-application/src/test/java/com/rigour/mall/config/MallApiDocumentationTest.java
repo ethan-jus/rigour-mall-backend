@@ -135,6 +135,8 @@ class MallApiDocumentationTest {
                 assertThat(spec.at(repayment + "/summary").asString()).isEqualTo("发起账期订单微信还款");
                 assertThat(spec.at(repayment + "/responses/409").isObject()).isTrue();
                 assertThat(spec.at(repayment + "/requestBody/required").asBoolean()).isTrue();
+                assertThat(spec.at("/paths/~1api~1mini~1v1~1trade~1order-approvals~1send/post/responses/502/description")
+                        .asString()).contains("71000260", "短信日上限", "未发送");
                 assertThat(spec.at("/components/schemas/CreditSignature/properties/signaturePngBase64/description")
                         .asString()).contains("单帧 PNG", "支持不同画布", "2 MiB", "16777216", "短边至少 1 点");
             }
