@@ -30,7 +30,7 @@ class LegacyCashDiscountTest {
         var change = new Change(7L, List.of(cash, cod), true, new BigDecimal(old + "0"),
                 BigDecimal.TEN, BigDecimal.ZERO);
         when(rules.policy(true)).thenReturn(new AccountPolicyRow(7L, true, new BigDecimal(old),
-                BigDecimal.TEN, 3, "CASH", "OVERDUE", true, 45, 60));
+                3, "CASH", "OVERDUE", true, 45, 60));
         when(rules.modes()).thenReturn(List.of(new Mode("CASH", "现金", 0, true, null),
                 new Mode("COD", "货到付款", 7, false, "CT-COD")));
         when(rules.archive(42L, 7L)).thenReturn(1);
@@ -40,7 +40,7 @@ class LegacyCashDiscountTest {
         verify(rules).choose(change, "CASH", 18L);
 
         when(rules.policy(true)).thenReturn(new AccountPolicyRow(7L, false, new BigDecimal(old),
-                BigDecimal.TEN, 3, "CASH", "OVERDUE", true, 45, 60));
+                3, "CASH", "OVERDUE", true, 45, 60));
         assertThatThrownBy(() -> settings.save(change, 18L)).isInstanceOf(BizException.class);
 
         var edited = new Change(7L, change.modes(), true, new BigDecimal("8.28"), BigDecimal.TEN, BigDecimal.ZERO);

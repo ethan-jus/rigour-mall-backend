@@ -117,6 +117,30 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             });
         }
 
+        // 仅明确按应收结算的签署快照允许无预占冲减。历史单不得以缺失预占作为豁免依据。
+        transactions.executeWithoutResult(tx -> {
+            jdbc.update("DELETE FROM credit_movement WHERE order_no=?", ORDER);
+            jdbc.update("DELETE FROM credit_reservation WHERE order_no=?", ORDER);
+            assertThatThrownBy(() -> buyer.estimate(BUYER, ORDER, firstItem)).isInstanceOf(BizException.class);
+            tx.setRollbackOnly();
+        });
+        transactions.executeWithoutResult(tx -> {
+            jdbc.update("DELETE FROM credit_movement WHERE order_no=?", ORDER);
+            jdbc.update("DELETE FROM credit_reservation WHERE order_no=?", ORDER);
+            jdbc.update("UPDATE contract_order_agreement SET signed_snapshot=JSON_OBJECT('settlement_basis',"
+                    + "'RECEIVABLE_ONLY') WHERE order_no=?", ORDER);
+            var adjusted = settlement.settle(ORDER, first);
+            assertThat(adjusted.amount()).isEqualByComparingTo("33.33");
+            assertThat(settlement.settle(ORDER, first)).isEqualTo(adjusted);
+            assertThat(jdbc.queryForObject("SELECT adjusted_amount FROM finance_receivable WHERE order_no=?",
+                    BigDecimal.class, ORDER)).isEqualByComparingTo("33.33");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_movement WHERE order_no=?",
+                    Integer.class, ORDER)).isZero();
+            assertThat(jdbc.queryForObject("SELECT used_amount FROM credit_account WHERE id=68601",
+                    BigDecimal.class)).isEqualByComparingTo("100");
+            tx.setRollbackOnly();
+        });
+
         // 外层事务回滚时，分摊、调整、占额和流水应全部恢复。
         transactions.executeWithoutResult(tx -> {
             assertThat(settlement.settle(ORDER, first).amount()).isEqualByComparingTo("33.33");

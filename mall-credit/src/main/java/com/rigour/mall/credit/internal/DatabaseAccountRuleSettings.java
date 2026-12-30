@@ -69,7 +69,7 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         var p = policy(false);
         // 与结算查询相同，关闭时按原价展示。读取不改写库内历史参数。
         var discount = p.cashDiscountEnabled() ? p.cashDiscount() : BigDecimal.TEN;
-        return new AccountSettings(p.version(), p.cashDiscountEnabled(), discount, p.accountLimit(), p.remindDays(),
+        return new AccountSettings(p.version(), p.cashDiscountEnabled(), discount, p.remindDays(),
                 p.defaultTermCode(), mapper.modes(),
                 new AccountSettings.Risk(p.riskBasis(), p.basisConfirmed(), p.stageOneDays(), p.stageTwoDays()));
     }
@@ -186,7 +186,7 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
         // 兼容仅保存档位的旧客户端，不触碰其未提交的运营参数。
         var rate = change.cashDiscount();
         var days = change.remindDays();
-        if (change.cashDiscountEnabled() == null && rate == null && change.accountLimit() == null && days == null) {
+        if (change.cashDiscountEnabled() == null && rate == null && days == null) {
             return;
         }
         if (change.cashDiscountEnabled() == null) {
@@ -198,7 +198,6 @@ class DatabaseAccountRuleSettings implements PaymentTerms {
                 || rate.compareTo(BigDecimal.TEN) > 0 || rate.stripTrailingZeros().scale() > 1)) {
             throw CreditError.CASH_DISCOUNT_INVALID.field("cashDiscount");
         }
-        validateLimit(change.accountLimit());
         if (days == null || days.signum() < 0 || days.compareTo(BigDecimal.valueOf(30)) > 0
                 || days.stripTrailingZeros().scale() > 0) {
             throw CreditError.REMINDER_DAYS_INVALID.field("remindDays");

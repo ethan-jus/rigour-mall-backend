@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -15,7 +14,6 @@ import com.rigour.mall.credit.api.AccountSettings.Mode;
 import com.rigour.mall.credit.api.CreditConditions;
 import com.rigour.mall.credit.api.CreditRepayments.Payment;
 import com.rigour.mall.credit.internal.AccountRuleMapper.NewTerm;
-import com.rigour.mall.credit.internal.model.CheckoutCreditReservation;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
@@ -35,23 +33,16 @@ class CreditNumberTest {
     }
 
     @Test
-    void validatesBeforeReservingAndReusesOrderNumberForMovement() {
+    void onlyReadsActiveTermsAndRejectsLocksOutsideTransactions() {
         var mapper = mock(CheckoutCreditMapper.class);
-        var credit = new DatabaseCheckoutCredit(mapper, new IdGenerator(1));
-        var term = new CreditConditions(8, "CLUB", "NET15", "15天账期", 15, 1, "CT-15", BigDecimal.TEN, BigDecimal.TEN,
-                BigDecimal.ZERO, BigDecimal.ZERO);
-        for (var no : new String[] {null, "", "DD", "DD0", "QA-1", "DD-1", "DD+1", "DD01", "dd1", "DD１",
-                "DD1 ", "DD9223372036854775808"}) {
-            assertThatThrownBy(() -> credit.reserve(term, no, BigDecimal.ONE)).isInstanceOf(BizException.class);
-        }
-        assertThatThrownBy(() -> credit.reserve(null, "DD1", BigDecimal.ONE)).isInstanceOf(BizException.class);
-        assertThatThrownBy(() -> credit.reserve(term, "DD1", null)).isInstanceOf(BizException.class);
+        var credit = new DatabaseCheckoutCredit(mapper);
+        assertThat(credit.options(" ")).isEmpty();
+        assertThat(credit.conditions("CLUB", null, false)).isNull();
+        assertThatThrownBy(() -> credit.conditions("CLUB", "NET15", true)).isInstanceOf(IllegalStateException.class);
         verifyNoInteractions(mapper);
-        when(mapper.reserve("CLUB", 8, BigDecimal.ONE)).thenReturn(1);
-        when(mapper.insert(any(CheckoutCreditReservation.class))).thenReturn(1);
-        when(mapper.insertMovement(anyLong(), eq(8L), eq("CLUB"), eq("DD1"), eq(BigDecimal.ONE))).thenReturn(1);
-        credit.reserve(term, "DD1", BigDecimal.ONE);
-        verify(mapper).insertMovement(anyLong(), eq(8L), eq("CLUB"), eq("DD1"), eq(BigDecimal.ONE));
+        var term = new CreditConditions("CLUB", "NET15", "15天账期", 15, 1, "CT-15");
+        when(mapper.conditions("CLUB", "NET15", false)).thenReturn(term);
+        assertThat(credit.conditions("CLUB", "NET15", false)).isEqualTo(term);
     }
 
     @Test

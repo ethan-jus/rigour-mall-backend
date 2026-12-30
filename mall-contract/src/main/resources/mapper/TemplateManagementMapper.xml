@@ -67,7 +67,8 @@
                IF(a.status = 'SIGNED', a.signer_name, NULL) AS signer_name,
                IF(a.status = 'SIGNED' AND a.signed_at IS NOT NULL AND a.sign_mode = 'HANDWRITING',
                   a.signature_image->>'$.file_key', NULL) AS signature_file_key,
-               a.signed_snapshot->>'$.signature_sha256' AS signature_digest
+               a.signed_snapshot->>'$.signature_sha256' AS signature_digest,
+               <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.receivableOnly"/>
         FROM contract_order_agreement a
         <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.historicalTemplate"/>
         WHERE a.order_no = #{orderNo}

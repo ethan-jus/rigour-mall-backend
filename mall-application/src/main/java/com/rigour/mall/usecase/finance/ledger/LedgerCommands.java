@@ -142,14 +142,15 @@ public class LedgerCommands {
                     evidence.resolve(actor, row, item.fileKeys())));
         }
         ledgers.receive(postings);
-        var paid = postings.stream().map(post -> {
+        var paid = postings.stream().filter(post -> !signed.get(heads.get(post.balance().orderNo()).id()).receivableOnly())
+                .map(post -> {
             var bill = post.balance();
             return new CreditRepayments.Payment(bill.orderNo(), bill.clubCode(), bill.accountNo(),
                     heads.get(bill.orderNo()).payableAmount(), post.amount());
         }).toList();
-        int released = repayments.release(paid, actor.access().id());
-        LOG.info("全额收款释放授信，员工={}，核销笔数={}，本次释放笔数={}", actor.access().id(), items.size(), released);
-        staff.record(actor, "订单账款", "确认收款", "核销 " + items.size() + " 笔，释放授信 " + released + " 笔，首单 " + items.getFirst().receivableNo(), true);
+        int released = paid.isEmpty() ? 0 : repayments.release(paid, actor.access().id());
+        LOG.info("全额收款核销，员工={}，核销笔数={}，本次释放笔数={}", actor.access().id(), items.size(), released);
+        staff.record(actor, "订单账款", "确认收款", "核销 " + items.size() + " 笔" + (released == 0 ? "" : "，释放历史授信 " + released + " 笔") + "，首单 " + items.getFirst().receivableNo(), true);
         return new LedgerResult(items.size());
     }
 

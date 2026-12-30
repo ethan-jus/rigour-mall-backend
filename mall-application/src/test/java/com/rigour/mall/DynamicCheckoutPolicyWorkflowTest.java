@@ -39,7 +39,7 @@ class DynamicCheckoutPolicyWorkflowTest extends AdminHttpTestSupport {
         body.put("cashDiscount", "8.20");
         body.put("accountLimit", "12345.67");
         body.put("remindDays", 0);
-        for (var bad : Map.of("cashDiscount", "8.277", "accountLimit", "-0.01", "remindDays", "3.5").entrySet()) {
+        for (var bad : Map.of("cashDiscount", "8.277", "remindDays", "3.5").entrySet()) {
             var invalid = new HashMap<>(body);
             invalid.put(bad.getKey(), bad.getValue());
             var problem = client.write("PUT", SETTINGS, invalid, 400);
@@ -75,8 +75,10 @@ class DynamicCheckoutPolicyWorkflowTest extends AdminHttpTestSupport {
             assertThatThrownBy(() -> jdbc.update("UPDATE credit_risk_policy SET " + bad + " WHERE policy_version='ORDER-WARNING'"))
                     .isInstanceOf(DataAccessException.class);
         }
-        assertThat(open("CLUB-61", null)).isEqualByComparingTo("12345.67");
-        body.put("accountLimit", "0.00");
+        assertThat(saved.has("accountLimit")).isFalse();
+        assertThatThrownBy(() -> open("CLUB-61", null)).isInstanceOf(BizException.class);
+        assertThat(open("CLUB-61", new BigDecimal("12345.67"))).isEqualByComparingTo("12345.67");
+        body.remove("accountLimit");
         body.put("version", legacy.get("version").asLong());
         for (var rate : new String[]{"1", "10.00", "8.3"}) {
             body.put("cashDiscount", rate);
@@ -96,7 +98,7 @@ class DynamicCheckoutPolicyWorkflowTest extends AdminHttpTestSupport {
         assertThat(off.get("cashDiscount").decimalValue()).isEqualByComparingTo(BigDecimal.TEN);
         assertThat(client.read(SETTINGS)).isEqualTo(off);
         verifyHistory(client, body, off.get("version").asLong());
-        assertThat(open("CLUB-62", null)).isZero();
+        assertThatThrownBy(() -> open("CLUB-62", null)).isInstanceOf(BizException.class);
         assertThat(open("CLUB-63", BigDecimal.TEN)).isEqualByComparingTo("10.00");
         assertThatThrownBy(() -> open("CLUB-61", BigDecimal.ONE)).isInstanceOf(BizException.class);
         assertThat(jdbc.queryForObject("SELECT credit_limit FROM credit_account WHERE club_code='CLUB-61'", BigDecimal.class))

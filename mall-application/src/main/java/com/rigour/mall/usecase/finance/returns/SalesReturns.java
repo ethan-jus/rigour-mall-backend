@@ -107,12 +107,14 @@ public class SalesReturns {
                                              Map<Long, Integer> selected, boolean lock) {
         var no = order.orderNo();
         var history = returns.entries(no);
-        var balance = checkedBalance(order, lock, false, history);
-        return ReturnQuote.calculate(order, lines, balance, credit.find(no, lock), history,
+        var checked = checkedBalance(order, lock, false, history);
+        return ReturnQuote.calculate(order, lines, checked.bill(), checked.receivableOnly(), credit.find(no, lock), history,
                 returns.parts(no), selected);
     }
 
-    private LedgerBalance checkedBalance(OrderHead order, boolean lock, boolean allowClosed, List<Entry> history) {
+    private record CheckedBalance(LedgerBalance bill, boolean receivableOnly) {}
+
+    private CheckedBalance checkedBalance(OrderHead order, boolean lock, boolean allowClosed, List<Entry> history) {
         var no = order.orderNo();
         var balance = ledgers.receivableByOrder(no, lock);
         require(balance != null && no.equals(balance.orderNo()) && LedgerPolicy.matchesAmount(balance, order),
@@ -125,7 +127,7 @@ public class SalesReturns {
                 && balance.paidAmount().signum() == 0 && balance.confirmedAt() == null;
         require(unpaid || balance.status() == LedgerStatus.PAID && ledgers.confirmed(balance.accountNo()),
                 FinanceError.REFUND_RECEIPT_UNVERIFIED);
-        contracts.check(order, balance, lock);
+        boolean receivableOnly = contracts.check(order, balance, lock);
         if (order.settlementMode() == OrderSettlementMode.CASH) {
             var payments = ledgers.collectionTransactions(List.of(no), lock);
             require(balance.status() == LedgerStatus.PAID && balance.receiptNo() != null
@@ -140,7 +142,7 @@ public class SalesReturns {
                     refundStarted), FinanceError.REFUND_CREDIT_UNVERIFIED);
         }
         require(!invoiceEligibility.blocksRefund(order), FinanceError.REFUND_INVOICE_BLOCKED);
-        return balance;
+        return new CheckedBalance(balance, receivableOnly);
     }
 
     private AfterSaleCases.Head lockedCase(String orderNo, String afterSaleNo) {
@@ -169,8 +171,9 @@ public class SalesReturns {
         require(entry != null && "COMPLETED".equals(entry.status()), FinanceError.REFUND_UNSETTLED);
         var lines = orders.lines(order.id());
         var inspected = inspectedQuantities(head, lines);
-        var balance = checkedBalance(order, true, true, entries);
-        ReturnQuote.verifyPosted(order, lines, balance, credit.find(orderNo, true), entries, returns.parts(orderNo),
+        var checked = checkedBalance(order, true, true, entries);
+        var balance = checked.bill();
+        ReturnQuote.verifyPosted(order, lines, balance, checked.receivableOnly(), credit.find(orderNo, true), entries, returns.parts(orderNo),
                 afterSaleNo, inspected);
         if ("REFUND_CASH".equals(entry.kind())) {
             var payment = originalPayment(orderNo, balance);
@@ -179,7 +182,7 @@ public class SalesReturns {
                     FinanceError.REFUND_ORIGINAL_MISMATCH);
         } else {
             require(order.settlementMode() == OrderSettlementMode.CREDIT, FinanceError.REFUND_ADJUSTMENT_FORBIDDEN);
-            credit.verifyRelease(orderNo, afterSaleNo, entry.amount());
+            if (!checked.receivableOnly()) credit.verifyRelease(orderNo, afterSaleNo, entry.amount());
         }
         return entry;
     }
@@ -215,9 +218,12 @@ public class SalesReturns {
             require(returns.reserve(id, entry) == 1, FinanceError.REFUND_TASK_FAILED);
             require(returns.startAttempt(ids.nextId(), entry.refundNo(), 1) == 1, FinanceError.REFUND_ATTEMPT_SAVE_FAILED);
         } else {
-            require(quote.release().compareTo(entry.amount()) == 0, FinanceError.REFUND_CREDIT_RELEASE_MISMATCH);
+            // 仅原合同要求占额时才释放，缺旧预占已由 ReturnQuote 拒绝。
+            require(quote.adjustment().compareTo(entry.amount()) == 0
+                    && (quote.release().signum() == 0 || quote.release().compareTo(entry.amount()) == 0),
+                    FinanceError.REFUND_CREDIT_RELEASE_MISMATCH);
             require(returns.reduce(entry, balance.version()) == 1, FinanceError.REFUND_ACCOUNT_CHANGED);
-            credit.release(orderNo, afterSaleNo, quote.release());
+            if (quote.release().signum() > 0) credit.release(orderNo, afterSaleNo, quote.release());
         }
         require(returns.addEntry(entry) == 1, FinanceError.REFUND_POSTING_FAILED);
         if (refund) saveProgress(orderNo, payment, balance);

@@ -54,7 +54,7 @@ import org.springframework.web.bind.annotation.RestController;
         content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
 @ApiResponse(responseCode = "404", description = "俱乐部、收货地址不存在或不属于本次采购主体",
         content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
-@ApiResponse(responseCode = "409", description = "商品、额度、报价、购物车或幂等键冲突",
+@ApiResponse(responseCode = "409", description = "商品、账期、报价、购物车或幂等键冲突",
         content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
 class MiniTradeOrderController {
     private static final Logger LOG = LoggerFactory.getLogger(MiniTradeOrderController.class);

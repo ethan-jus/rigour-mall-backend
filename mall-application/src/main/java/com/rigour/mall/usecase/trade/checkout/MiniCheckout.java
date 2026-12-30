@@ -108,7 +108,7 @@ public class MiniCheckout {
         this.subjects = subjects;
     }
 
-    /** 不写订单，不占额度。报价有效期内也必须在提交时复核。 */
+    /** 不写订单和应收。报价有效期内也必须在提交时复核。 */
     @Transactional(readOnly = true)
     public OrderQuote quote(OrderIntention requested, String choice) {
         var buyer = buyers.findActiveBuyer(requested.buyerId());
@@ -129,7 +129,7 @@ public class MiniCheckout {
             if (text == null) {
                 throw TradeError.CHECKOUT_CONTRACT_CHANGED.exception();
             }
-            var parties = subjects.parties(buyer, facts.club(), terms.creditLimit(), false);
+            var parties = subjects.parties(buyer, facts.club(), false);
             if (parties != null) sealKey = text.sealFileKey();
             preview = CreditContractPreview.of(facts, text, now, orderId, parties, signingReady(), tickets, units);
         }
@@ -236,7 +236,7 @@ public class MiniCheckout {
         var text = contracts.preview(facts.template());
         if (text == null || ticket.orderId() == null) throw TradeError.CHECKOUT_QUOTE_REQUIRED.exception();
         // 正文与报价共用字典展示名，签约前有相关单位更名时要求重新阅读，现金提交无需读合同字典。
-        var parties = subjects.parties(facts.buyer(), facts.club(), facts.credit().creditLimit(), lock);
+        var parties = subjects.parties(facts.buyer(), facts.club(), lock);
         // 内部复核按原始对象键绑定签署内容，无需再次签发图片地址。
         var current = CreditContractPreview.of(facts, text, now, ticket.orderId(), parties,
                 signingReady(), tickets, dictionaries.productUnits());
@@ -358,7 +358,7 @@ public class MiniCheckout {
                     club.clubCode(), prices.payable(), term.days(), dueDate, parties, signed);
         }
         var receipt = orders.create(draft);
-        // 验证凭证、购物车扣减、额度、已签合同和放行共享同一提交点，任何环节失败均无建单副作用。
+        // 验证凭证、购物车扣减、应收、已签合同和放行共享同一提交点，任何环节失败均无建单副作用。
         if (term != null) {
             orders.bindApproval(receipt.orderNo(), buyer.userNo(), club.clubCode(), club.ownerPhone(), tokenHash, approvalHash);
         }
@@ -370,7 +370,6 @@ public class MiniCheckout {
         LOG.info("应收写入下单事务，订单号={}，应收号={}，金额={}，到期日={}",
                 receipt.orderNo(), receivableNo, receipt.payableAmount(), dueDate);
         if (term != null) {
-            credit.reserve(term, receipt.orderNo(), prices.payable());
             if (!release.releaseCredit(receipt.orderNo(), contractNumber(receipt))) {
                 throw TradeError.CREDIT_RELEASE_FAILED.exception();
             }
@@ -409,9 +408,6 @@ public class MiniCheckout {
             term = credit.conditions(club.clubCode(), intent.termCode(), lock);
             if (term == null || !term.termCode().equals(intent.termCode())) {
                 throw TradeError.TERM_UNAVAILABLE.exception();
-            }
-            if (term.availableAmount().compareTo(prices.payable()) < 0) {
-                throw TradeError.CREDIT_INSUFFICIENT.exception();
             }
             template = contracts.active(term.templateCode(), lock);
             if (template == null) {

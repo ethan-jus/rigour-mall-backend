@@ -46,15 +46,14 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         var own = get(personal, OPTIONS, 200);
         assertThat(own.path("clubId").isNull()).isTrue();
         for (String field : List.of("availableAmount", "creditLimit", "usedAmount", "frozenAmount")) {
-            assertThat(own.path(field).isNull()).as(field).isTrue();
+            assertThat(own.path(field).isMissingNode()).as(field).isTrue();
         }
         assertThat(own.path("items").isEmpty()).isTrue();
         var result = get(manager, OPTIONS, 200);
         assertThat(result.path("clubId").asString()).isEqualTo("48110");
-        assertThat(result.path("availableAmount").asInt()).isEqualTo(120);
-        assertThat(result.path("creditLimit").decimalValue()).isEqualByComparingTo("150.00");
-        assertThat(result.path("usedAmount").decimalValue()).isEqualByComparingTo("10.00");
-        assertThat(result.path("frozenAmount").decimalValue()).isEqualByComparingTo("20.00");
+        for (String field : List.of("availableAmount", "creditLimit", "usedAmount", "frozenAmount")) {
+            assertThat(result.has(field)).as(field).isFalse();
+        }
         assertThat(result.path("items").size()).isEqualTo(1);
         assertThat(result.at("/items/0/sellerName").asString()).isEqualTo("瑞盖体育商城");
         assertThat(result.at("/items/0/templateVersion").asInt()).isEqualTo(1);
@@ -68,20 +67,17 @@ class MiniCreditQueryWorkflowTest extends AdminHttpTestSupport {
         var other = get(manager, OPTIONS + "?clubId=48111", 200);
         assertThat(other.path("items").isEmpty()).isTrue();
         for (String field : List.of("availableAmount", "creditLimit", "usedAmount", "frozenAmount")) {
-            assertThat(other.path(field).isNull()).as(field).isTrue();
+            assertThat(other.path(field).isMissingNode()).as(field).isTrue();
         }
         var selected = OPTIONS + "?clubId=48110";
         jdbc.update("UPDATE credit_account SET frozen_amount=139.99 WHERE id=48121");
         var lastCent = get(manager, selected, 200);
-        assertThat(lastCent.path("availableAmount").decimalValue()).isEqualByComparingTo("0.01");
-        assertThat(lastCent.path("frozenAmount").decimalValue()).isEqualByComparingTo("139.99");
-        assertThat(lastCent.path("usedAmount").decimalValue()).isEqualByComparingTo("10.00");
+        assertThat(lastCent).isEqualTo(result);
         jdbc.update("UPDATE credit_account SET frozen_amount=140 WHERE id=48121");
-        var exhausted = get(manager, selected, 200);
-        assertThat(exhausted.path("items").isEmpty()).isTrue();
-        assertThat(exhausted.path("availableAmount").decimalValue()).isEqualByComparingTo("0");
-        assertThat(exhausted.path("usedAmount").decimalValue()).isEqualByComparingTo("10");
-        assertThat(exhausted.path("frozenAmount").decimalValue()).isEqualByComparingTo("140");
+        assertThat(get(manager, selected, 200)).isEqualTo(result);
+        jdbc.update("UPDATE credit_account SET deleted=1 WHERE id=48121");
+        assertThat(get(manager, selected, 200).path("items").isEmpty()).isTrue();
+        jdbc.update("UPDATE credit_account SET deleted=0 WHERE id=48121");
         jdbc.update("UPDATE credit_account SET frozen_amount=20 WHERE id=48121");
         jdbc.update("UPDATE contract_template_version SET status='RETIRED' WHERE id=48131");
         assertThat(get(manager, selected, 200).path("items").isEmpty()).isTrue();

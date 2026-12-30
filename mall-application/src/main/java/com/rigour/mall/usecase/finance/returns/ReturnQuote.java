@@ -24,16 +24,16 @@ final class ReturnQuote {
     private ReturnQuote() {}
 
     static ReturnSettlement.Estimate calculate(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
-            ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, Map<Long, Integer> selected) {
+            boolean receivableOnly, ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, Map<Long, Integer> selected) {
         require(!selected.isEmpty(), FinanceError.RETURN_ITEM_NOT_FOUND);
-        var result = reconcile(order, lines, balance, hold, entries, parts, selected);
+        var result = reconcile(order, lines, balance, receivableOnly, hold, entries, parts, selected);
         require(!result.partialReceipt() && result.available().signum() > 0, FinanceError.RETURN_AMOUNT_UNAVAILABLE);
         return result;
     }
 
     /** 结案只对账，已入账件数不能再作为新申请叠加。历史分摊必须覆盖本次实收及原单全部调减。 */
     static void verifyPosted(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
-            ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, String afterSaleNo,
+            boolean receivableOnly, ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, String afterSaleNo,
             Map<Long, Integer> inspected) {
         var remaining = new HashMap<>(inspected);
         for (var part : parts) {
@@ -42,12 +42,12 @@ final class ReturnQuote {
             }
         }
         require(!inspected.isEmpty() && remaining.isEmpty(), FinanceError.RETURN_ALLOCATION_MISSING);
-        var result = reconcile(order, lines, balance, hold, entries, parts, Map.of());
+        var result = reconcile(order, lines, balance, receivableOnly, hold, entries, parts, Map.of());
         require(!result.partialReceipt() && result.available().signum() == 0, FinanceError.RETURN_ALLOCATION_MISMATCH);
     }
 
     static ReturnSettlement.Estimate reconcile(OrderHead order, List<OrderReadLine> lines, LedgerBalance balance,
-            ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, Map<Long, Integer> selected) {
+            boolean receivableOnly, ReturnCredits.Hold hold, List<Entry> entries, List<Part> parts, Map<Long, Integer> selected) {
         var history = new HashMap<String, Entry>();
         var totals = new HashMap<String, BigDecimal>();
         var quantities = new HashMap<Long, Integer>();
@@ -72,8 +72,8 @@ final class ReturnQuote {
         require(balance.amount().add(processed.adjusted()).compareTo(order.payableAmount()) == 0,
                 FinanceError.RETURN_NET_MISMATCH);
         require((order.settlementMode() == OrderSettlementMode.CASH && hold == null)
-                || (order.settlementMode() == OrderSettlementMode.CREDIT && hold != null
-                    && order.clubCode() != null && Objects.equals(hold.clubCode(), order.clubCode())
+                || (order.settlementMode() == OrderSettlementMode.CREDIT && order.clubCode() != null
+                    && (receivableOnly ? hold == null : hold != null && Objects.equals(hold.clubCode(), order.clubCode()))
                     && Objects.equals(balance.clubCode(), order.clubCode())), FinanceError.RETURN_CREDIT_OWNER_MISMATCH);
         var credit = hold == null ? ReturnSettlement.Credit.NONE
                 : new ReturnSettlement.Credit(true, hold.reserved(), hold.released());

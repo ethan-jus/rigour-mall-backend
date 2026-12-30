@@ -31,8 +31,7 @@ final class CheckoutCreditSignature implements TradeCheckoutOrders.SignedCreditV
             return false;
         }
         var term = credit.conditions(draft.clubCode(), draft.termCode(), true);
-        if (term == null || !term.termCode().equals(draft.termCode()) || term.days() != draft.creditTermDays()
-                || term.availableAmount().compareTo(draft.payableAmount()) < 0) {
+        if (term == null || !term.termCode().equals(draft.termCode()) || term.days() != draft.creditTermDays()) {
             return false;
         }
         var template = contracts.active(term.templateCode(), true);

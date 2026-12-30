@@ -85,8 +85,7 @@ class QuoteTicketsTest {
     }
 
     private static CreditConditions term(int days, int version) {
-        return new CreditConditions(1L, "C", "C15", "信用", days, version, "CT-15",
-                new BigDecimal("120.00"), new BigDecimal("300.00"), new BigDecimal("160.00"), new BigDecimal("20.00"));
+        return new CreditConditions("C", "C15", "信用", days, version, "CT-15");
     }
 
     private static CheckoutGiftRule giftRule(long version, String minimum, int qty) {

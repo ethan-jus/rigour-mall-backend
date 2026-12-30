@@ -115,7 +115,7 @@ class OrderExportsTest {
         when(queries.exportBatch(STAFF, filters, false, null, 0)).thenReturn(
                 new OrderExportBatch(Collections.nCopies(100, anomaly), cursor, 20, true));
         when(queries.exportBatch(STAFF, filters, false, cursor, 20)).thenReturn(new OrderExportBatch(List.of(row), null, 0, false));
-        when(terms.read()).thenReturn(new AccountSettings(1, false, null, null, 1, "COD", List.of(), RISK));
+        when(terms.read()).thenReturn(new AccountSettings(1, false, null, 1, "COD", List.of(), RISK));
         when(dictionaries.orderLabels()).thenReturn(LABELS);
         try (var file = service.prepare(STAFF, criteria, null); var workbook = read(file)) {
             assertThat(file.rowCount()).isEqualTo(101);

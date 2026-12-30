@@ -11,6 +11,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderReadLine;
 import com.rigour.mall.trade.api.TradeOrderReads;
+import com.rigour.mall.usecase.finance.ledger.CreditEvidence;
 import com.rigour.mall.usecase.trade.checkout.FrozenGiftRules;
 import com.rigour.mall.usecase.trade.view.OrderDetail.GiftReview;
 import java.util.HashMap;
@@ -27,10 +28,12 @@ public class ReturnGiftReviews {
     private final OrderReturns returns;
     private final FinanceLedgers ledgers;
     private final ReturnCredits credits;
+    private final CreditEvidence contracts;
     private final AfterSaleCases cases;
 
     ReturnGiftReviews(TradeOrderReads orders, OrderReturns returns, FinanceLedgers ledgers,
-                      ReturnCredits credits, AfterSaleCases cases) {
+                      ReturnCredits credits, AfterSaleCases cases, CreditEvidence contracts) {
+        this.contracts = contracts;
         this.orders = orders;
         this.returns = returns;
         this.ledgers = ledgers;
@@ -47,7 +50,8 @@ public class ReturnGiftReviews {
         try {
             var ledger = ledgers.receivableByOrder(no, false);
             require(ledger != null && order.pricingVersion() != null, FinanceError.GIFT_PRICE_MISSING);
-            var posted = ReturnQuote.reconcile(order, lines, ledger, credits.find(no, false), history,
+            boolean receivableOnly = contracts.check(order, ledger, false);
+            var posted = ReturnQuote.reconcile(order, lines, ledger, receivableOnly, credits.find(no, false), history,
                     returns.parts(no), Map.of());
             var terms = new HashMap<Long, TradeOrderReads.GiftTerms>();
             for (var term : orders.giftTerms(no)) {

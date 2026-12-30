@@ -174,7 +174,7 @@ public class OrderFulfillmentRelease {
                 || !due.equals(signed.dueDate())) {
             throw TradeError.CREDIT_CONTRACT_MISMATCH.exception();
         }
-        if (!credit.lockReservation(no, order.clubCode(), order.payableAmount())) {
+        if (!signed.receivableOnly() && !credit.lockReservation(no, order.clubCode(), order.payableAmount())) {
             throw TradeError.CREDIT_RESERVATION_MISSING.exception();
         }
         // 本人手签可以早于订单。新单最早在建单事务中放行，合同保留真实签署时刻。
