@@ -50,6 +50,20 @@ class DatabaseStockPlans implements StockPlans {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public PageResponse<ArrivalBatch> batches(Access access, BatchQuery query, int page, int size) {
+        PageResponse.validate(page, size);
+        if (query.keyword() != null && query.keyword().length() > 128
+                || query.warehouseId() != null && query.warehouseId() < 1
+                || invalid(query.state(), Set.of("PENDING", "COMPLETED"))) {
+            throw BizException.badRequest("请检查到货批次的筛选条件");
+        }
+        long offset = (page - 1L) * size;
+        return PageResponse.of(mapper.batches(access, query, offset, size),
+                mapper.countBatches(access, query), page, size);
+    }
+
+    @Override
     public List<UrgentPlanLink> urgentPlanLinks(Access access, String orderNo) {
         return mapper.urgentPlanLinks(access, orderNo);
     }
