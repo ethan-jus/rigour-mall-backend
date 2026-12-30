@@ -7,6 +7,7 @@ import com.rigour.mall.contract.api.CheckoutContracts.TemplateText;
 import com.rigour.mall.trade.api.SalesOrderNumber;
 import com.rigour.mall.usecase.dictionary.ProductUnitLabels;
 import com.rigour.mall.usecase.trade.AgreementContent;
+import com.rigour.mall.usecase.trade.view.ContractSections;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -22,7 +23,8 @@ public record CreditContractPreview(
         @Schema(description = "所选账期绑定的生效合同模板编号。") String templateCode,
         @Schema(description = "报价绑定的模板业务版本号。") int templateVersion,
         @Schema(description = "生效合同标题。") String title,
-        @Schema(description = "签约主体、原文和本单成交明细，不附加部门、额度或已用金额，按纯文本完整展示。编号预分配，尚未建单。") String content,
+        @Schema(description = "完整签署文本，含签约信息、模板条款及明细。编号预分配，尚未建单。") String content,
+        @Schema(description = "与全文相同的三个纯文本区域。分区展示时不要重复显示全文。") ContractSections sections,
         @Schema(description = "与原账期报价同时到期的生效模板电子章链接，采购身份信息不完整、无章或链接暂不可用时为空。") String sealUrl,
         @Schema(description = "本次有权查看的电子章暂时无法加载。请按原单或原报价重试。") boolean sealUnavailable,
         @Schema(description = "缺乏依据的变量名。非空禁止签署。") List<String> unresolvedVariables,
@@ -32,7 +34,7 @@ public record CreditContractPreview(
         @Schema(description = "无法签署的原因，可返回切换支付方式。") String signBlockReason) {
 
     CreditContractPreview withSealUrl(String url) {
-        return new CreditContractPreview(templateCode, templateVersion, title, content, url, url == null, unresolvedVariables,
+        return new CreditContractPreview(templateCode, templateVersion, title, content, sections, url, url == null, unresolvedVariables,
                 estimatedDueDate, agreementDigest, signable, signBlockReason);
     }
 
@@ -75,15 +77,18 @@ public record CreditContractPreview(
                 : !body.missing().isEmpty() || body.text().isBlank() || text.title().isBlank()
                 ? "合同信息不完整，请联系管理员或更换支付方式"
                 : !signingReady ? "短信或签署服务暂不可用，请稍后重试或更换支付方式" : null;
-        String content = (parties == null ? "" : parties.heading(template)) + "合同编号 " + contractNo + "  订单编号 " + orderNo
-                + "\n" + facts.credit().termName() + "  到期日 " + due + "\n\n" + body.text() + "\n\n" + details(price, units);
+        String info = (parties == null ? "" : parties.description(template))
+                + "合同编号 " + contractNo + "  订单编号 " + orderNo
+                + "\n" + facts.credit().termName() + "  到期日 " + due;
+        var sections = new ContractSections(info, body.text(), details(price, units));
+        String content = sections.fullText();
         String digest = reason == null ? tickets.digest(template, text.title(), content, text.sealFileKey()) : null;
-        return new CreditContractPreview(template.templateCode(), template.versionNo(), text.title(), content, null, false,
+        return new CreditContractPreview(template.templateCode(), template.versionNo(), text.title(), content, sections, null, false,
                 body.missing(), due, digest, reason == null, reason);
     }
 
     private static String details(CheckoutPricing pricing, ProductUnitLabels units) {
-        var out = new StringBuilder("本单成交明细\n");
+        var out = new StringBuilder();
         for (int i = 0; i < pricing.items().size(); i++) {
             var row = pricing.items().get(i);
             var offer = pricing.offers().get(i);

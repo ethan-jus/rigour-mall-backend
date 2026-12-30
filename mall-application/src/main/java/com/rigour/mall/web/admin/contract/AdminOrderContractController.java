@@ -152,7 +152,8 @@ public class AdminOrderContractController {
 
     @GetMapping("/trade/orders/{orderNo}/contract")
     @PreAuthorize("hasAuthority('orders')")
-    @Operation(operationId = "orderAdminOrderContract", summary = "销售订单账期合同查询")
+    @Operation(operationId = "orderAdminOrderContract", summary = "销售订单账期合同查询",
+            description = "按原订单读取合同全文及可用分区。旧合同以原文为准，不用当前模板补写。")
     OrderContractDetail agreement(@RequestAttribute Actor actor, HttpServletRequest request,
                                   HttpServletResponse response, @PathVariable String orderNo) {
         response.setHeader("Cache-Control", "private, no-store");

@@ -46,8 +46,10 @@ public interface CheckoutContracts {
 
     /** 当前报价的商城交易身份。仅使用俱乐部业务编码，不生成登记号或长期授权。 */
     record OrderParties(String buyerName, String buyerCode, String signerName) {
-        public String heading(ContractTemplate template) {
-            return "签约信息\n甲方 " + buyerName + "（俱乐部编码 " + buyerCode + "）\n乙方 " + template.sellerName()
+        public static final String HEADER = "签约信息\n";
+
+        public String description(ContractTemplate template) {
+            return "甲方 " + buyerName + "（俱乐部编码 " + buyerCode + "）\n乙方 " + template.sellerName()
                     + "\n甲方签署人 " + signerName + "  授权方式 本单负责人短信验证\n";
         }
 
@@ -57,9 +59,13 @@ public interface CheckoutContracts {
         }
     }
 
+    /** 从本单完整签署文本起点计算的 Java 字符串下标，不接受客户端传入。 */
+    record SectionOffsets(int termsStart, int detailsStart) {}
+
     /** 仅本次负责人核验通过后，在建单事务内按锁定的版本写入已签合同与签后文件引用。 */
     void createSigned(ContractTemplate template, String orderNo, String contractNo, String clubCode,
-                      BigDecimal amount, int days, LocalDate dueDate, OrderParties parties, SignedCheckoutAgreement evidence);
+                      BigDecimal amount, int days, LocalDate dueDate, OrderParties parties,
+                      SectionOffsets offsets, SignedCheckoutAgreement evidence);
 
     /** 锁定下单时的本人合同及签署依据，供签约放行事务核验。 */
     OrderContractView lockForRelease(String orderNo, String clubCode, String userNo);

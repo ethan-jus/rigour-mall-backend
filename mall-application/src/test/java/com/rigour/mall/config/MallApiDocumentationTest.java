@@ -155,6 +155,15 @@ class MallApiDocumentationTest {
                     assertThat(fields.has("creditLimit") || fields.has("occupiedAmount") || fields.has("usedAmount")).isFalse();
                 }
             }
+            for (String model : List.of("CreditContractPreview", "MiniOrderContract", "OrderContractDetail")) {
+                var group = model.equals("OrderContractDetail") ? admin : mini;
+                for (var spec : new JsonNode[]{all, group}) {
+                    var fields = spec.at("/components/schemas/" + model + "/properties");
+                    assertThat(fields.has("sections") && fields.has("content")).isTrue();
+                    assertThat(spec.at("/components/schemas/ContractSections/properties").propertyNames())
+                            .containsExactlyInAnyOrder("signingInfo", "terms", "transactionDetails");
+                }
+            }
             assertThat(mini.at("/components/schemas/MiniCreditOptions/properties").has("items")).isTrue();
             assertThat(admin.at("/components/schemas/AccountSettings/properties").has("remindDays")).isTrue();
             assertThat(admin.at("/components/schemas/AccountSettings/properties").has("accountLimit")).isFalse();

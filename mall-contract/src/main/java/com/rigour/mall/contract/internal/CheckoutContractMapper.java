@@ -31,6 +31,7 @@ interface CheckoutContractMapper {
                      @Param("clubCode") String clubCode, @Param("amount") BigDecimal amount,
                      @Param("days") int days, @Param("dueDate") LocalDate dueDate,
                      @Param("parties") CheckoutContracts.OrderParties parties,
+                     @Param("offsets") CheckoutContracts.SectionOffsets offsets,
                      @Param("evidence") SignedCheckoutAgreement evidence);
 
     OrderContractView forBuyer(@Param("orderNo") String orderNo, @Param("clubCode") String clubCode,
