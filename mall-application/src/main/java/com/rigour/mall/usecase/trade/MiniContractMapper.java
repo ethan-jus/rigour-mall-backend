@@ -18,7 +18,7 @@ interface MiniContractMapper {
      * @param id 应收主键
      * @param orderNo 原账期订单号 */
     record Candidate(long id, String orderNo) {}
-    List<Candidate> reminderCandidates(@Param("today") LocalDate today, @Param("through") LocalDate through,
+    List<Candidate> reminderCandidates(@Param("today") LocalDate today, @Param("days") int days,
                                        @Param("before") Long before, @Param("limit") int limit);
 
     long noticeCount(@Param("userNo") String userNo, @Param("orderNo") String orderNo);

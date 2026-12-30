@@ -214,6 +214,7 @@ public class MiniMemberOrders {
         // 已放行、有明确剩余应收的账期单才展示提醒。已过期的订单交由逾期预警处理。
         LocalDate remindDate = null;
         if (remindDays != null && outstanding != null && outstanding.signum() > 0 && bill.dueDate() != null
+                && "OPEN".equals(bill.status()) && bill.receivedAmount().signum() == 0
                 && payment == OrderPaymentStatus.UNPAID && head.workflowStatus() != OrderWorkflowStatus.CLOSED
                 && head.workflowStatus() != OrderWorkflowStatus.CANCELLED && head.workflowStatus() != OrderWorkflowStatus.PENDING_PAY
                 && head.workflowStatus() != OrderWorkflowStatus.PENDING_SIGN) {

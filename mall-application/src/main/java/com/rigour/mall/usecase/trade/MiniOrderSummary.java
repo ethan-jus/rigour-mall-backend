@@ -34,7 +34,7 @@ import java.util.List;
  * @param adjustedAmount 账期应收的累计调减金额，元，非实收。缺少有效账款时为空。
  * @param previewItems 实购商品的前三行成交快照，按明细顺序，排除赠品。
  * @param outstandingAmount 已放行账期的实际未收金额（元），非账期、未放行或应收异常时为空。
- * @param remindDays 当前配置的提前提醒天数，0 表示到期当日，不适用时为空。
+ * @param remindDays 当前配置的提前天数及逾期提醒间隔，0 仅到期当日提醒，不适用时为空。
  * @param remindDate 北京时间提醒开始日期，不早于下单日，无需提醒时为空。
  * @param reminderDue 今天是否处于提醒窗口（含到期日），不代表发送过短信。
  * @param pricingVersion 当前成交报价版本，历史单缺失时为空。

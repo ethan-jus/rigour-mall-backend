@@ -1107,6 +1107,10 @@ class MiniCreditCheckoutWorkflowTest {
         when(channel.send(key)).thenReturn(false, true);
         String notices = "SELECT COUNT(*) FROM credit_repayment_reminder WHERE channel='MINI_INBOX' "
                 + "AND status='SENT' AND sent_at IS NOT NULL AND order_no='" + no + "'";
+        // 15 天档即使已在 30 天展示窗口内，也不能补发过去的提前节点。
+        reminders.scan();
+        assertThat(count(notices)).isZero();
+        jdbc.update("UPDATE credit_risk_policy SET warn_before_days=15 WHERE policy_version='ORDER-WARNING'");
         // 写入要求已有事务，设置失败分支时也须经同一事务代理。验证写入后抛错会整笔回滚。
         tx.executeWithoutResult(ignored -> org.mockito.Mockito.doAnswer(call -> {
             call.callRealMethod();
@@ -1117,7 +1121,8 @@ class MiniCreditCheckoutWorkflowTest {
         reminders.scan();
         reminders.scan();
         assertThat(count(notices)).isOne();
-        assertThat(count(notices + " AND remind_node='BEFORE_30D' AND unpaid_amount=20")).isOne();
+        assertThat(count(notices + " AND remind_node='BEFORE_15D' AND unpaid_amount=20")).isOne();
+        jdbc.update("UPDATE credit_risk_policy SET warn_before_days=30 WHERE policy_version='ORDER-WARNING'");
         assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
         assertThat(receipt).isEmpty();
         assertThat(notifyIfDue(token, no, receipt, channel)).isTrue();

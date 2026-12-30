@@ -53,7 +53,7 @@
                     AND CAST(o.club_code AS BINARY)=CAST(r.club_code AS BINARY)
                     AND r.receivable_amount=o.payable_amount AND r.adjusted_amount>=0
                     AND r.received_amount &lt; r.receivable_amount-r.adjusted_amount
-                    AND ((r.status='OPEN' AND r.received_amount=0) OR (r.status='PARTIAL_PAID' AND r.received_amount>0))
+                    AND r.status='OPEN' AND r.received_amount=0
                     AND EXISTS (SELECT 1 FROM contract_order_agreement a WHERE a.order_no=o.order_no AND a.deleted=0
                         AND a.status='SIGNED' AND a.signed_at IS NOT NULL AND a.due_date=r.due_date
                         AND a.contract_amount=o.payable_amount AND a.credit_days=o.credit_term_days

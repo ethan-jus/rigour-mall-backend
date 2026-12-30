@@ -146,6 +146,10 @@ class MallApiDocumentationTest {
                 assertThat(spec.at("/components/schemas/CreditSignature/properties/signaturePngBase64/description")
                         .asString()).contains("单帧 PNG", "支持不同画布", "2 MiB", "16777216", "短边至少 1 点");
             }
+            for (var spec : new JsonNode[]{all, mini}) {
+                assertThat(spec.at("/components/schemas/MiniCreditNotice/properties/remindNode/description").asString())
+                        .contains("正整数倍", "0 天只提醒到期当日");
+            }
             assertThat(admin.at(repayment).isMissingNode()).isTrue();
             for (String model : List.of("MiniContractItem", "MiniOrderContract", "OrderContractDetail")) {
                 var group = model.equals("OrderContractDetail") ? admin : mini;
