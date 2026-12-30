@@ -155,7 +155,12 @@ class MallApiDocumentationTest {
                     assertThat(fields.has("creditLimit") || fields.has("occupiedAmount") || fields.has("usedAmount")).isFalse();
                 }
             }
-            assertThat(mini.at("/components/schemas/MiniCreditOptions/properties").has("creditLimit")).isTrue();
+            assertThat(mini.at("/components/schemas/MiniCreditOptions/properties").has("items")).isTrue();
+            assertThat(admin.at("/components/schemas/AccountSettings/properties").has("remindDays")).isTrue();
+            assertThat(admin.at("/components/schemas/AccountSettings/properties").has("accountLimit")).isFalse();
+            for (String key : List.of("availableAmount", "creditLimit", "usedAmount", "frozenAmount")) {
+                assertThat(mini.at("/components/schemas/MiniCreditOptions/properties").has(key)).isFalse();
+            }
 
             for (String model : List.of("CartChanges", "QuoteOrderRequest", "SubmitOrderRequest")) {
                 String limit = "/components/schemas/" + model + "/properties/items/minItems";

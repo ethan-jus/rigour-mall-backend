@@ -11,7 +11,6 @@ import com.rigour.mall.identity.api.CheckoutBuyerReads;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.usecase.trade.checkout.MiniOrderAddressOption.Source;
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -129,11 +128,11 @@ public class MiniCheckoutSubjects {
     }
 
     /** 档位、报价、发码、验证及归档前后均按同一店铺和已绑定的会员手机号复核。 */
-    OrderParties parties(CheckoutBuyer buyer, CheckoutClub club, BigDecimal creditLimit, boolean lock) {
+    OrderParties parties(CheckoutBuyer buyer, CheckoutClub club, boolean lock) {
         if (club == null || !club.creditAllowed() || !creditRole(club.purchaseRole())
                 || missing(club.clubName()) || missing(club.clubCode())) return null;
         var name = customers.purchaseName(buyer.userId(), buyer.verifiedPhone(), club.clubId(), lock);
-        return missing(name) ? null : new OrderParties(club.clubName().strip(), club.clubCode(), name.strip(), creditLimit);
+        return missing(name) ? null : new OrderParties(club.clubName().strip(), club.clubCode(), name.strip());
     }
 
     private static boolean missing(String value) {

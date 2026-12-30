@@ -104,14 +104,13 @@ final class QuoteTickets {
         }
     }
 
-    // 剩余额度在下单时锁定后单独判断。未选择的促销变化不改变本次已确认的成交条件。
+    // 未选择的促销变化不改变本次已确认的成交条件。
     private String terms(CheckoutFacts facts, boolean legacy) {
         var credit = facts.credit();
         var pricing = facts.pricing();
-        // 总额度只绑定报价，不拼入合同。首次试算和既有账户的上限变化均须重新确认。
-        Object term = credit == null ? null : new Object[]{credit.accountId(), credit.termCode(),
+        // 区分新旧结算规则，升级前的账期报价须重新确认。
+        Object term = credit == null ? null : new Object[]{"RECEIVABLE_ONLY", credit.termCode(),
                 credit.termVersion(), credit.termName(), credit.days()};
-        if (credit != null) term = new Object[]{term, credit.creditLimit()};
         return digest(facts.buyer(), facts.club(), facts.address(),
                 legacy ? pricing.items() : commercialLines(pricing.items()),
                 legacy ? pricing.gifts() : commercialLines(pricing.gifts()), pricing.selected(),

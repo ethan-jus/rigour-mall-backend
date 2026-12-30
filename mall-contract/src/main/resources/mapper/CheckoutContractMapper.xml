@@ -81,7 +81,7 @@
                            'receipt_key_id', #{evidence.keyFingerprint}, 'receipt_algorithm', 'Ed25519',
                            'quote_hash', #{evidence.quoteHash}, 'authorization_type', 'ORDER_OWNER_SMS',
                            'buyer_name', #{parties.buyerName}, 'buyer_code', #{parties.buyerCode},
-                           'seller_name', v.seller_name, 'credit_limit', #{parties.creditLimit}),
+                           'seller_name', v.seller_name, 'settlement_basis', 'RECEIVABLE_ONLY'),
                IF(v.seal_image IS NULL, NULL, JSON_OBJECT('file_key', v.seal_image->>'$.file_key', 'url', ''))
         FROM contract_template_version v
         WHERE <include refid="chosenVersion"/>
@@ -104,6 +104,7 @@
           AND a.status = 'SIGNED' AND a.signed_at IS NOT NULL AND a.sign_mode = 'HANDWRITING'
           AND a.signed_snapshot->>'$.quote_hash' = #{quoteHash}
           AND a.signed_snapshot->>'$.receipt_algorithm' = 'Ed25519'
+          AND a.signed_snapshot->>'$.settlement_basis' = 'RECEIVABLE_ONLY'
           AND CAST(a.signed_seal_image->>'$.file_key' AS BINARY) &lt;=> CAST(v.seal_image->>'$.file_key' AS BINARY)
           AND a.signature_image->>'$.file_key' LIKE '%.png' AND a.signed_pdf->>'$.file_key' LIKE '%.pdf'
           AND a.contract_amount = #{amount} AND a.credit_days = #{days} AND a.due_date = #{dueDate}
@@ -111,6 +112,10 @@
         FOR UPDATE OF a
     </select>
     <!-- 新合同直接读签署原文。仅缺少快照的历史合同依赖当时引用的模板版本。 -->
+    <!-- 由提交事务写入，历史快照缺少标志时不能推断为新单。 -->
+    <sql id="receivableOnly">
+        IF(a.signed_snapshot->>'$.settlement_basis' = 'RECEIVABLE_ONLY', TRUE, FALSE) AS receivable_only
+    </sql>
     <sql id="agreementFields">
         a.order_no, a.contract_no, a.template_code, a.template_version_no AS version_no,
         IF(a.signed_snapshot IS NULL, v.title, a.signed_snapshot->>'$.title') AS title,
@@ -139,7 +144,8 @@
                IF(a.status = 'SIGNED', a.signer_name, NULL) AS signer_name,
                IF(a.status='SIGNED' AND a.signed_at IS NOT NULL AND a.sign_mode='HANDWRITING',
                   a.signature_image->>'$.file_key', NULL) AS signature_file_key,
-               a.signed_snapshot->>'$.signature_sha256' AS signature_digest
+               a.signed_snapshot->>'$.signature_sha256' AS signature_digest,
+               <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.receivableOnly"/>
         FROM contract_order_agreement a
         <include refid="historicalTemplate"/> AND v.status IN ('ACTIVE','RETIRED') AND v.deleted = 0
         WHERE a.order_no = #{orderNo} AND CAST(a.order_no AS BINARY) = CAST(#{orderNo} AS BINARY)

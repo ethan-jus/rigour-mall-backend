@@ -78,7 +78,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 经真实 HTTP 验证俱乐部审批、购物车扣减、额度预占和建单，签约放行后独立补推仓库。 */
+/** 经真实 HTTP 验证俱乐部审批、购物车扣减、应收和建单，签约放行后独立补推仓库。 */
 @Testcontainers
 @ActiveProfiles("local")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -249,7 +249,7 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(quote.get("creditTermDays").asInt()).isEqualTo(30);
         assertThat(quote.at("/contractPreview/content").asString()).contains("提前 30 天")
                 .doesNotContain("归属部门", "已用金额", "额度上限", "¥150.00");
-        // 基础现金折扣不参与账期结算，默认新开额度不替代既有授信。
+        // 基础现金折扣不参与账期结算，既有授信不参与报价。
         jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=0 WHERE policy_version='ORDER-WARNING'");
         assertThat(new BigDecimal(quote.get("payableAmount").asString())).isEqualByComparingTo("40.00");
         assertThat(count("SELECT COUNT(*) FROM trade_order_submission")).isZero();
@@ -337,11 +337,8 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE credit_risk_policy SET warn_before_days=3 WHERE policy_version='ORDER-WARNING'");
         assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("合同或签约信息已变化");
         jdbc.update("UPDATE credit_risk_policy SET warn_before_days=30 WHERE policy_version='ORDER-WARNING'");
-        // 总额度已移出正文，仍然属于报价条件。调整后即使剩余额度足够，也不得用旧报价签约。
-        jdbc.update("UPDATE credit_account SET credit_limit=140 WHERE id=39752");
-        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).path("code").asString()).isEqualTo("QUOTE_CHANGED");
-        assertQuoteHasNoSideEffects();
-        jdbc.update("UPDATE credit_account SET credit_limit=150 WHERE id=39752");
+        // 旧账户只剩 0 元也不改变本单报价和签署，后续用同一报价完成下单。
+        jdbc.update("UPDATE credit_account SET credit_limit=30 WHERE id=39752");
         // 与模板变更一样，在独立的失败验证阶段拦截已更名的成交单位，不让旧授权参与后续真实验证流程。
         jdbc.update("UPDATE sys_dict_item SET item_label='新单位' WHERE dict_code='product_unit' AND item_code='件'");
         assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("合同或签约信息已变化");
@@ -354,15 +351,6 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(cartQuantity()).isEqualTo(1);
 
         jdbc.update("UPDATE trade_cart_item SET quantity=3 WHERE id=39745");
-        jdbc.update("UPDATE credit_account SET used_amount=120.00 WHERE id=39752");
-        var insufficient = post(409, ORDERS, submission, token, ORDER_KEY);
-        assertThat(insufficient.get("code").asString()).isEqualTo("STATE_CONFLICT");
-        assertThat(insufficient.get("detail").asString()).contains("账期额度不足", "更换支付方式");
-        assertNoCommittedOrder();
-        assertThat(cartQuantity()).isEqualTo(3);
-        assertThat(usedCredit()).isEqualByComparingTo("120.00");
-
-        jdbc.update("UPDATE credit_account SET used_amount=10.00 WHERE id=39752");
         // 不使用预置验证码成交。真实 HTTP 发起授权和校验，短信仅发送到进程内替身。
         String checks = "/api/mini/v1/trade/order-approvals/";
         var sent = post(200, checks + "send", Map.of("order", checkout, "quoteToken", quoteToken), token, null);
@@ -422,10 +410,10 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE contract_template_version SET status='RETIRED' WHERE id=39791");
         jdbc.update("UPDATE contract_template_version SET status='ACTIVE' WHERE id=39753");
         org.mockito.Mockito.clearInvocations(archive);
-        // 模拟上传期间另一订单占用额度。归档完成后必须重新锁定复核并在事务结束后补偿。
+        // 模拟上传期间俱乐部被明确停用。归档完成后必须重新锁定复核并在事务结束后补偿。
         org.mockito.Mockito.doAnswer(call -> {
             var files = call.callRealMethod();
-            jdbc.update("UPDATE credit_account SET used_amount=120.00 WHERE id=39752");
+            jdbc.update("UPDATE credit_account SET status='CLOSED' WHERE id=39752");
             return files;
         }).doCallRealMethod().when(archive).store(any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(),
                 any(), any(), any(), any());
@@ -433,7 +421,7 @@ class MiniCreditCheckoutWorkflowTest {
         verify(archive).discard(any(), any());
         assertNoCommittedOrder();
         assertThat(cartQuantity()).isEqualTo(3);
-        jdbc.update("UPDATE credit_account SET used_amount=10 WHERE id=39752");
+        jdbc.update("UPDATE credit_account SET status='ACTIVE' WHERE id=39752");
         org.mockito.Mockito.clearInvocations(files);
         var created = post(201, ORDERS, submission, token, ORDER_KEY);
         assertThat(created.get("defaultWarehouseCodes").isEmpty()).isTrue();
@@ -480,23 +468,19 @@ class MiniCreditCheckoutWorkflowTest {
                     AND f.receivable_amount=o.payable_amount AND f.due_date=a.due_date
                     AND f.received_amount=0 AND f.status='OPEN' AND f.deleted=0
                 JOIN contract_template_version t ON t.template_code=a.template_code AND t.version_no=a.template_version_no
-                JOIN credit_reservation r ON r.order_no=o.order_no AND r.club_code=o.club_code
-                JOIN credit_movement m ON m.order_no=o.order_no AND m.club_code=o.club_code
                 WHERE a.signer_user_no=o.user_no AND t.id=39753 AND a.status='SIGNED' AND a.signed_at<=o.created_at
+                  AND a.signed_snapshot->>'$.settlement_basis'='RECEIVABLE_ONLY'
+                  AND JSON_CONTAINS_PATH(a.signed_snapshot, 'one', '$.credit_limit')=0
                   AND a.signature_image->>'$.file_key' LIKE '%.png' AND a.signed_pdf->>'$.file_key' LIKE '%.pdf'
                   AND LENGTH(a.signed_snapshot->>'$.document_sha256')=64 AND a.signed_snapshot->>'$.approval_hash'=v.approval_token_hash
                 """)).isEqualTo(1);
-        assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isEqualTo(1);
-        assertThat(count("SELECT COUNT(*) FROM credit_movement")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM credit_reservation")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM credit_movement")).isZero();
         assertThat(count("SELECT COUNT(*) FROM contract_order_agreement")).isEqualTo(1);
-        assertThat(usedCredit()).isEqualByComparingTo("50.00");
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
         assertThat(cartQuantity()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT order_no FROM trade_club_order_verification WHERE order_no=?", String.class, orderNo))
                 .isEqualTo(orderNo);
-        assertThat(jdbc.queryForObject("SELECT reserved_amount FROM credit_reservation WHERE order_no=? AND status='RESERVED'",
-                BigDecimal.class, orderNo)).isEqualByComparingTo("40.00");
-        assertThat(jdbc.queryForObject("SELECT after_used_amount FROM credit_movement WHERE biz_type='RESERVE' AND biz_no=?",
-                BigDecimal.class, orderNo)).isEqualByComparingTo("50.00");
         assertThat(jdbc.queryForObject("SELECT status FROM contract_order_agreement WHERE order_no=?", String.class, orderNo))
                 .isEqualTo("SIGNED");
         verifySignedContractRequired(orderNo, orderId, quoteToken);
@@ -672,7 +656,7 @@ class MiniCreditCheckoutWorkflowTest {
             assertThat(get(200, card, token).get("dueTodayCount").asInt()).isOne();
             var policy = paymentTerms.checkoutPolicy(false);
             org.mockito.Mockito.doReturn(new com.rigour.mall.credit.api.PaymentTerms.CheckoutPolicy(
-                    policy.cashRate(), policy.accountLimit(), 3)).when(paymentTerms).checkoutPolicy(false);
+                    policy.cashRate(), 3)).when(paymentTerms).checkoutPolicy(false);
             for (int days : List.of(4, 3, 2, 1, 0, -1, -30)) {
                 org.mockito.Mockito.doReturn(dueDate.minusDays(days)).when(reminderCalendar).today();
                 var item = get(200, managed, owner).at("/items/0");
@@ -744,6 +728,7 @@ class MiniCreditCheckoutWorkflowTest {
                 "signature_image=NULL", "status='PENDING_SIGN'", "signed_at=signed_at + INTERVAL 1 DAY",
                 "signed_snapshot=JSON_SET(signed_snapshot,'$.title','其他合同')",
                 "signed_seal_image=JSON_OBJECT('file_key','unexpected/seal.png','url','')",
+                "signed_snapshot=JSON_REMOVE(signed_snapshot,'$.settlement_basis')",
                 "signed_snapshot=NULL", "signed_snapshot=JSON_SET(signed_snapshot,'$.receipt_signature','invalid')")) {
             tx.executeWithoutResult(status -> {
                 status.setRollbackOnly();
@@ -870,7 +855,7 @@ class MiniCreditCheckoutWorkflowTest {
                 assertThat(contract.get("creditDays").asInt()).isEqualTo(Map.of("COD", 7, "NET15", 15, "NET30", 30).get(code));
             }
         }
-        assertThat(usedCredit()).isEqualByComparingTo("110.00");
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
         verifyEarlyCollection(token);
         assertThat(count("SELECT COUNT(*) FROM contract_order_agreement WHERE status='SIGNED'")).isEqualTo(4);
         assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='PENDING_SIGN'")).isZero();
@@ -1117,7 +1102,7 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE finance_payment_txn SET paid_at=UTC_TIMESTAMP(6),amount=19.99,status='SUCCEEDED' WHERE id=39799");
         post(409, path + "/confirm", body, admin, "online-short");
         assertThat(notifyIfDue(token, no, receipt, channel)).isFalse();
-        assertThat(usedCredit()).isEqualByComparingTo("90.00");
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
         assertThat(count("SELECT COUNT(*) FROM finance_receipt WHERE bank_serial_no='QA-ONLINE-39799'")).isZero();
         jdbc.update("UPDATE finance_payment_txn SET amount=20 WHERE id=39799");
         post(409, path + "/confirm", Map.of("version", version, "amount", 20, "transactionNo", "QA-OTHER"),
@@ -1135,7 +1120,7 @@ class MiniCreditCheckoutWorkflowTest {
         verifyNoMoreInteractions(channel);
         reminders.scan();
         assertThat(count(notices)).isOne();
-        assertThat(usedCredit()).isEqualByComparingTo("70.00");
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM finance_receipt r JOIN finance_receipt_allocation a ON a.receipt_no=r.receipt_no
                 WHERE r.pay_channel='WECHAT' AND r.bank_serial_no=? AND a.receivable_no=? AND a.allocated_amount=20
@@ -1168,11 +1153,11 @@ class MiniCreditCheckoutWorkflowTest {
         var version = account.get("version").asLong();
         post(400, path + "/confirm", Map.of("version", version, "amount", 10, "transactionNo", "QA-EARLY-PARTIAL"),
                 admin, "early-part");
-        assertThat(usedCredit()).isEqualByComparingTo("110.00");
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
         var body = Map.of("version", version, "amount", 20, "transactionNo", "QA-EARLY-FULL");
         var receipt = post(200, path + "/confirm", body, admin, "early-full");
         assertThat(post(200, path + "/confirm", body, admin, "early-full")).isEqualTo(receipt);
-        assertThat(usedCredit()).isEqualByComparingTo("90.00");
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
         assertThat(get(200, path, admin).at("/account/canConfirm").asBoolean()).isFalse();
         var detail = get(200, ORDERS + "/" + order, token);
         assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("PAID");
@@ -1325,8 +1310,8 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(count("SELECT COUNT(*) FROM trade_order WHERE status='TO_SHIP'")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM trade_order_status_log WHERE to_status='TO_SHIP'")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM finance_receivable WHERE status='OPEN' AND received_amount=0")).isEqualTo(1);
-        assertThat(count("SELECT COUNT(*) FROM credit_movement")).isEqualTo(1);
-        assertThat(usedCredit()).isEqualByComparingTo("50.00");
+        assertThat(count("SELECT COUNT(*) FROM credit_movement")).isZero();
+        assertThat(usedCredit()).isEqualByComparingTo("10.00");
         var detail = get(200, ORDERS + "/" + orderNo, token);
         assertThat(detail.at("/order/orderStatus").asString()).isEqualTo("PENDING_OUTBOUND");
         assertThat(detail.at("/order/paymentStatus").asString()).isEqualTo("UNPAID");

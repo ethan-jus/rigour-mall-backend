@@ -105,7 +105,7 @@ class CartEstimateTest {
         var units = mock(SystemDictionaries.class);
         when(buyers.findActiveBuyer(1L)).thenReturn(new CheckoutBuyer(1L, "U1", null, null, 1));
         when(units.productUnits()).thenReturn(ProductUnitLabels.CODES);
-        when(subjects.policy(false)).thenReturn(new PaymentTerms.CheckoutPolicy(new BigDecimal(rate), null, 0));
+        when(subjects.policy(false)).thenReturn(new PaymentTerms.CheckoutPolicy(new BigDecimal(rate), 0));
         List<CartLine> lines = (another ? List.of("A", "B") : List.of("A")).stream()
                 .map(s -> new CartLine(s.equals("A") ? 2L : 1L, "ZS" + s, s, quantity, selected, 1)).toList();
         when(cart.items("U1", "", false)).thenReturn(lines);

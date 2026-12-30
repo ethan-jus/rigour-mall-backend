@@ -265,6 +265,6 @@ class HomeHotRulesTest {
 
     private static OrderAgreementFact agreement(long orderId, String status, LocalDateTime signedAt) {
         return new OrderAgreementFact(orderId, status, null, "CLUB1", "U1", new BigDecimal("200.00"),
-                signedAt, 30);
+                signedAt, 30, false);
     }
 }

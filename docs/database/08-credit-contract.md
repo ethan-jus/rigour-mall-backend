@@ -4,9 +4,9 @@
 
 ## 1. 核心设计要点
 
-- **账期账户与额度流水**：记录每个俱乐部的授信额度、已占用额度与可用余额，所有占用/释放/结清核销均写不可变流水 `credit_movement` 并按业务号防重。
+- **新旧账期单**　新单在签署快照中写入 `settlement_basis=RECEIVABLE_ONLY`，只按本单应收结算。保留历史 `credit_account`、`credit_reservation` 和 `credit_movement`，供旧单按原始凭据核对及释放。缺少预占不能推定为新单。
 - **合同模板版本与订单冻结**：`contract_template_version` 管理正文与电子章 PNG 的草稿/生效/退役版本；签后建单时生成 `contract_order_agreement` 冻结正文、金额、`signature_image` 和 `signed_pdf` 文件引用，一单一份有效生效合同。
-- **动态参数**　`credit_risk_policy` 的 `ORDER-WARNING` 配置管理基础现金折扣开关及折数、默认授信、到期前提醒天数。基础折扣默认停用，启用才参与现金报价。默认额度只用于首次授信未指定金额的账户，不覆盖存量。提醒可选 0 至 30 个整数天，按当前配置和原到期日计算。提醒记录按 `(order_no, remind_node)` 去重，真实送达需通道联调。
+- **动态参数**　`credit_risk_policy` 的 `ORDER-WARNING` 配置管理基础现金折扣开关及折数、到期前提醒天数。基础折扣默认停用，启用才参与现金报价。旧列 `default_club_limit` 仅保留历史归档，不参与业务计算。提醒可选 0 至 30 个整数天，按当前配置和原到期日计算。提醒记录按 `(order_no, remind_node)` 去重，真实送达需通道联调。
 - **编号和期限**　新增信用档位和模板分别使用 `ZQ`、`MB` 加同一档位主键。内置及历史档位保留原号。只有已启用且对应合同生效的非现金选项可用于下单。先签后建，`HT` 合同与 `DD` 订单数字部分一致。
 
 ## 2. 分域 ER 图（10 张表）

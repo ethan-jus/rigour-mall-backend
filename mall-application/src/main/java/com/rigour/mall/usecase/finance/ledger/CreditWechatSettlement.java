@@ -72,10 +72,10 @@ public class CreditWechatSettlement {
                 && (payment.verified() || payment.originalReceipt()) && ledgers.confirmed(bill.accountNo())) {
             return;
         }
-        check(order, bill, matches);
+        boolean receivableOnly = check(order, bill, matches);
         ledgers.receive(List.of(new LedgerPosting(bill, null, serial, payment.channel(), false,
                 payment.amount(), payment.paidAt(), List.of())));
-        repayments.releaseAutomatic(new CreditRepayments.Payment(no, order.clubCode(), bill.accountNo(),
+        if (!receivableOnly) repayments.releaseAutomatic(new CreditRepayments.Payment(no, order.clubCode(), bill.accountNo(),
                 order.payableAmount(), payment.amount()));
     }
 
@@ -87,14 +87,15 @@ public class CreditWechatSettlement {
         return bill;
     }
 
-    private void check(OrderHead order, LedgerBalance bill, List<LedgerTransaction> matches) {
+    private boolean check(OrderHead order, LedgerBalance bill, List<LedgerTransaction> matches) {
         var error = LedgerPolicy.collectionError(bill, order, matches);
         if (error != null) {
             throw error.exception();
         }
-        evidence.check(order, bill, true);
+        boolean receivableOnly = evidence.check(order, bill, true);
         if (returns.pending(order.orderNo())) {
             throw FinanceError.COLLECTION_RETURN_PENDING.exception();
         }
+        return receivableOnly;
     }
 }

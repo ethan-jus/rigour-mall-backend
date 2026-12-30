@@ -152,9 +152,12 @@ class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
             "10.00, 11.71, 0.01,  0",
             "21.71,  0.00, 0.00, 30",
             " 0.00, 21.71, 5000,  7",
+            "10.01, 11.71, 0.00,  3",
+            "10.00, 11.72, 0.01,  3",
+            "10.00, 40.00, 0.01,  3",
             "10.00, 11.70, 0.01,  3"
     })
-    void creditChargesOriginalPriceAndChecksActualAvailableBalance(
+    void creditChargesOriginalPriceWithoutUsingLegacyBalances(
             BigDecimal used, BigDecimal frozen, BigDecimal defaultLimit, int days) {
         credit(used, frozen, defaultLimit, days);
         var quote = quote(OrderSettlementMode.CREDIT, 3, 2);
@@ -165,10 +168,23 @@ class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
         assertNoReservation(used);
     }
 
+    @ParameterizedTest(name = "新单超过原默认值，保留历史账户 {0}")
+    @CsvSource({"true", "false"})
+    void largeQuoteDoesNotDependOnAnAccount(boolean existing) {
+        credit(BigDecimal.TEN, new BigDecimal("40"), new BigDecimal("50000"), 3);
+        if (!existing) jdbc.update("DELETE FROM credit_account WHERE id=47830");
+        jdbc.update("UPDATE catalog_sku SET base_price=20000 WHERE sku_code='CHECK-A'");
+        var result = quote(OrderSettlementMode.CREDIT, 3, 2);
+        assertThat(result.payableAmount()).isEqualByComparingTo("60025.14");
+        assertThat(result.contractPreview().content()).doesNotContain("额度上限");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_account WHERE club_code='CLUB47802'",
+                Integer.class)).isEqualTo(existing ? 1 : 0);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_reservation WHERE account_id=47830",
+                Integer.class)).isZero();
+    }
+
     @ParameterizedTest(name = "账期已用 {0}，冻结 {1}，账户 {2}，档位或模板 {3}")
     @CsvSource({
-            "10.01, 11.71, ACTIVE, ACTIVE, 额度不足",
-            "10.00, 11.72, ACTIVE, ACTIVE, 额度不足",
             " 0.00,  0.00, FROZEN, ACTIVE, 档位不可用",
             " 0.00,  0.00, CLOSED, ACTIVE, 档位不可用",
             "10.00, 11.71, ACTIVE, TERM_DISABLED, 档位不可用",
@@ -183,7 +199,7 @@ class CheckoutPricingMatrixWorkflowTest extends AdminHttpTestSupport {
         } else if ("DRAFT".equals(termState)) {
             jdbc.update("UPDATE contract_template_version SET status='DRAFT',activated_at=NULL WHERE id=47832");
         }
-        // 即使打折后的现金价低于余额，账期也不能按现金价通过额度校验。
+        // 明确冻结或停用仍须拦截，现金报价独立。
         assertThatThrownBy(() -> quote(OrderSettlementMode.CREDIT, 3, 2))
                 .isInstanceOf(BizException.class).hasMessageContaining(reason);
         assertThat(quote(OrderSettlementMode.CASH, 3, 2).payableAmount()).isEqualByComparingTo("19.80");

@@ -11,7 +11,7 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 复用下单的实名手机号和采购角色判定，仅查询当前档位，不锁额度也不创建预占。 */
+/** 复用下单的实名手机号和采购角色判定，仅查询当前档位，无账户写入。 */
 @Service
 public class MiniCreditOptionQueries {
     private final CheckoutBuyerReads buyers;
@@ -41,21 +41,15 @@ public class MiniCreditOptionQueries {
         boolean cashEnabled = subjects.cashEnabled(false);
         String fallback = cashEnabled ? "CASH" : null;
         if (club == null) {
-            return withoutAccount(null, null, cashEnabled);
+            return cashOnly(null, null, cashEnabled);
         }
         String id = Long.toString(club.clubId());
         if (!club.creditAllowed() || !MiniCheckoutSubjects.creditRole(club.purchaseRole()) || club.ownerPhone() == null || club.ownerPhone().isBlank()) {
-            return withoutAccount(id, club.clubCode(), cashEnabled);
+            return cashOnly(id, club.clubCode(), cashEnabled);
         }
         var terms = credit.options(club.clubCode());
         if (terms.isEmpty()) {
-            return withoutAccount(id, club.clubCode(), cashEnabled);
-        }
-        var account = terms.getFirst();
-        var available = account.availableAmount();
-        if (available.signum() <= 0) {
-            return new MiniCreditOptions(id, club.clubCode(), available, account.creditLimit(), account.usedAmount(),
-                    account.frozenAmount(), cashEnabled, fallback, false, null, List.of());
+            return cashOnly(id, club.clubCode(), cashEnabled);
         }
         var codes = terms.stream().map(CreditConditions::templateCode).distinct().toList();
         var versions = contracts.activeTemplates(codes).stream()
@@ -67,19 +61,17 @@ public class MiniCreditOptionQueries {
                             active.templateCode(), active.versionNo(), active.sellerName());
                 }).toList();
         String unavailable = items.isEmpty() ? "当前暂无生效的账期合同"
-                : subjects.parties(buyer, club, account.creditLimit(), false) == null ? "俱乐部名称、编码或本人采购角色姓名缺失"
+                : subjects.parties(buyer, club, false) == null ? "俱乐部名称、编码或本人采购角色姓名缺失"
                 : !approvals.ready() ? "负责人短信验证尚未开通"
                 : !archive.ready() || !receipts.ready() ? "合同签署服务尚未就绪" : null;
         String configured = subjects.defaultCode();
         String preferred = items.stream().anyMatch(item -> item.termCode().equals(configured)) ? configured : fallback;
         if (preferred == null && !items.isEmpty()) preferred = items.getFirst().termCode();
-        return new MiniCreditOptions(id, club.clubCode(), available, account.creditLimit(), account.usedAmount(),
-                account.frozenAmount(), cashEnabled, unavailable == null ? preferred : fallback,
+        return new MiniCreditOptions(id, club.clubCode(), cashEnabled, unavailable == null ? preferred : fallback,
                 unavailable == null, unavailable, items);
     }
 
-    private static MiniCreditOptions withoutAccount(String id, String code, boolean cashEnabled) {
-        return new MiniCreditOptions(id, code, null, null, null, null,
-                cashEnabled, cashEnabled ? "CASH" : null, false, null, List.of());
+    private static MiniCreditOptions cashOnly(String id, String code, boolean cashEnabled) {
+        return new MiniCreditOptions(id, code, cashEnabled, cashEnabled ? "CASH" : null, false, null, List.of());
     }
 }

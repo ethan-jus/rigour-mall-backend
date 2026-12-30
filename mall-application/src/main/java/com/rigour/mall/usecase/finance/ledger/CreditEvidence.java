@@ -76,13 +76,15 @@ public class CreditEvidence {
         return null;
     }
 
-    /** 仅账期单需核对已签合同，现金单继续走支付凭据校验。 */
-    public void check(OrderHead order, LedgerBalance balance, boolean lock) {
-        if (order.settlementMode() != OrderSettlementMode.CREDIT) return;
+    /** 仅账期单需核对已签合同，现金单继续走支付凭据校验。返回是否为明确按应收结算的新账期单。 */
+    public boolean check(OrderHead order, LedgerBalance balance, boolean lock) {
+        if (order.settlementMode() != OrderSettlementMode.CREDIT) return false;
         if (!releasedCredit(order) || !matchesBill(order, balance.clubCode(), balance.originalAmount(), balance.amount())) {
             throw FinanceError.CREDIT_RELEASE_MISMATCH.exception();
         }
-        var reason = contractError(order, balance.dueDate(), load(List.of(order), lock));
+        var facts = load(List.of(order), lock);
+        var reason = contractError(order, balance.dueDate(), facts);
         if (reason != null) throw reason.exception();
+        return facts.get(order.id()).receivableOnly();
     }
 }

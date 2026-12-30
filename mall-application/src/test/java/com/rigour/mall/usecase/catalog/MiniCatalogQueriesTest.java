@@ -54,7 +54,7 @@ class MiniCatalogQueriesTest {
 
     @BeforeEach
     void defaultCheckoutPolicy() {
-        when(payment.checkoutPolicy(false)).thenReturn(new PaymentTerms.CheckoutPolicy(BigDecimal.ONE, BigDecimal.ZERO, 3));
+        when(payment.checkoutPolicy(false)).thenReturn(new PaymentTerms.CheckoutPolicy(BigDecimal.ONE, 3));
     }
 
     @Test
@@ -118,9 +118,9 @@ class MiniCatalogQueriesTest {
         when(mapper.validRegion("410000", "410300")).thenReturn(true);
         when(dictionaries.productUnits()).thenReturn(UNITS);
         when(payment.checkoutPolicy(false)).thenReturn(
-                new PaymentTerms.CheckoutPolicy(new BigDecimal("0.8"), BigDecimal.ZERO, 3),
-                new PaymentTerms.CheckoutPolicy(new BigDecimal("0.8"), BigDecimal.ZERO, 3),
-                new PaymentTerms.CheckoutPolicy(BigDecimal.ONE, BigDecimal.ZERO, 3));
+                new PaymentTerms.CheckoutPolicy(new BigDecimal("0.8"), 3),
+                new PaymentTerms.CheckoutPolicy(new BigDecimal("0.8"), 3),
+                new PaymentTerms.CheckoutPolicy(BigDecimal.ONE, 3));
 
         var card = queries.products(request, "410000", "410300").items().getFirst().purchase();
         assertThat(card.cashAmount()).isEqualByComparingTo("30.17");

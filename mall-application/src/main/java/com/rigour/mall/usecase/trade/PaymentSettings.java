@@ -35,7 +35,7 @@ public class PaymentSettings {
         var active = contracts.activeTemplates(codes).stream().map(t -> t.templateCode()).collect(Collectors.toSet());
         var ready = rules.modes().stream().filter(m -> m.templateCode() != null && active.contains(m.templateCode()))
                 .map(AccountSettings.Mode::termCode).toList();
-        return new AccountSettings(rules.version(), rules.cashDiscountEnabled(), rules.cashDiscount(), rules.accountLimit(),
+        return new AccountSettings(rules.version(), rules.cashDiscountEnabled(), rules.cashDiscount(),
                 rules.remindDays(), rules.defaultTermCode(), rules.modes(), rules.risk(), ready);
     }
 

@@ -15,7 +15,8 @@
             </foreach>
         )
         SELECT o.order_id, a.status, a.due_date, a.club_code, a.signer_user_no AS signer,
-               a.contract_amount AS amount, a.signed_at, a.credit_days
+               a.contract_amount AS amount, a.signed_at, a.credit_days,
+               <include refid="com.rigour.mall.contract.internal.CheckoutContractMapper.receivableOnly"/>
         FROM authorized o JOIN contract_order_agreement a
           ON a.order_no = o.order_no AND a.deleted = 0 AND a.status != 'VOID'
     </sql>
