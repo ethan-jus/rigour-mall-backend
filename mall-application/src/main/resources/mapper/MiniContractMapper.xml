@@ -66,12 +66,14 @@
         FROM finance_receivable f
         JOIN trade_order o ON o.order_no=f.order_no AND o.club_code=f.club_code
         WHERE f.deleted=0 AND f.status='OPEN'
-          AND (f.due_date=#{today}
-            <if test="days > 0">
-              OR f.due_date=DATE_ADD(#{today}, INTERVAL #{days} DAY)
-              OR (f.due_date &lt; #{today} AND MOD(DATEDIFF(#{today}, f.due_date), #{days})=0)
-            </if>
-          )
+          <choose>
+            <when test="days > 0">
+              AND (f.due_date=#{today}
+                OR f.due_date=DATE_ADD(#{today}, INTERVAL #{days} DAY)
+                OR (f.due_date &lt; #{today} AND MOD(DATEDIFF(#{today}, f.due_date), #{days})=0))
+            </when>
+            <otherwise>AND 1=0</otherwise>
+          </choose>
           AND f.received_amount=0 AND f.adjusted_amount>=0 AND f.receivable_amount>f.adjusted_amount
           AND o.pay_mode='CREDIT' AND o.deleted=0 AND o.cancelled_at IS NULL
           AND o.status IN ('TO_SHIP','PARTIAL_SHIPPED','SHIPPED','COMPLETED')

@@ -69,13 +69,14 @@ public class CreditReminderDelivery {
 
     /** 本单到期日固定。只按当前配置命中当天节点，不补发，不从上一次发送日顺延。 */
     static String node(LocalDate today, LocalDate due, int days, CreditInbox.Progress prior) {
+        if (days <= 0) return null;
         if (today.isBefore(due)) {
-            if (days <= 0 || !today.equals(due.minusDays(days)) || prior != null && prior.early()) return null;
+            if (!today.equals(due.minusDays(days)) || prior != null && prior.early()) return null;
             return "BEFORE_" + days + "D";
         }
         if (today.equals(due)) return prior != null && prior.dueDay() ? null : "DUE_DAY";
         long overdue = ChronoUnit.DAYS.between(due, today);
-        if (days <= 0 || overdue % days != 0) return null;
+        if (overdue % days != 0) return null;
         if (prior != null && prior.lastOverdue() != null && !today.isAfter(prior.lastOverdue())) return null;
         return "OVERDUE_" + overdue + "D";
     }
@@ -84,6 +85,10 @@ public class CreditReminderDelivery {
     public synchronized void scan() {
         var today = calendar.today();
         int days = terms.checkoutPolicy(false).remindDays();
+        if (days <= 0) {
+            before = null;
+            return;
+        }
         var page = candidates.reminderCandidates(today, days, before, 100);
         before = page.size() < 100 ? null : page.getLast().id();
         for (var row : page) {

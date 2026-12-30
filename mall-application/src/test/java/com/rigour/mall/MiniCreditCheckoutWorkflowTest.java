@@ -683,12 +683,25 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(revised.get("reminderDue").asBoolean()).isFalse();
         assertThat(revised.get("creditDueInDays").isNull()).isTrue();
         assertThat(get(200, card, token).get("dueSoonCount").asInt()).isZero();
-        assertThat(revised.get("remindDate").asString()).isEqualTo(dueDate.toString());
+        assertThat(revised.get("remindDate").isNull()).isTrue();
+        assertThat(revised.get("remindDays").asInt()).isZero();
         assertThat(revised.get("dueDate")).isEqualTo(creditSummary.get("dueDate"));
         // 仅推进只读业务日，同一笔签约订单、应收与冻结到期日不变。
         try {
             org.mockito.Mockito.doReturn(dueDate).when(reminderCalendar).today();
             assertThat(get(200, card, token).get("dueTodayCount").asInt()).isOne();
+            var dueToday = get(200, managed, owner).at("/items/0");
+            assertThat(dueToday.get("creditReminderStatus").asString()).isEqualTo("DUE_TODAY");
+            assertThat(dueToday.get("reminderDue").asBoolean()).isFalse();
+            assertThat(dueToday.get("remindDate").isNull()).isTrue();
+            reminders.scan();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM credit_repayment_reminder WHERE order_no=?",
+                    Integer.class, orderNo)).isZero();
+            org.mockito.Mockito.doReturn(dueDate.plusDays(1)).when(reminderCalendar).today();
+            var overdue = get(200, ORDERS + "/" + orderNo, token).get("order");
+            assertThat(overdue.get("creditReminderStatus").asString()).isEqualTo("OVERDUE");
+            assertThat(overdue.get("reminderDue").asBoolean()).isFalse();
+            assertThat(get(200, card, token).get("overdueCount").asInt()).isOne();
             var policy = paymentTerms.checkoutPolicy(false);
             org.mockito.Mockito.doReturn(new com.rigour.mall.credit.api.PaymentTerms.CheckoutPolicy(
                     policy.cashRate(), 3)).when(paymentTerms).checkoutPolicy(false);

@@ -82,7 +82,7 @@ class MiniCreditQueryController {
     @GetMapping("/credit-reminders")
     @ApiResponse(responseCode = "200", description = "本人小程序站内还款提醒记录，按实际发送时间倒序", useReturnTypeSchema = true)
     @Operation(operationId = "orderShopCreditReminders", summary = "查询本人账期还款提醒记录",
-            description = "账期概览可跨本人订单查询，订单详情传订单号。仅查本人实际生成的站内记录。以到期日为准，提前 N 天和当日各一次，逾期每 N 天一次。N 取后台当前配置，0 仅到期日提醒。无记录或非本人返回空页。查询不发消息。")
+            description = "账期概览可跨本人订单查询，订单详情传订单号。仅查本人实际生成的站内记录。以到期日为准，提前 N 天和当日各一次，逾期每 N 天一次。N 取后台当前配置，0 不提醒。无记录或非本人返回空页。查询不发消息。")
     PageResponse<MiniCreditNotice> notices(@Parameter(hidden = true) @AuthenticationPrincipal MiniBuyerPrincipal buyer,
             @Parameter(description = "可选的本人账期订单号。") @RequestParam(required = false) String orderNo,
             @Parameter(description = "页码，从 1 开始。") @RequestParam(defaultValue = "1") int page,

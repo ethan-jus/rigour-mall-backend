@@ -6,7 +6,7 @@ package com.rigour.mall.usecase.trade;
  * @param paidCount 已支付账期订单数
  * @param overdueCount 已放行、签约和账款一致且已逾期的未结订单数，不含异常或待核销流水
  * @param dueSoonCount 提醒期内、未到期的可提醒订单数，不含今天到期
- * @param dueTodayCount 北京时间今天到期的可提醒订单数
+ * @param dueTodayCount 北京时间今天到期的有效未结订单数，关闭提醒时仍统计
  */
 public record MiniCreditSummary(long unpaidCount, long paidCount, long overdueCount,
                                 long dueSoonCount, long dueTodayCount) {}

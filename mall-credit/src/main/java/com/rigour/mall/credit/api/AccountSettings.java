@@ -7,7 +7,7 @@ import java.util.List;
  * @param version 两个页签共享的并发版本
  * @param cashDiscountEnabled 是否参与现金自动择优
  * @param cashDiscount 当前生效的基础现金折数，未启用时返回 10（无基础优惠）
- * @param remindDays 提前天数及逾期提醒间隔，0 只提醒到期当天
+ * @param remindDays 提前天数及逾期提醒间隔，0 关闭全部账期提醒
  * @param defaultTermCode 首选支付档位
  * @param modes 当前档位，不含退役档
  * @param risk 独立内部风控参数

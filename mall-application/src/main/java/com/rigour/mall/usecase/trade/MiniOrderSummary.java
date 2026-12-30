@@ -34,7 +34,7 @@ import java.util.List;
  * @param adjustedAmount 账期应收的累计调减金额，元，非实收。缺少有效账款时为空。
  * @param previewItems 实购商品的前三行成交快照，按明细顺序，排除赠品。
  * @param outstandingAmount 已放行账期的实际未收金额（元），非账期、未放行或应收异常时为空。
- * @param remindDays 当前配置的提前天数及逾期提醒间隔，0 仅到期当日提醒，不适用时为空。
+ * @param remindDays 当前配置的提前天数及逾期提醒间隔，0 关闭提醒，不适用时为空。
  * @param remindDate 北京时间提醒开始日期，不早于下单日，无需提醒时为空。
  * @param reminderDue 今天是否处于提醒窗口（含到期日），不代表发送过短信。
  * @param pricingVersion 当前成交报价版本，历史单缺失时为空。
@@ -50,7 +50,7 @@ public record MiniOrderSummary(String orderNo, long version, String clubCode, bo
         String termCode, Integer creditDays,
         Boolean creditReleased, BigDecimal outstandingAmount, Instant settledAt, Integer remindDays,
         LocalDate remindDate,
-        @Schema(description = "临期至到期当天为 true。逾期看 creditReminderStatus=OVERDUE，此字段不表示通知送达。")
+        @Schema(description = "提醒已开启且临期至到期当天为 true，0 天始终为 false。逾期看 creditReminderStatus=OVERDUE，此字段不表示通知送达。")
         boolean reminderDue, Integer pricingVersion, String discountSource,
         @Schema(description = "账期有效应收的实际已核销金额，元，不含退货冲减。其他情况为空。") BigDecimal receivedAmount,
         @Schema(description = "账期有效应收的累计冲减额，元，不计为实收。其他情况为空。") BigDecimal adjustedAmount,
@@ -65,9 +65,9 @@ public record MiniOrderSummary(String orderNo, long version, String clubCode, bo
         Instant paidAt,
         @Schema(description = "订单履约完成时间，UTC。未完成或历史缺失时为空。")
         Instant completedAt,
-        @Schema(description = "账期提醒。未进入提醒期、已结清、异常或不适用时为空")
+        @Schema(description = "账期状态。0 天仍显示今日到期及逾期，已结清、异常或不适用时为空")
         CreditReminderStatus creditReminderStatus,
-        @Schema(description = "距到期的北京时间自然日差。临期为正，今天为零，逾期为负，无提醒时为空")
+        @Schema(description = "距到期的北京时间自然日差。临期为正，今天为零，逾期为负，无对应状态时为空")
         Integer creditDueInDays,
         @Schema(description = "当前用户能否发起开票申请。仅 true 展示申请开票，提交时仍须复核。")
         boolean canApplyInvoice) {

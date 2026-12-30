@@ -148,7 +148,7 @@ class MallApiDocumentationTest {
             }
             for (var spec : new JsonNode[]{all, mini}) {
                 assertThat(spec.at("/components/schemas/MiniCreditNotice/properties/remindNode/description").asString())
-                        .contains("正整数倍", "0 天只提醒到期当日");
+                        .contains("正整数倍", "0 天不提醒");
             }
             assertThat(admin.at(repayment).isMissingNode()).isTrue();
             for (String model : List.of("MiniContractItem", "MiniOrderContract", "OrderContractDetail")) {
