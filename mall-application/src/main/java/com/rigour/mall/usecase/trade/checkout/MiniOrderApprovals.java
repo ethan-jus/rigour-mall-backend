@@ -93,7 +93,11 @@ public final class MiniOrderApprovals {
         if (cached != null) {
             if ("sending".equals(cached)) throw sending(); // 滚动升级期间仍有上一版的发送占位。
             if (cached.startsWith("sending:")) {
-                if (Boolean.TRUE.equals(redis.hasKey(PREFIX + "limited:" + cached))) {
+                String limit = redis.opsForValue().get(PREFIX + "limited:" + cached);
+                if (TradeError.APPROVAL_SMS_DAILY_LIMIT.number().equals(limit)) {
+                    throw TradeError.APPROVAL_SMS_DAILY_LIMIT.exception();
+                }
+                if (limit != null) {
                     throw TradeError.APPROVAL_SMS_FREQUENT.exception();
                 }
                 throw sending();
@@ -124,7 +128,15 @@ public final class MiniOrderApprovals {
         // 每份挑战独立密钥仅保留至验证到期。数据库仅存加密摘要，短信调用绝不放入数据库事务。
         byte[] key = new byte[32];
         RANDOM.nextBytes(key);
-        sms.send(phone, challengeNo, code, validity);
+        try {
+            sms.send(phone, challengeNo, code, validity);
+        } catch (BizException failure) {
+            // 仅为当前发送占位保留明确拒绝原因，不延长冷却，也不推测渠道何时重置日限额。
+            if (failure.reason() == TradeError.APPROVAL_SMS_DAILY_LIMIT) {
+                redis.opsForValue().set(PREFIX + "limited:" + reservation, failure.reason().number(), RESEND);
+            }
+            throw failure;
+        }
         Duration remaining = Duration.between(Instant.now(), expiry);
         if (remaining.toMillis() < 1) {
             throw TradeError.QUOTE_EXPIRED.exception();
