@@ -193,6 +193,22 @@ class MiniOrderApprovalWorkflowTest extends AdminHttpTestSupport {
     }
 
     @Test
+    void dailyLimitIsReplayedOnlyForTheCurrentAttemptWithoutIssuingAChallenge() {
+        stub("QA-DAILY", "13800000099");
+        String ticket = UUID.randomUUID().toString();
+        doThrow(TradeError.APPROVAL_SMS_DAILY_LIMIT.exception()).when(sms).send(any(), any(), any(), any());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThatThrownBy(() -> service.send(CREDIT, ticket)).isInstanceOfSatisfying(BizException.class, e -> {
+                assertThat(e.httpStatus()).isEqualTo(502);
+                assertThat(e.reason()).isEqualTo(TradeError.APPROVAL_SMS_DAILY_LIMIT);
+            });
+        }
+        org.mockito.Mockito.verify(sms).send(any(), any(), any(), any());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade_club_order_verification WHERE buyer_no='QA-DAILY'",
+                Long.class)).isZero();
+    }
+
+    @Test
     void rejectedResendKeepsPreviousAuthorizationAndDoesNotRetryAutomatically() throws Exception {
         String owner = "13800000095";
         stub("QA-RETRY", owner);
