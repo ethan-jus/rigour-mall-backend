@@ -104,11 +104,10 @@ public class MiniOrderContractQueries {
         return new MiniOrderContract(order.orderNo(), agreement.contractNo(), order.clubCode(),
                 agreement.templateCode(), agreement.versionNo(), agreement.title(), content.text(), content.missing(),
                 agreement.status(), agreement.creditDays(), agreement.dueDate(), agreement.amount(),
-                agreement.partyAName(), agreement.partyBName(), agreement.signerName(), agreement.creditLimit(),
+                agreement.partyAName(), agreement.partyBName(), agreement.signerName(),
                 order.createdAt().toInstant(ZoneOffset.UTC), agreement.signedAt(),
                 sealUrl, sealKey != null && !sealKey.isBlank() && sealUrl == null,
                 files.signedContract(agreement.status(), agreement.signedPdfKey()),
-                signed ? mapper.occupied(order.orderNo(), order.clubCode(), agreement.amount()) : null,
                 hasSignature, includeSignature && hasSignature ? files.signedUrl(agreement.signatureFileKey()) : null);
     }
 

@@ -159,7 +159,7 @@ public class OrderExports {
 
     static String warning(OrderListRow item, LocalDate today, AccountSettings.Risk risk, int remindDays,
                           Map<String, Map<String, String>> labels) {
-        if (!"CREDIT".equals(item.settlementMode()) || Integer.valueOf(0).equals(item.creditDays())
+        if (!"CREDIT".equals(item.settlementMode()) || item.creditDays() == null || item.creditDays() <= 0
                 || !"RELEASED".equals(item.paymentStage()) || "CANCELED".equals(item.paymentStatus())) return "—";
         // 原支付状态另行保留。凭据异常时不据此推断已结清、逾期天数或催收级别。
         if (item.paymentWarning() != null || item.dueDate() == null) return "—";
@@ -169,16 +169,17 @@ public class OrderExports {
         long overdue = ChronoUnit.DAYS.between(due, today);
         long elapsed = "AGING".equals(risk.basis())
                 ? ChronoUnit.DAYS.between(item.createdAt().atZone(BEIJING).toLocalDate(), today) : overdue;
-        String stage;
-        if (overdue >= 90) stage = "LEGAL_REVIEW";
-        else if (elapsed >= risk.stageTwoDays()) stage = "CONTROL";
-        else if (elapsed >= risk.stageOneDays()) stage = "FOLLOW_UP";
-        else stage = overdue > 0 ? "OVERDUE" : "NOT_DUE";
-        String status = "NOT_DUE".equals(stage) && -overdue <= remindDays
-                ? "到期提醒" : label(labels, "trade_credit_due_status", stage);
-        if (overdue == 0) return prefix + status + " 今日到期";
-        if ("OVERDUE".equals(stage)) return prefix + status + " " + overdue + " 天";
-        return prefix + status + (overdue > 0 ? " 逾期 " + overdue : " 剩 " + -overdue) + " 天";
+        // 到期提醒与内部风控可同时成立，不能让账龄或法务阶段覆盖本单提醒。
+        String timing;
+        if (overdue > 0) timing = label(labels, "trade_credit_due_status", "OVERDUE") + " " + overdue + " 天";
+        else if (overdue == 0) timing = "到期提醒 今日到期";
+        else timing = (-overdue <= remindDays ? "到期提醒" : label(labels, "trade_credit_due_status", "NOT_DUE"))
+                + " 剩 " + -overdue + " 天";
+        String riskStage = null;
+        if (overdue >= 90) riskStage = "LEGAL_REVIEW";
+        else if (elapsed >= risk.stageTwoDays()) riskStage = "CONTROL";
+        else if (elapsed >= risk.stageOneDays()) riskStage = "FOLLOW_UP";
+        return prefix + timing + (riskStage == null ? "" : " · 内部风控 · " + label(labels, "trade_credit_due_status", riskStage));
     }
 
     private static String warehouses(List<String> names) {

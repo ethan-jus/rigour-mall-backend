@@ -3,7 +3,6 @@ package com.rigour.mall.usecase.trade;
 import com.rigour.mall.usecase.trade.view.MiniContractPage.Counts;
 import com.rigour.mall.usecase.trade.view.MiniContractPage.Item;
 import com.rigour.mall.usecase.trade.view.MiniCreditNotice;
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -15,8 +14,6 @@ interface MiniContractMapper {
     Counts counts(@Param("userNo") String userNo, @Param("today") LocalDate today);
     List<Item> page(@Param("userNo") String userNo, @Param("today") LocalDate today, @Param("status") String status,
                     @Param("offset") long offset, @Param("size") int size);
-    BigDecimal occupied(@Param("orderNo") String orderNo, @Param("clubCode") String clubCode,
-                        @Param("amount") BigDecimal amount);
     /** 应收游标仅用于轮询，最终资格在锁定原单后核对。
      * @param id 应收主键
      * @param orderNo 原账期订单号 */

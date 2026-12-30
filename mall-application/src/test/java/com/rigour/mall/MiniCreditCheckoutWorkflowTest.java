@@ -247,7 +247,8 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(quote.at("/items/0/defaultWarehouseCode").asString()).isEqualTo("QA-CREDIT-HQ");
         assertThat(quote.get("approvalRequired").asBoolean()).isTrue();
         assertThat(quote.get("creditTermDays").asInt()).isEqualTo(30);
-        assertThat(quote.at("/contractPreview/content").asString()).contains("授信 ¥150.00", "提前 30 天");
+        assertThat(quote.at("/contractPreview/content").asString()).contains("提前 30 天")
+                .doesNotContain("归属部门", "已用金额", "额度上限", "¥150.00");
         // 基础现金折扣不参与账期结算，默认新开额度不替代既有授信。
         jdbc.update("UPDATE credit_risk_policy SET cash_discount_enabled=0 WHERE policy_version='ORDER-WARNING'");
         assertThat(new BigDecimal(quote.get("payableAmount").asString())).isEqualByComparingTo("40.00");
@@ -336,8 +337,10 @@ class MiniCreditCheckoutWorkflowTest {
         jdbc.update("UPDATE credit_risk_policy SET warn_before_days=3 WHERE policy_version='ORDER-WARNING'");
         assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("合同或签约信息已变化");
         jdbc.update("UPDATE credit_risk_policy SET warn_before_days=30 WHERE policy_version='ORDER-WARNING'");
+        // 总额度已移出正文，仍然属于报价条件。调整后即使剩余额度足够，也不得用旧报价签约。
         jdbc.update("UPDATE credit_account SET credit_limit=140 WHERE id=39752");
-        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).get("detail").asString()).contains("合同或签约信息已变化");
+        assertThat(post(409, ORDERS, submission, token, ORDER_KEY).path("code").asString()).isEqualTo("QUOTE_CHANGED");
+        assertQuoteHasNoSideEffects();
         jdbc.update("UPDATE credit_account SET credit_limit=150 WHERE id=39752");
         // 与模板变更一样，在独立的失败验证阶段拦截已更名的成交单位，不让旧授权参与后续真实验证流程。
         jdbc.update("UPDATE sys_dict_item SET item_label='新单位' WHERE dict_code='product_unit' AND item_code='件'");
@@ -531,8 +534,8 @@ class MiniCreditCheckoutWorkflowTest {
         get(404, ORDERS + "/" + orderNo + "/contract", issueMiniToken(39702L));
         assertThat(signedContract.has("signatureUrl")).isFalse();
         assertThat(signedContract.path("hasSignature").asBoolean()).isTrue();
-        assertThat(signedContract.path("occupiedAmount").decimalValue())
-                .isEqualByComparingTo(signedContract.path("amount").decimalValue());
+        assertThat(signedContract.has("occupiedAmount")).isFalse();
+        assertThat(signedContract.path("content").asString()).doesNotContain("额度上限", "归属部门", "已用金额");
         String signaturePath = ORDERS + "/" + orderNo + "/contract?includeSignature=true";
         get(404, signaturePath, issueMiniToken(39702L));
         var handwriting = get(200, signaturePath, token);
@@ -566,7 +569,9 @@ class MiniCreditCheckoutWorkflowTest {
         assertThat(signedContract.path("partyAName").asString()).isEqualTo("验收台球俱乐部");
         assertThat(signedContract.path("partyBName").asString()).isEqualTo("签约供货方");
         assertThat(signedContract.path("signerName").asString()).isEqualTo("测试采购员");
-        assertThat(signedContract.path("creditLimit").decimalValue()).isEqualByComparingTo("150");
+        assertThat(signedContract.has("creditLimit")).isFalse();
+        assertThat(recorded.has("creditLimit")).isFalse();
+        assertThat(recorded.path("amount")).isEqualTo(signedContract.path("amount"));
         assertThat(recorded.path("effectiveAt")).isEqualTo(signedContract.path("effectiveAt"));
         assertThat(recorded.path("partyAName").asString()).isEqualTo("验收台球俱乐部");
         assertThat(recorded.path("partyBName").asString()).isEqualTo("签约供货方");
@@ -1496,7 +1501,7 @@ class MiniCreditCheckoutWorkflowTest {
                 """);
         jdbc.update("""
                 INSERT INTO contract_template_version (id,template_code,version_no,title,content_html,status,activated_at)
-                VALUES (39753,'MB39751',1,'验收账期合同','<p>验收合同 授信 {{账期额度}} 提前 {{提醒天数}} 天</p>','DRAFT',NULL)
+                VALUES (39753,'MB39751',1,'验收账期合同','<p>验收合同 提前 {{提醒天数}} 天</p>','DRAFT',NULL)
                 """);
     }
 }
