@@ -35,16 +35,26 @@
         <include refid="pendingSupplierScope"/>
         GROUP BY legacy_supplier, tax_rate
     </select>
-    <select id="pendingSuppliers" resultType="com.rigour.mall.finance.api.invoice.PendingSupplierInvoice">
-        SELECT p.id, p.payable_no, p.supplier_code, p.payable_amount AS amount,
-               p.terms_recorded_at IS NOT NULL AS terms_recorded,
-               p.invoice_type_snapshot AS invoice_type, p.tax_rate_snapshot AS tax_rate,
-               p.version, p.status = 'CLOSED' AS closed
-        <include refid="pendingSupplierScope"/>
-        <if test="payableNo != null">AND p.payable_no = #{payableNo}</if>
-        <if test="before != null">AND p.id &lt; #{before}</if>
-        ORDER BY p.id DESC LIMIT #{limit} OFFSET #{offset}
+    <!-- 应付没有申请时间。排序时间只用于合并，不能当作商户申请时间返回。 -->
+    <sql id="pendingSupplierColumns">
+        p.payable_no AS request_no, NULL AS created_at, 'SUPPLIER_PAYABLE' AS business_type,
+        p.supplier_code AS applicant, p.payable_no, NULL AS title, NULL AS tax_no, NULL AS receive_email,
+        p.payable_amount AS total_amount, p.invoice_type_snapshot AS invoice_type, p.tax_rate_snapshot AS tax_rate,
+        'PENDING' AS status, NULL AS invoice_no, NULL AS printed_no, NULL AS issued_at,
+        p.version, FALSE AS has_file, p.status = 'CLOSED' AS payable_closed, NULL AS user_no, NULL AS club_code,
+        p.terms_recorded_at IS NOT NULL AS terms_recorded
+    </sql>
+    <select id="pendingSupplier" resultType="com.rigour.mall.finance.api.invoice.InvoiceRow">
+        SELECT <include refid="pendingSupplierColumns"/>
+        <include refid="pendingSupplierScope"/> AND p.payable_no = #{payableNo}
     </select>
+    <!-- 旧单只接受同一应付和验收单的建账凭据。无法追溯的后补标记时间为空，倒排时自然置后。 -->
+    <sql id="pendingSupplierTime">
+        COALESCE(p.invoice_pending_at, CASE WHEN EXISTS (
+            SELECT 1 FROM finance_supplier_settlement b WHERE b.payable_no = p.payable_no
+              AND b.purchase_receipt_no = p.purchase_receipt_no AND b.invoice_requested = 1 AND b.deleted = 0
+        ) THEN p.created_at END)
+    </sql>
     <sql id="scope">
         WITH source AS (
             SELECT r.request_no, r.created_at, 'MERCHANT_ORDER' AS business_type,
@@ -52,7 +62,8 @@
                    r.receive_email, r.total_amount, r.invoice_type, r.tax_rate,
                    IF(d.id IS NULL, 'PENDING', 'ISSUED') AS status, d.invoice_no,
                    v.printed_no, d.issued_at, r.version, v.id IS NOT NULL AS has_file, FALSE AS payable_closed,
-                   r.user_no, r.club_code
+                   r.user_no, r.club_code, FALSE AS terms_recorded,
+                   IF(d.id IS NULL, r.created_at, d.created_at) AS sort_at, COALESCE(d.id, r.id) AS sort_id
             FROM finance_invoice_request r
             LEFT JOIN finance_invoice_document d ON d.request_no = r.request_no AND d.doc_type = 'BLUE' AND d.deleted = 0
             LEFT JOIN finance_invoice_file_version v ON v.invoice_no = d.invoice_no AND v.deleted = 0 AND v.is_current = 1
@@ -61,7 +72,8 @@
             UNION ALL
             SELECT p.payable_no, s.created_at, 'SUPPLIER_PAYABLE', s.supplier_code,
                    p.payable_no, s.title, NULL, NULL, s.invoice_amount, s.invoice_type, s.tax_rate,
-                   'ISSUED', s.invoice_no, v.printed_no, s.issued_at, p.version, v.id IS NOT NULL, p.status = 'CLOSED', NULL, NULL
+                   'ISSUED', s.invoice_no, v.printed_no, s.issued_at, p.version, v.id IS NOT NULL, p.status = 'CLOSED', NULL, NULL,
+                   FALSE, s.created_at, s.id
             FROM finance_supplier_invoice s
             JOIN finance_supplier_payable p ON p.payable_no = s.payable_no
                 AND p.supplier_code = s.supplier_code AND p.deleted = 0
@@ -93,9 +105,17 @@
         <include refid="scope"/>
         SELECT request_no, created_at, business_type, applicant, payable_no, title, tax_no, receive_email,
                total_amount, invoice_type, tax_rate, status, invoice_no, printed_no, issued_at, version, has_file, payable_closed,
-               user_no, club_code
-        FROM source <include refid="filter"/>
-        ORDER BY created_at DESC, request_no DESC LIMIT #{size} OFFSET #{offset}
+               user_no, club_code, terms_recorded
+        FROM (
+            SELECT source.* FROM source <include refid="filter"/>
+            <!-- 待收进项的供应商名称和票种在应用层按批解析，跨域条件筛完才计算业务页码。 -->
+            <if test="q != null and q.status.name() == 'PENDING' and q.businessType != 'MERCHANT_ORDER'">
+                UNION ALL
+                SELECT <include refid="pendingSupplierColumns"/>, <include refid="pendingSupplierTime"/>, p.id
+                <include refid="pendingSupplierScope"/>
+            </if>
+        ) candidates
+        ORDER BY sort_at DESC, sort_id DESC, business_type DESC LIMIT #{size} OFFSET #{offset}
     </select>
     <select id="groups" resultType="com.rigour.mall.finance.api.invoice.InvoiceGroup">
         <bind name="no" value="null"/>

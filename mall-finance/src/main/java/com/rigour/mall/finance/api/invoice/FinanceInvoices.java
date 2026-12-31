@@ -9,8 +9,8 @@ public interface FinanceInvoices {
     List<String> reversedNumbers(List<String> numbers);
     List<InvoiceRow> page(InvoiceQuery query, long offset, int size);
     List<InvoiceGroup> groups(InvoiceQuery query);
-    /** 按主键倒序查询明确标记待开且无有效进项票的应付单。find 仍只返回真实申请或已登记进项票。 */
-    List<PendingSupplierInvoice> pendingSuppliers(String payableNo, Long before, long offset, int limit);
+    /** 只查明确标记且无有效进项票的应付单。find 仍只返回真实申请或已登记进项票。 */
+    InvoiceRow pendingSupplier(String payableNo);
     List<PendingSupplierGroup> pendingSupplierGroups();
     InvoiceRow find(String no);
     List<InvoiceAllocation> allocations(List<String> requests);

@@ -90,7 +90,7 @@ public class AdminCatalogController {
     }
 
     @Operation(operationId = "catalogAdminListListings", summary = "在售商品列表",
-            description = "按商品名称、品类、状态和默认供应商分页筛选，返回当前渠道的货架统计和运营数据。")
+            description = "按商品名称、品类、状态和默认供应商分页筛选，按在售记录创建时间、主键倒序，返回当前渠道的货架统计和运营数据。")
     @GetMapping("/listings")
     CatalogListingPageResponse list(
             @RequestAttribute Actor actor,

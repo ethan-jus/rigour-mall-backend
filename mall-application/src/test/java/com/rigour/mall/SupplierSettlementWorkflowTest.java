@@ -114,6 +114,11 @@ class SupplierSettlementWorkflowTest extends AdminHttpTestSupport {
         }
         var other = settlements.confirm(actor, form("JS2", "YS2", "25.00", false));
         assertThat(other.created()).isTrue();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finance_supplier_payable
+                WHERE (payable_no=? AND invoice_pending_at=created_at)
+                   OR (payable_no=? AND invoice_pending_at IS NULL)
+                """, Long.class, bill, other.payableNo())).isEqualTo(2);
         var url = "finance/invoices?businessType=SUPPLIER_PAYABLE&status=";
         var waiting = admin.read(url + "PENDING");
         assertThat(waiting.path("total").asInt()).isOne();

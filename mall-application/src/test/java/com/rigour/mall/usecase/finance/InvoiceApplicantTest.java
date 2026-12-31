@@ -62,6 +62,6 @@ class InvoiceApplicantTest {
     private InvoiceRow row(String request, String user, String club) {
         return new InvoiceRow(request, LocalDateTime.of(2026, 12, 1, 0, 0), "MERCHANT_ORDER",
                 club == null ? user : club, null, "票面抬头", null, null, BigDecimal.ONE, "VAT_NORMAL", "0%",
-                InvoiceStatus.ISSUED, request, null, null, 1, false, false, user, club);
+                InvoiceStatus.ISSUED, request, null, null, 1, false, false, user, club, false);
     }
 }

@@ -80,7 +80,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
     @Override
     public List<LedgerBalance> page(boolean receivable, LedgerStatus status, Boolean pendingInvoice, long offset, int size) {
         return receivable ? receivablesByIds(ledger.orderedReceivableIds(status, size, offset))
-                : ledger.payables(null, null, size, false, status, pendingInvoice, offset);
+                : payablesByIds(ledger.orderedPayableIds(status, pendingInvoice, size, offset));
     }
 
     @Override
@@ -100,7 +100,7 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     @Override
     public LedgerBalance payable(String no, boolean lock) {
-        return no == null ? null : ledger.payables(no, null, 1, lock, null, null, 0).stream().findFirst().orElse(null);
+        return no == null ? null : ledger.payables(no, null, lock).stream().findFirst().orElse(null);
     }
 
     @Override
@@ -208,16 +208,23 @@ class DatabaseFinanceLedgers implements FinanceLedgers {
 
     @Override
     public List<LedgerBalance> receivablesByIds(List<Long> ids) {
-        if (ids.isEmpty()) return List.of();
-        var balances = ledger.receivablesByIds(ids).stream()
-                .collect(Collectors.toMap(LedgerBalance::id, Function.identity()));
-        if (balances.size() != ids.size()) throw new IllegalStateException("应收账款快照不完整");
-        return ids.stream().map(balances::get).toList();
+        return ids.isEmpty() ? List.of() : orderedBalances(ids, ledger.receivablesByIds(ids));
     }
 
     @Override
-    public List<LedgerBalance> payables(Long before, int limit) {
-        return ledger.payables(null, before, limit, false, null, null, 0);
+    public List<Long> orderedPayableIds() {
+        return ledger.orderedPayableIds(null, null, null, 0);
+    }
+
+    @Override
+    public List<LedgerBalance> payablesByIds(List<Long> ids) {
+        return ids.isEmpty() ? List.of() : orderedBalances(ids, ledger.payables(null, ids, false));
+    }
+
+    private List<LedgerBalance> orderedBalances(List<Long> ids, List<LedgerBalance> rows) {
+        var balances = rows.stream().collect(Collectors.toMap(LedgerBalance::id, Function.identity()));
+        if (!balances.keySet().containsAll(ids)) throw new IllegalStateException("账款快照不完整");
+        return ids.stream().map(balances::get).toList();
     }
 
     @Override

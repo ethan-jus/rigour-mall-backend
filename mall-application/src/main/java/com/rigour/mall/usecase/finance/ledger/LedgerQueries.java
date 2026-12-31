@@ -81,7 +81,7 @@ public class LedgerQueries {
     }
 
     /** 应付列表只回传摘要，不读取凭证内容或签名。 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public LedgerPage<PayableRow> payables(Actor actor, LedgerFilter filter) {
         return scan(actor, filter, "payables", rows -> payableRows(actor, rows), null);
     }
@@ -141,17 +141,11 @@ public class LedgerQueries {
         }
         var page = new ArrayList<T>(filter.size());
         long total = 0;
-        // 应收排序依赖有效核销，固定一次主键顺序，明细仍分批读取。应付沿用主键游标。
-        var ordered = receivable ? finance.orderedReceivableIds() : List.<Long>of();
-        Long before = null;
-        int start = 0;
-        while (!receivable || start < ordered.size()) {
-            var batch = receivable
-                    ? finance.receivablesByIds(ordered.subList(start, Math.min(start + BATCH, ordered.size())))
-                    : finance.payables(before, BATCH);
-            if (batch.isEmpty()) {
-                break;
-            }
+        // 先固定全部账款的业务时间顺序，再分批补齐跨域字段。不能用上一批的主键截断下一批。
+        var ordered = receivable ? finance.orderedReceivableIds() : finance.orderedPayableIds();
+        for (int start = 0; start < ordered.size(); start += BATCH) {
+            var ids = ordered.subList(start, Math.min(start + BATCH, ordered.size()));
+            var batch = receivable ? finance.receivablesByIds(ids) : finance.payablesByIds(ids);
             for (var row : project.apply(batch)) {
                 if (!matches(row, filter, keyword)) {
                     continue;
@@ -170,11 +164,6 @@ public class LedgerQueries {
                 }
                 total++;
             }
-            if (batch.size() < BATCH) {
-                break;
-            }
-            if (receivable) start += batch.size();
-            else before = batch.getLast().id();
         }
         LOG.info("账款查询结果，菜单={}，匹配笔数={}，当前页笔数={}，导出={}", menu, total, page.size(), sink != null);
         return new LedgerPage<>(page, total, filter.page(), filter.size(), totals.summary());

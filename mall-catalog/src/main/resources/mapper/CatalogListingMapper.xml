@@ -195,7 +195,7 @@
         SELECT <include refid="listingColumns"/>
         <include refid="listingTables"/>
         <include refid="adminFilters"/>
-        ORDER BY l.updated_at DESC, l.id DESC
+        ORDER BY l.created_at DESC, l.id DESC
         LIMIT #{filters.size} OFFSET #{offset}
     </select>
     <select id="count" resultType="long">

@@ -529,6 +529,9 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
             tx.setRollbackOnly();
         });
         assertThat(admin.read(list).at("/summary/pendingInvoiceCount").asLong()).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT invoice_pending_at IS NULL FROM finance_supplier_payable WHERE payable_no='AP37951'",
+                Boolean.class)).isTrue();
         for (String no : List.of("AP37951", "AP37952", "AP37951")) {
             transactions.executeWithoutResult(tx -> ledgers.markInvoicePending(no, "SUP-INV", 1, actor));
         }
@@ -715,7 +718,17 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
     /** 页签共用关键词、票种和开票状态。列表、金额、税率和导出只覆盖选中业务。 */
     private void verifyTabCounts(Browser admin) throws Exception {
         String base = BASE + "?status=ISSUED&invoiceType=VAT_NORMAL";
+        // 申请早于进项登记，蓝票首次登记晚于进项。原件已经多次换件。
+        jdbc.update("""
+                UPDATE finance_supplier_invoice s JOIN finance_invoice_document d ON d.doc_type='BLUE'
+                JOIN finance_invoice_request r ON r.request_no=d.request_no
+                SET s.created_at=TIMESTAMPADD(MICROSECOND,-1,d.created_at),
+                    r.created_at=TIMESTAMPADD(DAY,-1,d.created_at)
+                WHERE s.payable_no='AP3792'
+                """);
         var all = admin.read(base + "&size=1");
+        assertThat(all.at("/items/0/businessType").asString()).isEqualTo("MERCHANT_ORDER");
+        assertThat(admin.read(base + "&size=1&page=2").at("/items/0/requestNo").asString()).isEqualTo("AP3792");
         assertThat(all.path("total").asLong()).isEqualTo(2);
         assertThat(all.at("/stats/totalAmount").asInt()).isEqualTo(360);
         for (var type : List.of("MERCHANT_ORDER", "SUPPLIER_PAYABLE")) {
@@ -788,6 +801,19 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(orders.path("total").asInt()).isOne();
         assertThat(orders.at("/stats/totalAmount").asInt()).isEqualTo(180);
         assertThat(orders.at("/stats/supplierCount").asInt()).isEqualTo(2);
+
+        // 普通更新或补资料不能顶到最前。把商户申请夹在两次标记之间，验证跨来源混排。
+        jdbc.update("""
+                UPDATE finance_supplier_payable SET invoice_pending_at =
+                    CASE payable_no WHEN 'AP37952' THEN UTC_TIMESTAMP(6) + INTERVAL 1 DAY
+                         ELSE UTC_TIMESTAMP(6) - INTERVAL 1 DAY END WHERE payable_no IN ('AP37951','AP37952')
+                """);
+        for (String search : List.of("", "&invoiceType=VAT_NORMAL", "&keyword=379")) {
+            var mixed = BASE + "?status=PENDING&size=1" + search;
+            assertThat(admin.read(mixed).at("/items/0/requestNo").asString()).isEqualTo("AP37952");
+            assertThat(admin.read(mixed + "&page=2").at("/items/0/requestNo").asString()).isEqualTo("KP37980");
+            assertThat(admin.read(mixed + "&page=3").at("/items/0/requestNo").asString()).isEqualTo("AP37951");
+        }
     }
 
     /** 首次登记不填票号仍算已开。换件省略参数沿用，显式空值清空。历史原件保留当时票面。 */

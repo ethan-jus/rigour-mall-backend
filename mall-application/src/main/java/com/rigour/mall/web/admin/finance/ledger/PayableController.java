@@ -61,7 +61,7 @@ class PayableController {
 
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
     @Operation(operationId = "financePayableList", summary = "供应商应付账款列表",
-            description = "卡片按全部筛选条件汇总所有匹配账款，各付款状态笔数仅忽略付款状态。每页 1 至 100 条。")
+            description = "按最近有效付款时间倒序，未付款用建账时间混排，同刻按主键倒序。卡片按全部筛选条件汇总所有匹配账款，各付款状态笔数仅忽略付款状态。每页 1 至 100 条。")
     @GetMapping
     LedgerPage<PayableRow> list(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @RequestParam(required = false) String keyword,
@@ -84,7 +84,8 @@ class PayableController {
 
     @ApiResponse(responseCode = "200", description = "下载成功",
             content = @Content(mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", schema = @Schema(type = "string", format = "binary")))
-    @Operation(operationId = "financePayableExport", summary = "供应商应付账款台账导出")
+    @Operation(operationId = "financePayableExport", summary = "供应商应付账款台账导出",
+            description = "与列表使用相同筛选和付款、建账时间混排规则。")
     @GetMapping(value = "/export", produces = ExcelExport.MIME)
     @PreAuthorize("hasAuthority('payables') and hasAuthority('payables.export')")
     void export(@Parameter(hidden = true) @RequestAttribute Actor actor, HttpServletResponse response,

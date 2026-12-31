@@ -118,13 +118,15 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
     /** 先读 200 笔，再让另一个事务关闭第一笔和最后一笔。同份导出必须保持查询时点。 */
     private void verifySnapshotExport() {
         jdbc.update("""
-                INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount)
+                INSERT INTO finance_supplier_payable(id,payable_no,supplier_code,payable_amount,created_at)
                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201)
-                SELECT 710000+i,CONCAT('AP',710000+i),'SUP-QA',10 FROM n
+                SELECT 710000+i,CONCAT('AP',710000+i),'SUP-QA',10,
+                       CASE WHEN i=1 THEN UTC_TIMESTAMP(6) + INTERVAL 2 SECOND
+                            WHEN i=201 THEN UTC_TIMESTAMP(6) - INTERVAL 2 SECOND ELSE UTC_TIMESTAMP(6) END FROM n
                 """);
         var actor = new Actor(staff.access("developer"), "127.0.0.1");
         var filter = new LedgerFilter("AP71", LedgerStatus.OPEN, null, null, null, 1, 20);
-        var rows = new java.util.HashSet<String>();
+        var rows = new java.util.LinkedHashSet<String>();
         var total = queries.exportPayables(actor, filter, row -> {
             assertThat(rows.add(row.payableNo())).isTrue();
             if (rows.size() == 200) {
@@ -134,7 +136,7 @@ class FinanceLedgerWorkflowTest extends AdminHttpTestSupport {
             }
         });
         assertThat(total).isEqualTo(201);
-        assertThat(rows).hasSize(201).contains("AP710001", "AP710201");
+        assertThat(rows).hasSize(201).startsWith("AP710001", "AP710200").endsWith("AP710002", "AP710201");
         assertThat(queries.exportPayables(actor, filter, row -> {})).isEqualTo(199);
 
         jdbc.update("""

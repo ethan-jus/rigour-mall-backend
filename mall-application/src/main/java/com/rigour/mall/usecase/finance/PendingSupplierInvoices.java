@@ -5,19 +5,17 @@ import com.rigour.mall.finance.api.InvoiceStatus;
 import com.rigour.mall.finance.api.invoice.FinanceInvoices;
 import com.rigour.mall.finance.api.invoice.InvoiceGroup;
 import com.rigour.mall.finance.api.invoice.InvoiceQuery;
+import com.rigour.mall.finance.api.invoice.InvoiceRow;
 import com.rigour.mall.finance.api.invoice.PendingSupplierGroup;
-import com.rigour.mall.finance.api.invoice.PendingSupplierInvoice;
 import com.rigour.mall.identity.api.StaffPlatform.Actor;
 import com.rigour.mall.supply.api.LedgerSupplier;
 import com.rigour.mall.supply.api.LedgerSupplyReads;
-import com.rigour.mall.usecase.dictionary.DictOption;
 import com.rigour.mall.usecase.dictionary.SystemDictionaries;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
-import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
@@ -38,15 +36,14 @@ class PendingSupplierInvoices {
 
     InvoiceView detail(Actor actor, String no) {
         if (InvoicePolicy.allowed(actor, "invoicePending") && no != null && !no.isBlank()) {
-            var rows = invoices.pendingSuppliers(no, null, 0, 1);
-            if (!rows.isEmpty()) return views(actor, rows, options()).getFirst();
+            var row = invoices.pendingSupplier(no);
+            if (row != null) return views(actor, List.of(row)).getFirst();
         }
         throw FinanceError.INVOICE_UNAVAILABLE.exception();
     }
 
     /** 默认列表及业务页签在库内聚合与分页。仅旧账的税率需要批量查供应商，避免读取全部应付明细。 */
-    List<InvoiceGroup> page(Actor actor, InvoiceQuery query, long skip, int limit, Consumer<InvoiceView> append) {
-        if (query.keyword() != null || query.invoiceType() != null) return scan(actor, query, skip, limit, append);
+    List<InvoiceGroup> groups() {
         var groups = invoices.pendingSupplierGroups();
         var legacy = groups.stream().map(PendingSupplierGroup::legacySupplier).filter(Objects::nonNull).distinct().toList();
         var rates = new HashMap<String, String>();
@@ -54,67 +51,54 @@ class PendingSupplierInvoices {
             supply.suppliers(legacy.subList(start, Math.min(start + BATCH, legacy.size())))
                     .forEach(s -> rates.put(s.supplierCode(), s.taxRate()));
         }
-        if (limit > 0 && skip < groups.stream().mapToLong(PendingSupplierGroup::count).sum()) {
-            var rows = invoices.pendingSuppliers(null, null, skip, limit);
-            views(actor, rows, options()).forEach(append);
-        }
         return groups.stream().map(g -> new InvoiceGroup(BUSINESS,
                 g.legacySupplier() == null ? g.taxRate() : rates.get(g.legacySupplier()), g.count(), g.amount())).toList();
     }
 
-    /** 没有申请时间的应付排在商户申请之后。按主键分批关联供应商，分组、分页和导出共用同一筛选结果。 */
-    List<InvoiceGroup> scan(Actor actor, InvoiceQuery query, long skip, long limit, Consumer<InvoiceView> append) {
-        var batch = invoices.pendingSuppliers(null, null, 0, BATCH);
-        if (batch.isEmpty()) return List.of();
-        var options = options();
-        var totals = new HashMap<String, InvoiceGroup>();
+    /** 只补齐本批待收进项。商户申请已在数据库完成筛选，按原序合并后才计数和截取页面。 */
+    List<InvoiceView> merge(Actor actor, InvoiceQuery query, List<InvoiceRow> batch, List<InvoiceView> merchants) {
+        var bills = batch.stream().filter(row -> row.payableNo() != null).toList();
+        if (bills.isEmpty()) return merchants;
+        var suppliers = views(actor, bills).iterator();
+        var orders = merchants.iterator();
+        var result = new ArrayList<InvoiceView>(batch.size());
         String keyword = query.keyword() == null ? null : query.keyword().toLowerCase(Locale.ROOT);
-        long offset = 0;
-        while (true) {
-            var rows = views(actor, batch, options);
-            for (int i = 0; i < rows.size(); i++) {
-                var row = rows.get(i);
-                if (query.invoiceType() != null && !query.invoiceType().equals(row.invoiceType())) continue;
-                if (keyword != null && !contains(row.payableNo(), keyword)
-                        && !contains(batch.get(i).supplierCode(), keyword)
-                        && !contains(row.applicant(), keyword) && !contains(row.title(), keyword)) continue;
-                var group = new InvoiceGroup(BUSINESS, row.taxRate(), 1, row.totalAmount());
-                totals.merge(row.taxRate(), group, (a, b) -> new InvoiceGroup(BUSINESS, a.taxRate(),
-                        a.count() + b.count(), a.amount().add(b.amount())));
-                if (offset >= skip && offset - skip < limit) append.accept(row);
-                offset++;
+        for (var candidate : batch) {
+            if (candidate.payableNo() == null) {
+                result.add(orders.next());
+                continue;
             }
-            if (batch.size() < BATCH) return List.copyOf(totals.values());
-            batch = invoices.pendingSuppliers(null, batch.getLast().id(), 0, BATCH);
+            var row = suppliers.next();
+            if (query.invoiceType() != null && !query.invoiceType().equals(row.invoiceType())) continue;
+            if (keyword != null && !contains(row.payableNo(), keyword) && !contains(candidate.applicant(), keyword)
+                    && !contains(row.applicant(), keyword) && !contains(row.title(), keyword)) continue;
+            result.add(row);
         }
+        return result;
     }
 
     private boolean contains(String value, String key) {
         return value != null && value.toLowerCase(Locale.ROOT).contains(key);
     }
 
-    private Map<String, List<DictOption>> options() {
-        return dictionaries.options(List.of("invoice_type", "finance_invoice_type"));
-    }
-
-    private List<InvoiceView> views(Actor actor, List<PendingSupplierInvoice> rows, Map<String, List<DictOption>> options) {
-        if (rows.isEmpty()) return List.of();
-        var codes = rows.stream().map(PendingSupplierInvoice::supplierCode).distinct().toList();
+    private List<InvoiceView> views(Actor actor, List<InvoiceRow> rows) {
+        var options = dictionaries.options(List.of("invoice_type", "finance_invoice_type"));
+        var codes = rows.stream().map(InvoiceRow::applicant).distinct().toList();
         var suppliers = supply.suppliers(codes).stream().collect(Collectors.toMap(LedgerSupplier::supplierCode, s -> s));
         boolean canIssue = InvoicePolicy.allowed(actor, "invoicePending")
                 && InvoicePolicy.allowed(actor, "invoicePending.issue");
         return rows.stream().map(p -> {
-            var supplier = suppliers.get(p.supplierCode());
+            var supplier = suppliers.get(p.applicant());
             String title = supplier == null ? null : supplier.name();
-            String applicant = supplier == null ? p.supplierCode()
-                    : InvoicePolicy.nameOr(supplier.shortName(), InvoicePolicy.nameOr(title, p.supplierCode()));
+            String applicant = supplier == null ? p.applicant()
+                    : InvoicePolicy.nameOr(supplier.shortName(), InvoicePolicy.nameOr(title, p.applicant()));
             String rate = p.termsRecorded() ? p.taxRate() : supplier == null ? null : supplier.taxRate();
             String raw = p.termsRecorded() ? p.invoiceType() : supplier == null ? null : supplier.invoiceType();
             boolean hasType = raw != null && !raw.isBlank();
             String type = hasType ? InvoicePolicy.supplierTypeIfMapped(raw, options) : null;
-            boolean issue = canIssue && !p.closed() && supplier != null && (!hasType || type != null);
+            boolean issue = canIssue && !p.payableClosed() && supplier != null && (!hasType || type != null);
             return new InvoiceView(p.payableNo(), null, BUSINESS, applicant, p.payableNo(), title, null, null,
-                    p.amount(), type, rate, InvoiceStatus.PENDING, null, null, p.version(), false, List.of(),
+                    p.totalAmount(), type, rate, InvoiceStatus.PENDING, null, null, p.version(), false, List.of(),
                     issue ? List.of("invoicePending.issue") : List.of(), List.of());
         }).toList();
     }
