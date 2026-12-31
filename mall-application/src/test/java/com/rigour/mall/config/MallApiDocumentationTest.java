@@ -74,7 +74,8 @@ class MallApiDocumentationTest {
                         .path("post");
                 assertThat(reopen.path("parameters").toString())
                         .contains("restoreRequestNo", "restoreVersion", "restoreAmount");
-                assertThat(reopen.path("responses").has("409")).isTrue();
+                assertThat(reopen.at("/responses/409/description").asString())
+                        .contains("撤销版本", "可开净额", "刷新红冲记录");
                 assertThat(spec.at("/components/schemas/InvoiceRedView/properties/reopenedVersion")
                         .path("description").asString()).contains("恢复");
                 var transit = spec.at("/components/schemas/InventoryView/properties/purchaseTransit");
