@@ -150,6 +150,23 @@ class MallApiDocumentationTest {
                 assertThat(spec.at("/components/schemas/MiniCreditNotice/properties/remindNode/description").asString())
                         .contains("正整数倍", "0 天不提醒");
             }
+            for (var spec : new JsonNode[]{all, mini}) {
+                var models = spec.at("/components/schemas");
+                var contract = models.at("/MiniOrderContract/properties");
+                assertThat(contract.at("/contractFile/anyOf/0/$ref").asString()).isEqualTo("#/components/schemas/OrderFileReference");
+                assertThat(contract.at("/sections/anyOf/0/$ref").asString()).isEqualTo("#/components/schemas/ContractSections");
+                for (String key : List.of("sections", "contractFile")) {
+                    assertThat(contract.at("/" + key + "/anyOf/1/type").asString()).isEqualTo("null");
+                }
+                for (String key : List.of("signedAt", "dueDate", "partyAName", "partyBName", "signerName", "sealUrl")) {
+                    assertThat(contract.at("/" + key + "/type").toString()).as(key).contains("null", "string");
+                }
+                assertThat(models.at("/OrderFileReference/properties/url/type").toString()).contains("null", "string");
+                var reminder = models.at("/MiniOrderSummary/properties/creditReminderStatus");
+                assertThat(reminder.path("type").toString()).contains("null", "string");
+                assertThat(reminder.path("enum").toString()).contains("null", "OVERDUE");
+                assertThat(models.at("/MiniOrderSummary/properties/creditDueInDays/type").toString()).contains("null", "integer");
+            }
             assertThat(admin.at(repayment).isMissingNode()).isTrue();
             for (String model : List.of("MiniContractItem", "MiniOrderContract", "OrderContractDetail")) {
                 var group = model.equals("OrderContractDetail") ? admin : mini;

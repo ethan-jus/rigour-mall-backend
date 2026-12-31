@@ -127,7 +127,7 @@ public class AfterSaleSettlement {
         }
         if ("REDUCE_RECEIVABLE".equals(entry.kind())) {
             return "COMPLETED".equals(entry.status()) && entry.refundNo() == null
-                    ? new Result("ADJUSTED", entry.amount(), null, "应收已冲减，授信占额已释放") : REVIEW;
+                    ? new Result("ADJUSTED", entry.amount(), null, "应收已冲减") : REVIEW;
         }
         if (!"REFUND_CASH".equals(entry.kind()) || REFUND.parse(entry.refundNo()).isEmpty()
                 || PAYMENT.parse(entry.paymentNo()).isEmpty() || entry.refundAmount() == null

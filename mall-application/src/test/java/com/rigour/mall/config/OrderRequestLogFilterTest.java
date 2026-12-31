@@ -37,6 +37,18 @@ class OrderRequestLogFilterTest {
     }
 
     @Test
+    void tracesOnlyTheReminderHistoryRouteWithoutQueryValues(CapturedOutput out) throws Exception {
+        String path = "/api/mini/v1/trade/credit-reminders";
+        trace("GET", path, 200);
+        trace("GET", path, 401);
+        assertThat(out.getOut()).contains("operation=查询本人站内还款提醒记录", "httpStatus=200", "httpStatus=401")
+                .doesNotContain("secret-key", "secret-query");
+        var other = new MockHttpServletRequest("GET", path + "-other");
+        other.setServletPath(path + "-other");
+        assertThat(new OrderRequestLogFilter(mock(RedisConnectionFactory.class)).shouldNotFilter(other)).isTrue();
+    }
+
+    @Test
     void tracesRefundRetryWithoutRecordingKeysOrUnverifiedPathText(CapturedOutput out) throws Exception {
         trace("POST", "/api/admin/v1/orders/DD123/refunds/TK456/retries", 200);
         trace("POST", "/api/admin/v1/orders/not-an-order/refunds/not-a-refund/retries", 400);

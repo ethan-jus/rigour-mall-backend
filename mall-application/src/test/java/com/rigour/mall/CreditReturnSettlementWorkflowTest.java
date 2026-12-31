@@ -130,6 +130,11 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
             jdbc.update("UPDATE contract_order_agreement SET signed_snapshot=JSON_OBJECT('settlement_basis',"
                     + "'RECEIVABLE_ONLY') WHERE order_no=?", ORDER);
             var adjusted = settlement.settle(ORDER, first);
+            var viewer = AfterSaleAccess.admin(new Actor(staff.access("developer"), "127.0.0.1"), null);
+            var result = queries.detail(viewer, ORDER, first).settlement();
+            assertThat(result.status()).isEqualTo("ADJUSTED");
+            assertThat(result.message()).isEqualTo("应收已冲减");
+            assertThat(result.amount()).isEqualByComparingTo("33.33");
             assertThat(adjusted.amount()).isEqualByComparingTo("33.33");
             assertThat(settlement.settle(ORDER, first)).isEqualTo(adjusted);
             assertThat(jdbc.queryForObject("SELECT adjusted_amount FROM finance_receivable WHERE order_no=?",
@@ -168,8 +173,10 @@ class CreditReturnSettlementWorkflowTest extends AdminHttpTestSupport {
         var second = inspect(warehouse, rest, "last");
         assertBalance("100", "0", "CLOSED", 2);
         var sales = AfterSaleAccess.admin(new Actor(staff.access("developer"), "127.0.0.1"), null);
-        assertThat(queries.detail(sales, ORDER, second).settlement().status()).isEqualTo("ADJUSTED");
-        assertThat(queries.detail(sales, ORDER, second).settlement().amount()).isEqualByComparingTo("66.67");
+        var posted = queries.detail(sales, ORDER, second).settlement();
+        assertThat(posted.status()).isEqualTo("ADJUSTED");
+        assertThat(posted.message()).isEqualTo("应收已冲减");
+        assertThat(posted.amount()).isEqualByComparingTo("66.67");
         assertThat(settlement.settle(ORDER, second).amount()).isEqualByComparingTo("66.67");
         assertThat(settlement.settle(ORDER, first).amount()).isEqualByComparingTo("33.33");
         assertBalance("100", "0", "CLOSED", 2);

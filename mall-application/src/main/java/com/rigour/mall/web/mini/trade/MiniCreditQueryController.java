@@ -113,8 +113,14 @@ class MiniCreditQueryController {
         response.setHeader("Cache-Control", "private, no-store");
         LOG.info("小程序查询订单合同 会员={} 订单={}", buyer.userId(), orderNo);
         var view = contracts.contract(buyer.userId(), orderNo, includeSignature);
+        // 留档和本次签发是两件事。只记录形态，禁止记录私桶地址、对象键或参数值。
+        var file = view.contractFile();
+        String url = file == null ? null : file.url();
+        boolean present = url != null && !url.isBlank();
         OrderRequestLogFilter.result(request, Map.of("合同状态", view.status(), "模板版本", view.versionNo(),
-                "有签后原件", view.contractFile() != null, "缺失变量数", view.unresolvedVariables().size()));
+                "有签后原件", file != null, "原件地址长度", present ? url.length() : 0,
+                "原件地址含查询参数", present && url.indexOf('?') > 0 && url.indexOf('?') < url.length() - 1,
+                "缺失变量数", view.unresolvedVariables().size()));
         return view;
     }
 }
