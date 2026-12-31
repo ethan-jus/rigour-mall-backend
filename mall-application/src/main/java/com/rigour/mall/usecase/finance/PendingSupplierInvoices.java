@@ -70,8 +70,9 @@ class PendingSupplierInvoices {
             }
             var row = suppliers.next();
             if (query.invoiceType() != null && !query.invoiceType().equals(row.invoiceType())) continue;
-            if (keyword != null && !contains(row.payableNo(), keyword) && !contains(candidate.applicant(), keyword)
-                    && !contains(row.applicant(), keyword) && !contains(row.title(), keyword)) continue;
+            // 申请方缺名称时会回退到供应商编码，该展示值不能作为名称命中。
+            if (keyword != null && !contains(row.payableNo(), keyword) && !contains(row.title(), keyword)
+                    && (Objects.equals(candidate.applicant(), row.applicant()) || !contains(row.applicant(), keyword))) continue;
             result.add(row);
         }
         return result;

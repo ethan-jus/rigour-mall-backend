@@ -163,6 +163,8 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         upload(token, path + "/file", 3, SALES_NUMBER, date.plusDays(2), 400);
         upload(token, path + "/file", 3, SALES_NUMBER, date, 200);
         assertFace(admin.read(path), SALES_NUMBER, date);
+        assertThat(admin.read(BASE + "?status=ISSUED&keyword=" + SALES_NUMBER)
+                .at("/items/0/requestNo").asString()).isEqualTo(no);
         var history = admin.read(path).get("files");
         assertThat(history.size()).isEqualTo(2);
         assertThat(history.at("/0/uploadedByName").asString()).isEqualTo(uploader);
@@ -676,6 +678,7 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
                        (37983,'KP37980','DD37991',100,1)
                 """);
         String query = "?status=PENDING&keyword=DD3798";
+        verifyInvoiceKeywordScope(admin, "PENDING");
         var all = admin.read(BASE + query);
         assertThat(all.path("total").asLong()).isOne();
         assertThat(all.path("items").size()).isOne();
@@ -715,8 +718,26 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         }
     }
 
+    /** 申请方编码不能把抬头、单号均不匹配的记录带入页签、汇总或导出。 */
+    private void verifyInvoiceKeywordScope(Browser admin, String status) throws Exception {
+        for (String code : List.of("INV-USER", "SUP-INV")) {
+            var query = "?status=" + status + "&keyword=" + code;
+            var empty = admin.read(BASE + query);
+            assertThat(empty.path("total").asLong()).isZero();
+            assertThat(empty.path("items").isEmpty()).isTrue();
+            assertThat(empty.at("/stats/supplierCount").asLong()).isZero();
+            assertThat(empty.at("/stats/orderCount").asLong()).isZero();
+            assertThat(empty.at("/stats/totalAmount").decimalValue()).isZero();
+            var export = admin.download(BASE + "/export" + query);
+            try (var book = new XSSFWorkbook(new ByteArrayInputStream(export.body()))) {
+                assertThat(book.getSheetAt(0).getLastRowNum()).isZero();
+            }
+        }
+    }
+
     /** 页签共用关键词、票种和开票状态。列表、金额、税率和导出只覆盖选中业务。 */
     private void verifyTabCounts(Browser admin) throws Exception {
+        verifyInvoiceKeywordScope(admin, "ISSUED");
         String base = BASE + "?status=ISSUED&invoiceType=VAT_NORMAL";
         // 申请早于进项登记，蓝票首次登记晚于进项。原件已经多次换件。
         jdbc.update("""

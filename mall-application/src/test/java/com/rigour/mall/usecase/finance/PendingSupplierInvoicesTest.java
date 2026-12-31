@@ -36,6 +36,8 @@ class PendingSupplierInvoicesTest {
         var row = pending.detail(actor, "AP1");
         assertThat(row.applicant()).isEqualTo("SUP");
         assertThat(row.title()).isNull();
+        var query = new InvoiceQuery(InvoiceStatus.PENDING, "SUP", null, null);
+        assertThat(pending.merge(actor, query, List.of(bill("AP1")), List.of())).isEmpty();
     }
 
     @Test

@@ -52,6 +52,8 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/admin/v1/finance/invoices")
 @PreAuthorize("hasAnyAuthority('invoicePending','invoiceDone')")
 public class AdminInvoiceController {
+    private static final String KEYWORD_SCOPE =
+            "发票抬头、申请单号、关联订单号、应付单号或当前票面号码。待开进项也可匹配供应商简称。不匹配申请方编码。";
     private final InvoiceQueries queries;
     private final InvoiceCommands commands;
     private final FinanceFiles files;
@@ -72,7 +74,8 @@ public class AdminInvoiceController {
     public InvoicePage list(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @Parameter(description = "待开票或已开票。", schema = @Schema(implementation = String.class, allowableValues = {"PENDING", "ISSUED"}))
             @RequestParam InvoiceStatus status,
-                            @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
+            @Parameter(description = KEYWORD_SCOPE) @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String businessType,
                             @RequestParam(required = false) String invoiceType, @RequestParam(defaultValue = "1") int page,
                             @RequestParam(defaultValue = "20") int size) {
         return queries.page(actor, status, keyword, businessType, invoiceType, page, size);
@@ -110,7 +113,8 @@ public class AdminInvoiceController {
     public void export(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @Parameter(description = "待开票或已开票。", schema = @Schema(implementation = String.class, allowableValues = {"PENDING", "ISSUED"}))
             @RequestParam InvoiceStatus status,
-                       @RequestParam(required = false) String keyword, @RequestParam(required = false) String businessType,
+            @Parameter(description = KEYWORD_SCOPE) @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String businessType,
                        @RequestParam(required = false) String invoiceType, HttpServletResponse response) throws IOException {
         var query = queries.exportQuery(actor, status, keyword, businessType, invoiceType);
         Map<String, Map<String, String>> labels = new HashMap<>();
