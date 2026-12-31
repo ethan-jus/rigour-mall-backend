@@ -33,7 +33,6 @@ import org.springframework.web.multipart.MultipartFile;
 @ApiResponse(responseCode = "401", description = "登录会话无效")
 @ApiResponse(responseCode = "403", description = "未授予对应业务权限")
 @ApiResponse(responseCode = "404", description = "单据不存在或不在可见范围内")
-@ApiResponse(responseCode = "409", description = "账款、版本或请求重放冲突")
 @Tag(name = "财务发票管理")
 @RequestMapping("/api/admin/v1/finance/invoices")
 @PreAuthorize("hasAuthority('invoiceDone')")
@@ -47,6 +46,7 @@ public class AdminInvoiceRedController {
     }
 
     @GetMapping("/reversals")
+    @ApiResponse(responseCode = "409", description = "账款、版本或请求重放冲突")
     @ApiResponse(responseCode = "200", description = "按登记时间倒序，每页 20 条", useReturnTypeSchema = true)
     @Operation(operationId = "financeReversalHistory", summary = "查询商户销项红冲及重开记录",
             description = "按订单号、原申请号、新申请号或票面号码精确查询。原票和红票原件另行鉴权。")
@@ -59,6 +59,7 @@ public class AdminInvoiceRedController {
     }
 
     @PostMapping(value = "/{requestNo}/reversals", consumes = "multipart/form-data")
+    @ApiResponse(responseCode = "409", description = "账款、版本或请求重放冲突")
     @ApiResponse(responseCode = "200", description = "登记成功，返回原申请号", useReturnTypeSchema = true)
     @Operation(operationId = "financeRegisterReversal", summary = "登记线下红字发票及原件",
             description = "商户销项票支持分次红冲，累计金额不得超过原票金额。本操作不调用税务系统。")
@@ -90,6 +91,7 @@ public class AdminInvoiceRedController {
     }
 
     @GetMapping("/reversals/{redNo}/file")
+    @ApiResponse(responseCode = "409", description = "账款、版本或请求重放冲突")
     @ApiResponse(responseCode = "200", description = "历史原件",
             content = @Content(mediaType = "application/octet-stream", schema = @Schema(type = "string", format = "binary")))
     @Operation(operationId = "financeReversalFile", summary = "下载红票或原蓝票历史原件",
