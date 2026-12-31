@@ -25,6 +25,8 @@ final class MiniTradeDocumentation implements GlobalOpenApiCustomizer {
         nullable(api, "OrderItemView", "itemStatus");
         nullable(api, "OrderOverview", "displayStatus", "orderStatus");
         nullable(api, "OrderInvoice", "businessType", "invoiceType", "documentType");
+        // 原件存在不代表本次成功签发临时地址。后台和小程序复用同一文件模型。
+        nullable(api, "OrderFileReference", "url");
         if (!models.keySet().containsAll(List.of("CartChanges", "CartEdit", "CheckoutItemRequest",
                 "QuoteOrderRequest", "SubmitOrderRequest", "SendOrderApproval", "VerifyOrderApproval",
                 "CreditSignature", "RefundRequest"))) return;
@@ -72,11 +74,14 @@ final class MiniTradeDocumentation implements GlobalOpenApiCustomizer {
         nullable(api, "MiniOrderSummary", "clubCode", "orderStatus", "dueDate", "paymentDeadlineAt",
                 "termCode", "creditDays", "creditReleased", "outstandingAmount", "settledAt", "remindDays",
                 "remindDate", "pricingVersion", "receivedAmount", "adjustedAmount", "closedAt", "closeReason",
-                "paidAt", "completedAt");
+                "paidAt", "completedAt", "creditReminderStatus", "creditDueInDays");
         nullable(api, "MiniOrderDetail", "discountRate", "buyerNote", "invoiceRequestNo", "availableInvoiceAmount",
                 "invoiceBlockReason", "refundStatus", "refundingAmount", "refundedAmount");
         nullable(api, "Item", "packQty", "baseUnit", "categoryName", "itemStatus", "warehouseCode");
         nullable(api, "MiniContractItem", "signedAt", "dueDate");
+        nullable(api, "MiniOrderContract", "dueDate", "partyAName", "partyBName", "signerName", "signedAt", "sealUrl");
+        nullableReference(api, "MiniOrderContract", "sections");
+        nullableReference(api, "MiniOrderContract", "contractFile");
         nullable(api, "MiniInvoiceSummary", "invoiceNo", "issuedAt", "clubCode");
         nullable(api, "OrderRefundProgress", "adjustmentAmount", "refundNo", "refundAmount");
         if (models.containsKey("MiniPurchase")) {
@@ -137,6 +142,24 @@ final class MiniTradeDocumentation implements GlobalOpenApiCustomizer {
             if (local.getEnum() != null && !local.getEnum().contains(null)) local.addEnumItemObject(null);
             schema.getProperties().put(name, local);
         }
+    }
+
+    /** 3.1 中与 $ref 并列的 type 不能放宽引用约束。仅包装当前字段，保留共享模型原定义。 */
+    private static void nullableReference(OpenAPI api, String name, String key) {
+        Schema<?> model = api.getComponents().getSchemas().get(name);
+        if (model == null || model.getProperties() == null) {
+            return;
+        }
+        var field = model.getProperties().get(key);
+        if (field == null || field.get$ref() == null) {
+            return;
+        }
+        var nullable = new Schema<>().description(field.getDescription());
+        nullable.addAnyOfItem(new Schema<>().$ref(field.get$ref()));
+        var empty = new Schema<>();
+        empty.addType("null");
+        nullable.addAnyOfItem(empty);
+        model.getProperties().put(key, nullable);
     }
 
     private static void nonBlank(Schema<?> field) {
