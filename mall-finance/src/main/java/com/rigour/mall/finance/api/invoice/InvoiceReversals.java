@@ -14,11 +14,19 @@ public interface InvoiceReversals {
     record History(String requestNo, String orderNo, String blueNo, String printedNo, String redNo, String receiptNo,
                    LocalDate issuedOn, BigDecimal amount, BigDecimal totalAmount, BigDecimal credited,
                    BigDecimal creditedThroughReceipt,
-                   String reason, boolean hasFile, String reopenedRequestNo, String reopenedStatus, boolean latest) {}
+                   String reason, boolean hasFile, String reopenedRequestNo, String reopenedStatus,
+                   Long reopenedVersion, boolean latest) {}
+    /** 已关联重开申请的锁内快照。金额为撤销前申请额（元），版本用于隔离各轮撤销与恢复。 */
+    record Linked(String userNo, String clubCode, String status, long version, BigDecimal totalAmount,
+                  boolean hasDocument, String lastEvent) {}
     java.util.List<History> history(String keyword, String redNo, long offset, int limit);
     Receipt receipt(String redNo);
     void registerFile(String redNo, String reason, String digest, InvoiceSource source, long operator);
     Source lockReopen(Receipt receipt);
     void linkReopen(Receipt receipt, InvoiceAllocation item, long operator);
+    /** 原申请加锁后锁定其重开申请，核查唯一订单及原金额。 */
+    Linked lockLinked(Source source);
+    /** 恢复同一申请并同步订单分摊，不改原蓝票和红冲回执。 */
+    void restoreReopen(Receipt receipt, InvoiceAllocation item, Linked previous, long operator);
     Result record(Receipt receipt, long operator);
 }

@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPriceBaseLine;
+import com.rigour.mall.trade.api.OrderPriceChangeLine;
+import com.rigour.mall.trade.api.OrderSalesAdjustment;
 import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.OrderSubmissionDraft;
 import com.rigour.mall.trade.api.OrderSubmissionItem;
@@ -23,6 +25,44 @@ class OrderPriceAllocationTest {
     private static final BigDecimal NET = new BigDecimal("24.02");
     private static final BigDecimal FIRST = new BigDecimal("10.02");
     private static final BigDecimal SECOND = new BigDecimal("20.01");
+
+    @Test
+    void adjustmentReceiptKeepsTheRateSourceWhenSavingsRoundToZero() {
+        var rate = new BigDecimal("0.9500");
+        var restored = ManageOrderOperations.adjustmentResult(3, adjustment(true, rate, ZERO));
+        assertThat(restored.discountSource()).isEqualTo("CASH_DEFAULT");
+        assertThat(restored.discountRateBps()).isEqualTo(9500);
+        assertThat(restored.discountAmount()).isZero();
+        assertThat(restored.payableAmount()).isEqualByComparingTo("0.10");
+        assertThat(restored.pricingVersion()).isEqualTo(3);
+        assertThat(restored.version()).isEqualTo(5);
+
+        var applied = ManageOrderOperations.adjustmentResult(3, adjustment(false, rate, ZERO));
+        assertThat(applied.discountSource()).isEqualTo("SALES_OVERRIDE");
+        assertThat(applied.discountRateBps()).isEqualTo(9500);
+        assertThat(applied.payableAmount()).isEqualByComparingTo("0.10");
+    }
+
+    @Test
+    void fullPriceAndMissingOriginalRateKeepTheirExistingMeaning() {
+        var full = ManageOrderOperations.adjustmentResult(3, adjustment(false, BigDecimal.ONE, ZERO));
+        assertThat(full.discountRateBps()).isEqualTo(10000);
+        assertThat(full.discountSource()).isEqualTo("NONE");
+        var original = ManageOrderOperations.adjustmentResult(3, adjustment(true, null, ZERO));
+        assertThat(original.discountRateBps()).isNull();
+        assertThat(original.discountSource()).isEqualTo("NONE");
+        var legacy = ManageOrderOperations.adjustmentResult(3, adjustment(true, null, new BigDecimal("0.01")));
+        assertThat(legacy.discountRateBps()).isNull();
+        assertThat(legacy.discountSource()).isEqualTo("CASH_DEFAULT");
+    }
+
+    private static OrderSalesAdjustment adjustment(boolean restore, BigDecimal rate, BigDecimal discount) {
+        var gross = new BigDecimal("0.10");
+        var payable = gross.subtract(discount);
+        return new OrderSalesAdjustment(1, "DD1", 4, 3, 2, restore, gross, rate, payable, discount,
+                restore ? null : 1L, restore ? null : "CD1", restore ? null : "销售折扣", null,
+                List.of(new OrderPriceChangeLine(1, payable, discount)));
+    }
 
     @Test
     void clubDiscountMustReduceRoundedPayableIncludingFreight() {

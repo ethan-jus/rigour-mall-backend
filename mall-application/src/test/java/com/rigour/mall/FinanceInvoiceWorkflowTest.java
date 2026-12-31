@@ -371,6 +371,38 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
                 BigDecimal.class)).isEqualByComparingTo(refunded);
     }
 
+    /** 撤销释放占用，恢复只接受当前撤销版本和已确认净额。旧重开与恢复请求均不得跨轮生效。 */
+    private int verifyCancelledReopen(Browser admin, String token, String path, String next) throws Exception {
+        String target = BASE + "/" + next;
+        String search = BASE + "/reversals?keyword=" + next;
+        String previous = null;
+        for (int i = 0; i < 2; i++) {
+            int version = admin.read(target).get("version").asInt();
+            send(token, target + "?version=" + version, "DELETE", null, 200);
+            assertInvoiceBalance(null, "61.01");
+            assertThat(invoices.reversedOrders(List.of("DD3793"))).containsExactly("DD3793");
+            assertThatThrownBy(() -> apply("cancelled-reopen")).isInstanceOf(BizException.class);
+            assertThat(admin.write("POST", path, null, 200).get("requestNo").asString()).isEqualTo(next);
+            var row = admin.read(search).get(0);
+            assertThat(row.get("reopenedStatus").asString()).isEqualTo("CANCELLED");
+            assertThat(row.get("reopenedVersion").asInt()).isEqualTo(version + 1);
+            assertThat(row.get("reopenAmount").decimalValue()).isEqualByComparingTo("118.99");
+            String restore = path + "?restoreRequestNo=" + next + "&restoreVersion=" + (version + 1);
+            if (previous != null) admin.write("POST", previous, null, 409);
+            admin.write("POST", restore, null, 409);
+            admin.write("POST", restore + "&restoreAmount=119.99", null, 409);
+            previous = restore + "&restoreAmount=118.99";
+            for (int click = 0; click < 2; click++) {
+                assertThat(admin.write("POST", previous, null, 200).get("requestNo").asString()).isEqualTo(next);
+            }
+            assertThat(admin.read(target).get("version").asInt()).isEqualTo(version + 2);
+            assertThat(invoices.allocations(List.of(next))).hasSize(1);
+            assertThat(invoices.reversedOrders(List.of("DD3793"))).isEmpty();
+            assertInvoiceBalance("118.99", "61.01");
+        }
+        return admin.read(target).get("version").asInt();
+    }
+
     /** 红冲后按净额重开。模拟原件传输期间原单发生新的退款，提交必须重新核验。 */
     private void verifyNetIssueAndReplay(Browser admin, String token) throws Exception {
         // 这里验证上传期间的金额变动，使用已到账的历史回执，避免把容器时钟回拨误测成未来回执。
@@ -467,11 +499,12 @@ class FinanceInvoiceWorkflowTest extends AdminHttpTestSupport {
         assertThat(pending.get("totalAmount").asDouble()).isEqualTo(118.99);
         assertThat(pending.get("status").asString()).isEqualTo("PENDING");
         assertThat(pending.at("/orderNos/0").asString()).isEqualTo("DD3793");
-        upload(token, BASE + "/" + next + "/issue", 1, "REISSUE3793", LocalDate.now(BEIJING), 200);
+        int restoredVersion = verifyCancelledReopen(admin, token, reopenPath, next);
+        upload(token, BASE + "/" + next + "/issue", restoredVersion, "REISSUE3793", LocalDate.now(BEIJING), 200);
         assertInvoiceBalance("118.99", "61.01");
         assertThat(invoices.files(row.invoiceNo())).hasSize(1);
         upload(token, path + "/issue", (int) row.version() + 2, "OLD3793", last.issuedOn(), 409);
-        upload(token, BASE + "/" + next + "/issue", 2, "DUP3793", last.issuedOn(), 409);
+        upload(token, BASE + "/" + next + "/issue", restoredVersion + 1, "DUP3793", last.issuedOn(), 409);
         assertThat(admin.read(BASE + "/reversals?keyword=" + no).at("/0/reopenedRequestNo").asString()).isEqualTo(next);
         assertThat(admin.read(BASE + "/reversals?keyword=" + no).at("/0/reopenedStatus").asString()).isEqualTo("ISSUED");
         assertThat(admin.write("POST", reopenPath, null, 200).get("requestNo").asString()).isEqualTo(next);

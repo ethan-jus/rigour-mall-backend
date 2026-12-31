@@ -6,6 +6,7 @@ import com.rigour.mall.trade.api.OrderHead;
 import com.rigour.mall.trade.api.OrderPriceBaseLine;
 import com.rigour.mall.trade.api.OrderPriceChangeLine;
 import com.rigour.mall.trade.api.OrderSalesAdjustment;
+import com.rigour.mall.trade.api.OrderSettlementMode;
 import com.rigour.mall.trade.api.TradeError;
 import com.rigour.mall.trade.api.TradeOrderAdministration;
 import com.rigour.mall.trade.api.TradeOrderReads;
@@ -139,9 +140,17 @@ public class ManageOrderOperations {
                 throw TradeError.SALES_DISCOUNT_UNAVAILABLE.exception();
             }
         }
-        String source = discount.signum() == 0 ? "NONE" : restore ? "CASH_DEFAULT" : "SALES_OVERRIDE";
-        return new OrderAdjustmentResult(Long.toString(adjustmentId), nextPriceVersion, amount, discount,
-                order.version() + 1, rate == null ? null : rate.movePointRight(4).intValueExact(), source);
+        return adjustmentResult(adjustmentId, adjustment);
+    }
+
+    /** 仅现金单可调价。恢复时按首版系统倍率识别来源，不能沿用变更前的销售折扣。 */
+    static OrderAdjustmentResult adjustmentResult(long adjustmentId, OrderSalesAdjustment change) {
+        var rate = change.rate();
+        var source = OrderOperatingPolicy.discountSource(OrderSettlementMode.CASH, !change.restore(),
+                rate, change.discountAmount());
+        return new OrderAdjustmentResult(Long.toString(adjustmentId), change.pricingVersion(), change.payableAmount(),
+                change.discountAmount(), change.version() + 1,
+                rate == null ? null : rate.movePointRight(4).intValueExact(), source);
     }
 
     static List<OrderPriceChangeLine> allocate(List<OrderPriceBaseLine> snapshot, BigDecimal goodsAmount,

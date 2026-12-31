@@ -191,18 +191,23 @@ class OrderOperatingPolicy {
                 .findFirst().orElse(null);
     }
 
-    /** 管理端和小程序按同一份成交版本展示折扣来源，恢复首版后也按原始结果分类。 */
+    /** 改价回执、管理端和小程序按同一份成交版本展示折扣来源。 */
     static String discountSource(OrderHead order) {
+        return discountSource(order.settlementMode(), "SALES_ADJUST".equals(order.discountVersionSource()),
+                order.discountRate(), order.discountAmount());
+    }
+
+    static String discountSource(OrderSettlementMode mode, boolean salesAdjusted,
+                                 BigDecimal rate, BigDecimal discountAmount) {
         // 分币舍入可使优惠额为零。先认成交版本的折扣，历史缺失倍率时保留原有金额判断。
-        var rate = order.discountRate();
         boolean discounted = rate != null && rate.signum() > 0 && rate.compareTo(BigDecimal.ONE) < 0;
-        if (!discounted && order.discountAmount().signum() <= 0) {
+        if (!discounted && discountAmount.signum() <= 0) {
             return "NONE";
         }
-        if ("SALES_ADJUST".equals(order.discountVersionSource())) {
+        if (salesAdjusted) {
             return "SALES_OVERRIDE";
         }
-        return order.settlementMode() == OrderSettlementMode.CASH ? "CASH_DEFAULT" : "NONE";
+        return mode == OrderSettlementMode.CASH ? "CASH_DEFAULT" : "NONE";
     }
 
     static BigDecimal payable(OrderHead order, int rate) {

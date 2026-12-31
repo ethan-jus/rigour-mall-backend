@@ -68,6 +68,15 @@ class MallApiDocumentationTest {
             verifyGroup(all, admin, "admin");
             verifyGroup(all, mini, "mini");
             for (var spec : new JsonNode[]{admin, all}) {
+                assertThat(spec.at("/components/schemas/OrderAdjustmentResult/properties/discountSource/description")
+                        .asString()).contains("舍入为零");
+                var reopen = spec.path("paths").path("/api/admin/v1/finance/invoices/reversals/{redNo}/reopen")
+                        .path("post");
+                assertThat(reopen.path("parameters").toString())
+                        .contains("restoreRequestNo", "restoreVersion", "restoreAmount");
+                assertThat(reopen.path("responses").has("409")).isTrue();
+                assertThat(spec.at("/components/schemas/InvoiceRedView/properties/reopenedVersion")
+                        .path("description").asString()).contains("恢复");
                 var transit = spec.at("/components/schemas/InventoryView/properties/purchaseTransit");
                 assertThat(transit.path("description").asString()).contains("含拒收");
                 assertThat(transit.path("items").has("$ref")).isTrue();

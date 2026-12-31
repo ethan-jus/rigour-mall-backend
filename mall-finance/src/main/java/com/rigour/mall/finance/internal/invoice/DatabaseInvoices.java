@@ -19,6 +19,7 @@ import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -254,6 +255,39 @@ public class DatabaseInvoices implements FinanceInvoices, InvoiceReversals {
         event(no, actor, "REOPEN", "财务重开，原申请 " + receipt.requestNo());
         changed(mapper.linkReopen(mapper.recordedReversal(receipt), no, actor));
         event(receipt.requestNo(), actor, "REOPEN", "红冲后重开，关联新申请 " + no);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public InvoiceReversals.Linked lockLinked(InvoiceReversals.Source source) {
+        String no = source.reopenedRequestNo();
+        var linked = mapper.lockLinked(no);
+        if (linked == null || !Objects.equals(linked.userNo(), source.userNo())
+                || !Objects.equals(linked.clubCode(), source.clubCode())) throw stale();
+        var items = allocations(List.of(no));
+        if (items.size() != 1 || !source.orderNo().equals(items.getFirst().orderNo())
+                || !no.equals(items.getFirst().requestNo()) || linked.totalAmount().signum() <= 0
+                || linked.totalAmount().compareTo(source.amount()) > 0
+                || linked.totalAmount().compareTo(items.getFirst().amount()) != 0) {
+            throw FinanceError.INVOICE_ORDER_LINK_INVALID.exception();
+        }
+        return linked;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void restoreReopen(InvoiceReversals.Receipt receipt, InvoiceAllocation item,
+                              InvoiceReversals.Linked previous, long actor) {
+        var source = lockReopen(receipt);
+        if (!item.requestNo().equals(source.reopenedRequestNo()) || !item.orderNo().equals(source.orderNo())
+                || !"CANCELLED".equals(previous.status()) || previous.hasDocument()
+                || item.amount().signum() <= 0 || item.amount().compareTo(source.amount()) > 0) throw stale();
+        changed(mapper.restoreRequest(item, previous, actor));
+        changed(mapper.restoreAllocation(item, previous, actor));
+        String note = "恢复重开申请，原金额 " + previous.totalAmount().toPlainString()
+                + " 元，复核金额 " + item.amount().toPlainString() + " 元";
+        event(item.requestNo(), actor, "REOPEN", note + "，原申请 " + receipt.requestNo());
+        event(receipt.requestNo(), actor, "REOPEN", note + "，重开申请 " + item.requestNo());
     }
 
     private static boolean text(String value, int limit) {
