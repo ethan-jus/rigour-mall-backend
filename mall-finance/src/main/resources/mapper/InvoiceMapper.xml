@@ -228,12 +228,12 @@
                (SELECT SUM(c.amount) FROM finance_invoice_reversal_receipt c
                 WHERE c.blue_no = a.blue_no AND c.blue_version &lt;= a.blue_version AND c.deleted = 0) AS credited_through_receipt,
                a.reason, a.original_digest IS NOT NULL AS has_file, a.reopened_request_no,
-               (SELECT n.status FROM finance_invoice_request n
-                WHERE n.request_no = a.reopened_request_no AND n.deleted = 0) AS reopened_status,
+               n.status AS reopened_status, n.version AS reopened_version,
                r.version = a.blue_version + 1 AS latest
         FROM finance_invoice_reversal_receipt a
         JOIN finance_invoice_request r ON r.request_no = a.request_no AND r.deleted = 0
         JOIN finance_invoice_document b ON b.invoice_no = a.blue_no AND b.request_no = a.request_no AND b.deleted = 0
+        LEFT JOIN finance_invoice_request n ON n.request_no = a.reopened_request_no AND n.deleted = 0
         WHERE a.deleted = 0
         <if test="red != null">AND a.red_no = #{red}</if>
         <if test="keyword != null">
@@ -257,7 +257,11 @@
         JOIN finance_invoice_request r ON r.request_no = a.request_no AND r.deleted = 0 AND r.status = 'ISSUED'
         JOIN finance_invoice_document d ON d.invoice_no = a.blue_no AND d.request_no = a.request_no
             AND d.doc_type = 'BLUE' AND d.status = 'ISSUED' AND d.deleted = 0 AND d.amount = r.total_amount
-        WHERE a.deleted = 0 AND a.reopened_request_no IS NULL AND r.version = a.blue_version + 1
+        <!-- 撤销仅解除售后占用。没有有效重开申请时仍保留财务重开资格，不向买家放开申请。 -->
+        WHERE a.deleted = 0 AND r.version = a.blue_version + 1
+          AND NOT EXISTS (SELECT 1 FROM finance_invoice_request n
+                          WHERE n.request_no = a.reopened_request_no AND n.deleted = 0
+                            AND n.status IN ('PENDING', 'NEED_SUPPLEMENT', 'ISSUED'))
           AND a.order_no IN <foreach collection="orders" item="no" open="(" separator="," close=")">#{no}</foreach>
           AND NOT (<include refid="com.rigour.mall.finance.internal.invoice.InvoiceMapper.notFullyReversed"/>)
     </select>
@@ -283,6 +287,28 @@
     <update id="linkReopen">
         UPDATE finance_invoice_reversal_receipt SET reopened_request_no = #{no}, updated_by = #{actor}, version = version + 1
         WHERE red_no = #{red} AND reopened_request_no IS NULL AND deleted = 0
+    </update>
+    <select id="lockLinked" resultType="com.rigour.mall.finance.api.invoice.InvoiceReversals$Linked">
+        SELECT r.user_no, r.club_code, r.status, r.version, r.total_amount,
+               EXISTS(SELECT 1 FROM finance_invoice_document d
+                      WHERE d.request_no = r.request_no AND d.deleted = 0) AS has_document,
+               (SELECT e.event_type FROM finance_invoice_request_event e
+                WHERE e.request_no = r.request_no AND e.deleted = 0
+                ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1) AS last_event
+        FROM finance_invoice_request r
+        WHERE r.request_no = #{no} AND r.deleted = 0 FOR UPDATE
+    </select>
+    <update id="restoreRequest">
+        UPDATE finance_invoice_request
+        SET status = 'PENDING', total_amount = #{item.amount}, updated_by = #{actor}, version = version + 1
+        WHERE request_no = #{item.requestNo} AND status = 'CANCELLED' AND deleted = 0
+          AND version = #{old.version} AND total_amount = #{old.totalAmount}
+    </update>
+    <update id="restoreAllocation">
+        UPDATE finance_invoice_order
+        SET applied_amount = #{item.amount}, updated_by = #{actor}, version = version + 1
+        WHERE request_no = #{item.requestNo} AND order_no = #{item.orderNo}
+          AND applied_amount = #{old.totalAmount} AND deleted = 0
     </update>
     <insert id="redDocument">
         INSERT INTO finance_invoice_document

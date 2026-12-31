@@ -27,6 +27,11 @@ interface InvoiceMapper extends BaseMapper<InvoiceRequestRow> {
     boolean hasRed(@Param("no") String invoiceNo);
     InvoiceReversals.Source reopenSource(@Param("red") String red);
     int linkReopen(@Param("red") String red, @Param("no") String no, @Param("actor") long actor);
+    InvoiceReversals.Linked lockLinked(@Param("no") String no);
+    int restoreRequest(@Param("item") InvoiceAllocation item, @Param("old") InvoiceReversals.Linked old,
+                       @Param("actor") long actor);
+    int restoreAllocation(@Param("item") InvoiceAllocation item, @Param("old") InvoiceReversals.Linked old,
+                          @Param("actor") long actor);
     String recordedReversal(@Param("r") InvoiceReversals.Receipt receipt);
     int reserveReversal(@Param("r") InvoiceReversals.Receipt receipt, @Param("red") String red,
                         @Param("id") long id, @Param("actor") long actor);

@@ -96,13 +96,22 @@ public class InvoiceRedActions {
         }
     }
 
-    public InvoiceMutation reopen(Actor actor, String redNo) {
+    public InvoiceMutation reopen(Actor actor, String redNo, String restoreRequestNo,
+                                  Long restoreVersion, String restoreAmount) {
         InvoicePolicy.require(actor, "invoiceDone.reopen");
-        return new InvoiceMutation(receipts.reopen(actor, reversals.receipt(redNo)));
+        if (restoreAmount != null && !restoreAmount.matches("[0-9]{1,16}([.][0-9]{1,2})?")) {
+            throw FinanceError.RED_RECEIPT_INVALID.field("restoreAmount");
+        }
+        var amount = restoreAmount == null ? null : new BigDecimal(restoreAmount);
+        return new InvoiceMutation(receipts.reopen(actor, reversals.receipt(redNo),
+                restoreRequestNo, restoreVersion, amount));
     }
 
     private static boolean candidate(InvoiceReversals.History row) {
-        return row.latest() && row.reopenedRequestNo() == null && row.totalAmount().compareTo(row.credited()) == 0;
+        boolean cancelled = row.reopenedRequestNo() != null && "CANCELLED".equals(row.reopenedStatus())
+                && row.reopenedVersion() != null && row.reopenedVersion() > 0;
+        return row.latest() && (row.reopenedRequestNo() == null || cancelled)
+                && row.totalAmount().compareTo(row.credited()) == 0;
     }
 
     @Transactional(readOnly = true)
@@ -124,7 +133,7 @@ public class InvoiceRedActions {
             return new InvoiceRedView(r.requestNo(), r.orderNo(), r.printedNo(), r.redNo(), r.receiptNo(),
                     r.issuedOn(), r.amount(), r.totalAmount(), r.credited(), r.creditedThroughReceipt(),
                     r.reason(), r.hasFile(), r.reopenedRequestNo(),
-                    r.reopenedStatus(), r.latest(), amount, zero);
+                    r.reopenedStatus(), r.reopenedVersion(), r.latest(), amount, zero);
         }).toList();
     }
 

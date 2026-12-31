@@ -20,6 +20,8 @@ public record InvoiceRedView(
         @Schema(description = "是否留有红票原件") boolean hasFile,
         @Schema(description = "重开申请号，未生成时为空") String reopenedRequestNo,
         @Schema(description = "重开申请状态") String reopenedStatus,
+        @Schema(description = "关联重开申请的当前版本，未关联时为空。恢复时作为 restoreVersion 提交", nullable = true)
+        Long reopenedVersion,
         @Schema(description = "是否为原申请的最后一笔红冲") boolean latest,
         @Schema(description = "当前可重开金额，元。不具备重开条件时为空") BigDecimal reopenAmount,
         @Schema(description = "已核实全额退款或全额冲减，无需重开") boolean noReissueNeeded) {}

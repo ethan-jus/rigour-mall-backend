@@ -76,12 +76,17 @@ public class AdminInvoiceRedController {
     }
 
     @PostMapping("/reversals/{redNo}/reopen")
-    @ApiResponse(responseCode = "200", description = "返回唯一的新申请号", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "200", description = "返回同一回执唯一关联的重开申请号", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "409", description = "回执、撤销版本、关联单据或可开净额已变化，请刷新红冲记录")
     @Operation(operationId = "financeReopenInvoice", summary = "全额红冲后按订单净额重开",
-            description = "仅最后一张全冲红票可发起。重复提交返回同一申请号，不重复建单或改变已开票状态。")
+            description = "仅限最后一张全冲红票。首次不传恢复参数，重放只返回原关联申请号。"
+                    + "财务恢复已撤销的重开申请时须同时提交三个恢复参数，复核净额后同号转待开。")
     public InvoiceMutation reopen(@Parameter(hidden = true) @RequestAttribute Actor actor,
-            @Parameter(description = "红票业务编号") @PathVariable String redNo) {
-        return actions.reopen(actor, redNo);
+            @Parameter(description = "红票业务编号") @PathVariable String redNo,
+            @Parameter(description = "恢复时填写已撤销的重开申请号") @RequestParam(required = false) String restoreRequestNo,
+            @Parameter(description = "恢复时填写已撤销申请的当前版本") @RequestParam(required = false) Long restoreVersion,
+            @Parameter(description = "恢复时确认的可开净额，元，正数且最多两位小数") @RequestParam(required = false) String restoreAmount) {
+        return actions.reopen(actor, redNo, restoreRequestNo, restoreVersion, restoreAmount);
     }
 
     @GetMapping("/reversals/{redNo}/file")
