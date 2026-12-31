@@ -67,7 +67,8 @@ public class AdminInvoiceController {
 
     @GetMapping
     @ApiResponse(responseCode = "200", description = "请求成功", useReturnTypeSchema = true)
-    @Operation(operationId = "financeInvoices", summary = "进销项发票列表")
+    @Operation(operationId = "financeInvoices", summary = "进销项发票列表",
+            description = "待开按进入待开时间，已开按首次登记时间，商户与供应商合并倒排。时间未知置后，同刻按主键、业务类型倒序。")
     public InvoicePage list(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @Parameter(description = "待开票或已开票。", schema = @Schema(implementation = String.class, allowableValues = {"PENDING", "ISSUED"}))
             @RequestParam InvoiceStatus status,
@@ -104,7 +105,8 @@ public class AdminInvoiceController {
     @GetMapping("/export")
     @ApiResponse(responseCode = "200", description = "下载成功",
             content = @Content(mediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", schema = @Schema(type = "string", format = "binary")))
-    @Operation(operationId = "financeInvoiceExport", summary = "进销项发票台账导出")
+    @Operation(operationId = "financeInvoiceExport", summary = "进销项发票台账导出",
+            description = "同列表的筛选和排序。待开按进入待开时间，已开按首次登记时间合并倒排。")
     public void export(@Parameter(hidden = true) @RequestAttribute Actor actor,
             @Parameter(description = "待开票或已开票。", schema = @Schema(implementation = String.class, allowableValues = {"PENDING", "ISSUED"}))
             @RequestParam InvoiceStatus status,

@@ -217,3 +217,7 @@ erDiagram
 | `catalog_spu` | `category_code` → `catalog_category.code`<br>`supplier_code` → `supply_supplier.supplier_code` | 唯一 `uk_catalog_spu_code (code)`<br>`idx_catalog_spu_category_code (category_code)`<br>`idx_catalog_spu_supplier_code (supplier_code)`<br>`idx_spu_category (deleted, category_code, id)`<br>`idx_spu_status (deleted, master_status, enabled, id)`<br>`idx_spu_supplier (deleted, supplier_code, id)` |
 | `catalog_product_attribute` | `product_code` → `catalog_spu.code` | `idx_catalog_product_attribute_product_code (product_code)`<br>`idx_prod_attr_spu (product_code, sort_order)` |
 | `catalog_sku` | `product_code` → `catalog_spu.code` | 唯一 `uk_catalog_sku_sku_code (sku_code)`<br>`idx_catalog_sku_product_code (product_code)`<br>`idx_sku_spu (product_code, status, id)` |
+
+### 在售清单排序索引
+
+V202612310951 新增 `idx_listing_channel_created (channel_code, deleted, created_at, id)`，供后台按在售记录创建时间和主键倒序分页及导出。保留原更新时间索引。

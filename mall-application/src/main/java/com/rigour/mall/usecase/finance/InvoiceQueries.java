@@ -55,24 +55,24 @@ public class InvoiceQueries {
         this.pending = pending;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public InvoicePage page(Actor actor, InvoiceStatus status, String keyword, String business,
                             String invoiceType, int page, int size) {
         InvoicePolicy.require(actor, InvoicePolicy.menu(status));
         var query = InvoicePolicy.filter(status, keyword, business, invoiceType);
         if (page < 1) throw FinanceError.PAGE_INVALID.field("page");
         if (size < 1 || size > 100) throw FinanceError.PAGE_SIZE_INVALID.field("size");
-        // 在同一读快照一次按业务和税率分组，保留其他页签笔数，列表总数仍匹配全部筛选条件。
         var base = new InvoiceQuery(query.status(), query.keyword(), null, query.invoiceType());
-        var groups = new ArrayList<>(invoices.groups(base));
-        long recorded = groups.stream().filter(g -> query.businessType() == null || query.businessType().equals(g.businessType()))
-                .mapToLong(InvoiceGroup::count).sum();
         long offset = (page - 1L) * size;
-        var rows = new ArrayList<InvoiceView>();
-        if (offset < recorded) rows.addAll(views(actor, invoices.page(query, offset, size), false));
-        if (status == InvoiceStatus.PENDING) {
-            int remaining = "MERCHANT_ORDER".equals(query.businessType()) ? 0 : size - rows.size();
-            groups.addAll(pending.page(actor, base, Math.max(0, offset - recorded), remaining, rows::add));
+        var rows = new ArrayList<InvoiceView>(size);
+        List<InvoiceGroup> groups;
+        if (status == InvoiceStatus.PENDING && (query.keyword() != null || query.invoiceType() != null)) {
+            // 供应商档案和票种映射跨域。全部页签共同统计，选中页签的命中行才占用页码。
+            groups = filteredPending(actor, base, query.businessType(), offset, size, rows);
+        } else {
+            groups = new ArrayList<>(invoices.groups(base));
+            if (status == InvoiceStatus.PENDING) groups.addAll(pending.groups());
+            rows.addAll(batch(actor, query, invoices.page(query, offset, size)));
         }
         var stats = summarize(groups, query.businessType());
         long count = query.businessType() == null ? stats.orderCount() + stats.supplierCount()
@@ -92,18 +92,43 @@ public class InvoiceQueries {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public long exportRows(Actor actor, InvoiceQuery query, Consumer<InvoiceView> append) {
         InvoicePolicy.require(actor, InvoicePolicy.menu(query.status()) + ".export");
+        return scan(actor, query, append);
+    }
+
+    private List<InvoiceGroup> filteredPending(Actor actor, InvoiceQuery base, String business, long offset,
+                                               int size, List<InvoiceView> page) {
+        record Key(String businessType, String rate) {}
+        var totals = new HashMap<Key, InvoiceGroup>();
+        long[] matched = {0};
+        scan(actor, base, row -> {
+            var key = new Key(row.businessType(), row.taxRate());
+            totals.merge(key, new InvoiceGroup(key.businessType(), key.rate(), 1, row.totalAmount()),
+                    (a, b) -> new InvoiceGroup(key.businessType(), key.rate(), a.count() + 1, a.amount().add(b.amount())));
+            if (business != null && !business.equals(row.businessType())) return;
+            if (matched[0]++ >= offset && page.size() < size) page.add(row);
+        });
+        return List.copyOf(totals.values());
+    }
+
+    /** 数据库先对两类记录混排。跨域筛选可能丢弃整批，因此按原始候选行推进。 */
+    private long scan(Actor actor, InvoiceQuery query, Consumer<InvoiceView> append) {
         int size = 500;
         long count = 0;
-        while (true) {
-            var rows = views(actor, invoices.page(query, count, size), false);
+        for (long offset = 0; ; offset += size) {
+            var candidates = invoices.page(query, offset, size);
+            var rows = batch(actor, query, candidates);
             rows.forEach(append);
             count += rows.size();
-            if (rows.size() < size) break;
+            if (candidates.size() < size) return count;
         }
-        if (query.status() == InvoiceStatus.PENDING && !"MERCHANT_ORDER".equals(query.businessType())) {
-            count += pending.scan(actor, query, 0, Long.MAX_VALUE, append).stream().mapToLong(InvoiceGroup::count).sum();
-        }
-        return count;
+    }
+
+    private List<InvoiceView> batch(Actor actor, InvoiceQuery query, List<InvoiceRow> candidates) {
+        if (candidates.isEmpty()) return List.of();
+        if (query.status() != InvoiceStatus.PENDING) return views(actor, candidates, false);
+        var orders = candidates.stream().filter(r -> r.payableNo() == null).toList();
+        var merchants = orders.isEmpty() ? List.<InvoiceView>of() : views(actor, orders, false);
+        return pending.merge(actor, query, candidates, merchants);
     }
 
     public void exported(Actor actor, InvoiceQuery query, long count) {

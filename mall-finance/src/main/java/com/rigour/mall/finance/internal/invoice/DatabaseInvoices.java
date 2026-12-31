@@ -14,7 +14,6 @@ import com.rigour.mall.finance.api.invoice.InvoiceRow;
 import com.rigour.mall.finance.api.invoice.InvoiceReversals;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
 import com.rigour.mall.finance.api.invoice.PendingSupplierGroup;
-import com.rigour.mall.finance.api.invoice.PendingSupplierInvoice;
 import com.rigour.mall.finance.internal.FinanceAmounts;
 import com.rigour.mall.foundation.BizException;
 import com.rigour.mall.foundation.IdGenerator;
@@ -58,8 +57,8 @@ public class DatabaseInvoices implements FinanceInvoices, InvoiceReversals {
         return mapper.groups(query);
     }
 
-    public List<PendingSupplierInvoice> pendingSuppliers(String payableNo, Long before, long offset, int limit) {
-        return mapper.pendingSuppliers(payableNo, before, offset, limit);
+    public InvoiceRow pendingSupplier(String payableNo) {
+        return mapper.pendingSupplier(payableNo);
     }
 
     public List<PendingSupplierGroup> pendingSupplierGroups() {

@@ -185,6 +185,7 @@ erDiagram
         bigint id PK "BIGINT UNSIGNED，主键ID"
         varchar(32) payable_no UK "应付单号"
         boolean invoice_pending "进项票待开标记，默认未标记，有效票据优先"
+        datetime(6) invoice_pending_at "进入待开票时间（UTC），未标记或历史时间未知为空"
         varchar(64) supplier_code "供应商编码，逻辑关联 supply_supplier.supplier_code"
         varchar(32) purchase_receipt_no "采购验收单号，逻辑关联 supply_purchase_receipt.receipt_no，可空"
         decimal payable_amount "DECIMAL(18,2)，应付总额"
@@ -459,6 +460,8 @@ erDiagram
 新写入的每个申请号在 `finance_invoice_order` 对应一行，每个销项发票内部编号在 `finance_invoice_document_order` 对应同一个订单的一行。申请和开票都核对唯一关联，金额须等于原申请金额。更正原件不更改订单或冲销账款。历史多关联保留审计和占额，待开申请可按权限撤销后分开重提。不得截断旧记录、按当前主档重算或给订单号新增全局唯一限制。已有历史多关联数据，保留组合索引，通过写入时校验和申请锁控制。供应商进项票仍关联应付账款。
 
 ### 进项票待登记查询
+
+V202612310950 增加可空的 `invoice_pending_at`，在建账时明确要求待开或后续首次标记待开时随业务写入。历史不回填。仅当原结算记录匹配应付单和采购验收单且明确要求待开时，旧单可按应付创建时间排序。
 
 V202612221012 为应付增加 invoice_pending，默认 0，约束仅接受 0 或 1，索引 idx_payable_invoice_pending 覆盖标记、删除标志和主键。迁移不推断历史待开记录。上游有明确待开依据时，在原有事务内调用 FinanceLedgers.markInvoicePending，传应付编号、供应商编码、当前版本和经办人。只允许同一供应商且未关闭、未收票的应付，重复标记不重复升版。登记时清除标记并同事务保存进项及文件，失败回滚。未接到明确待开通知的应付可从供应商账款直接登记。
 

@@ -63,8 +63,11 @@ public interface FinanceLedgers {
     /** 按排序时的主键顺序分批回读同一快照中的账款。 */
     List<LedgerBalance> receivablesByIds(List<Long> ids);
 
-    /** 按主键倒序读取一批应付，首次查询 before 为空。 */
-    List<LedgerBalance> payables(Long before, int limit);
+    /** 应付按最近有效付款时间（无则创建时间）、主键倒序，同一读快照只排序一次。 */
+    List<Long> orderedPayableIds();
+
+    /** 按已排定的应付主键顺序批量读取。 */
+    List<LedgerBalance> payablesByIds(List<Long> ids);
 
     /** 补偿任务按到账时间和主键顺序查待核销的微信流水，锁单后仍需核验。 */
     List<CashPaymentCandidate> pendingCash(LocalDateTime since, CashPaymentCandidate after, int limit);

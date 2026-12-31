@@ -11,7 +11,6 @@ import com.rigour.mall.finance.api.invoice.InvoiceReversals;
 import com.rigour.mall.finance.api.invoice.InvoiceSource;
 import com.rigour.mall.finance.api.invoice.InvoiceReservation;
 import com.rigour.mall.finance.api.invoice.PendingSupplierGroup;
-import com.rigour.mall.finance.api.invoice.PendingSupplierInvoice;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -36,9 +35,7 @@ interface InvoiceMapper extends BaseMapper<InvoiceRequestRow> {
 
     List<InvoiceRow> rows(@Param("q") InvoiceQuery q, @Param("no") String no,
                           @Param("offset") long offset, @Param("size") int size);
-    List<PendingSupplierInvoice> pendingSuppliers(@Param("payableNo") String payableNo,
-                                                  @Param("before") Long before, @Param("offset") long offset,
-                                                  @Param("limit") int limit);
+    InvoiceRow pendingSupplier(@Param("payableNo") String payableNo);
     List<PendingSupplierGroup> pendingSupplierGroups();
     List<InvoiceGroup> groups(@Param("q") InvoiceQuery q);
     List<InvoiceAllocation> allocations(@Param("requests") List<String> requests);
