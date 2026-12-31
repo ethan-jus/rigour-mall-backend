@@ -62,8 +62,10 @@
                     AND NOT EXISTS (SELECT 1 FROM finance_payment_txn t WHERE t.order_no=o.order_no
                         AND t.biz_type='SALES_ORDER' AND t.deleted=0
                         AND t.status IN ('PENDING','PROCESSING','SUCCEEDED','RECONCILE_NEEDED'))
+                    <!-- 与订单详情一致，排除已删除的退款。未删除的退款若缺失原支付，仍须暂停提醒。 -->
                     AND NOT EXISTS (SELECT 1 FROM finance_refund_txn f LEFT JOIN finance_payment_txn t ON t.txn_no=f.payment_txn_no
-                        WHERE f.order_no=o.order_no AND (t.id IS NULL OR t.biz_type='SALES_ORDER'))) AS eligible
+                        WHERE <include refid="com.rigour.mall.finance.internal.OrderFinanceReadsMapper.matchOrder"/>
+                          AND (t.id IS NULL OR t.biz_type='SALES_ORDER'))) AS eligible
             FROM trade_order o
             LEFT JOIN trade_order_price_version p ON p.order_no=o.order_no AND p.version_no=o.current_price_version_no AND p.deleted=0
             LEFT JOIN finance_receivable r ON r.order_no=o.order_no AND r.deleted=0

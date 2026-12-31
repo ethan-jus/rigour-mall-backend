@@ -82,6 +82,16 @@ class MiniClubScopeContractTest {
     }
 
     @Test
+    void reminderCountsIgnoreDeletedRefundsButKeepUnmatchedSalesRefunds() {
+        for (boolean personal : List.of(true, false)) {
+            String query = sql(PAYMENT + "creditSummary", scope(personal, 1));
+            assertThat(query).contains("NOT EXISTS (SELECT 1 FROM finance_refund_txn f "
+                    + "LEFT JOIN finance_payment_txn t ON t.txn_no=f.payment_txn_no "
+                    + "WHERE f.order_no = o.order_no AND f.deleted = 0 AND (t.id IS NULL OR t.biz_type='SALES_ORDER'))");
+        }
+    }
+
+    @Test
     void ownHistoryFilterCannotEnlargeTheBuyerScope() {
         for (String id : READS) {
             for (int count : List.of(0, 1)) {
