@@ -40,6 +40,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
     private static final String CREDIT = "/api/admin/v1/credit/account-rules";
     private static final String TEMPLATES = "/api/admin/v1/contract/templates";
     private static final String MINI = "/api/mini/v1/trade/orders";
+    private static final String CREDIT_REMINDERS = "/api/mini/v1/trade/credit-reminders";
     private static final String APPROVALS = "/api/mini/v1/trade/order-approvals";
     private static final String CLUBS = "/api/mini/v1/trade/order-club-options";
     private static final String ADDRESSES = "/api/mini/v1/trade/order-address-options";
@@ -65,7 +66,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
                 || resource(path, "/api/admin/v1/finance") || resource(path, "/api/mini/v1/finance")
                 || resource(path, "/api/mini/v1/trade/cart")
                 || resource(path, APPROVALS) || resource(path, MINI) || path.equals("/api/mini/v1/trade/order-credit-options") || resource(path, CREDIT)
-                || path.equals("/api/mini/v1/trade/order-contracts") || path.equals(CLUBS) || path.equals(ADDRESSES)
+                || path.equals(CREDIT_REMINDERS) || path.equals("/api/mini/v1/trade/order-contracts") || path.equals(CLUBS) || path.equals(ADDRESSES)
                 || resource(path, BASE) || resource(path, RULES) || resource(path, TEMPLATES));
     }
 
@@ -113,7 +114,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             case ADDRESSES -> "查询可用收货地址";
             case MINI -> "GET".equals(method) ? "查询会员订单" : "提交订单";
             case "/api/mini/v1/trade/order-credit-options" -> "查询账期档位";
-            case "/api/mini/v1/trade/credit-reminders" -> "查询本人站内还款提醒记录";
+            case CREDIT_REMINDERS -> "查询本人站内还款提醒记录";
             case "/api/mini/v1/trade/order-contracts" -> "查询本人订单合同列表";
             case APPROVALS + "/send" -> "发送负责人验证码";
             case APPROVALS + "/verify" -> "核验负责人验证码";
@@ -201,7 +202,7 @@ public class OrderRequestLogFilter extends OncePerRequestFilter {
             if (REFUND_NUMBER.parse(retry.group(2)).isPresent()) fields.put("refundNo", retry.group(2));
             return fields;
         }
-        if (path.startsWith(MINI) || resource(path, APPROVALS) || AFTER_SALE.matcher(path).matches()) {
+        if (path.equals(CREDIT_REMINDERS) || path.startsWith(MINI) || resource(path, APPROVALS) || AFTER_SALE.matcher(path).matches()) {
             var order = MINI_ORDER.matcher(path);
             if (order.matches() && ORDER_NUMBER.parse(order.group(1)).isPresent()) fields.put("orderNo", order.group(1));
             return fields;
